@@ -32,7 +32,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .fonts import get_cjk_font_name
+from .fonts import get_cjk_font_name, resolve_font_name
 from .office_converter import OFFICE_EXTS, OfficeConversionError, convert_office_to_pdf, is_office_file
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
@@ -608,6 +608,7 @@ def _build_watermark_overlay(
     color: str = "#64748b",
     tiled: bool = False,
     image_scale: float = 0.35,
+    font_id: Optional[str] = None,
 ) -> bytes:
     buf = io.BytesIO()
     c = rl_canvas.Canvas(buf, pagesize=(width, height))
@@ -645,7 +646,7 @@ def _build_watermark_overlay(
         wm_text = (text or "").strip()
         if not wm_text:
             raise PDFEngineError("請輸入浮水印文字或選擇浮水印圖片。")
-        font_name = get_cjk_font_name()
+        font_name = resolve_font_name(font_id)
         c.setFont(font_name, float(font_size))
         try:
             c.setFillColor(HexColor(color))
@@ -745,6 +746,7 @@ def apply_watermark(
     color: str = "#64748b",
     tiled: bool = False,
     image_scale: float = 0.35,
+    font_id: Optional[str] = None,
     page_indices: Optional[Sequence[int]] = None,
     password: Optional[str] = None,
 ) -> dict[str, Any]:
@@ -765,6 +767,7 @@ def apply_watermark(
             color=color,
             tiled=tiled,
             image_scale=image_scale,
+            font_id=font_id,
         )
 
     return _merge_overlay_onto_pdf(input_path, output_path, builder, password=password)
@@ -784,6 +787,7 @@ def apply_header_footer(
     font_size: float = 10.0,
     margin_pt: float = 28.0,
     color: str = "#334155",
+    font_id: Optional[str] = None,
     page_indices: Optional[Sequence[int]] = None,
     password: Optional[str] = None,
 ) -> dict[str, Any]:
@@ -793,7 +797,7 @@ def apply_header_footer(
         raise PDFEngineError("請至少填寫一項頁首、頁尾或頁碼內容。")
 
     target_set = set(page_indices) if page_indices is not None else None
-    font_name = get_cjk_font_name()
+    font_name = resolve_font_name(font_id)
     fsize = max(6.0, min(float(font_size), 48.0))
 
     def fmt(tpl: str, n: int, total: int) -> str:

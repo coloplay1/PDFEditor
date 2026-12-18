@@ -20,11 +20,14 @@ FoldPDF 以企業內部安心商用、無版權爭議為設計原則。所有底
 | **pywebview** | 呼叫 Windows 系統內建 Edge WebView2 顯示桌面介面 | BSD-3-Clause | https://github.com/r0x0r/pywebview |
 | **pywin32** | 呼叫本機已授權之 Microsoft Office COM 介面進行轉檔與建立 Windows 捷徑 | PSF-2.0 | https://github.com/mhammond/pywin32 |
 
-## 開源繁體中文字型
+## 開源繁體中文字型（內建打包 4 套，皆為 SIL OFL 1.1 免費商用）
 
 | 字型名稱 | 用途 | 授權條款 | 來源 |
 | :--- | :--- | :--- | :--- |
-| **Noto Sans TC（思源黑體繁中）** | 浮水印、頁碼、頁首頁尾與編輯疊加文字繪製 | SIL Open Font License 1.1 | https://github.com/notofonts/noto-cjk |
+| **思源黑體（Noto Sans TC）** | 預設繁中黑體：編輯、文字方塊、浮水印與頁碼 | SIL Open Font License 1.1 | https://github.com/notofonts/noto-cjk |
+| **思源宋體（Noto Serif TC）** | 正式明體／宋體：合約、公文與長文排版 | SIL Open Font License 1.1 | https://github.com/notofonts/noto-cjk |
+| **霞鶩文楷（LXGW WenKai TC）** | 開源楷書字型：台灣公文楷體合法替代方案 | SIL Open Font License 1.1 | https://github.com/lxgw/LxgwWenKaiTC |
+| **粉圓體（jf-openhuninn 2.1）** | 圓潤親切圓體：簡報標題、海報與備註 | SIL Open Font License 1.1 | https://github.com/justfont/open-huninn-font |
 
 ## 離線掃描檔 OCR 引擎（v0.5.0 起內建）
 
@@ -39,4 +42,4 @@ FoldPDF 以企業內部安心商用、無版權爭議為設計原則。所有底
 
 1. **Office 轉檔機制**：FoldPDF 本身不包含 Microsoft Office 程式碼，僅透過 Windows 標準 COM 介面呼叫使用者電腦上已合法安裝之 Microsoft Office（或免費開源之 LibreOffice）進行本機檔案轉換。
 2. **完全離線運作**：所有 PDF 處理均於本機完成，絕不上傳任何公司文件至外部伺服器。
-3. **字型合規**：Windows 免安裝發行包內建 SIL OFL 1.1 開源繁體中文字型，不重散布 Windows 專有字型（如標楷體、微軟正黑體）。
+3. **字型合規**：Windows 發行包僅內建上述 4 套 SIL OFL 1.1 開源繁體中文字型，絕不重散布 Windows 專有字型；程式執行時可如同 Microsoft Word／LibreOffice 讀取使用者電腦中已合法安裝之系統字型（`C:\Windows\Fonts`）供本機編輯使用。

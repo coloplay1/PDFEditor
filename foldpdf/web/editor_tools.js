@@ -1,4 +1,4 @@
-/* FoldPDF Phase 2 & 3 Interactive Canvas Editor, Stamp/Signature, Light Text Edit, Forms, Redaction & OCR */
+/* FoldPDF Phase 2 & 3 Interactive Canvas Editor, Word-Style Font/Paragraph Editor, Stamp/Signature, Forms, Redaction & OCR */
 (function () {
   "use strict";
 
@@ -9,12 +9,12 @@
     underline: { pill: "底線", hint: "在 PDF 文字下方拖曳即可加上底線" },
     rect: { pill: "框選方框", hint: "在頁面上拖曳即可繪製框線" },
     ink: { pill: "手繪塗鴉", hint: "按住滑鼠在頁面上自由手繪" },
-    textbox: { pill: "文字方塊", hint: "點擊頁面任意處輸入文字方塊，可拖曳移動與縮放" },
+    textbox: { pill: "文字方塊", hint: "點擊頁面任意處輸入文字方塊（可使用上方字型與 B/I/U 排版）" },
     note: { pill: "便利貼", hint: "點擊頁面任意處加入便利貼，可拖曳移動與縮放" },
     stamp: { pill: "蓋章模式", hint: "點擊 PDF 頁面任意位置蓋上印章，放置後可拖曳與調整大小" },
     signature: { pill: "放置簽名", hint: "點擊 PDF 頁面任意位置放上手寫簽名，放置後可拖曳與調整大小" },
     image: { pill: "插入圖片", hint: "點擊 PDF 頁面任意位置放上圖片，放置後可拖曳與調整大小" },
-    text_edit: { pill: "輕度改字", hint: "點擊藍色虛線文字區塊即可遮蓋並改字，或在空白處拖曳框選自訂區域" },
+    text_edit: { pill: "輕度改字／換字型", hint: "點擊或框選段落（Ctrl 多選／Ctrl+A 全選本頁）批次換字型；雙擊段落可改字" },
     redact: { pill: "敏感資料塗黑", hint: "拖曳框選要永久塗黑的敏感區域，或於右側輸入關鍵字自動標記" },
   };
 
@@ -28,7 +28,7 @@
     stamp: "公司章／職章",
     signature: "手寫簽名",
     image: "圖片",
-    text_edit: "輕度改字",
+    text_edit: "改字／換字型",
     redact: "永久塗黑",
   };
 
@@ -37,10 +37,24 @@
   let host = null; // Supplied by app.js via init(ctx)
 
   const ed = {
-    mode: null, // null | highlight | underline | rect | ink | textbox | note | stamp | signature | image | text_edit | redact
-    drafts: [], // annotation + text_edit items
-    redactions: [], // redaction items
+    mode: null,
+    drafts: [],
+    redactions: [],
     selectedId: null,
+    selectedBlocks: new Map(), // blockKey ("uid::blockId") -> { uid, pageIndex, block }
+    fonts: [], // catalog from /api/fonts
+    fontsById: new Map(),
+    loadedFontFaces: new Set(),
+    fmt: {
+      font_id: "",
+      font_size: "", // "" = preserve original paragraph size
+      bold: false,
+      italic: false,
+      underline: false,
+      align: "left",
+      color: "#202124",
+      bg_color: "#FFFFFF",
+    },
     pendingImageDataUrl: null,
     pendingImageAspect: 2.0,
     pendingImageKind: "stamp",
@@ -48,8 +62,8 @@
     textBlocksByUid: new Map(),
     loadingTextUids: new Set(),
     formFields: [],
-    activeFormHighlight: null, // { page_index, nx, ny, nw, nh }
-    pageElements: new Map(), // uid -> { el, pageIndex, pageInfo }
+    activeFormHighlight: null,
+    pageElements: new Map(), // uid -> { el, layer, pageIndex, pageInfo }
     textModalCallback: null,
     sigColor: "#111827",
     sigHasInk: false,
@@ -73,6 +87,165 @@
 
   function hasDoc() {
     return Boolean(host && host.getDoc && host.getDoc().has_document);
+  }
+
+  // --- Font Catalog & Live Browser @font-face Loader ---
+  function ensureWebFontLoaded(fontId) {
+    if (!fontId) return;
+    const entry = ed.fontsById.get(fontId);
+    if (!entry || !entry.web_font_url || ed.loadedFontFaces.has(fontId)) return;
+    ed.loadedFontFaces.add(fontId);
+    let styleEl = $("foldpdf-dynamic-fonts");
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "foldpdf-dynamic-fonts";
+      document.head.appendChild(styleEl);
+    }
+    const tok = (window.__FOLDPDF_BOOTSTRAP__ && window.__FOLDPDF_BOOTSTRAP__.token) || "";
+    const url = `${entry.web_font_url}?token=${encodeURIComponent(tok)}`;
+    styleEl.appendChild(
+      document.createTextNode(
+        `@font-face { font-family: "${entry.css_family}"; src: url("${url}") format("truetype"); font-display: swap; }\n`
+      )
+    );
+  }
+
+  function getCssFontFamily(fontId) {
+    const entry = ed.fontsById.get(fontId || ed.fmt.font_id);
+    if (!entry) return '"Microsoft JhengHei", "Noto Sans TC", sans-serif';
+    ensureWebFontLoaded(entry.id);
+    return `"${entry.css_family}", "Microsoft JhengHei", "Noto Sans TC", sans-serif`;
+  }
+
+  function getFontLabel(fontId) {
+    const entry = ed.fontsById.get(fontId);
+    return entry ? entry.label : "預設繁中字型";
+  }
+
+  async function loadFontCatalog(refresh = false) {
+    try {
+      const res = await host.apiGet(refresh ? "/api/fonts?refresh=1" : "/api/fonts");
+      ed.fonts = res.fonts || [];
+      ed.fontsById.clear();
+      ed.fonts.forEach((f) => ed.fontsById.set(f.id, f));
+
+      // Preload bundled open-source fonts for instant WYSIWYG canvas rendering
+      ed.fonts.filter((f) => f.category === "builtin").forEach((f) => ensureWebFontLoaded(f.id));
+
+      if (!ed.fmt.font_id && ed.fonts.length) {
+        ed.fmt.font_id = ed.fonts[0].id;
+      }
+      populateAllFontPickers();
+      if (refresh) {
+        const sysCnt = ed.fonts.filter((f) => f.category === "system").length;
+        const biCnt = ed.fonts.filter((f) => f.category === "builtin").length;
+        host.toast(`已重新掃描字型：內建 ${biCnt} 套開源繁中 + 電腦系統 ${sysCnt} 套。`, "success");
+      }
+    } catch {
+      // ignore on offline boot error
+    }
+  }
+
+  function populateAllFontPickers() {
+    const builtins = ed.fonts.filter((f) => f.category === "builtin");
+    const systems = ed.fonts.filter((f) => f.category === "system");
+
+    document.querySelectorAll("select[data-font-picker]").forEach((sel) => {
+      const prev = sel.value || ed.fmt.font_id;
+      sel.innerHTML = "";
+      if (builtins.length) {
+        const og = document.createElement("optgroup");
+        og.label = `內建開源繁中字型（免費商用 • ${builtins.length} 套）`;
+        builtins.forEach((f) => {
+          const opt = document.createElement("option");
+          opt.value = f.id;
+          opt.textContent = f.label;
+          og.appendChild(opt);
+        });
+        sel.appendChild(og);
+      }
+      if (systems.length) {
+        const og = document.createElement("optgroup");
+        og.label = `電腦已安裝字型（系統字型 • ${systems.length} 套）`;
+        systems.forEach((f) => {
+          const opt = document.createElement("option");
+          opt.value = f.id;
+          opt.textContent = f.label;
+          og.appendChild(opt);
+        });
+        sel.appendChild(og);
+      }
+      if (!builtins.length && !systems.length) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "預設繁中字型";
+        sel.appendChild(opt);
+      }
+      if (prev && ed.fontsById.has(prev)) {
+        sel.value = prev;
+      } else if (ed.fonts.length) {
+        sel.value = ed.fonts[0].id;
+      }
+    });
+  }
+
+  function syncFontFormatUI() {
+    const selTop = $("fmt-font-select");
+    const selDrawer = $("te-drawer-font");
+    if (selTop && ed.fmt.font_id) selTop.value = ed.fmt.font_id;
+    if (selDrawer && ed.fmt.font_id) selDrawer.value = ed.fmt.font_id;
+
+    const btnB = $("btn-fmt-bold");
+    const btnI = $("btn-fmt-italic");
+    const btnU = $("btn-fmt-underline");
+    if (btnB) btnB.classList.toggle("active", ed.fmt.bold);
+    if (btnI) btnI.classList.toggle("active", ed.fmt.italic);
+    if (btnU) btnU.classList.toggle("active", ed.fmt.underline);
+
+    document.querySelectorAll("[data-fmt-align]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.fmtAlign === ed.fmt.align);
+    });
+
+    if ($("fmt-fg-color")) $("fmt-fg-color").value = ed.fmt.color;
+    if ($("te-default-fg")) $("te-default-fg").value = ed.fmt.color;
+    if ($("fmt-bg-color")) $("fmt-bg-color").value = ed.fmt.bg_color;
+    if ($("te-default-bg")) $("te-default-bg").value = ed.fmt.bg_color;
+
+    updateSelectedBlockButtons();
+  }
+
+  function updateSelectedBlockButtons() {
+    const count = ed.selectedBlocks.size;
+    const clearBtn = $("btn-te-clear-sel");
+    const editBtn = $("btn-te-edit-selected");
+    const applyBtn = $("btn-te-apply-style");
+    const drawerBatchBtn = $("btn-drawer-apply-batch-font");
+
+    if (clearBtn) clearBtn.disabled = count === 0;
+    if (editBtn) editBtn.disabled = count !== 1;
+    if (applyBtn) {
+      applyBtn.disabled = count === 0;
+      applyBtn.textContent = count > 0 ? `套用字型至選取段落（${count} 段）` : "套用字型至選取段落";
+    }
+    if (drawerBatchBtn) {
+      drawerBatchBtn.disabled = count === 0;
+      drawerBatchBtn.textContent = count > 0 ? `套用字型至選取段落（${count} 段）` : "套用字型至選取段落";
+    }
+  }
+
+  function applyLiveStyleToSelectedDraft() {
+    if (!ed.selectedId) return;
+    const item = ed.drafts.find((d) => d.id === ed.selectedId);
+    if (!item || (item.type !== "text_edit" && item.type !== "textbox")) return;
+    item.font_id = ed.fmt.font_id;
+    if (ed.fmt.font_size) item.font_size = Number(ed.fmt.font_size);
+    item.bold = ed.fmt.bold;
+    item.italic = ed.fmt.italic;
+    item.underline = ed.fmt.underline;
+    item.align = ed.fmt.align;
+    item.color = ed.fmt.color;
+    if (item.type === "text_edit") item.bg_color = ed.fmt.bg_color;
+    refreshAllPageOverlays();
   }
 
   // --- Stamp Generator (High-DPI Transparent PNG on Offscreen Canvas) ---
@@ -239,6 +412,9 @@
       return;
     }
     ed.mode = mode || null;
+    if (ed.mode !== "text_edit") {
+      ed.selectedBlocks.clear();
+    }
     if (ed.mode && host.ensureReaderView) {
       host.ensureReaderView();
     }
@@ -246,13 +422,12 @@
       btn.classList.toggle("active", btn.dataset.canvasTool === ed.mode);
     });
 
-    // Sensible default color when switching annotation tools
     const colInput = $("ann-color");
     if (colInput) {
       if (ed.mode === "highlight") colInput.value = "#FDE047";
       else if (ed.mode === "underline" || ed.mode === "ink") colInput.value = "#E11D48";
       else if (ed.mode === "rect") colInput.value = "#00695F";
-      else if (ed.mode === "textbox") colInput.value = "#202124";
+      else if (ed.mode === "textbox") colInput.value = ed.fmt.color || "#202124";
       else if (ed.mode === "note") colInput.value = "#FEF08A";
     }
 
@@ -273,6 +448,17 @@
     bar.classList.toggle("hidden", !showBar);
     bar.classList.toggle("mode-redact", isRedact);
 
+    // Show Word-style format bar when in text_edit or textbox mode
+    const wfBar = $("word-format-bar");
+    if (wfBar) {
+      const showWordBar = ed.mode === "text_edit" || ed.mode === "textbox";
+      wfBar.classList.toggle("hidden", !showWordBar);
+      const isTextEdit = ed.mode === "text_edit";
+      if ($("wf-sel-sep")) $("wf-sel-sep").classList.toggle("hidden", !isTextEdit);
+      if ($("wf-sel-group")) $("wf-sel-group").classList.toggle("hidden", !isTextEdit);
+      if ($("fmt-bg-chip")) $("fmt-bg-chip").classList.toggle("hidden", !isTextEdit);
+    }
+
     const meta = MODE_META[ed.mode] || (isRedact ? MODE_META.redact : { pill: "批註暫存", hint: "尚有未套用的批註項目" });
     $("editor-mode-pill").textContent = meta.pill;
     $("editor-mode-hint").textContent = meta.hint;
@@ -289,11 +475,11 @@
     commitBtn.classList.toggle("btn-danger", isRedact);
     commitBtn.classList.toggle("btn-primary", !isRedact);
 
+    syncFontFormatUI();
     updateDrawerLists();
   }
 
   function updateDrawerLists() {
-    // 1. General annotations list
     const annItems = ed.drafts.filter((d) => d.type !== "text_edit");
     const annCount = $("ann-draft-count");
     if (annCount) annCount.textContent = String(annItems.length);
@@ -301,7 +487,6 @@
     if (annBtn) annBtn.disabled = ed.drafts.length === 0;
     renderDraftListBox($("ann-draft-list"), annItems, "選擇上方工具後，直接在中央 PDF 頁面上操作", (id) => removeDraftById(id));
 
-    // 2. Text edits list
     const teItems = ed.drafts.filter((d) => d.type === "text_edit");
     const teCount = $("te-draft-count");
     if (teCount) teCount.textContent = String(teItems.length);
@@ -309,7 +494,6 @@
     if (teBtn) teBtn.disabled = teItems.length === 0;
     renderDraftListBox($("te-draft-list"), teItems, "尚未新增文字修改項目", (id) => removeDraftById(id));
 
-    // 3. Redactions list
     const redCount = $("redact-draft-count");
     if (redCount) redCount.textContent = String(ed.redactions.length);
     const redBtn = $("btn-apply-redactions");
@@ -353,13 +537,40 @@
   }
 
   // --- Text Modal (Light Text Edit / Textbox / Sticky Note) ---
-  function openTextModal({ title, text = "", fontSize = 13, color = "#202124", bgColor = "#FFFFFF", showBg = true, onConfirm }) {
+  function openTextModal({
+    title,
+    text = "",
+    fontSize = 13,
+    fontId = "",
+    bold = false,
+    italic = false,
+    underline = false,
+    align = "left",
+    color = "#202124",
+    bgColor = "#FFFFFF",
+    showBg = true,
+    showFontControls = true,
+    onConfirm,
+  }) {
     $("text-edit-modal-title").textContent = title || "輸入文字";
     $("te-modal-text").value = text;
     $("te-modal-size").value = String(fontSize);
     $("te-modal-fg").value = color;
     $("te-modal-bg").value = bgColor;
     $("te-modal-bg-wrap").classList.toggle("hidden", !showBg);
+    if ($("te-modal-font-grid")) $("te-modal-font-grid").classList.toggle("hidden", !showFontControls);
+    if ($("te-modal-biu-row")) $("te-modal-biu-row").classList.toggle("hidden", !showFontControls);
+
+    const fSel = $("te-modal-font");
+    if (fSel) {
+      const targetFont = fontId || ed.fmt.font_id;
+      if (targetFont && ed.fontsById.has(targetFont)) fSel.value = targetFont;
+    }
+    if ($("te-modal-align")) $("te-modal-align").value = align || "left";
+    if ($("te-modal-bold")) $("te-modal-bold").checked = Boolean(bold);
+    if ($("te-modal-italic")) $("te-modal-italic").checked = Boolean(italic);
+    if ($("te-modal-underline")) $("te-modal-underline").checked = Boolean(underline);
+
     ed.textModalCallback = onConfirm;
     $("text-edit-modal").classList.remove("hidden");
     setTimeout(() => {
@@ -374,17 +585,19 @@
     ed.textModalCallback = null;
   }
 
-  // --- Text Block Fetching for Light Text Edit ---
+  // --- Text Block Fetching & Batch Paragraph Selection (Word-Style) ---
   async function fetchTextBlocksForUid(uid) {
-    if (!uid || ed.textBlocksByUid.has(uid) || ed.loadingTextUids.has(uid)) return;
+    if (!uid || ed.textBlocksByUid.has(uid) || ed.loadingTextUids.has(uid)) return ed.textBlocksByUid.get(uid) || [];
     ed.loadingTextUids.add(uid);
     try {
       const res = await host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks`);
-      ed.textBlocksByUid.set(uid, res.blocks || []);
+      const blocks = res.blocks || [];
+      ed.textBlocksByUid.set(uid, blocks);
       const entry = ed.pageElements.get(uid);
       if (entry) renderOverlayForPage(uid);
+      return blocks;
     } catch {
-      // ignore
+      return [];
     } finally {
       ed.loadingTextUids.delete(uid);
     }
@@ -394,6 +607,140 @@
     ed.pageElements.forEach((_entry, uid) => {
       fetchTextBlocksForUid(uid);
     });
+  }
+
+  function getActivePageEntry() {
+    const curUid = host && host.getCurrentUid ? host.getCurrentUid() : null;
+    if (curUid && ed.pageElements.has(curUid)) {
+      return ed.pageElements.get(curUid);
+    }
+    const first = ed.pageElements.values().next();
+    return first.done ? null : first.value;
+  }
+
+  async function selectAllCurrentPageBlocks() {
+    if (!hasDoc()) {
+      host.toast("請先開啟一份 PDF 文件。", "error");
+      return;
+    }
+    if (ed.mode !== "text_edit") {
+      setMode("text_edit");
+    }
+    const entry = getActivePageEntry();
+    if (!entry) return;
+    const uid = entry.pageInfo.uid;
+    const blocks = await fetchTextBlocksForUid(uid);
+    if (!blocks.length) {
+      host.toast("此頁未偵測到文字層；若為掃描檔，請先執行「掃描檔 OCR」即可偵測段落！", "error");
+      return;
+    }
+    blocks.forEach((b) => {
+      ed.selectedBlocks.set(`${uid}::${b.id}`, { uid, pageIndex: entry.pageIndex, block: b });
+    });
+    updateSelectedBlockButtons();
+    renderOverlayForPage(uid);
+    host.toast(`已全選第 ${entry.pageIndex + 1} 頁全部 ${blocks.length} 個文字段落，可從上方選擇字型後按「套用字型至選取段落」。`, "success");
+  }
+
+  function clearSelectedBlocks() {
+    ed.selectedBlocks.clear();
+    updateSelectedBlockButtons();
+    refreshAllPageOverlays();
+  }
+
+  function openSingleBlockEditor(uid, pageIndex, block) {
+    openTextModal({
+      title: "輕度改字（遮蓋原字並寫入新字型與文字）",
+      text: block.text,
+      fontSize: ed.fmt.font_size ? Number(ed.fmt.font_size) : (block.font_size || 12),
+      fontId: ed.fmt.font_id,
+      bold: ed.fmt.bold,
+      italic: ed.fmt.italic,
+      underline: ed.fmt.underline,
+      align: ed.fmt.align,
+      color: ed.fmt.color,
+      bgColor: ed.fmt.bg_color,
+      showBg: true,
+      showFontControls: true,
+      onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor }) => {
+        upsertTextEditForBlock(uid, pageIndex, block, {
+          text,
+          font_size: fontSize,
+          font_id: fontId,
+          bold,
+          italic,
+          underline,
+          align,
+          color,
+          bg_color: bgColor,
+        });
+        updateFloatingBar();
+        renderOverlayForPage(uid);
+      },
+    });
+  }
+
+  function upsertTextEditForBlock(uid, pageIndex, block, styleProps) {
+    const blockKey = `${uid}::${block.id}`;
+    const existing = ed.drafts.find((d) => d.type === "text_edit" && d.sourceBlockKey === blockKey);
+    const fontLabel = getFontLabel(styleProps.font_id);
+    if (existing) {
+      Object.assign(existing, styleProps, { summaryLabel: `換字型 (${fontLabel})` });
+      return existing;
+    }
+    const created = {
+      id: uidShort(),
+      sourceBlockKey: blockKey,
+      type: "text_edit",
+      page_index: pageIndex,
+      nx: block.nx,
+      ny: block.ny,
+      nw: Math.max(block.nw, 0.04),
+      nh: Math.max(block.nh, 0.016),
+      text: styleProps.text !== undefined ? styleProps.text : block.text,
+      font_size: styleProps.font_size,
+      font_id: styleProps.font_id,
+      bold: Boolean(styleProps.bold),
+      italic: Boolean(styleProps.italic),
+      underline: Boolean(styleProps.underline),
+      align: styleProps.align || "left",
+      color: styleProps.color || "#202124",
+      bg_color: styleProps.bg_color || "#FFFFFF",
+      summaryLabel: `換字型 (${fontLabel})`,
+    };
+    ed.drafts.push(created);
+    return created;
+  }
+
+  function applyFormatToSelectedBlocks() {
+    if (!ed.selectedBlocks.size) {
+      host.toast("請先點選、框選或全選要變更字型的段落。", "error");
+      return;
+    }
+    ensureWebFontLoaded(ed.fmt.font_id);
+    const touchedUids = new Set();
+    const count = ed.selectedBlocks.size;
+    const overrideSize = ed.fmt.font_size ? Number(ed.fmt.font_size) : null;
+
+    ed.selectedBlocks.forEach(({ uid, pageIndex, block }) => {
+      upsertTextEditForBlock(uid, pageIndex, block, {
+        text: block.text,
+        font_size: overrideSize || block.font_size || 12,
+        font_id: ed.fmt.font_id,
+        bold: ed.fmt.bold,
+        italic: ed.fmt.italic,
+        underline: ed.fmt.underline,
+        align: ed.fmt.align,
+        color: ed.fmt.color,
+        bg_color: ed.fmt.bg_color,
+      });
+      touchedUids.add(uid);
+    });
+
+    ed.selectedBlocks.clear();
+    updateFloatingBar();
+    touchedUids.forEach((u) => renderOverlayForPage(u));
+    host.toast(`已將「${getFontLabel(ed.fmt.font_id)}」套用至 ${count} 個段落（即時預覽中），按「套用至 PDF 預覽」即可寫入檔案！`, "success");
   }
 
   // --- Attach & Render Interactive Overlay Layer on Each Rendered PDF Page ---
@@ -442,13 +789,14 @@
       layer.appendChild(box);
     }
 
-    // 2. Clickable detected text blocks when in Light Text Edit mode
+    // 2. Clickable & multi-selectable detected text blocks in Light Text Edit mode
     if (ed.mode === "text_edit") {
       const blocks = ed.textBlocksByUid.get(uid) || [];
       blocks.forEach((b) => {
+        const bKey = `${uid}::${b.id}`;
         const el = document.createElement("div");
-        el.className = "overlay-text-block";
-        el.title = `點擊修改文字：${b.text}`;
+        el.className = "overlay-text-block" + (ed.selectedBlocks.has(bKey) ? " selected" : "");
+        el.title = `點擊選取（Ctrl 多選）／雙擊改字：${b.text}`;
         el.style.left = `${b.nx * 100}%`;
         el.style.top = `${b.ny * 100}%`;
         el.style.width = `${b.nw * 100}%`;
@@ -456,32 +804,19 @@
         el.addEventListener("mousedown", (ev) => ev.stopPropagation());
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          openTextModal({
-            title: "輕度改字（遮蓋原字並寫入新文字）",
-            text: b.text,
-            fontSize: b.font_size || 12,
-            color: $("te-default-fg").value || "#202124",
-            bgColor: $("te-default-bg").value || "#FFFFFF",
-            showBg: true,
-            onConfirm: ({ text, fontSize, color, bgColor }) => {
-              ed.drafts.push({
-                id: uidShort(),
-                type: "text_edit",
-                page_index: pageIndex,
-                nx: b.nx,
-                ny: b.ny,
-                nw: Math.max(b.nw, 0.06),
-                nh: Math.max(b.nh, 0.018),
-                text,
-                font_size: fontSize,
-                color,
-                bg_color: bgColor,
-                summaryLabel: "輕度改字",
-              });
-              updateFloatingBar();
-              renderOverlayForPage(uid);
-            },
-          });
+          if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+            if (ed.selectedBlocks.has(bKey)) ed.selectedBlocks.delete(bKey);
+            else ed.selectedBlocks.set(bKey, { uid, pageIndex, block: b });
+          } else {
+            ed.selectedBlocks.clear();
+            ed.selectedBlocks.set(bKey, { uid, pageIndex, block: b });
+          }
+          updateSelectedBlockButtons();
+          refreshAllPageOverlays();
+        });
+        el.addEventListener("dblclick", (ev) => {
+          ev.stopPropagation();
+          openSingleBlockEditor(uid, pageIndex, b);
         });
         layer.appendChild(el);
       });
@@ -561,6 +896,18 @@
       });
   }
 
+  function applyTypographyCss(el, item, scaleFactor) {
+    el.style.fontFamily = getCssFontFamily(item.font_id);
+    el.style.fontSize = `${Math.max(8, Math.round((item.font_size || 12) * scaleFactor))}px`;
+    el.style.fontWeight = item.bold ? "700" : "400";
+    el.style.fontStyle = item.italic ? "italic" : "normal";
+    el.style.textDecoration = item.underline ? "underline" : "none";
+    el.style.textAlign = item.align || "left";
+    if (item.type === "text_edit") {
+      el.style.justifyContent = item.align === "center" ? "center" : item.align === "right" ? "flex-end" : "flex-start";
+    }
+  }
+
   function createDraggableBoxElement(item, isRedact, scaleFactor, layer, uid) {
     const el = document.createElement("div");
     el.className = `overlay-draft-item kind-${isRedact ? "redact" : item.type}` + (ed.selectedId === item.id ? " selected" : "");
@@ -579,19 +926,18 @@
     } else if (item.type === "text_edit") {
       el.style.background = item.bg_color || "#FFFFFF";
       el.style.color = item.color || "#202124";
-      el.style.fontSize = `${Math.max(9, Math.round((item.font_size || 12) * scaleFactor))}px`;
+      applyTypographyCss(el, item, scaleFactor);
       el.textContent = item.text || "";
     } else if (item.type === "textbox") {
       el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : "rgba(255,255,255,0.88)";
       el.style.color = item.color || "#202124";
-      el.style.fontSize = `${Math.max(10, Math.round((item.font_size || 13) * scaleFactor))}px`;
+      applyTypographyCss(el, item, scaleFactor);
       el.textContent = item.text || "";
     } else if (item.type === "note") {
       el.style.background = item.color || "#FEF08A";
       el.textContent = `📌 ${item.text || "便利貼"}`;
     }
 
-    // Delete button
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "draft-del-btn";
@@ -605,7 +951,6 @@
     });
     el.appendChild(delBtn);
 
-    // Resize handle
     const handle = document.createElement("div");
     handle.className = "draft-resize-handle";
     handle.title = "拖曳調整大小";
@@ -634,7 +979,6 @@
     });
     el.appendChild(handle);
 
-    // Drag-to-move
     el.addEventListener("mousedown", (ev) => {
       if (ev.target === delBtn || ev.target === handle) return;
       ev.preventDefault();
@@ -661,21 +1005,33 @@
       window.addEventListener("mouseup", onUp);
     });
 
-    // Double-click to edit text items
     if (item.type === "textbox" || item.type === "note" || item.type === "text_edit") {
       el.addEventListener("dblclick", (ev) => {
         ev.stopPropagation();
         openTextModal({
-          title: item.type === "note" ? "編輯便利貼" : item.type === "text_edit" ? "修改文字內容" : "編輯文字方塊",
+          title: item.type === "note" ? "編輯便利貼" : item.type === "text_edit" ? "修改文字與字型" : "編輯文字方塊",
           text: item.text || "",
           fontSize: item.font_size || 13,
+          fontId: item.font_id || ed.fmt.font_id,
+          bold: Boolean(item.bold),
+          italic: Boolean(item.italic),
+          underline: Boolean(item.underline),
+          align: item.align || "left",
           color: item.type === "note" ? "#1F2937" : (item.color || "#202124"),
           bgColor: item.bg_color || "#FFFFFF",
           showBg: item.type === "text_edit",
-          onConfirm: ({ text, fontSize, color, bgColor }) => {
+          showFontControls: item.type !== "note",
+          onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor }) => {
             item.text = text;
             item.font_size = fontSize;
-            if (item.type !== "note") item.color = color;
+            if (item.type !== "note") {
+              item.font_id = fontId;
+              item.bold = bold;
+              item.italic = italic;
+              item.underline = underline;
+              item.align = align;
+              item.color = color;
+            }
             if (item.type === "text_edit") item.bg_color = bgColor;
             updateFloatingBar();
             renderOverlayForPage(uid);
@@ -685,6 +1041,10 @@
     }
 
     return el;
+  }
+
+  function rectsOverlap(a, b) {
+    return a.nx < b.nx + b.nw && a.nx + a.nw > b.nx && a.ny < b.ny + b.nh && a.ny + a.nh > b.ny;
   }
 
   function bindLayerPointerEvents(layer, uid) {
@@ -699,7 +1059,6 @@
       const startNx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
       const startNy = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
 
-      // Click-placement modes: stamp, signature, image, textbox, note
       if (ed.mode === "stamp" || ed.mode === "signature" || ed.mode === "image") {
         if (!ed.pendingImageDataUrl) {
           host.toast("請先於右側產生印章、繪製簽名或選擇圖片。", "error");
@@ -735,16 +1094,22 @@
         ev.preventDefault();
         ev.stopPropagation();
         const isNote = ed.mode === "note";
-        const defaultCol = $("ann-color").value || (isNote ? "#FEF08A" : "#202124");
-        const defaultSize = Number($("ann-size").value || (isNote ? 11 : 13));
+        const defaultCol = isNote ? "#1F2937" : (ed.fmt.color || $("ann-color").value || "#202124");
+        const defaultSize = isNote ? 11 : (ed.fmt.font_size ? Number(ed.fmt.font_size) : Number($("ann-size").value || 13));
         openTextModal({
           title: isNote ? "新增便利貼" : "新增文字方塊",
           text: "",
           fontSize: defaultSize,
-          color: isNote ? "#1F2937" : defaultCol,
+          fontId: ed.fmt.font_id,
+          bold: !isNote && ed.fmt.bold,
+          italic: !isNote && ed.fmt.italic,
+          underline: !isNote && ed.fmt.underline,
+          align: isNote ? "left" : ed.fmt.align,
+          color: defaultCol,
           bgColor: "#FFFFFF",
           showBg: false,
-          onConfirm: ({ text, fontSize, color }) => {
+          showFontControls: !isNote,
+          onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color }) => {
             if (!text.trim()) return;
             const nw = isNote ? 0.24 : 0.30;
             const nh = isNote ? 0.11 : 0.065;
@@ -758,10 +1123,15 @@
               nh,
               text,
               font_size: fontSize,
+              font_id: isNote ? ed.fmt.font_id : fontId,
+              bold: !isNote && bold,
+              italic: !isNote && italic,
+              underline: !isNote && underline,
+              align: isNote ? "left" : align,
               color: isNote ? ($("ann-color").value || "#FEF08A") : color,
               bg_color: isNote ? undefined : "#FFFFFF",
               border_color: isNote ? "#CA8A04" : "#00B8A5",
-              summaryLabel: isNote ? "便利貼" : "文字方塊",
+              summaryLabel: isNote ? "便利貼" : `文字方塊 (${getFontLabel(fontId)})`,
             });
             updateFloatingBar();
             renderOverlayForPage(uid);
@@ -770,7 +1140,6 @@
         return;
       }
 
-      // Freehand ink drawing
       if (ed.mode === "ink") {
         ev.preventDefault();
         ev.stopPropagation();
@@ -822,10 +1191,11 @@
         return;
       }
 
-      // Drag-box modes: highlight, underline, rect, redact, custom text_edit region
+      // Drag-box modes: highlight, underline, rect, redact, text_edit (marquee multi-select or custom box)
       if (["highlight", "underline", "rect", "redact", "text_edit"].includes(ed.mode)) {
         ev.preventDefault();
         ev.stopPropagation();
+        const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
         const rubber = document.createElement("div");
         rubber.className = "overlay-live-rubberband" + (ed.mode === "redact" ? " redact" : "");
         rubber.style.left = `${startNx * 100}%`;
@@ -856,7 +1226,12 @@
           const ny = Math.min(startNy, curY);
           const nw = Math.abs(curX - startNx);
           const nh = Math.abs(curY - startNy);
-          if (nw < 0.008 && nh < 0.008) return;
+          if (nw < 0.008 && nh < 0.008) {
+            if (ed.mode === "text_edit" && !additive) {
+              clearSelectedBlocks();
+            }
+            return;
+          }
 
           if (ed.mode === "redact") {
             ed.redactions.push({
@@ -874,15 +1249,36 @@
             updateFloatingBar();
             renderOverlayForPage(uid);
           } else if (ed.mode === "text_edit") {
-            const estFs = Math.max(8, Math.min(36, Math.round(nh * (pageInfo.height || 842) * 0.72)));
+            const dragRect = { nx, ny, nw, nh };
+            const blocks = ed.textBlocksByUid.get(uid) || [];
+            const hitBlocks = blocks.filter((b) => rectsOverlap(dragRect, b));
+            if (hitBlocks.length > 0) {
+              if (!additive) ed.selectedBlocks.clear();
+              hitBlocks.forEach((b) => {
+                ed.selectedBlocks.set(`${uid}::${b.id}`, { uid, pageIndex, block: b });
+              });
+              updateSelectedBlockButtons();
+              refreshAllPageOverlays();
+              host.toast(`已框選 ${ed.selectedBlocks.size} 個文字段落，可從上方切換字型並按「套用字型至選取段落」。`);
+              return;
+            }
+            const estFs = ed.fmt.font_size
+              ? Number(ed.fmt.font_size)
+              : Math.max(8, Math.min(36, Math.round(nh * (pageInfo.height || 842) * 0.72)));
             openTextModal({
               title: "自訂區域遮蓋改字",
               text: "",
               fontSize: estFs,
-              color: $("te-default-fg").value || "#202124",
-              bgColor: $("te-default-bg").value || "#FFFFFF",
+              fontId: ed.fmt.font_id,
+              bold: ed.fmt.bold,
+              italic: ed.fmt.italic,
+              underline: ed.fmt.underline,
+              align: ed.fmt.align,
+              color: ed.fmt.color,
+              bgColor: ed.fmt.bg_color,
               showBg: true,
-              onConfirm: ({ text, fontSize, color, bgColor }) => {
+              showFontControls: true,
+              onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor }) => {
                 ed.drafts.push({
                   id: uidShort(),
                   type: "text_edit",
@@ -893,9 +1289,14 @@
                   nh: Math.max(0.016, nh),
                   text,
                   font_size: fontSize,
+                  font_id: fontId,
+                  bold,
+                  italic,
+                  underline,
+                  align,
                   color,
                   bg_color: bgColor,
-                  summaryLabel: "自訂改字",
+                  summaryLabel: `自訂改字 (${getFontLabel(fontId)})`,
                 });
                 updateFloatingBar();
                 renderOverlayForPage(uid);
@@ -930,7 +1331,7 @@
   // --- Commit Annotations / Light Text Edits ---
   async function commitAnnotations() {
     if (!ed.drafts.length) return;
-    host.setLoading(true, `正在套用 ${ed.drafts.length} 項批註／修改至 PDF 預覽…`);
+    host.setLoading(true, `正在套用 ${ed.drafts.length} 項批註／字型編輯至 PDF 預覽…`);
     try {
       const payload = ed.drafts.map((d) => ({
         type: d.type,
@@ -946,6 +1347,11 @@
         opacity: d.opacity,
         stroke_width: d.stroke_width,
         font_size: d.font_size,
+        font_id: d.font_id || "",
+        bold: Boolean(d.bold),
+        italic: Boolean(d.italic),
+        underline: Boolean(d.underline),
+        align: d.align || "left",
         text: d.text,
         image_base64: d.image_base64,
       }));
@@ -956,11 +1362,12 @@
       });
       ed.drafts = [];
       ed.selectedId = null;
+      ed.selectedBlocks.clear();
       ed.textBlocksByUid.clear();
       if (res.document) {
         host.applyDocState(res.document, { switchToReader: true });
       }
-      host.showPreviewBanner(`已套用 ${count} 項批註／編輯至預覽（不滿意可點「復原」，確認後再列印或另存）。`, "save", "已套用批註預覽");
+      host.showPreviewBanner(`已套用 ${count} 項批註／字型修改至預覽（不滿意可點「復原」，確認後再列印或另存）。`, "save", "已套用文字／批註預覽");
       updateFloatingBar();
     } catch (err) {
       host.toast(err.message, "error");
@@ -1039,6 +1446,7 @@
       });
       ed.redactions = [];
       ed.selectedId = null;
+      ed.selectedBlocks.clear();
       ed.textBlocksByUid.clear();
       ed.mode = null;
       if (res.document) {
@@ -1291,7 +1699,6 @@
         host.toast("請先在簽名板中手寫簽名。", "error");
         return;
       }
-      // Trim transparent margins tightly around the ink strokes
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       let minX = canvas.width, minY = canvas.height, maxX = 0, maxY = 0;
       for (let y = 0; y < canvas.height; y++) {
@@ -1324,8 +1731,95 @@
     });
   }
 
-  // --- Bind Drawer & Modal Controls ---
+  // --- Bind Word Toolbar, Drawer & Modal Controls ---
   function bindControls() {
+    // Word-style format toolbar bindings
+    const onFontChange = (fontId) => {
+      ed.fmt.font_id = fontId;
+      ensureWebFontLoaded(fontId);
+      syncFontFormatUI();
+      applyLiveStyleToSelectedDraft();
+    };
+    if ($("fmt-font-select")) {
+      $("fmt-font-select").addEventListener("change", (ev) => onFontChange(ev.target.value));
+    }
+    if ($("te-drawer-font")) {
+      $("te-drawer-font").addEventListener("change", (ev) => onFontChange(ev.target.value));
+    }
+    if ($("fmt-font-size")) {
+      $("fmt-font-size").addEventListener("change", (ev) => {
+        ed.fmt.font_size = ev.target.value;
+        applyLiveStyleToSelectedDraft();
+      });
+    }
+    if ($("btn-fmt-bold")) {
+      $("btn-fmt-bold").addEventListener("click", () => {
+        ed.fmt.bold = !ed.fmt.bold;
+        syncFontFormatUI();
+        applyLiveStyleToSelectedDraft();
+      });
+    }
+    if ($("btn-fmt-italic")) {
+      $("btn-fmt-italic").addEventListener("click", () => {
+        ed.fmt.italic = !ed.fmt.italic;
+        syncFontFormatUI();
+        applyLiveStyleToSelectedDraft();
+      });
+    }
+    if ($("btn-fmt-underline")) {
+      $("btn-fmt-underline").addEventListener("click", () => {
+        ed.fmt.underline = !ed.fmt.underline;
+        syncFontFormatUI();
+        applyLiveStyleToSelectedDraft();
+      });
+    }
+    document.querySelectorAll("[data-fmt-align]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ed.fmt.align = btn.dataset.fmtAlign;
+        syncFontFormatUI();
+        applyLiveStyleToSelectedDraft();
+      });
+    });
+    const onFgChange = (val) => {
+      ed.fmt.color = val;
+      syncFontFormatUI();
+      applyLiveStyleToSelectedDraft();
+    };
+    const onBgChange = (val) => {
+      ed.fmt.bg_color = val;
+      syncFontFormatUI();
+      applyLiveStyleToSelectedDraft();
+    };
+    if ($("fmt-fg-color")) $("fmt-fg-color").addEventListener("input", (ev) => onFgChange(ev.target.value));
+    if ($("te-default-fg")) $("te-default-fg").addEventListener("input", (ev) => onFgChange(ev.target.value));
+    if ($("fmt-bg-color")) $("fmt-bg-color").addEventListener("input", (ev) => onBgChange(ev.target.value));
+    if ($("te-default-bg")) $("te-default-bg").addEventListener("input", (ev) => onBgChange(ev.target.value));
+
+    // Paragraph Select All, Clear Selection, Edit Selected Text, Batch Apply Font
+    if ($("btn-te-select-page")) $("btn-te-select-page").addEventListener("click", selectAllCurrentPageBlocks);
+    if ($("btn-drawer-select-all-page")) $("btn-drawer-select-all-page").addEventListener("click", selectAllCurrentPageBlocks);
+    if ($("btn-te-clear-sel")) $("btn-te-clear-sel").addEventListener("click", clearSelectedBlocks);
+    if ($("btn-te-edit-selected")) {
+      $("btn-te-edit-selected").addEventListener("click", () => {
+        if (ed.selectedBlocks.size !== 1) return;
+        const first = ed.selectedBlocks.values().next().value;
+        if (first) openSingleBlockEditor(first.uid, first.pageIndex, first.block);
+      });
+    }
+    if ($("btn-te-apply-style")) $("btn-te-apply-style").addEventListener("click", applyFormatToSelectedBlocks);
+    if ($("btn-drawer-apply-batch-font")) $("btn-drawer-apply-batch-font").addEventListener("click", applyFormatToSelectedBlocks);
+    if ($("btn-refresh-sys-fonts")) $("btn-refresh-sys-fonts").addEventListener("click", () => loadFontCatalog(true));
+
+    // Ctrl+A selects all detected paragraphs on current page when in text_edit mode
+    document.addEventListener("keydown", (ev) => {
+      if (ed.mode !== "text_edit") return;
+      if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA" || ev.target.tagName === "SELECT") return;
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a") {
+        ev.preventDefault();
+        selectAllCurrentPageBlocks();
+      }
+    });
+
     // Annotation tool chips
     document.querySelectorAll("#ann-tool-grid .tool-chip[data-canvas-tool]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1334,14 +1828,12 @@
       });
     });
 
-    // Color swatches
     document.querySelectorAll("#ann-color-swatches .color-swatch").forEach((sw) => {
       sw.addEventListener("click", () => {
         $("ann-color").value = sw.dataset.swatch;
       });
     });
 
-    // Insert image / upload stamp PNG
     const triggerImgPick = (kind, label) => {
       if (!hasDoc()) {
         host.toast("請先開啟一份 PDF 文件。", "error");
@@ -1371,7 +1863,6 @@
       reader.readAsDataURL(f);
     });
 
-    // Quick stamps
     document.querySelectorAll("[data-quick-stamp]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const [txt, col, shape] = btn.dataset.quickStamp.split("|");
@@ -1389,7 +1880,6 @@
       armImagePlacement("stamp", dataUrl, aspect, `${txt}章`);
     });
 
-    // Signature modal open
     $("btn-open-sig-modal").addEventListener("click", () => {
       if (!hasDoc()) {
         host.toast("請先開啟一份 PDF 文件。", "error");
@@ -1401,16 +1891,13 @@
       $("signature-modal").classList.remove("hidden");
     });
 
-    // Light text edit drawer
     $("btn-start-text-edit").addEventListener("click", () => setMode("text_edit"));
     $("btn-apply-annotations").addEventListener("click", commitAnnotations);
     $("btn-apply-text-edits").addEventListener("click", commitAnnotations);
 
-    // Forms drawer
     $("btn-reload-forms").addEventListener("click", loadFormFields);
     $("btn-apply-forms").addEventListener("click", applyFormFields);
 
-    // Redaction drawer
     $("btn-start-redact-draw").addEventListener("click", () => setMode("redact"));
     $("btn-redact-search").addEventListener("click", searchAndMarkRedactions);
     $("redact-search-input").addEventListener("keydown", (ev) => {
@@ -1418,7 +1905,6 @@
     });
     $("btn-apply-redactions").addEventListener("click", commitRedactions);
 
-    // OCR drawer
     $("btn-run-ocr").addEventListener("click", runOfflineOcr);
     $("btn-ocr-copy-text").addEventListener("click", async () => {
       const txt = $("ocr-text-output").value || "";
@@ -1433,7 +1919,6 @@
       }
     });
 
-    // Floating bar controls
     $("btn-canvas-undo-draft").addEventListener("click", () => {
       const isRedact = ed.mode === "redact" || (ed.mode === null && ed.redactions.length > 0 && ed.drafts.length === 0);
       if (isRedact) ed.redactions.pop();
@@ -1455,7 +1940,6 @@
     });
     $("btn-canvas-exit").addEventListener("click", () => setMode(null));
 
-    // Text modal buttons
     $("btn-te-modal-cancel").addEventListener("click", closeTextModal);
     $("text-edit-modal").addEventListener("click", (ev) => {
       if (ev.target.id === "text-edit-modal") closeTextModal();
@@ -1465,6 +1949,11 @@
       const payload = {
         text: $("te-modal-text").value,
         fontSize: Number($("te-modal-size").value || 12),
+        fontId: ($("te-modal-font") && $("te-modal-font").value) || ed.fmt.font_id,
+        bold: Boolean($("te-modal-bold") && $("te-modal-bold").checked),
+        italic: Boolean($("te-modal-italic") && $("te-modal-italic").checked),
+        underline: Boolean($("te-modal-underline") && $("te-modal-underline").checked),
+        align: ($("te-modal-align") && $("te-modal-align").value) || "left",
         color: $("te-modal-fg").value || "#202124",
         bgColor: $("te-modal-bg").value || "#FFFFFF",
       };
@@ -1485,6 +1974,7 @@
       ed.drafts = [];
       ed.redactions = [];
       ed.selectedId = null;
+      ed.selectedBlocks.clear();
       ed.mode = null;
     }
     updateFloatingBar();
@@ -1512,12 +2002,14 @@
     init(ctx) {
       host = ctx;
       bindControls();
+      loadFontCatalog(false);
     },
     attachToPageElement,
     onDocumentChanged,
     onDrawerOpened,
     setMode,
     closeEditorModals,
+    loadFontCatalog,
     isActive() {
       return Boolean(ed.mode);
     },

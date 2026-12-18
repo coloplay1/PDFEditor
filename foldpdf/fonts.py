@@ -1,112 +1,444 @@
-"""Commercial-safe Traditional Chinese font resolution for ReportLab overlays."""
+"""Commercial-safe Traditional Chinese font catalog & ReportLab registration.
+
+Bundled fonts: strictly SIL OFL 1.1 open-source Traditional Chinese fonts
+(Noto Sans TC, Noto Serif TC, LXGW WenKai TC, jf-openhuninn).
+System fonts: runtime-only discovery of TrueType (.ttf/.ttc) fonts already
+installed on the user's own OS (never redistributed).
+"""
 
 from __future__ import annotations
 
+import hashlib
 import os
+import struct
 import sys
+import threading
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional
 
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
 
-_REGISTERED_FONT_NAME: Optional[str] = None
-_REGISTERED_FONT_INFO: str = ""
+_FONT_LOCK = threading.RLock()
+_REGISTERED_DEFAULT: Optional[str] = None
+_REGISTERED_INFO: str = ""
+_REGISTERED_BY_ID: dict[str, str] = {}
+_CATALOG_CACHE: Optional[list[dict[str, Any]]] = None
+
+# 4 bundled SIL OFL 1.1 open-source Traditional Chinese fonts
+BUNDLED_FONT_SPECS: list[dict[str, str]] = [
+    {
+        "id": "builtin_noto_sans_tc",
+        "filename": "NotoSansTC-Regular.ttf",
+        "label": "思源黑體（Noto Sans TC）",
+        "css_family": "FoldFont_NotoSansTC",
+        "category": "builtin",
+        "license": "SIL OFL 1.1",
+    },
+    {
+        "id": "builtin_noto_serif_tc",
+        "filename": "NotoSerifTC-Regular.ttf",
+        "label": "思源宋體（Noto Serif TC）",
+        "css_family": "FoldFont_NotoSerifTC",
+        "category": "builtin",
+        "license": "SIL OFL 1.1",
+    },
+    {
+        "id": "builtin_lxgw_wenkai_tc",
+        "filename": "LXGWWenKaiTC-Regular.ttf",
+        "label": "霞鶩文楷（開源楷體）",
+        "css_family": "FoldFont_LXGWWenKaiTC",
+        "category": "builtin",
+        "license": "SIL OFL 1.1",
+    },
+    {
+        "id": "builtin_huninn",
+        "filename": "jf-openhuninn-Regular.ttf",
+        "label": "粉圓體（jf-openhuninn）",
+        "css_family": "FoldFont_Huninn",
+        "category": "builtin",
+        "license": "SIL OFL 1.1",
+    },
+]
+
+# Friendly Traditional Chinese display names & CSS families for well-known Windows system fonts
+_WIN_FRIENDLY_NAMES: dict[str, tuple[str, str, int]] = {
+    "msjh.ttc": ("微軟正黑體", "Microsoft JhengHei", 1),
+    "msjhbd.ttc": ("微軟正黑體 Bold", "Microsoft JhengHei", 2),
+    "msjhl.ttc": ("微軟正黑體 Light", "Microsoft JhengHei Light", 3),
+    "kaiu.ttf": ("標楷體", "DFKai-SB", 4),
+    "mingliu.ttc": ("細明體 / 新細明體", "PMingLiU", 5),
+    "mingliub.ttc": ("細明體-ExtB", "PMingLiU-ExtB", 6),
+    "msyh.ttc": ("微軟雅黑", "Microsoft YaHei", 7),
+    "simsun.ttc": ("宋體 (SimSun)", "SimSun", 8),
+    "simhei.ttf": ("黑體 (SimHei)", "SimHei", 9),
+    "calibri.ttf": ("Calibri", "Calibri", 10),
+    "arial.ttf": ("Arial", "Arial", 11),
+    "times.ttf": ("Times New Roman", "Times New Roman", 12),
+    "segoeui.ttf": ("Segoe UI", "Segoe UI", 13),
+    "consola.ttf": ("Consolas", "Consolas", 14),
+    "georgia.ttf": ("Georgia", "Georgia", 15),
+    "verdana.ttf": ("Verdana", "Verdana", 16),
+    "tahoma.ttf": ("Tahoma", "Tahoma", 17),
+}
 
 
-def _candidate_font_paths() -> list[Tuple[Path, int]]:
-    """Return candidate TrueType font files in priority order: (path, subfont_index)."""
-    candidates: list[Tuple[Path, int]] = []
-
-    # 1. Bundled SIL OFL open-source font (shipped in portable Windows builds)
+def _bundle_font_dirs() -> list[Path]:
     roots = [Path(__file__).resolve().parent]
     if getattr(sys, "frozen", False):
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
             roots.insert(0, Path(meipass) / "foldpdf")
         roots.insert(0, Path(sys.executable).resolve().parent / "foldpdf")
+    return [r / "assets" / "fonts" for r in roots]
 
-    for root in roots:
-        font_dir = root / "assets" / "fonts"
-        for name in (
-            "NotoSansTC-Regular.ttf",
-            "NotoSansTC-VariableFont_wght.ttf",
-            "TW-Sung-98_1.ttf",
-            "TW-Kai-98_1.ttf",
-        ):
-            p = font_dir / name
-            if p.is_file():
-                candidates.append((p, 0))
 
-    # 2. Local OS TrueType Chinese fonts (runtime lookup only; never redistributed)
+def _is_truetype_outline(path: Path) -> bool:
+    """Fast header check ensuring ReportLab TTFont can embed this .ttf/.ttc (excludes CFF .otf)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(16)
+        if len(head) < 12:
+            return False
+        tag = head[:4]
+        if tag in (b"\x00\x01\x00\x00", b"true"):
+            return True
+        if tag == b"ttcf":
+            # Check first subfont inside TTC
+            num_fonts = struct.unpack(">I", head[8:12])[0]
+            if num_fonts < 1:
+                return False
+            first_offset = struct.unpack(">I", head[12:16])[0]
+            with open(path, "rb") as f:
+                f.seek(first_offset)
+                sub_tag = f.read(4)
+            return sub_tag in (b"\x00\x01\x00\x00", b"true")
+        return False
+    except OSError:
+        return False
+
+
+def _read_ttf_family_name(path: Path) -> Optional[str]:
+    """Read localized Traditional Chinese (or English) font family name from TTF/TTC name table."""
+    try:
+        with open(path, "rb") as f:
+            header = f.read(16)
+            if len(header) < 12:
+                return None
+            sfnt_offset = 0
+            if header[:4] == b"ttcf":
+                sfnt_offset = struct.unpack(">I", header[12:16])[0]
+            f.seek(sfnt_offset)
+            sfnt = f.read(12)
+            if len(sfnt) < 12:
+                return None
+            num_tables = struct.unpack(">H", sfnt[4:6])[0]
+            name_offset = None
+            name_length = 0
+            for _ in range(min(num_tables, 64)):
+                rec = f.read(16)
+                if len(rec) < 16:
+                    break
+                if rec[:4] == b"name":
+                    name_offset, name_length = struct.unpack(">II", rec[8:16])
+                    break
+            if name_offset is None or name_length < 6 or name_length > 2_000_000:
+                return None
+            f.seek(name_offset)
+            data = f.read(name_length)
+        if len(data) < 6:
+            return None
+        count = struct.unpack(">H", data[2:4])[0]
+        str_storage = struct.unpack(">H", data[4:6])[0]
+
+        best_zh_tw = None
+        best_zh = None
+        best_en = None
+        best_any = None
+
+        for i in range(min(count, 256)):
+            off = 6 + i * 12
+            if off + 12 > len(data):
+                break
+            pid, eid, lid, nid, length, soff = struct.unpack(">HHHHHH", data[off : off + 12])
+            if nid not in (1, 4, 16):  # Family, Full Name, or Typographic Family
+                continue
+            start = str_storage + soff
+            end = start + length
+            if end > len(data) or length <= 0:
+                continue
+            raw = data[start:end]
+            try:
+                if pid in (0, 3):
+                    text = raw.decode("utf-16-be", errors="ignore").strip()
+                elif pid == 1 and eid == 0:
+                    text = raw.decode("mac_roman", errors="ignore").strip()
+                else:
+                    continue
+            except Exception:
+                continue
+            if not text or any(ord(ch) < 32 for ch in text):
+                continue
+
+            # Prefer nid=4 (Full name) or nid=1 (Family) cleanly
+            if pid == 3 and lid in (0x0404, 0x0C04, 0x1404):  # zh-TW / zh-HK / zh-MO
+                if best_zh_tw is None or nid == 1:
+                    best_zh_tw = text
+            elif pid == 3 and lid in (0x0804, 0x1004):  # zh-CN / zh-SG
+                if best_zh is None or nid == 1:
+                    best_zh = text
+            elif pid == 3 and lid == 0x0409:  # en-US
+                if best_en is None or nid == 1:
+                    best_en = text
+            elif best_any is None:
+                best_any = text
+
+        return best_zh_tw or best_zh or best_en or best_any
+    except Exception:
+        return None
+
+
+def _system_font_dirs() -> list[Path]:
+    dirs: list[Path] = []
     if sys.platform == "win32":
-        win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
-        for name, idx in (
-            ("msjh.ttc", 0),
-            ("mingliu.ttc", 0),
-            ("kaiu.ttf", 0),
-            ("simhei.ttf", 0),
-        ):
-            p = win_fonts / name
-            if p.is_file():
-                candidates.append((p, idx))
+        windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+        dirs.append(windir / "Fonts")
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            dirs.append(Path(local_app) / "Microsoft" / "Windows" / "Fonts")
     elif sys.platform == "darwin":
-        for p_str, idx in (
-            ("/System/Library/Fonts/PingFang.ttc", 0),
-            ("/Library/Fonts/Arial Unicode.ttf", 0),
-        ):
-            p = Path(p_str)
-            if p.is_file():
-                candidates.append((p, idx))
+        dirs.extend(
+            [
+                Path("/System/Library/Fonts"),
+                Path("/Library/Fonts"),
+                Path.home() / "Library" / "Fonts",
+            ]
+        )
     else:
-        for p_str, idx in (
-            ("/usr/share/fonts/truetype/noto/NotoSansTC-Regular.ttf", 0),
-            ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
-            ("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", 0),
-            ("/usr/share/fonts/truetype/arphic/uming.ttc", 0),
-            ("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf", 0),
-        ):
-            p = Path(p_str)
-            if p.is_file():
-                candidates.append((p, idx))
+        dirs.extend(
+            [
+                Path("/usr/share/fonts"),
+                Path("/usr/local/share/fonts"),
+                Path.home() / ".local" / "share" / "fonts",
+            ]
+        )
+    return [d for d in dirs if d.is_dir()]
 
-    return candidates
+
+def _make_sys_font_id(path: Path) -> str:
+    digest = hashlib.sha1(str(path).lower().encode("utf-8")).hexdigest()[:10]
+    return f"sys_{digest}"
+
+
+def _build_font_catalog() -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+
+    # 1. Bundled 4 SIL OFL 1.1 open-source Traditional Chinese fonts
+    font_dirs = _bundle_font_dirs()
+    for spec in BUNDLED_FONT_SPECS:
+        found: Optional[Path] = None
+        for d in font_dirs:
+            cand = d / spec["filename"]
+            if cand.is_file() and _is_truetype_outline(cand):
+                found = cand
+                break
+        if found is not None:
+            resolved = str(found.resolve())
+            seen_paths.add(resolved.lower())
+            entries.append(
+                {
+                    "id": spec["id"],
+                    "label": spec["label"],
+                    "css_family": spec["css_family"],
+                    "category": "builtin",
+                    "license": spec["license"],
+                    "path": resolved,
+                    "subfont_index": 0,
+                    "web_font_url": f"/api/fonts/file/{spec['id']}",
+                }
+            )
+
+    # 2. Runtime discovery of OS-installed TrueType fonts (never redistributed!)
+    sys_entries: list[tuple[int, str, dict[str, Any]]] = []
+    seen_labels: set[str] = {e["label"].lower() for e in entries}
+
+    for font_dir in _system_font_dirs():
+        try:
+            iterator = font_dir.rglob("*") if sys.platform != "win32" else font_dir.iterdir()
+        except OSError:
+            continue
+        for p in iterator:
+            if not p.is_file():
+                continue
+            ext = p.suffix.lower()
+            if ext not in (".ttf", ".ttc"):
+                continue
+            resolved = str(p.resolve())
+            if resolved.lower() in seen_paths:
+                continue
+            if not _is_truetype_outline(p):
+                continue
+
+            fname_lower = p.name.lower()
+            if fname_lower in _WIN_FRIENDLY_NAMES:
+                label, css_fam, prio = _WIN_FRIENDLY_NAMES[fname_lower]
+            else:
+                parsed_name = _read_ttf_family_name(p) or p.stem
+                label = parsed_name
+                css_fam = parsed_name
+                # Slightly prioritize CJK fonts over obscure symbol fonts
+                has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in label)
+                prio = 30 if has_cjk else 60
+
+            if label.lower() in seen_labels:
+                continue
+            seen_labels.add(label.lower())
+            seen_paths.add(resolved.lower())
+
+            fid = _make_sys_font_id(p)
+            sys_entries.append(
+                (
+                    prio,
+                    label.lower(),
+                    {
+                        "id": fid,
+                        "label": label,
+                        "css_family": css_fam,
+                        "category": "system",
+                        "license": "本機系統字型",
+                        "path": resolved,
+                        "subfont_index": 0,
+                        "web_font_url": f"/api/fonts/file/{fid}" if ext == ".ttf" else "",
+                    },
+                )
+            )
+            if len(sys_entries) >= 160:
+                break
+
+    sys_entries.sort(key=lambda t: (t[0], t[1]))
+    entries.extend(item for _, _, item in sys_entries)
+    return entries
+
+
+def list_available_fonts(*, refresh: bool = False) -> list[dict[str, Any]]:
+    """Return catalog of bundled SIL OFL fonts + OS-installed TrueType fonts."""
+    global _CATALOG_CACHE
+    with _FONT_LOCK:
+        if _CATALOG_CACHE is None or refresh:
+            _CATALOG_CACHE = _build_font_catalog()
+        return [
+            {
+                "id": e["id"],
+                "label": e["label"],
+                "css_family": e["css_family"],
+                "category": e["category"],
+                "license": e["license"],
+                "web_font_url": e["web_font_url"],
+            }
+            for e in _CATALOG_CACHE
+        ]
+
+
+def get_font_file_path(font_id: str) -> Optional[Path]:
+    """Return local path for a cataloged font ID (for safe @font-face serving)."""
+    with _FONT_LOCK:
+        if _CATALOG_CACHE is None:
+            list_available_fonts()
+        assert _CATALOG_CACHE is not None
+        for entry in _CATALOG_CACHE:
+            if entry["id"] == font_id:
+                p = Path(entry["path"])
+                return p if p.is_file() else None
+    return None
+
+
+def resolve_font_name(font_id: Optional[str] = None) -> str:
+    """Register and return a ReportLab font alias for the requested font_id (or default CJK font)."""
+    if not font_id or font_id in ("default", "auto"):
+        return get_cjk_font_name()
+
+    with _FONT_LOCK:
+        if font_id in _REGISTERED_BY_ID:
+            return _REGISTERED_BY_ID[font_id]
+
+        if _CATALOG_CACHE is None:
+            list_available_fonts()
+        assert _CATALOG_CACHE is not None
+
+        entry = next((e for e in _CATALOG_CACHE if e["id"] == font_id), None)
+        if entry is None:
+            return get_cjk_font_name()
+
+        alias = f"FoldPDF_{font_id}"
+        fpath = Path(entry["path"])
+        try:
+            if fpath.suffix.lower() == ".ttc":
+                pdfmetrics.registerFont(TTFont(alias, str(fpath), subfontIndex=int(entry.get("subfont_index", 0))))
+            else:
+                pdfmetrics.registerFont(TTFont(alias, str(fpath)))
+            _REGISTERED_BY_ID[font_id] = alias
+            return alias
+        except Exception:
+            return get_cjk_font_name()
 
 
 def get_cjk_font_name() -> str:
-    """Register and return a ReportLab font name capable of rendering Traditional Chinese."""
-    global _REGISTERED_FONT_NAME, _REGISTERED_FONT_INFO
-    if _REGISTERED_FONT_NAME:
-        return _REGISTERED_FONT_NAME
+    """Register and return the default ReportLab font name capable of rendering Traditional Chinese."""
+    global _REGISTERED_DEFAULT, _REGISTERED_INFO
+    with _FONT_LOCK:
+        if _REGISTERED_DEFAULT:
+            return _REGISTERED_DEFAULT
 
-    font_alias = "FoldPDF_TC"
-    for font_path, subfont_idx in _candidate_font_paths():
+        if _CATALOG_CACHE is None:
+            list_available_fonts()
+        assert _CATALOG_CACHE is not None
+
+        # Prefer bundled SIL OFL fonts first, then CJK system fonts
+        ordered = [e for e in _CATALOG_CACHE if e["category"] == "builtin"] + [
+            e
+            for e in _CATALOG_CACHE
+            if e["category"] == "system"
+            and (
+                Path(e["path"]).name.lower() in ("msjh.ttc", "mingliu.ttc", "kaiu.ttf", "wqy-zenhei.ttc", "wqy-microhei.ttc", "uming.ttc")
+                or "noto" in e["label"].lower()
+                or "cjk" in e["label"].lower()
+            )
+        ]
+
+        font_alias = "FoldPDF_TC"
+        for entry in ordered:
+            fpath = Path(entry["path"])
+            try:
+                if fpath.suffix.lower() == ".ttc":
+                    pdfmetrics.registerFont(TTFont(font_alias, str(fpath), subfontIndex=int(entry.get("subfont_index", 0))))
+                else:
+                    pdfmetrics.registerFont(TTFont(font_alias, str(fpath)))
+                _REGISTERED_DEFAULT = font_alias
+                _REGISTERED_BY_ID[entry["id"]] = font_alias
+                _REGISTERED_INFO = f"TrueType ({entry['label']})"
+                return font_alias
+            except Exception:
+                continue
+
+        # Guaranteed fallback: built-in Traditional Chinese CID font supported by PDF viewers/PDFium
+        cid_name = "MSung-Light"
         try:
-            if font_path.suffix.lower() == ".ttc":
-                pdfmetrics.registerFont(TTFont(font_alias, str(font_path), subfontIndex=subfont_idx))
-            else:
-                pdfmetrics.registerFont(TTFont(font_alias, str(font_path)))
-            _REGISTERED_FONT_NAME = font_alias
-            _REGISTERED_FONT_INFO = f"TrueType ({font_path.name})"
-            return font_alias
+            pdfmetrics.registerFont(UnicodeCIDFont(cid_name))
+            _REGISTERED_DEFAULT = cid_name
+            _REGISTERED_INFO = "CID Fallback (MSung-Light)"
+            return cid_name
         except Exception:
-            continue
-
-    # Guaranteed fallback: built-in Traditional Chinese CID font supported by PDF viewers/PDFium
-    cid_name = "MSung-Light"
-    try:
-        pdfmetrics.registerFont(UnicodeCIDFont(cid_name))
-        _REGISTERED_FONT_NAME = cid_name
-        _REGISTERED_FONT_INFO = "CID Fallback (MSung-Light)"
-        return cid_name
-    except Exception:
-        _REGISTERED_FONT_NAME = "Helvetica"
-        _REGISTERED_FONT_INFO = "Fallback (Helvetica)"
-        return "Helvetica"
+            _REGISTERED_DEFAULT = "Helvetica"
+            _REGISTERED_INFO = "Fallback (Helvetica)"
+            return "Helvetica"
 
 
 def get_font_info() -> str:
-    """Return human-readable info about the active CJK font."""
+    """Return human-readable summary of active default + available font count."""
     get_cjk_font_name()
-    return _REGISTERED_FONT_INFO
+    catalog = list_available_fonts()
+    builtin_cnt = sum(1 for e in catalog if e["category"] == "builtin")
+    sys_cnt = sum(1 for e in catalog if e["category"] == "system")
+    return f"{_REGISTERED_INFO}（內建 {builtin_cnt} 套開源字型 + 系統 {sys_cnt} 套）"

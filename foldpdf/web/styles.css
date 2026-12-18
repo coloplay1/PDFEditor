@@ -1931,3 +1931,117 @@ html, body {
   font-weight: 600;
 }
 
+/* ============ v0.6.0: Word-Style Typography Toolbar & Multi-Select Paragraphs ============ */
+.word-format-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 14px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border);
+  z-index: 14;
+  flex-shrink: 0;
+}
+
+.wf-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wf-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+  margin: 0 2px;
+}
+
+.wf-select {
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.wf-font-select {
+  width: 196px;
+  max-width: 240px;
+}
+
+.wf-size-select {
+  width: 78px;
+}
+
+.wf-btn {
+  height: 26px;
+  min-width: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.wf-btn:hover {
+  border-color: var(--brand-primary);
+  background: var(--surface-hover);
+}
+
+.wf-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--brand-primary);
+  font-weight: 700;
+}
+
+.wf-color-chip {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.wf-color-chip input[type="color"] {
+  width: 18px;
+  height: 18px;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.overlay-text-block.selected {
+  border: 2px solid var(--brand-primary);
+  background: rgba(0, 184, 165, 0.22);
+  box-shadow: 0 0 0 2px rgba(0, 184, 165, 0.18);
+}
+
+.modal-style-toggles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+

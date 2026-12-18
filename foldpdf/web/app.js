@@ -2104,6 +2104,7 @@
         const res = await apiPost("/api/tools/watermark", {
           text: isImg ? "" : $("wm-text").value,
           image_base64: isImg ? state.wmImageBase64 : "",
+          font_id: ($("wm-font-id") && $("wm-font-id").value) || "",
           font_size: Number($("wm-fontsize").value || 36),
           color: $("wm-color").value,
           angle: Number(isImg ? $("wm-img-angle").value : $("wm-angle").value),
@@ -2137,6 +2138,7 @@
           footer_center: $("hf-fc").value,
           footer_right: $("hf-fr").value,
           start_number: Number($("hf-start").value || 1),
+          font_id: ($("hf-font-id") && $("hf-font-id").value) || "",
           font_size: Number($("hf-size").value || 10),
           margin_pt: Number($("hf-margin").value || 28),
           color: $("hf-color").value || "#202124",
@@ -2528,6 +2530,7 @@
       openRightDrawer,
       scrollToPageUid,
       getDoc: () => state.doc,
+      getCurrentUid: () => state.currentUid,
       ensureReaderView: () => {
         if (state.centerView !== "reader" && state.doc.has_document) {
           setCenterView("reader");

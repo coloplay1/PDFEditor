@@ -75,6 +75,19 @@ def main() -> int:
             print("ERROR: RapidOCR is not available inside packaged FoldPDF.exe", file=sys.stderr)
             return 1
 
+    # Verify all 4 bundled SIL OFL fonts + OS system fonts are discovered
+    fonts_req = urllib.request.Request(f"{base}/api/fonts", headers={"X-FoldPDF-Token": token})
+    with urllib.request.urlopen(fonts_req, timeout=5) as resp:
+        fonts_data = json.loads(resp.read().decode("utf-8"))
+        builtins = [f for f in fonts_data.get("fonts", []) if f.get("category") == "builtin"]
+        systems = [f for f in fonts_data.get("fonts", []) if f.get("category") == "system"]
+        if len(builtins) < 4:
+            print(f"ERROR: expected 4 bundled OFL fonts, found {len(builtins)}", file=sys.stderr)
+            return 1
+        if len(systems) < 1:
+            print("ERROR: expected OS system fonts to be discovered", file=sys.stderr)
+            return 1
+
     # Open 4-page PDF and concurrently render all pages as PNG
     payload = json.dumps({"filename": "中文測試報告.pdf", "data_base64": _make_pdf_b64(4)}).encode("utf-8")
     req = urllib.request.Request(

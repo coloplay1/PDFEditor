@@ -59,7 +59,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.5.0</span>
+        <span class="muted" id="app-version">v0.6.0</span>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -266,6 +266,58 @@
               <button class="btn btn-ghost btn-xs" id="btn-canvas-exit" title="結束互動編輯模式">✕ 退出模式</button>
             </div>
           </div>
+
+          <!-- Word-Style Typography & Paragraph Batch Formatting Strip -->
+          <div class="word-format-bar hidden" id="word-format-bar" aria-label="類 Word 字型與段落排版工具列">
+            <div class="wf-group">
+              <select class="wf-select wf-font-select" id="fmt-font-select" data-font-picker title="選擇開源繁中字型或本機電腦安裝字型"></select>
+              <select class="wf-select wf-size-select" id="fmt-font-size" title="字級（維持原字級或指定 pt）">
+                <option value="">原字級</option>
+                <option value="8">8 pt</option>
+                <option value="9">9 pt</option>
+                <option value="10">10 pt</option>
+                <option value="11">11 pt</option>
+                <option value="12">12 pt</option>
+                <option value="14">14 pt</option>
+                <option value="16">16 pt</option>
+                <option value="18">18 pt</option>
+                <option value="20">20 pt</option>
+                <option value="24">24 pt</option>
+                <option value="28">28 pt</option>
+                <option value="36">36 pt</option>
+              </select>
+            </div>
+            <span class="wf-sep"></span>
+            <div class="wf-group">
+              <button type="button" class="wf-btn" id="btn-fmt-bold" title="粗體 (Bold)"><strong>B</strong></button>
+              <button type="button" class="wf-btn" id="btn-fmt-italic" title="斜體 (Italic)"><em>I</em></button>
+              <button type="button" class="wf-btn" id="btn-fmt-underline" title="底線 (Underline)"><u>U</u></button>
+            </div>
+            <span class="wf-sep"></span>
+            <div class="wf-group">
+              <button type="button" class="wf-btn active" data-fmt-align="left" title="靠左對齊">靠左</button>
+              <button type="button" class="wf-btn" data-fmt-align="center" title="置中對齊">置中</button>
+              <button type="button" class="wf-btn" data-fmt-align="right" title="靠右對齊">靠右</button>
+            </div>
+            <span class="wf-sep"></span>
+            <div class="wf-group">
+              <label class="wf-color-chip" title="文字顏色">
+                <span>字</span>
+                <input type="color" id="fmt-fg-color" value="#202124" />
+              </label>
+              <label class="wf-color-chip" id="fmt-bg-chip" title="遮罩底色">
+                <span>底</span>
+                <input type="color" id="fmt-bg-color" value="#FFFFFF" />
+              </label>
+            </div>
+            <span class="wf-sep" id="wf-sel-sep"></span>
+            <div class="wf-group" id="wf-sel-group">
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-te-select-page" title="選取目前頁面的所有文字段落 (Ctrl+A)">全選本頁</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-te-clear-sel" disabled>取消選取</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-te-edit-selected" disabled title="修改選取段落的文字內容">修改文字</button>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-te-apply-style" disabled>套用字型至選取段落</button>
+            </div>
+          </div>
           <div class="reader-scroll" id="reader-scroll">
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
           </div>
@@ -452,6 +504,10 @@
                   <label for="wm-text">浮水印文字（支援繁中）</label>
                   <input type="text" id="wm-text" value="內部文件 僅供參考" />
                 </div>
+                <div class="form-field">
+                  <label for="wm-font-id">浮水印字型</label>
+                  <select id="wm-font-id" data-font-picker></select>
+                </div>
                 <div class="form-grid-3">
                   <div class="form-field"><label for="wm-fontsize">字級</label><input type="number" id="wm-fontsize" value="36" min="8" max="140" /></div>
                   <div class="form-field"><label for="wm-color">顏色</label><input type="color" id="wm-color" value="#00695F" /></div>
@@ -496,6 +552,10 @@
                 <div class="inline-field-row"><label for="hf-fl">左</label><input type="text" id="hf-fl" placeholder="頁尾靠左文字" /></div>
                 <div class="inline-field-row"><label for="hf-fc">中</label><input type="text" id="hf-fc" value="第 {n} 頁 / 共 {total} 頁" /></div>
                 <div class="inline-field-row"><label for="hf-fr">右</label><input type="text" id="hf-fr" placeholder="頁尾靠右文字" /></div>
+              </div>
+              <div class="form-field">
+                <label for="hf-font-id">頁首頁尾字型</label>
+                <select id="hf-font-id" data-font-picker></select>
               </div>
               <div class="form-grid-3">
                 <div class="form-field"><label for="hf-start">起始頁碼</label><input type="number" id="hf-start" value="1" min="0" /></div>
@@ -705,19 +765,30 @@
             <!-- Drawer: Light Text Edit -->
             <div class="drawer-section" id="drawer-text-edit">
               <div class="sub-card">
-                <h4>輕度改字（修錯字／改日期／改金額／改編號）</h4>
-                <p class="muted" style="margin:0 0 10px;">啟用後會自動偵測頁面上的原有文字區塊；點擊任意文字即可遮蓋原字並以開源繁中字型寫回新文字，也可直接框選自訂區域改字。</p>
+                <h4>類 Word 改字與批次換字型</h4>
+                <p class="muted" style="margin:0 0 10px;">點選段落（按住 <code>Ctrl</code> 或拖曳框選可多選，<code>Ctrl+A</code> 全選本頁）即可一次變更字型／粗斜體／顏色；雙擊段落可修改文字內容。</p>
+                <div class="form-field">
+                  <label for="te-drawer-font">字型（內建 4 套開源繁中＋本機電腦字型）</label>
+                  <select id="te-drawer-font" data-font-picker></select>
+                </div>
                 <div class="form-grid-2">
                   <div class="form-field">
-                    <label for="te-default-bg">預設遮罩底色</label>
+                    <label for="te-default-bg">遮罩底色</label>
                     <input type="color" id="te-default-bg" value="#FFFFFF" />
                   </div>
                   <div class="form-field">
-                    <label for="te-default-fg">預設文字顏色</label>
+                    <label for="te-default-fg">文字顏色</label>
                     <input type="color" id="te-default-fg" value="#202124" />
                   </div>
                 </div>
-                <button class="btn btn-primary btn-block" id="btn-start-text-edit">啟用點選改字模式</button>
+                <div class="btn-row" style="margin-bottom:8px;">
+                  <button class="btn btn-primary" style="flex:1;" id="btn-start-text-edit">啟用改字／選段</button>
+                  <button class="btn btn-secondary" id="btn-drawer-select-all-page">全選本頁</button>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn-secondary" style="flex:1;" id="btn-drawer-apply-batch-font" disabled>套用字型至選取段落</button>
+                  <button class="btn btn-ghost btn-xs" id="btn-refresh-sys-fonts" title="重新掃描 Windows / 本機安裝的字型">重掃字型</button>
+                </div>
               </div>
               <div class="sub-card">
                 <h4>待套用文字修改（<span id="te-draft-count">0</span>）</h4>
@@ -918,6 +989,25 @@
       <div class="form-field">
         <label for="te-modal-text">文字內容（支援繁體中文）</label>
         <textarea id="te-modal-text" rows="3" placeholder="輸入文字內容…"></textarea>
+      </div>
+      <div class="form-grid-2" id="te-modal-font-grid">
+        <div class="form-field">
+          <label for="te-modal-font">字型</label>
+          <select id="te-modal-font" data-font-picker></select>
+        </div>
+        <div class="form-field">
+          <label for="te-modal-align">對齊方式</label>
+          <select id="te-modal-align">
+            <option value="left" selected>靠左對齊</option>
+            <option value="center">置中對齊</option>
+            <option value="right">靠右對齊</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-style-toggles" id="te-modal-biu-row">
+        <label class="check-row" style="margin:0;"><input type="checkbox" id="te-modal-bold" /> <strong>粗體 (B)</strong></label>
+        <label class="check-row" style="margin:0;"><input type="checkbox" id="te-modal-italic" /> <em>斜體 (I)</em></label>
+        <label class="check-row" style="margin:0;"><input type="checkbox" id="te-modal-underline" /> <u>底線 (U)</u></label>
       </div>
       <div class="form-grid-3" id="te-modal-style-grid">
         <div class="form-field">

@@ -31,7 +31,7 @@ from .editor_ops import (
     ocr_pdf_to_searchable,
     search_pdf_text,
 )
-from .fonts import get_font_info
+from .fonts import get_font_file_path, get_font_info, list_available_fonts
 from .office_converter import detect_office_capabilities
 from .pdf_engine import (
     PDFEngineError,
@@ -357,6 +357,26 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         "has_native_dialogs": bool(self.app_state.native_dialogs),
                         "ocr_available": is_ocr_available(),
                     }
+                )
+                return
+
+            if path == "/api/fonts":
+                refresh = (query.get("refresh") or ["0"])[0] in ("1", "true", "yes")
+                fonts = list_available_fonts(refresh=refresh)
+                self._send_json({"fonts": fonts, "count": len(fonts)})
+                return
+
+            if path.startswith("/api/fonts/file/"):
+                font_id = path.split("/api/fonts/file/", 1)[1].strip("/")
+                fpath = get_font_file_path(font_id)
+                if not fpath or not fpath.is_file():
+                    self._send_json({"error": "找不到指定的字型檔案"}, status=404)
+                    return
+                mime = "font/ttf" if fpath.suffix.lower() == ".ttf" else "font/collection"
+                self._send_bytes(
+                    fpath.read_bytes(),
+                    mime,
+                    extra_headers={"Cache-Control": "private, max-age=86400"},
                 )
                 return
 
@@ -925,6 +945,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 color=str(body.get("color", "#00695F")),
                 tiled=bool(body.get("tiled", False)),
                 image_scale=float(body.get("image_scale", 0.35)),
+                font_id=body.get("font_id") or None,
                 page_indices=indices,
             )
             base = Path(session.doc_name or "document").stem
@@ -960,6 +981,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 font_size=float(body.get("font_size", 10)),
                 margin_pt=float(body.get("margin_pt", 28)),
                 color=str(body.get("color", "#202124")),
+                font_id=body.get("font_id") or None,
                 page_indices=indices,
             )
             base = Path(session.doc_name or "document").stem

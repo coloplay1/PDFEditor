@@ -28,7 +28,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .fonts import get_cjk_font_name
+from .fonts import get_cjk_font_name, resolve_font_name
 from .pdf_engine import (
     _PDFIUM_LOCK,
     PDFEngineError,
@@ -265,7 +265,72 @@ def search_pdf_text(
 # ---------------------------------------------------------------------------
 
 
-def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, h: float, font_name: str) -> None:
+def _draw_styled_text_line(
+    c: rl_canvas.Canvas,
+    text: str,
+    x: float,
+    y: float,
+    box_w: float,
+    font_name: str,
+    font_size: float,
+    color: HexColor,
+    *,
+    bold: bool = False,
+    italic: bool = False,
+    underline: bool = False,
+    align: str = "left",
+) -> None:
+    """Draw a single text line with optional faux-bold, italic slant, underline, and alignment."""
+    if not text:
+        return
+    tw = stringWidth(text, font_name, font_size)
+    al = (align or "left").strip().lower()
+    if al == "center":
+        draw_x = x + max(0.0, (box_w - tw) * 0.5)
+    elif al == "right":
+        draw_x = x + max(0.0, box_w - tw)
+    else:
+        draw_x = x
+
+    c.saveState()
+    try:
+        c.setFillColor(color)
+        c.setStrokeColor(color)
+        c.setFillAlpha(1.0)
+        c.setStrokeAlpha(1.0)
+        if italic:
+            c.translate(draw_x, y)
+            c.transform(1.0, 0.0, 0.21, 1.0, 0.0, 0.0)
+            tx, ty = 0.0, 0.0
+        else:
+            tx, ty = draw_x, y
+
+        tobj = c.beginText()
+        tobj.setFont(font_name, font_size)
+        if bold:
+            c.setLineWidth(max(0.35, font_size * 0.032))
+            tobj.setTextRenderMode(2)  # Fill + subtle stroke for crisp CJK/Latin bold
+        else:
+            tobj.setTextRenderMode(0)
+        tobj.setTextOrigin(tx, ty)
+        tobj.textOut(text)
+        c.drawText(tobj)
+    finally:
+        c.restoreState()
+
+    if underline and tw > 0.5:
+        c.saveState()
+        try:
+            c.setStrokeColor(color)
+            c.setStrokeAlpha(1.0)
+            c.setLineWidth(max(0.6, font_size * 0.065))
+            uy = y - font_size * 0.14
+            c.line(draw_x, uy, draw_x + tw, uy)
+        finally:
+            c.restoreState()
+
+
+def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, h: float, default_font_name: str) -> None:
     kind = str(ann.get("type") or "").strip().lower()
     nx = float(ann.get("nx", 0.0))
     ny = float(ann.get("ny", 0.0))
@@ -277,6 +342,13 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
     rect_h = max(1.0, nh * h)
     # Convert normalized top-left y to PDF bottom-left y
     y = h - (ny + nh) * h
+
+    req_font_id = ann.get("font_id")
+    font_name = resolve_font_name(str(req_font_id)) if req_font_id else default_font_name
+    is_bold = bool(ann.get("bold", False))
+    is_italic = bool(ann.get("italic", False))
+    is_underline = bool(ann.get("underline", False))
+    align = str(ann.get("align") or "left")
 
     c.saveState()
     try:
@@ -344,18 +416,29 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                     c.roundRect(x, y, rect_w, rect_h, 3, fill=1, stroke=1)
                 else:
                     c.rect(x, y, rect_w, rect_h, fill=1, stroke=0)
-            c.setFillAlpha(1.0)
-            c.setFillColor(col)
-            c.setFont(font_name, font_size)
             pad = 4.0
-            lines = _wrap_text_lines(text, font_name, font_size, max(24.0, rect_w - pad * 2))
+            inner_w = max(24.0, rect_w - pad * 2)
+            lines = _wrap_text_lines(text, font_name, font_size, inner_w)
             line_h = font_size * 1.28
             top_y = y + rect_h - pad - font_size * 0.88
             for idx, ln in enumerate(lines):
                 cy = top_y - idx * line_h
                 if cy < y - font_size * 0.4:
                     break
-                c.drawString(x + pad, cy, ln)
+                _draw_styled_text_line(
+                    c,
+                    ln,
+                    x + pad,
+                    cy,
+                    inner_w,
+                    font_name,
+                    font_size,
+                    col,
+                    bold=is_bold,
+                    italic=is_italic,
+                    underline=is_underline,
+                    align=align,
+                )
 
         elif kind == "note":
             text = str(ann.get("text") or "").strip()
@@ -380,11 +463,23 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             c.setFillColor(_safe_hex_color("#422006", "#422006"))
             c.setFont(font_name, 8.0)
             c.drawString(x + 7.0, note_y + note_h - 11.0, "便利貼")
-            c.setFont(font_name, font_size)
-            c.setFillColor(_safe_hex_color("#1F2937", "#1F2937"))
             start_y = note_y + note_h - 19.0 - font_size * 0.85
+            note_fg = _safe_hex_color("#1F2937", "#1F2937")
             for idx, ln in enumerate(lines):
-                c.drawString(x + 7.0, start_y - idx * line_h, ln)
+                _draw_styled_text_line(
+                    c,
+                    ln,
+                    x + 7.0,
+                    start_y - idx * line_h,
+                    note_w - 14.0,
+                    font_name,
+                    font_size,
+                    note_fg,
+                    bold=is_bold,
+                    italic=is_italic,
+                    underline=is_underline,
+                    align="left",
+                )
 
         elif kind in ("image", "signature", "stamp"):
             b64 = str(ann.get("image_base64") or "")
@@ -405,7 +500,7 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             c.drawImage(reader, x, y, width=rect_w, height=rect_h, mask="auto")
 
         elif kind == "text_edit":
-            # Light text editing: opaque background cover rect + rewrite in open-source CJK font
+            # Light text editing: opaque background cover rect + rewrite in chosen open-source/OS font
             new_text = str(ann.get("text") or "")
             bg = _safe_hex_color(ann.get("bg_color"), "#FFFFFF")
             fg = _safe_hex_color(ann.get("color"), "#202124")
@@ -420,22 +515,45 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             c.rect(cover_x, cover_y, cover_w, cover_h, fill=1, stroke=0)
             if new_text:
                 font_size = max(6.5, min(float(ann.get("font_size", max(9.0, rect_h * 0.78))), 72.0))
-                c.setFillColor(fg)
                 lines = new_text.replace("\r\n", "\n").split("\n")
                 if len(lines) == 1:
                     # Auto-shrink slightly if single-line replacement overflows the box significantly
                     tw = stringWidth(lines[0], font_name, font_size)
                     if tw > cover_w * 1.15 and cover_w > 24.0:
                         font_size = max(6.5, font_size * ((cover_w * 1.08) / tw))
-                    c.setFont(font_name, font_size)
                     baseline = y + max(1.0, (rect_h - font_size * 0.82) * 0.5)
-                    c.drawString(x, baseline, lines[0])
+                    _draw_styled_text_line(
+                        c,
+                        lines[0],
+                        x,
+                        baseline,
+                        rect_w,
+                        font_name,
+                        font_size,
+                        fg,
+                        bold=is_bold,
+                        italic=is_italic,
+                        underline=is_underline,
+                        align=align,
+                    )
                 else:
-                    c.setFont(font_name, font_size)
                     line_h = font_size * 1.24
                     top_y = y + rect_h - font_size * 0.85
                     for idx, ln in enumerate(lines):
-                        c.drawString(x, top_y - idx * line_h, ln)
+                        _draw_styled_text_line(
+                            c,
+                            ln,
+                            x,
+                            top_y - idx * line_h,
+                            rect_w,
+                            font_name,
+                            font_size,
+                            fg,
+                            bold=is_bold,
+                            italic=is_italic,
+                            underline=is_underline,
+                            align=align,
+                        )
     finally:
         c.restoreState()
 

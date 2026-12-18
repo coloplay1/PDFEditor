@@ -345,3 +345,78 @@ def test_phase2_and_phase3_http_api_end_to_end(tmp_path: Path):
         assert st == 200 and fill_res["summary"]["filled_count"] == 2
     finally:
         server.stop()
+
+
+def test_font_catalog_word_style_batch_font_change(tmp_path: Path):
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+    tok = state.token
+
+    pdf_path = _make_text_pdf(tmp_path / "word_fonts.pdf", [["Paragraph One Title", "Paragraph Two Body"]])
+    try:
+        st, fonts_res = _api_req(f"{base}/api/fonts?refresh=1", tok)
+        assert st == 200
+        fonts = fonts_res["fonts"]
+        assert len(fonts) >= 1
+        chosen = fonts[0]
+
+        # Verify /api/fonts/file/<id> serves valid TrueType/TTC bytes if web_font_url exists
+        if chosen.get("web_font_url"):
+            req = urllib.request.Request(f"{base}{chosen['web_font_url']}", headers={"X-FoldPDF-Token": tok})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw_font = resp.read()
+                assert resp.status == 200 and len(raw_font) > 1000
+
+        # Open PDF, detect all paragraphs, and batch-apply chosen font + bold + italic + underline + align
+        st, open_res = _api_req(f"{base}/api/doc/open", tok, {"path": str(pdf_path), "new_tab": True})
+        assert st == 200
+        uid0 = open_res["document"]["pages"][0]["uid"]
+        st, tb_res = _api_req(f"{base}/api/doc/page/{uid0}/text_blocks", tok)
+        blocks = tb_res["blocks"]
+        assert len(blocks) >= 2
+
+        batch_edits = [
+            {
+                "type": "text_edit",
+                "page_index": 0,
+                "nx": b["nx"],
+                "ny": b["ny"],
+                "nw": b["nw"],
+                "nh": b["nh"],
+                "text": b["text"],
+                "font_size": b["font_size"],
+                "font_id": chosen["id"],
+                "bold": True,
+                "italic": True,
+                "underline": True,
+                "align": "center",
+                "color": "#00695F",
+                "bg_color": "#FFFFFF",
+            }
+            for b in blocks
+        ]
+        st, ann_res = _api_req(
+            f"{base}/api/tools/annotate",
+            tok,
+            {"annotations": batch_edits, "preview_only": True},
+        )
+        assert st == 200 and ann_res["summary"]["annotation_count"] == len(blocks)
+
+        # Watermark & Header/Footer also accept font_id cleanly
+        st, wm_res = _api_req(
+            f"{base}/api/tools/watermark",
+            tok,
+            {"text": "字型浮水印", "font_id": chosen["id"], "preview_only": True},
+        )
+        assert st == 200 and wm_res["document"]["can_undo"] is True
+
+        st, hf_res = _api_req(
+            f"{base}/api/tools/header_footer",
+            tok,
+            {"footer_center": "第 {n} 頁", "font_id": chosen["id"], "preview_only": True},
+        )
+        assert st == 200 and hf_res["document"]["can_undo"] is True
+    finally:
+        server.stop()
+
