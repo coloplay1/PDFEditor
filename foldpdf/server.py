@@ -31,7 +31,7 @@ from .editor_ops import (
     ocr_pdf_to_searchable,
     search_pdf_text,
 )
-from .fonts import get_font_file_path, get_font_info, list_available_fonts
+from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
 from .office_converter import detect_office_capabilities
 from .pdf_engine import (
     PDFEngineError,
@@ -513,7 +513,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "未知的 API 路徑"}, status=404)
         except PasswordRequiredError as exc:
             self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
-        except PDFEngineError as exc:
+        except (PDFEngineError, MissingGlyphError) as exc:
             logging.warning("GET %s error: %s", path, exc)
             self._send_json({"error": str(exc)}, status=400)
         except Exception as exc:
@@ -538,7 +538,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             self._send_json(result)
         except PasswordRequiredError as exc:
             self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
-        except PDFEngineError as exc:
+        except (PDFEngineError, MissingGlyphError) as exc:
             self._send_json({"error": str(exc)}, status=400)
         except Exception as exc:
             self._send_json({"error": f"處理請求時發生錯誤：{exc}"}, status=500)
@@ -576,7 +576,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         }
 
     def _dispatch_post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        session = self.app_state.session
+        with self.app_state._lock:
+            if body.get("expected_tab_id") and body["expected_tab_id"] != self.app_state.active_tab_id:
+                raise PDFEngineError("文件已切換，請回到原分頁再操作。")
+            session = self.app_state.session
         queue = self.app_state.merge_queue
 
         # --- Keep-alive heartbeat & graceful shutdown for standalone app window ---

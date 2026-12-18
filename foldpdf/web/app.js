@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.3.0",
+    version: "0.6.1",
     hasNativeDialogs: false,
   };
   const Anim = window.FoldAnimations;
@@ -123,7 +123,6 @@
       err.code = data.code;
       throw err;
     }
-    syncTabsFromPayload(data);
     return data;
   }
 
@@ -273,7 +272,8 @@
       closeDocTab(tabId);
       return;
     }
-    if (isCloseConfirmDisabled()) {
+    const pending = Editor?.pending(tabId).total || 0;
+    if (isCloseConfirmDisabled() && !pending) {
       closeDocTab(tabId);
       return;
     }
@@ -282,8 +282,11 @@
     $("close-tab-message").textContent = `即將關閉「${tab.doc_name}」（共 ${tab.page_count} 頁）。`;
     const dirtyWarn = $("close-tab-dirty-warn");
     const saveCloseBtn = $("btn-close-tab-save-and-close");
-    if (dirtyWarn) dirtyWarn.classList.toggle("hidden", !tab.dirty);
-    if (saveCloseBtn) saveCloseBtn.classList.toggle("hidden", !tab.dirty);
+    if (dirtyWarn) {
+      dirtyWarn.textContent = pending ? `有 ${pending} 項未套用的草稿，直接關閉會遺失變更。` : "此文件尚未儲存，直接關閉會遺失變更。";
+      dirtyWarn.classList.toggle("hidden", !tab.dirty && !pending);
+    }
+    if (saveCloseBtn) saveCloseBtn.classList.toggle("hidden", !tab.dirty && !pending);
     const dontAsk = $("chk-close-dont-ask");
     if (dontAsk) dontAsk.checked = false;
     $("close-tab-confirm-modal").classList.remove("hidden");
@@ -308,7 +311,7 @@
       el.setAttribute("role", "tab");
       el.title = `${tab.doc_name}（${tab.page_count} 頁）`;
       el.innerHTML = `
-        <span class="dirty-dot ${tab.dirty ? "" : "hidden"}" title="有尚未儲存的編輯"></span>
+        <span class="dirty-dot ${tab.dirty || Editor?.pending(tab.tab_id).total ? "" : "hidden"}" title="有尚未儲存的編輯"></span>
         <span class="doc-tab-title">${escapeHtml(tab.doc_name)}</span>
         <button class="tab-close" type="button" title="關閉此分頁">✕</button>
       `;
@@ -333,7 +336,6 @@
       hidePreviewBanner();
       const cmpBox = $("cmp-result-box");
       if (cmpBox) cmpBox.classList.add("hidden");
-      if (Editor) Editor.onDocumentChanged({ clearDrafts: true });
       applyDocState(res.document, { animateOpen: false, switchToReader: true });
     } catch (err) {
       toast(err.message, "error");
@@ -351,7 +353,6 @@
       if (!res.document.has_document) {
         state.docFromMerge = false;
       }
-      if (Editor) Editor.onDocumentChanged({ clearDrafts: true });
       applyDocState(res.document, { switchToReader: res.document.has_document });
       if (!res.document.has_document) setCenterView("home");
     } catch (err) {
@@ -430,11 +431,22 @@
     return state.zoom;
   }
 
+  function syncEditControls() {
+    const history = Editor?.historyState();
+    const pending = Editor?.pending().total || 0;
+    $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
+    $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
+    $("banner-btn-undo").disabled = $("btn-undo").disabled;
+    const current = document.querySelector(".doc-tab.active .dirty-dot");
+    if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
+  }
+
   function applyDocState(docState, { animateOpen = false, switchToReader = false } = {}) {
     const prevPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const prevPageNum = prevPage ? prevPage.page_number : 1;
 
     state.doc = docState;
+    Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || []);
     const validUids = new Set(docState.pages.map((p) => p.uid));
     state.selectedUids = new Set([...state.selectedUids].filter((u) => validUids.has(u)));
     if (!state.currentUid || !validUids.has(state.currentUid)) {
@@ -449,9 +461,7 @@
     const hasDoc = docState.has_document;
     $("btn-top-save").disabled = !hasDoc;
     $("btn-top-print").disabled = !hasDoc;
-    $("btn-undo").disabled = !docState.can_undo;
-    $("btn-redo").disabled = !docState.can_redo;
-    $("banner-btn-undo").disabled = !docState.can_undo;
+    syncEditControls();
     $("input-page-jump").disabled = !hasDoc;
     $("zoom-select").disabled = !hasDoc;
     $("btn-zoom-in").disabled = !hasDoc;
@@ -798,11 +808,11 @@
 
     if (!state.doc.has_document || !state.doc.pages.length) {
       stack.innerHTML = "";
-      if (Editor) Editor.onDocumentChanged({ clearDrafts: false });
+      if (Editor) Editor.onDocumentChanged();
       return;
     }
 
-    if (Editor) Editor.onDocumentChanged({ clearDrafts: false });
+    if (Editor) Editor.onDocumentChanged();
 
     const activePage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
     state.currentUid = activePage.uid;
@@ -930,30 +940,74 @@
   }
 
   // --- Save & Print Actions (User-initiated only!) ---
+  let saving = false;
+
+  function confirmPendingSave({ edits, redactions }) {
+    const modal = $("pending-save");
+    const cancel = $("pending-cancel");
+    const apply = $("pending-apply");
+    // Permanent redaction must always be reviewed and explicitly committed.
+    apply.classList.toggle("hidden", redactions > 0);
+    $("pending-message").textContent = redactions
+      ? `還有 ${redactions} 處待塗黑。請先返回「敏感資料塗黑」確認範圍並執行永久塗黑，再儲存文件。`
+      : `還有 ${edits} 項文字修改或批註。要將這些草稿套用至 PDF 後儲存嗎？`;
+    modal.classList.remove("hidden");
+    cancel.focus();
+    return new Promise(resolve => {
+      const finish = (confirmed) => {
+        modal.classList.add("hidden");
+        cancel.onclick = apply.onclick = modal.onclick = null;
+        document.removeEventListener("keydown", key, true);
+        resolve(confirmed);
+      };
+      const key = (ev) => {
+        if (ev.key === "Escape") {
+          ev.stopPropagation();
+          finish(false);
+        }
+      };
+      document.addEventListener("keydown", key, true);
+      cancel.onclick = () => finish(false);
+      apply.onclick = () => finish(!redactions);
+      modal.onclick = ev => { if (ev.target === modal) finish(false); };
+    });
+  }
+
   async function saveCurrentDocument() {
-    if (!state.doc.has_document) return;
-    setLoading(true, "正在組裝並儲存 PDF…");
+    if (saving || !state.doc.has_document) return false;
+    saving = true;
+    const tabId = state.activeTabId;
     try {
+      const pending = Editor?.pending();
+      if (pending?.total) {
+        if (!await confirmPendingSave(pending) || tabId !== state.activeTabId) return false;
+        if (!await Editor.commitAnnotations() || tabId !== state.activeTabId || Editor.pending().total) return false;
+      }
+      setLoading(true, "正在組裝並儲存 PDF…");
       const res = await apiPost("/api/doc/save", {
+        expected_tab_id: tabId,
         filename: state.doc.doc_name || "FoldPDF_輸出.pdf",
         use_dialog: BOOT.hasNativeDialogs,
       });
       if (res.cancelled) {
         toast("已取消儲存。");
-        return;
+        return false;
       }
       if (res.saved_path) {
         toast(`已儲存至：${res.saved_path}`, "success");
       } else if (res.download_url) {
         triggerDownload(res.download_url, res.filename);
         toast(`已下載：${res.filename}`, "success");
-      }
+      } else return false;
       if (Anim) Anim.showFeedback("save", "PDF 已儲存完成");
       if (res.document) applyDocState(res.document);
       hidePreviewBanner();
+      return true;
     } catch (err) {
       toast(err.message, "error");
+      return false;
     } finally {
+      saving = false;
       setLoading(false);
     }
   }
@@ -1359,6 +1413,7 @@
     try {
       const data = await apiGet("/api/state");
       if (initial) {
+        syncTabsFromPayload(data);
         applyMergeQueue(data.merge_queue);
         applyDocState(data.document, { animateOpen: data.document.has_document, switchToReader: data.document.has_document });
         if (data.event && data.event.seq) state.lastEventSeq = data.event.seq;
@@ -1379,6 +1434,7 @@
             scheduleExternalMergePrompt();
           }
         } else if (data.event.kind === "open") {
+          syncTabsFromPayload(data);
           state.docFromMerge = false;
           state.selectedUids.clear();
           state.currentUid = null;
@@ -1800,6 +1856,7 @@
 
     // Undo / Redo
     const doUndo = async () => {
+      if (Editor?.stepHistory() || Editor?.pending().total) return;
       try {
         const res = await apiPost("/api/doc/undo");
         hidePreviewBanner();
@@ -1812,6 +1869,7 @@
       }
     };
     const doRedo = async () => {
+      if (Editor?.stepHistory(true) || Editor?.pending().total) return;
       try {
         const res = await apiPost("/api/doc/redo");
         hidePreviewBanner();
@@ -2021,6 +2079,10 @@
       closeMergeConfirmModal();
 
       if (state.docFromMerge && state.doc.has_document) {
+        if (Editor?.pending().total) {
+          requestCloseDocTab(state.activeTabId);
+          return;
+        }
         const closeRes = await apiPost("/api/doc/close");
         state.docFromMerge = false;
         state.selectedUids.clear();
@@ -2420,6 +2482,10 @@
       applyMergeQueue(qRes.merge_queue);
       $("merge-result-box").classList.add("hidden");
       if (state.docFromMerge && state.doc.has_document) {
+        if (Editor?.pending().total) {
+          requestCloseDocTab(state.activeTabId);
+          return;
+        }
         const closeRes = await apiPost("/api/doc/close");
         state.docFromMerge = false;
         state.selectedUids.clear();
@@ -2480,8 +2546,9 @@
       if (targetTabId !== state.activeTabId) {
         await switchDocTab(targetTabId);
       }
-      await saveCurrentDocument();
-      await closeDocTab(targetTabId);
+      if (state.activeTabId === targetTabId && await saveCurrentDocument()) {
+        await closeDocTab(targetTabId);
+      }
     });
 
     // Dismiss right-click context menu on outside click, scroll, or Escape
@@ -2490,6 +2557,8 @@
 
     // Keyboard shortcuts
     document.addEventListener("keydown", (ev) => {
+      if (saving || !$("loading-overlay").classList.contains("hidden")) return;
+      if (ev.key !== "Escape" && document.querySelector(".modal-backdrop:not(.hidden)")) return;
       if (ev.key === "Escape") {
         closePageContextMenu();
         closeMergePrepModal();
@@ -2521,6 +2590,7 @@
 
   if (Editor) {
     Editor.init({
+      draftsChanged: syncEditControls,
       apiGet,
       apiPost,
       toast,

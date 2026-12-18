@@ -27,7 +27,11 @@
 
 ---
 
-## 核心特色（v0.3.0）
+## 核心特色（v0.6.1）
+
+* **[v0.6.1 更新說明](RELEASE-0.6.1.md)**：分頁草稿、整批復原與重做、存檔提醒、字型預覽與自動補字、水平底線及自由筆刷。
+* **輕度改字**採遮罩覆寫。原始文字仍可被搜尋或複製，處理機密內容請使用永久塗黑。
+
 
 * **經典高效率桌面介面 × FoldPDF 品牌識別**
   * 超薄雙排頂部設計（分頁列 ＋ 開檔／存檔／**列印**／直跳頁碼／縮放／適合頁寬與整頁）
@@ -63,6 +67,7 @@ python -m venv .venv
 # Linux / macOS: source .venv/bin/activate
 # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
+python scripts/download_fonts.py --strict
 pytest -v
 python -m foldpdf --browser
 ```

@@ -99,3 +99,14 @@ jobs:
             dist/FoldPDF-Setup.exe
             dist/FoldPDF-win64-portable.zip
           generate_release_notes: true
+
+      # Only this release merge opts in. Normal main pushes remain build-only.
+      - name: Publish the verified v0.6.1 binaries
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release FoldPDF v0.6.1 (#1)')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -c "from foldpdf import APP_VERSION; assert APP_VERSION == '0.6.1'"
+          if ($LASTEXITCODE -ne 0) { throw "Unexpected application version" }
+          gh release create v0.6.1 dist/FoldPDF-Setup.exe dist/FoldPDF-win64-portable.zip --target "$env:GITHUB_SHA" --title "FoldPDF v0.6.1（Windows 安裝版與免安裝版）" --notes-file RELEASE-0.6.1.md

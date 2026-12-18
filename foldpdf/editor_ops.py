@@ -13,11 +13,14 @@ Provides:
 from __future__ import annotations
 
 import base64
+import ctypes
 import io
 import math
+import re
+import statistics
 import threading
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, NamedTuple, Optional, Sequence
 
 import pikepdf
 import pypdf
@@ -28,7 +31,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .fonts import get_cjk_font_name, resolve_font_name
+from .fonts import draw_font_runs, font_runs, get_cjk_font_name, resolve_font_name, text_width
 from .pdf_engine import (
     _PDFIUM_LOCK,
     PDFEngineError,
@@ -106,13 +109,15 @@ def _wrap_text_lines(text: str, font_name: str, font_size: float, max_width: flo
             out.append("")
             continue
         cur = ""
+        width = 0.0
         for ch in para:
-            cand = cur + ch
-            if cur and stringWidth(cand, font_name, font_size) > max_w:
+            advance = text_width(ch, font_name, font_size)
+            if cur and width + advance > max_w:
                 out.append(cur)
-                cur = ch
-            else:
-                cur = cand
+                cur = ""
+                width = 0.0
+            cur += ch
+            width += advance
         if cur:
             out.append(cur)
     return out or [""]
@@ -121,6 +126,111 @@ def _wrap_text_lines(text: str, font_name: str, font_size: float, max_width: flo
 # ---------------------------------------------------------------------------
 # 1. Text Block Extraction & Keyword Search (via PDFium, Apache-2.0)
 # ---------------------------------------------------------------------------
+
+
+class _Glyph(NamedTuple):
+    text: str
+    left: float
+    top: float
+    right: float
+    bottom: float
+    size: float
+    baseline: float
+    origin: float
+
+
+def _visual_lines(textpage, page) -> list[dict[str, Any]]:
+    """Join adjacent horizontal glyphs even when each has its own PDF text object."""
+    pw, ph = page.get_size()
+    left, bottom, right, top = page.get_bbox()
+    rotation = page.get_rotation()
+
+    def screen(x, y):
+        if rotation == 90:
+            return y - bottom, x - left
+        if rotation == 180:
+            return right - x, y - bottom
+        if rotation == 270:
+            return top - y, right - x
+        return x - left, top - y
+
+    lines = []
+    run: list[_Glyph] = []
+    space = False
+    count = textpage.count_chars()
+    leaders = ".．·…⋯"
+
+    def flush():
+        if not run:
+            return
+        text = "".join(g.text for g in run).strip()
+        x0 = max(0, min(g.left for g in run))
+        y0 = max(0, min(g.top for g in run))
+        x1 = min(pw, max(g.right for g in run))
+        y1 = min(ph, max(g.bottom for g in run))
+        size = statistics.median(g.size for g in run)
+        baseline = statistics.median(g.baseline for g in run)
+        run.clear()
+        if not text or x1 <= x0 or y1 <= y0 or re.fullmatch(r"[.．·…⋯ ]{3,}", text):
+            return
+        # FoldPDF overlays are drawn after the source. Expose the top run only
+        # when their positions coincide. Never concatenate text across layers.
+        for i in range(len(lines) - 1, -1, -1):
+            a, b, c, d = lines[i][:4]
+            overlap = min(y1, d) - max(y0, b)
+            if (abs(a - x0) < size * 0.4 and overlap > 0.65 * min(y1 - y0, d - b)
+                    and min(x1, c) - max(x0, a) > 0.65 * min(x1 - x0, c - a)):
+                del lines[i]
+                break
+        lines.append((x0, y0, x1, y1, size, baseline, text))
+
+    for i in range(count):
+        code = pdfium.raw.FPDFText_GetUnicode(textpage, i)
+        if not code or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+            continue
+        ch = chr(code)
+        if ch.isspace():
+            space = space or ch not in "\r\n"
+            continue
+        if code < 32 or ch in "\u200b\ufeff":
+            continue
+        matrix = pdfium.raw.FS_MATRIX()
+        pdfium.raw.FPDFText_GetMatrix(textpage, i, matrix)
+        ox, oy = ctypes.c_double(), ctypes.c_double()
+        pdfium.raw.FPDFText_GetCharOrigin(textpage, i, ox, oy)
+        ax, baseline = screen(ox.value, oy.value)
+        x, y, r, t = textpage.get_charbox(i, loose=True)
+        a, b = screen(x, y)
+        c, d = screen(r, t)
+        x0, y0, x1, y1 = min(a, c), min(b, d), max(a, c), max(b, d)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        size = pdfium.raw.FPDFText_GetFontSize(textpage, i) * math.hypot(matrix.c, matrix.d)
+        if not 0 < size < 10000:
+            size = y1 - y0
+        if run:
+            prev = run[-1]
+            em = min(size, prev.size)
+            gap = x0 - prev.right
+            # Separate columns, leaders, superscripts, and a new paint pass.
+            if (abs(baseline - run[0].baseline) > 0.24 * em or gap > 0.78 * em
+                    or ax < prev.origin - 0.1 * em or abs(size - run[0].size) > 0.24 * em
+                    or (ch in leaders and prev.text[-1] not in leaders
+                        and i + 1 < count
+                        and pdfium.raw.FPDFText_GetUnicode(textpage, i + 1) == code)
+                    or (ch not in leaders and len(run) >= 2
+                        and all(g.text[-1] in leaders for g in run[-2:]))):
+                flush()
+            elif space and gap > em * 0.08:
+                ch = " " + ch
+        run.append(_Glyph(ch, x0, y0, x1, y1, size, baseline, ax))
+        space = False
+    flush()
+    return [
+        dict(text=text, nx=x / pw, ny=y / ph, nw=(r - x) / pw, nh=(b - y) / ph,
+             font_size=round(size, 3), baseline=(base - y) / ph)
+        for x, y, r, b, size, base, text in sorted(lines, key=lambda row: (row[1], row[0]))
+    ]
 
 
 def extract_page_text_blocks(
@@ -142,32 +252,9 @@ def extract_page_text_blocks(
                 ph = max(1.0, float(ph))
                 textpage = page.get_textpage()
                 try:
-                    n_rects = textpage.count_rects()
-                    blocks: list[dict[str, Any]] = []
-                    for r_idx in range(n_rects):
-                        left, bottom, right, top = textpage.get_rect(r_idx)
-                        txt = (textpage.get_text_bounded(left, bottom, right, top) or "").strip()
-                        if not txt:
-                            continue
-                        bw = max(1.0, float(right - left))
-                        bh = max(1.0, float(top - bottom))
-                        # Convert PDF bottom-left coords to normalized top-left coords
-                        nx = max(0.0, min(1.0, float(left) / pw))
-                        ny = max(0.0, min(1.0, (ph - float(top)) / ph))
-                        nw = max(0.004, min(1.0 - nx, bw / pw))
-                        nh = max(0.006, min(1.0 - ny, bh / ph))
-                        est_font = max(7.0, min(48.0, round(bh * 0.82, 1)))
-                        blocks.append(
-                            {
-                                "id": f"tb_{page_index}_{r_idx}",
-                                "text": txt,
-                                "nx": round(nx, 5),
-                                "ny": round(ny, 5),
-                                "nw": round(nw, 5),
-                                "nh": round(nh, 5),
-                                "font_size": est_font,
-                            }
-                        )
+                    blocks = _visual_lines(textpage, page)
+                    for idx, block in enumerate(blocks):
+                        block["id"] = f"tb_{page_index}_{idx}"
                     return {
                         "page_index": page_index,
                         "width": pw,
@@ -283,7 +370,7 @@ def _draw_styled_text_line(
     """Draw a single text line with optional faux-bold, italic slant, underline, and alignment."""
     if not text:
         return
-    tw = stringWidth(text, font_name, font_size)
+    tw = text_width(text, font_name, font_size)
     al = (align or "left").strip().lower()
     if al == "center":
         draw_x = x + max(0.0, (box_w - tw) * 0.5)
@@ -306,14 +393,15 @@ def _draw_styled_text_line(
             tx, ty = draw_x, y
 
         tobj = c.beginText()
-        tobj.setFont(font_name, font_size)
         if bold:
             c.setLineWidth(max(0.35, font_size * 0.032))
             tobj.setTextRenderMode(2)  # Fill + subtle stroke for crisp CJK/Latin bold
         else:
             tobj.setTextRenderMode(0)
         tobj.setTextOrigin(tx, ty)
-        tobj.textOut(text)
+        for face, part in font_runs(text, font_name):
+            tobj.setFont(face, font_size)
+            tobj.textOut(part)
         c.drawText(tobj)
     finally:
         c.restoreState()
@@ -365,7 +453,7 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             c.setStrokeColor(col)
             c.setLineWidth(sw)
             c.setLineCap(1)
-            c.line(x, y + sw * 0.5, x + rect_w, y + sw * 0.5)
+            c.line(x, y, x + rect_w, y)
 
         elif kind == "rect":
             col = _safe_hex_color(ann.get("color"), "#00695F")
@@ -462,7 +550,7 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             c.setFillAlpha(1.0)
             c.setFillColor(_safe_hex_color("#422006", "#422006"))
             c.setFont(font_name, 8.0)
-            c.drawString(x + 7.0, note_y + note_h - 11.0, "便利貼")
+            draw_font_runs(c, "便利貼", x + 7.0, note_y + note_h - 11.0, font_name, 8.0)
             start_y = note_y + note_h - 19.0 - font_size * 0.85
             note_fg = _safe_hex_color("#1F2937", "#1F2937")
             for idx, ln in enumerate(lines):
@@ -504,8 +592,7 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             new_text = str(ann.get("text") or "")
             bg = _safe_hex_color(ann.get("bg_color"), "#FFFFFF")
             fg = _safe_hex_color(ann.get("color"), "#202124")
-            pad_x = 1.5
-            pad_y = 1.5
+            pad_x = pad_y = 0.0 if ann.get("baseline") is not None else 1.5
             cover_x = max(0.0, x - pad_x)
             cover_y = max(0.0, y - pad_y)
             cover_w = rect_w + pad_x * 2
@@ -517,11 +604,18 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                 font_size = max(6.5, min(float(ann.get("font_size", max(9.0, rect_h * 0.78))), 72.0))
                 lines = new_text.replace("\r\n", "\n").split("\n")
                 if len(lines) == 1:
-                    # Auto-shrink slightly if single-line replacement overflows the box significantly
-                    tw = stringWidth(lines[0], font_name, font_size)
-                    if tw > cover_w * 1.15 and cover_w > 24.0:
-                        font_size = max(6.5, font_size * ((cover_w * 1.08) / tw))
-                    baseline = y + max(1.0, (rect_h - font_size * 0.82) * 0.5)
+                    tw = text_width(lines[0], font_name, font_size)
+                    # Keep the original point size and baseline. A wider
+                    # replacement contracts only horizontally, as in the preview.
+                    if tw > rect_w:
+                        c.translate(x, 0)
+                        c.scale(rect_w / tw, 1)
+                        x = 0
+                        rect_w = tw
+                    if ann.get("baseline") is not None:
+                        baseline = y + rect_h - float(ann["baseline"]) * h
+                    else:
+                        baseline = y + max(1.0, (rect_h - font_size * 0.82) * 0.5)
                     _draw_styled_text_line(
                         c,
                         lines[0],

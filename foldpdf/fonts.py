@@ -444,3 +444,68 @@ def get_font_info() -> str:
     builtin_cnt = sum(1 for e in catalog if e["category"] == "builtin")
     sys_cnt = sum(1 for e in catalog if e["category"] == "system")
     return f"{_REGISTERED_INFO}（內建 {builtin_cnt} 套開源字型 + 系統 {sys_cnt} 套）"
+
+
+class MissingGlyphError(ValueError):
+    """No usable font in the offline catalog covers a requested character."""
+
+
+def _fallback_face(ch: str, primary: str) -> str:
+    # Check the same faces in the same order as the WebView preview. Avoid
+    # probing arbitrary installed symbol fonts for everyday Chinese text.
+    with _FONT_LOCK:
+        if _CATALOG_CACHE is None:
+            list_available_fonts()
+        entries = _CATALOG_CACHE or []
+        candidates = [e for e in entries if e["category"] == "builtin"]
+        candidates.extend(e for e in entries if Path(e["path"]).name.lower() in
+                          ("msjh.ttc", "mingliu.ttc", "kaiu.ttf", "msyh.ttc", "simsun.ttc"))
+        for entry in candidates:
+            alias = resolve_font_name(entry["id"])
+            if alias == primary:
+                continue
+            cmap = getattr(pdfmetrics.getFont(alias).face, "charToGlyph", {})
+            if cmap.get(ord(ch)):
+                return alias
+        # Source-only development installs can lack all four bundled TTFs.
+        if not any(e["category"] == "builtin" for e in entries) and ord(ch) <= 0xFFFF:
+            if "MSung-Light" not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(UnicodeCIDFont("MSung-Light"))
+            return "MSung-Light"
+    raise MissingGlyphError(f"找不到可顯示「{ch}」的字型（U+{ord(ch):04X}），請更換字型或文字後重試。")
+
+
+def font_runs(text: str, primary: str) -> list[tuple[str, str]]:
+    """Keep supported glyphs in the chosen font and substitute only missing ones."""
+    cmap = getattr(pdfmetrics.getFont(primary).face, "charToGlyph", None)
+    if cmap is None:
+        return [(primary, text)]
+    runs = []
+    choices = {}
+    start = 0
+    current = primary
+    for i, ch in enumerate(text):
+        if ch not in choices:
+            choices[ch] = primary if ch.isspace() or cmap.get(ord(ch)) else _fallback_face(ch, primary)
+        if choices[ch] != current:
+            if i > start:
+                runs.append((current, text[start:i]))
+            current = choices[ch]
+            start = i
+    if start < len(text):
+        runs.append((current, text[start:]))
+    return runs
+
+
+def text_width(text: str, primary: str, size: float) -> float:
+    return sum(pdfmetrics.stringWidth(part, face, size) for face, part in font_runs(text, primary))
+
+
+def draw_font_runs(canvas, text: str, x: float, y: float, primary: str, size: float, align="left") -> None:
+    if align != "left":
+        x -= text_width(text, primary, size) * (0.5 if align == "center" else 1.0)
+    obj = canvas.beginText(x, y)
+    for face, part in font_runs(text, primary):
+        obj.setFont(face, size)
+        obj.textOut(part)
+    canvas.drawText(obj)
