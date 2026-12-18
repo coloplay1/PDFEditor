@@ -1,0 +1,100 @@
+"""End-to-end HTTP API tests for FoldPDF local server."""
+
+from __future__ import annotations
+
+import base64
+import json
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas as rl_canvas
+
+from foldpdf.server import FoldPDFAppState, FoldPDFServer
+
+
+def _make_pdf_bytes(pages: int = 3) -> bytes:
+    import io
+
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=A4)
+    for i in range(pages):
+        c.drawString(72, 740, f"API Test Page {i + 1}")
+        c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def _req(url: str, token: str | None = None, payload: dict | None = None):
+    headers = {}
+    if token is not None:
+        headers["X-FoldPDF-Token"] = token
+    data = None
+    method = "GET"
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+        method = "POST"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return resp.status, resp.read(), resp.headers.get("Content-Type", "")
+
+
+def test_api_auth_and_end_to_end_workflow(tmp_path: Path):
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+    tok = state.token
+
+    try:
+        # Health is public; info requires valid token
+        status, body, _ = _req(f"{base}/api/health")
+        assert status == 200 and json.loads(body)["ok"] is True
+
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _req(f"{base}/api/info", token="wrong-token")
+        assert exc.value.code == 401
+
+        # Open uploaded PDF
+        pdf_b64 = base64.b64encode(_make_pdf_bytes(3)).decode("ascii")
+        status, body, _ = _req(f"{base}/api/doc/open", token=tok, payload={"filename": "demo.pdf", "data_base64": pdf_b64})
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["page_count"] == 3
+        uid0 = doc["pages"][0]["uid"]
+
+        # Render page PNG
+        status, png_bytes, ctype = _req(f"{base}/api/doc/page/{uid0}/render?scale=0.6&token={tok}")
+        assert status == 200
+        assert "image/png" in ctype
+        assert png_bytes.startswith(b"\x89PNG")
+
+        # Apply watermark & download exported PDF
+        status, body, _ = _req(
+            f"{base}/api/tools/watermark",
+            token=tok,
+            payload={"text": "內部機密", "apply_to_session": True},
+        )
+        assert status == 200
+        wm_res = json.loads(body)
+        status, dl_bytes, dl_type = _req(f"{base}{wm_res['download_url']}")
+        assert status == 200
+        assert "application/pdf" in dl_type
+        assert dl_bytes.startswith(b"%PDF-")
+
+        # Batch merge two uploaded files and verify
+        _req(f"{base}/api/merge/add", token=tok, payload={"filename": "part1.pdf", "data_base64": pdf_b64})
+        _req(f"{base}/api/merge/add", token=tok, payload={"filename": "part2.pdf", "data_base64": pdf_b64})
+        status, body, _ = _req(
+            f"{base}/api/merge/execute",
+            token=tok,
+            payload={"filename": "combined.pdf", "add_bookmarks": True, "open_after_merge": True},
+        )
+        assert status == 200
+        m_res = json.loads(body)
+        assert m_res["summary"]["total_pages"] == 6
+        assert m_res["document"]["page_count"] == 6
+    finally:
+        server.stop()

@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FoldPDF — 離線 PDF 編輯與資料夾批次合併工具</title>
+  <!--__FOLDPDF_BOOTSTRAP__-->
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header / Navigation -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+            <rect x="3" y="3" width="16" height="22" rx="3" fill="#2563eb"/>
+            <path d="M13 3L25 9V22C25 23.6569 23.6569 25 22 25H13V3Z" fill="#60a5fa" opacity="0.9"/>
+            <path d="M7 11H15M7 15H15M7 19H12" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">FoldPDF</span>
+          <span class="brand-ver" id="app-version">v0.1.0</span>
+        </div>
+      </div>
+
+      <nav class="main-tabs" role="tablist" aria-label="主要功能">
+        <button class="tab-btn active" data-tab="editor" role="tab" aria-selected="true">
+          頁面檢視與編輯
+        </button>
+        <button class="tab-btn" data-tab="merge" role="tab" aria-selected="false">
+          資料夾批次合併
+          <span class="badge hidden" id="merge-count-badge">0</span>
+        </button>
+        <button class="tab-btn" data-tab="tools" role="tab" aria-selected="false">
+          檔案工具箱
+        </button>
+        <button class="tab-btn" data-tab="settings" role="tab" aria-selected="false">
+          設定與右鍵整合
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <span class="offline-pill" title="所有檔案均在本機離線處理，絕不上傳雲端">離線安全</span>
+        <button class="btn btn-secondary" id="btn-top-open">開啟檔案</button>
+        <button class="btn btn-primary" id="btn-top-save" disabled>儲存 PDF</button>
+      </div>
+    </header>
+
+    <!-- Hidden file inputs for browser mode / drag-and-drop fallback -->
+    <input type="file" id="input-open-pdf" class="hidden" accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx" />
+    <input type="file" id="input-insert-file" class="hidden" accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx" />
+    <input type="file" id="input-merge-files" class="hidden" multiple accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx" />
+    <input type="file" id="input-wm-image" class="hidden" accept=".png,.jpg,.jpeg,.webp" />
+    <input type="file" id="input-unprotect-pdf" class="hidden" accept=".pdf" />
+
+    <!-- TAB 1: Editor & Page Management -->
+    <main class="view active" id="view-editor">
+      <div class="subtoolbar">
+        <div class="tool-group">
+          <button class="btn btn-ghost" id="btn-insert-file" disabled title="插入其他 PDF、圖片或 Office 檔案">＋ 插入檔案</button>
+          <button class="btn btn-ghost" id="btn-insert-blank" disabled title="在目前頁面後方插入空白頁">＋ 空白頁</button>
+          <span class="divider"></span>
+          <button class="btn btn-ghost" id="btn-rotate-left" disabled title="將選取頁面逆時針旋轉 90°">↺ 左轉</button>
+          <button class="btn btn-ghost" id="btn-rotate-right" disabled title="將選取頁面順時針旋轉 90°">↻ 右轉</button>
+          <button class="btn btn-ghost btn-danger-text" id="btn-delete-pages" disabled title="刪除選取頁面">刪除頁</button>
+          <span class="divider"></span>
+          <button class="btn btn-ghost" id="btn-undo" disabled title="復原 (Ctrl+Z)">復原</button>
+          <button class="btn btn-ghost" id="btn-redo" disabled title="重做 (Ctrl+Y)">重做</button>
+        </div>
+
+        <div class="tool-group">
+          <button class="btn btn-ghost" id="btn-select-all" disabled>全選</button>
+          <button class="btn btn-ghost" id="btn-clear-select" disabled>取消選取</button>
+          <span class="divider"></span>
+          <button class="btn btn-ghost" id="btn-zoom-out" disabled>−</button>
+          <span class="zoom-label" id="zoom-label">100%</span>
+          <button class="btn btn-ghost" id="btn-zoom-in" disabled>＋</button>
+        </div>
+      </div>
+
+      <div class="editor-layout">
+        <!-- Left thumbnail sidebar -->
+        <aside class="thumb-sidebar">
+          <div class="sidebar-header">
+            <span>頁面縮圖</span>
+            <span class="muted" id="thumb-summary">0 頁</span>
+          </div>
+          <div class="thumb-list" id="thumb-list">
+            <div class="empty-hint">尚未開啟文件</div>
+          </div>
+        </aside>
+
+        <!-- Main preview area -->
+        <section class="preview-stage" id="preview-stage">
+          <div class="empty-dropzone" id="editor-dropzone">
+            <div class="dropzone-card">
+              <h2>開始編輯或整理您的 PDF</h2>
+              <p>拖曳 PDF、圖片或 Office 檔案到此處開啟，或使用批次合併一次整合多份文件。</p>
+              <div class="dropzone-actions">
+                <button class="btn btn-primary btn-lg" id="btn-empty-open">選擇檔案開啟</button>
+                <button class="btn btn-secondary btn-lg" id="btn-empty-goto-merge">前往資料夾批次合併</button>
+              </div>
+              <div class="dropzone-note">完全本機離線處理 • 支援 PDF / JPG / PNG / Word / Excel / PowerPoint</div>
+            </div>
+          </div>
+
+          <div class="preview-canvas-wrap hidden" id="preview-canvas-wrap">
+            <img id="preview-image" alt="PDF 頁面預覽" />
+          </div>
+        </section>
+      </div>
+
+      <footer class="statusbar">
+        <div id="status-doc-info">尚未開啟文件</div>
+        <div id="status-page-nav" class="page-nav hidden">
+          <button class="btn btn-xs" id="btn-prev-page">上一頁</button>
+          <span id="page-indicator">第 1 / 1 頁</span>
+          <button class="btn btn-xs" id="btn-next-page">下一頁</button>
+        </div>
+      </footer>
+    </main>
+
+    <!-- TAB 2: Batch Folder & Multi-select Merge Hub -->
+    <main class="view" id="view-merge">
+      <div class="merge-layout">
+        <section class="merge-main">
+          <div class="panel-header">
+            <div>
+              <h2>資料夾與多檔批次合併</h2>
+              <p class="muted">支援 PDF、圖片（PNG/JPG/BMP/TIFF/WebP）與 Office（Word/Excel/PPT）混合合併；拖曳列項目即可調整順序。</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-merge-add-files">＋ 加入檔案</button>
+              <button class="btn btn-secondary" id="btn-merge-add-folder">＋ 加入整個資料夾</button>
+              <button class="btn btn-ghost" id="btn-merge-sort-name" title="依檔名自然數字排序（例：2 排在 10 前面）">檔名排序</button>
+              <button class="btn btn-ghost" id="btn-merge-sort-time" title="依修改時間排序">時間排序</button>
+              <button class="btn btn-ghost btn-danger-text" id="btn-merge-clear">清空清單</button>
+            </div>
+          </div>
+
+          <div class="merge-drop-banner" id="merge-dropzone">
+            拖曳多個檔案到此處加入合併清單（Windows 亦可在資料夾多選檔案後按右鍵「傳送到 → FoldPDF 合併成 PDF」）
+          </div>
+
+          <div class="merge-list" id="merge-list">
+            <div class="empty-hint">合併清單目前為空，請加入要合併的 PDF、圖片或 Office 檔案。</div>
+          </div>
+        </section>
+
+        <aside class="merge-options card">
+          <h3>合併設定</h3>
+          <div class="form-field">
+            <label for="merge-filename">輸出檔名</label>
+            <input type="text" id="merge-filename" value="FoldPDF_合併結果.pdf" />
+          </div>
+          <div class="form-field">
+            <label for="merge-image-mode">圖片轉頁方式</label>
+            <select id="merge-image-mode">
+              <option value="a4" selected>統一 A4 頁面並自動留白置中</option>
+              <option value="fit">依原始圖片尺寸建立頁面</option>
+            </select>
+          </div>
+          <label class="check-row">
+            <input type="checkbox" id="merge-add-bookmarks" checked />
+            <span>以各檔案名稱自動建立 PDF 書籤</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="merge-open-after" checked />
+            <span>合併完成後立即於檢視器開啟</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="merge-skip-errors" />
+            <span>略過無法轉換的檔案並繼續合併其餘項目</span>
+          </label>
+
+          <button class="btn btn-primary btn-block btn-lg" id="btn-merge-run">開始合併為 PDF</button>
+          <div class="result-box hidden" id="merge-result-box"></div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- TAB 3: File Tools -->
+    <main class="view" id="view-tools">
+      <div class="tools-layout">
+        <aside class="tools-nav">
+          <button class="tool-nav-btn active" data-tool="split">拆分與抽取頁面</button>
+          <button class="tool-nav-btn" data-tool="watermark">浮水印（文字／圖片）</button>
+          <button class="tool-nav-btn" data-tool="header-footer">頁碼與頁首頁尾</button>
+          <button class="tool-nav-btn" data-tool="compress">壓縮瘦身</button>
+          <button class="tool-nav-btn" data-tool="security">密碼保護與解除</button>
+          <button class="tool-nav-btn" data-tool="to-images">PDF 轉圖片</button>
+        </aside>
+
+        <section class="tools-body">
+          <div class="tool-doc-banner" id="tools-doc-banner">
+            目前作用文件：<strong id="tools-doc-name">尚未開啟文件</strong>
+          </div>
+
+          <!-- Tool: Split -->
+          <div class="tool-panel active" id="tool-split">
+            <div class="card">
+              <h3>抽取指定頁面為新 PDF</h3>
+              <p class="muted">支援單頁與區間語法，例如 <code>1-3, 5, 8-10</code>。</p>
+              <div class="form-row">
+                <div class="form-field flex-1">
+                  <label for="split-ranges">頁碼範圍</label>
+                  <input type="text" id="split-ranges" placeholder="例如：1-3, 5" />
+                </div>
+                <button class="btn btn-primary align-end" id="btn-run-extract">抽取並匯出 PDF</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>依固定頁數批次拆分（匯出 ZIP）</h3>
+              <p class="muted">例如設為 1 可將每一頁拆成獨立 PDF；設為 5 則每 5 頁一份。</p>
+              <div class="form-row">
+                <div class="form-field">
+                  <label for="split-every-n">每份頁數</label>
+                  <input type="number" id="split-every-n" min="1" value="1" />
+                </div>
+                <button class="btn btn-primary align-end" id="btn-run-split-n">拆分並匯出 ZIP</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tool: Watermark -->
+          <div class="tool-panel" id="tool-watermark">
+            <div class="card">
+              <h3>加入浮水印</h3>
+              <div class="form-row">
+                <label class="radio-pill"><input type="radio" name="wm-type" value="text" checked /> 文字浮水印</label>
+                <label class="radio-pill"><input type="radio" name="wm-type" value="image" /> 圖片浮水印</label>
+              </div>
+
+              <div id="wm-text-fields">
+                <div class="form-field">
+                  <label for="wm-text">浮水印文字（支援繁體中文）</label>
+                  <input type="text" id="wm-text" value="內部文件 僅供參考" />
+                </div>
+                <div class="form-grid-3">
+                  <div class="form-field">
+                    <label for="wm-fontsize">字體大小</label>
+                    <input type="number" id="wm-fontsize" value="36" min="8" max="140" />
+                  </div>
+                  <div class="form-field">
+                    <label for="wm-color">文字顏色</label>
+                    <input type="color" id="wm-color" value="#64748b" />
+                  </div>
+                  <div class="form-field">
+                    <label for="wm-angle">旋轉角度（度）</label>
+                    <input type="number" id="wm-angle" value="35" min="-180" max="180" />
+                  </div>
+                </div>
+              </div>
+
+              <div id="wm-image-fields" class="hidden">
+                <div class="form-field">
+                  <label>選擇浮水印圖片（建議使用透明背景 PNG）</label>
+                  <div class="form-row">
+                    <button class="btn btn-secondary" id="btn-pick-wm-image">選擇圖片</button>
+                    <span class="muted" id="wm-image-label">尚未選擇圖片</span>
+                  </div>
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-field">
+                    <label for="wm-img-scale">寬度比例（0.1–0.8）</label>
+                    <input type="number" id="wm-img-scale" value="0.35" step="0.05" min="0.1" max="0.8" />
+                  </div>
+                  <div class="form-field">
+                    <label for="wm-img-angle">旋轉角度（度）</label>
+                    <input type="number" id="wm-img-angle" value="0" min="-180" max="180" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-grid-2">
+                <div class="form-field">
+                  <label for="wm-opacity">透明度（0.05–1.0）</label>
+                  <input type="number" id="wm-opacity" value="0.22" step="0.05" min="0.05" max="1.0" />
+                </div>
+                <div class="form-field">
+                  <label for="wm-ranges">套用頁碼（留空代表全部頁面）</label>
+                  <input type="text" id="wm-ranges" placeholder="例如：1-5（留空為全部）" />
+                </div>
+              </div>
+
+              <label class="check-row">
+                <input type="checkbox" id="wm-tiled" />
+                <span>全頁平鋪浮水印</span>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="wm-apply-session" checked />
+                <span>同步更新目前檢視中的文件</span>
+              </label>
+
+              <button class="btn btn-primary" id="btn-run-watermark">套用浮水印並匯出</button>
+            </div>
+          </div>
+
+          <!-- Tool: Header & Footer -->
+          <div class="tool-panel" id="tool-header-footer">
+            <div class="card">
+              <h3>頁碼與頁首頁尾</h3>
+              <p class="muted">可使用變數 <code>{n}</code>（目前頁碼）與 <code>{total}</code>（總頁數）。</p>
+              <div class="quick-presets">
+                <span>快速填入頁尾中：</span>
+                <button class="btn btn-xs" data-hf-preset="第 {n} 頁 / 共 {total} 頁">第 n 頁 / 共 total 頁</button>
+                <button class="btn btn-xs" data-hf-preset="- {n} -">- n -</button>
+                <button class="btn btn-xs" data-hf-preset="{n} / {total}">n / total</button>
+              </div>
+              <div class="form-grid-3">
+                <div class="form-field"><label for="hf-hl">頁首（左）</label><input type="text" id="hf-hl" /></div>
+                <div class="form-field"><label for="hf-hc">頁首（中）</label><input type="text" id="hf-hc" /></div>
+                <div class="form-field"><label for="hf-hr">頁首（右）</label><input type="text" id="hf-hr" /></div>
+                <div class="form-field"><label for="hf-fl">頁尾（左）</label><input type="text" id="hf-fl" /></div>
+                <div class="form-field"><label for="hf-fc">頁尾（中）</label><input type="text" id="hf-fc" value="第 {n} 頁 / 共 {total} 頁" /></div>
+                <div class="form-field"><label for="hf-fr">頁尾（右）</label><input type="text" id="hf-fr" /></div>
+              </div>
+              <div class="form-grid-3">
+                <div class="form-field"><label for="hf-start">起始頁碼</label><input type="number" id="hf-start" value="1" min="0" /></div>
+                <div class="form-field"><label for="hf-size">字體大小</label><input type="number" id="hf-size" value="10" min="6" max="36" /></div>
+                <div class="form-field"><label for="hf-margin">邊距（pt）</label><input type="number" id="hf-margin" value="28" min="10" max="100" /></div>
+              </div>
+              <label class="check-row">
+                <input type="checkbox" id="hf-apply-session" checked />
+                <span>同步更新目前檢視中的文件</span>
+              </label>
+              <button class="btn btn-primary" id="btn-run-hf">套用頁碼與頁首頁尾</button>
+            </div>
+          </div>
+
+          <!-- Tool: Compress -->
+          <div class="tool-panel" id="tool-compress">
+            <div class="card">
+              <h3>PDF 壓縮瘦身</h3>
+              <div class="level-cards">
+                <label class="level-card">
+                  <input type="radio" name="cmp-level" value="low" />
+                  <strong>輕度（無損最佳化）</strong>
+                  <span>僅清理未引用物件與最佳化結構串流，完全不改變圖片畫質。</span>
+                </label>
+                <label class="level-card">
+                  <input type="radio" name="cmp-level" value="medium" checked />
+                  <strong>中度（辦公建議）</strong>
+                  <span>最佳化結構並對大型內嵌圖片進行均衡壓縮，兼顧清晰度與檔案體積。</span>
+                </label>
+                <label class="level-card">
+                  <input type="radio" name="cmp-level" value="high" />
+                  <strong>高度（掃描檔瘦身）</strong>
+                  <span>加強降低內嵌影像解析度與品質，適合 Email 寄送大型掃描檔案。</span>
+                </label>
+              </div>
+              <button class="btn btn-primary" id="btn-run-compress">執行壓縮並匯出</button>
+            </div>
+          </div>
+
+          <!-- Tool: Security -->
+          <div class="tool-panel" id="tool-security">
+            <div class="card">
+              <h3>AES-256 密碼保護</h3>
+              <div class="form-grid-2">
+                <div class="form-field">
+                  <label for="sec-user-pw">開啟密碼（開啟檔案時須輸入）</label>
+                  <input type="password" id="sec-user-pw" autocomplete="new-password" />
+                </div>
+                <div class="form-field">
+                  <label for="sec-owner-pw">權限密碼（選填，預設同開啟密碼）</label>
+                  <input type="password" id="sec-owner-pw" autocomplete="new-password" />
+                </div>
+              </div>
+              <div class="form-row">
+                <label class="check-row"><input type="checkbox" id="sec-allow-print" checked /> 允許列印</label>
+                <label class="check-row"><input type="checkbox" id="sec-allow-copy" checked /> 允許複製文字</label>
+                <label class="check-row"><input type="checkbox" id="sec-allow-modify" /> 允許修改</label>
+              </div>
+              <button class="btn btn-primary" id="btn-run-protect">加密並匯出 PDF</button>
+            </div>
+
+            <div class="card">
+              <h3>解除 PDF 密碼保護</h3>
+              <p class="muted">輸入已知密碼後另存為無密碼版本（若留空來源檔案，將直接針對目前開啟中文件解除保護）。</p>
+              <div class="form-row">
+                <button class="btn btn-secondary" id="btn-pick-unprotect-file">選擇加密 PDF（選填）</button>
+                <span class="muted" id="unprotect-file-label">使用目前開啟的文件</span>
+              </div>
+              <div class="form-row" style="margin-top: 12px;">
+                <div class="form-field flex-1">
+                  <label for="sec-unlock-pw">原檔案密碼</label>
+                  <input type="password" id="sec-unlock-pw" autocomplete="off" />
+                </div>
+                <button class="btn btn-primary align-end" id="btn-run-unprotect">解除密碼並匯出</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tool: PDF to Images -->
+          <div class="tool-panel" id="tool-to-images">
+            <div class="card">
+              <h3>PDF 匯出為圖片（ZIP）</h3>
+              <div class="form-grid-3">
+                <div class="form-field">
+                  <label for="img-format">圖片格式</label>
+                  <select id="img-format">
+                    <option value="png" selected>PNG（無損清晰）</option>
+                    <option value="jpg">JPG（檔案較小）</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="img-dpi">解析度（DPI）</label>
+                  <select id="img-dpi">
+                    <option value="150" selected>150 DPI（一般辦公）</option>
+                    <option value="200">200 DPI（清晰）</option>
+                    <option value="300">300 DPI（印刷品質）</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="img-ranges">頁碼範圍（留空為全部）</label>
+                  <input type="text" id="img-ranges" placeholder="例如：1-3" />
+                </div>
+              </div>
+              <button class="btn btn-primary" id="btn-run-to-images">轉出圖片 ZIP</button>
+            </div>
+          </div>
+
+          <div class="result-box hidden" id="tools-result-box"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- TAB 4: Settings & Windows Integration -->
+    <main class="view" id="view-settings">
+      <div class="settings-grid">
+        <div class="card">
+          <h3>Windows 檔案總管多選合併整合（免管理員權限）</h3>
+          <p class="muted" id="shell-note">可一鍵註冊至目前使用者的「傳送到」與右鍵選單，在任何資料夾框選多個 PDF／圖片／Office 檔案即可一次合併。</p>
+          <div class="setting-item">
+            <div>
+              <strong>右鍵「傳送到 → FoldPDF 合併成 PDF」</strong>
+              <div class="muted" id="status-sendto">檢查中…</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-install-sendto">啟用</button>
+              <button class="btn btn-secondary" id="btn-uninstall-sendto">移除</button>
+            </div>
+          </div>
+          <div class="setting-item">
+            <div>
+              <strong>檔案總管右鍵選單（支援多選合併與資料夾合併）</strong>
+              <div class="muted" id="status-ctx">檢查中…</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-install-ctx">啟用</button>
+              <button class="btn btn-secondary" id="btn-uninstall-ctx">移除</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>系統環境與商用授權合規資訊</h3>
+          <dl class="info-list" id="sys-info-list">
+            <dt>軟體版本</dt><dd id="info-ver">—</dd>
+            <dt>繁體中文字型引擎</dt><dd id="info-font">—</dd>
+            <dt>Microsoft Office 轉檔</dt><dd id="info-msoffice">—</dd>
+            <dt>LibreOffice 備援轉檔</dt><dd id="info-libreoffice">—</dd>
+            <dt>授權合規狀態</dt><dd>MIT + Apache-2.0 + BSD + MPL-2.0 + SIL OFL（零 GPL/AGPL，完全離線）</dd>
+          </dl>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Password Modal -->
+  <div class="modal-backdrop hidden" id="password-modal">
+    <div class="modal-card">
+      <h3>此 PDF 受密碼保護</h3>
+      <p class="muted">請輸入開啟密碼以解鎖文件：</p>
+      <input type="password" id="modal-password-input" placeholder="輸入密碼" />
+      <div class="modal-actions">
+        <button class="btn btn-secondary" id="btn-pw-cancel">取消</button>
+        <button class="btn btn-primary" id="btn-pw-submit">確認開啟</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div class="loading-overlay hidden" id="loading-overlay">
+    <div class="loading-box">
+      <div class="spinner"></div>
+      <div id="loading-message">處理中，請稍候…</div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

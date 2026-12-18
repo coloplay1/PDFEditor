@@ -1,0 +1,1017 @@
+"""Core commercial-safe PDF engine for FoldPDF.
+
+Uses only permissive open-source libraries:
+- pypdfium2 (PDFium, Apache-2.0 / BSD-3-Clause) for fast rendering
+- pikepdf (QPDF, MPL-2.0 / Apache-2.0) for structural editing, AES-256 encryption, optimization
+- pypdf (BSD-3-Clause) for overlays and page manipulation
+- Pillow (MIT-CMU) for image conversion and resampling
+- ReportLab (BSD-3-Clause) for Traditional Chinese vector watermarks and headers/footers
+"""
+
+from __future__ import annotations
+
+import io
+import math
+import os
+import re
+import tempfile
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Optional, Sequence
+
+import pikepdf
+import pypdf
+import pypdfium2 as pdfium
+from PIL import Image, ImageOps
+from reportlab.lib.colors import HexColor
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas as rl_canvas
+
+from .fonts import get_cjk_font_name
+from .office_converter import OFFICE_EXTS, OfficeConversionError, convert_office_to_pdf, is_office_file
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
+PDF_EXTS = {".pdf"}
+SUPPORTED_MERGE_EXTS = PDF_EXTS | IMAGE_EXTS | OFFICE_EXTS
+
+
+class PDFEngineError(RuntimeError):
+    """Domain error with user-friendly Traditional Chinese message."""
+
+
+class PasswordRequiredError(PDFEngineError):
+    """Raised when opening an encrypted PDF without a valid password."""
+
+
+def natural_sort_key(text: str) -> list[Any]:
+    """Natural sort key so file2.pdf comes before file10.pdf."""
+    parts = re.split(r"(\d+)", text.lower())
+    return [int(p) if p.isdigit() else p for p in parts]
+
+
+def classify_file(path: str | Path) -> str:
+    ext = Path(path).suffix.lower()
+    if ext in PDF_EXTS:
+        return "pdf"
+    if ext in IMAGE_EXTS:
+        return "image"
+    if ext in OFFICE_EXTS:
+        return "office"
+    return "unsupported"
+
+
+def parse_page_ranges(spec: str, total_pages: int) -> list[int]:
+    """Parse 1-based range strings like '1-3, 5, 8-10' into sorted unique 0-based indices.
+
+    Order is preserved as specified by the user; duplicates are removed.
+    """
+    if total_pages <= 0:
+        raise PDFEngineError("文件沒有任何頁面。")
+    cleaned = (spec or "").strip()
+    if not cleaned:
+        raise PDFEngineError("請輸入要處理的頁碼範圍，例如：1-3, 5。")
+
+    result: list[int] = []
+    seen: set[int] = set()
+    tokens = [t.strip() for t in re.split(r"[,，;\s]+", cleaned) if t.strip()]
+    for token in tokens:
+        if "-" in token:
+            parts = token.split("-")
+            if len(parts) != 2:
+                raise PDFEngineError(f"頁碼格式錯誤：{token}")
+            try:
+                start = int(parts[0])
+                end = int(parts[1])
+            except ValueError as exc:
+                raise PDFEngineError(f"頁碼格式錯誤：{token}") from exc
+            if start < 1 or end < 1 or start > total_pages or end > total_pages:
+                raise PDFEngineError(f"頁碼超出範圍（1–{total_pages}）：{token}")
+            step = 1 if start <= end else -1
+            for p in range(start, end + step, step):
+                idx = p - 1
+                if idx not in seen:
+                    seen.add(idx)
+                    result.append(idx)
+        else:
+            try:
+                p = int(token)
+            except ValueError as exc:
+                raise PDFEngineError(f"頁碼格式錯誤：{token}") from exc
+            if p < 1 or p > total_pages:
+                raise PDFEngineError(f"頁碼超出範圍（1–{total_pages}）：{token}")
+            idx = p - 1
+            if idx not in seen:
+                seen.add(idx)
+                result.append(idx)
+    if not result:
+        raise PDFEngineError("未選取任何有效頁面。")
+    return result
+
+
+def _open_pikepdf(path: str | Path, password: Optional[str] = None) -> pikepdf.Pdf:
+    try:
+        return pikepdf.open(str(path), password=password or "")
+    except pikepdf.PasswordError as exc:
+        raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
+    except Exception as exc:
+        raise PDFEngineError(f"無法開啟 PDF 檔案：{exc}") from exc
+
+
+def inspect_pdf(path: str | Path, password: Optional[str] = None) -> dict[str, Any]:
+    """Inspect basic metadata and per-page dimensions of a PDF file."""
+    p = Path(path)
+    if not p.is_file():
+        raise PDFEngineError(f"找不到檔案：{p}")
+    with _open_pikepdf(p, password=password) as pdf:
+        pages_info = []
+        for idx, page in enumerate(pdf.pages):
+            mb = page.mediabox
+            width = float(mb[2]) - float(mb[0])
+            height = float(mb[3]) - float(mb[1])
+            rot = int(page.get("/Rotate", 0)) % 360
+            if rot in (90, 270):
+                disp_w, disp_h = height, width
+            else:
+                disp_w, disp_h = width, height
+            pages_info.append(
+                {
+                    "index": idx,
+                    "width": round(abs(disp_w), 2),
+                    "height": round(abs(disp_h), 2),
+                    "rotation": rot,
+                }
+            )
+        return {
+            "path": str(p),
+            "name": p.name,
+            "size_bytes": p.stat().st_size,
+            "page_count": len(pdf.pages),
+            "is_encrypted": bool(pdf.is_encrypted),
+            "pages": pages_info,
+        }
+
+
+def render_page_png(
+    path: str | Path,
+    page_index: int,
+    scale: float = 1.5,
+    extra_rotation: int = 0,
+    password: Optional[str] = None,
+) -> bytes:
+    """Render a PDF page to PNG bytes using PDFium."""
+    scale = max(0.2, min(float(scale), 4.0))
+    doc = None
+    try:
+        doc = pdfium.PdfDocument(str(path), password=password or None)
+    except pdfium.PdfiumError as exc:
+        msg = str(exc).lower()
+        if "password" in msg:
+            raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
+        raise PDFEngineError(f"渲染 PDF 失敗：{exc}") from exc
+
+    try:
+        if page_index < 0 or page_index >= len(doc):
+            raise PDFEngineError(f"頁碼索引超出範圍：{page_index}")
+        page = doc[page_index]
+        try:
+            bitmap = page.render(scale=scale, rotation=int(extra_rotation) % 360)
+            pil_img = bitmap.to_pil()
+        finally:
+            page.close()
+        buf = io.BytesIO()
+        pil_img.save(buf, format="PNG", optimize=False)
+        return buf.getvalue()
+    finally:
+        if doc is not None:
+            doc.close()
+
+
+def render_blank_page_png(width_pt: float = 595.28, height_pt: float = 841.89, scale: float = 1.0) -> bytes:
+    """Render a crisp blank white page preview PNG."""
+    w = max(24, int(round(width_pt * scale)))
+    h = max(24, int(round(height_pt * scale)))
+    img = Image.new("RGB", (w, h), (255, 255, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def image_to_pdf_bytes(image_path: str | Path, page_mode: str = "a4") -> bytes:
+    """Convert an image (including multi-frame TIFF) to PDF bytes."""
+    p = Path(image_path)
+    if not p.is_file():
+        raise PDFEngineError(f"找不到圖片檔案：{p}")
+
+    frames: list[Image.Image] = []
+    try:
+        with Image.open(p) as img:
+            n_frames = getattr(img, "n_frames", 1)
+            for i in range(n_frames):
+                img.seek(i)
+                frame = ImageOps.exif_transpose(img.copy())
+                if frame.mode in ("RGBA", "LA") or (frame.mode == "P" and "transparency" in frame.info):
+                    bg = Image.new("RGB", frame.size, (255, 255, 255))
+                    rgba = frame.convert("RGBA")
+                    bg.paste(rgba, mask=rgba.split()[3])
+                    frame = bg
+                elif frame.mode != "RGB":
+                    frame = frame.convert("RGB")
+                frames.append(frame)
+    except Exception as exc:
+        raise PDFEngineError(f"讀取圖片 {p.name} 失敗：{exc}") from exc
+
+    if not frames:
+        raise PDFEngineError(f"圖片 {p.name} 沒有有效畫面。")
+
+    if page_mode == "fit":
+        buf = io.BytesIO()
+        frames[0].save(buf, format="PDF", resolution=150.0, save_all=True, append_images=frames[1:])
+        return buf.getvalue()
+
+    # Standard A4 page mode with generous margins and automatic portrait/landscape match
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf)
+    margin = 24.0
+    for frame in frames:
+        iw, ih = frame.size
+        page_w, page_h = (A4[1], A4[0]) if iw > ih else (A4[0], A4[1])
+        c.setPageSize((page_w, page_h))
+        avail_w = page_w - 2 * margin
+        avail_h = page_h - 2 * margin
+        ratio = min(avail_w / iw, avail_h / ih)
+        draw_w = iw * ratio
+        draw_h = ih * ratio
+        x = (page_w - draw_w) / 2.0
+        y = (page_h - draw_h) / 2.0
+        img_buf = io.BytesIO()
+        frame.save(img_buf, format="JPEG", quality=92)
+        img_buf.seek(0)
+        c.drawImage(ImageReader(img_buf), x, y, width=draw_w, height=draw_h)
+        c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def create_blank_pdf_bytes(width_pt: float = 595.28, height_pt: float = 841.89) -> bytes:
+    """Create a single-page blank PDF in memory."""
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=(width_pt, height_pt))
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+@dataclass
+class MergeItemResult:
+    path: str
+    name: str
+    kind: str
+    pages_added: int
+    status: str
+    error: str = ""
+
+
+def merge_files(
+    file_paths: Sequence[str | Path],
+    output_path: str | Path,
+    *,
+    add_bookmarks: bool = True,
+    image_page_mode: str = "a4",
+    passwords: Optional[dict[str, str]] = None,
+    skip_errors: bool = False,
+    progress_cb: Optional[Callable[[int, int, str], None]] = None,
+) -> dict[str, Any]:
+    """Merge PDFs, images, and Office documents into a single PDF."""
+    if not file_paths:
+        raise PDFEngineError("請至少選擇一個要合併的檔案。")
+
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pw_map = passwords or {}
+
+    results: list[MergeItemResult] = []
+    bookmarks: list[tuple[str, int]] = []
+    out_pdf = pikepdf.Pdf.new()
+    temp_pdfs: list[pikepdf.Pdf] = []
+    total = len(file_paths)
+
+    with tempfile.TemporaryDirectory(prefix="foldpdf_merge_") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        try:
+            for idx, raw_path in enumerate(file_paths, start=1):
+                src = Path(raw_path)
+                kind = classify_file(src)
+                if progress_cb:
+                    progress_cb(idx, total, src.name)
+
+                if not src.is_file():
+                    err = f"找不到檔案：{src}"
+                    if skip_errors:
+                        results.append(MergeItemResult(str(src), src.name, kind, 0, "error", err))
+                        continue
+                    raise PDFEngineError(err)
+
+                if kind == "unsupported":
+                    err = f"不支援合併的格式：{src.suffix or '(無副檔名)'}"
+                    if skip_errors:
+                        results.append(MergeItemResult(str(src), src.name, kind, 0, "error", err))
+                        continue
+                    raise PDFEngineError(err)
+
+                try:
+                    start_page = len(out_pdf.pages)
+                    if kind == "pdf":
+                        pw = pw_map.get(str(src), "")
+                        src_pdf = _open_pikepdf(src, password=pw)
+                        temp_pdfs.append(src_pdf)
+                        added = len(src_pdf.pages)
+                        out_pdf.pages.extend(src_pdf.pages)
+                    elif kind == "image":
+                        pdf_bytes = image_to_pdf_bytes(src, page_mode=image_page_mode)
+                        src_pdf = pikepdf.open(io.BytesIO(pdf_bytes))
+                        temp_pdfs.append(src_pdf)
+                        added = len(src_pdf.pages)
+                        out_pdf.pages.extend(src_pdf.pages)
+                    elif kind == "office":
+                        converted = tmp_root / f"office_{idx:04d}.pdf"
+                        convert_office_to_pdf(src, converted)
+                        src_pdf = _open_pikepdf(converted)
+                        temp_pdfs.append(src_pdf)
+                        added = len(src_pdf.pages)
+                        out_pdf.pages.extend(src_pdf.pages)
+                    else:
+                        added = 0
+
+                    if added > 0 and add_bookmarks:
+                        bookmarks.append((src.stem, start_page))
+                    results.append(MergeItemResult(str(src), src.name, kind, added, "ok"))
+                except (PDFEngineError, OfficeConversionError) as exc:
+                    if skip_errors:
+                        results.append(MergeItemResult(str(src), src.name, kind, 0, "error", str(exc)))
+                        continue
+                    raise PDFEngineError(f"處理 {src.name} 時發生錯誤：{exc}") from exc
+
+            if len(out_pdf.pages) == 0:
+                raise PDFEngineError("合併結果沒有任何有效頁面。")
+
+            if add_bookmarks and bookmarks:
+                with out_pdf.open_outline() as outline:
+                    for title, page_idx in bookmarks:
+                        outline.root.append(pikepdf.OutlineItem(title, page_idx))
+
+            out_pdf.save(str(out_path))
+        finally:
+            for pdf_obj in temp_pdfs:
+                try:
+                    pdf_obj.close()
+                except Exception:
+                    pass
+            out_pdf.close()
+
+    return {
+        "output_path": str(out_path),
+        "total_pages": sum(r.pages_added for r in results),
+        "output_size_bytes": out_path.stat().st_size,
+        "items": [r.__dict__ for r in results],
+    }
+
+
+def assemble_document(
+    source_paths: dict[str, str | Path],
+    page_plan: Sequence[dict[str, Any]],
+    output_path: str | Path,
+    source_passwords: Optional[dict[str, str]] = None,
+) -> dict[str, Any]:
+    """Assemble a new PDF from a virtual page plan (reorder, rotate, delete, insert blank/other PDFs)."""
+    if not page_plan:
+        raise PDFEngineError("無法儲存空白文件，請至少保留一頁。")
+
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pw_map = source_passwords or {}
+
+    opened_sources: dict[str, pikepdf.Pdf] = {}
+    extra_pdfs: list[pikepdf.Pdf] = []
+    out_pdf = pikepdf.Pdf.new()
+
+    try:
+        for entry in page_plan:
+            if entry.get("is_blank"):
+                w = float(entry.get("width", 595.28))
+                h = float(entry.get("height", 841.89))
+                blank_pdf = pikepdf.open(io.BytesIO(create_blank_pdf_bytes(w, h)))
+                extra_pdfs.append(blank_pdf)
+                out_pdf.pages.append(blank_pdf.pages[0])
+                continue
+
+            src_id = str(entry["source_id"])
+            if src_id not in opened_sources:
+                src_path = source_paths.get(src_id)
+                if not src_path:
+                    raise PDFEngineError(f"找不到來源文件：{src_id}")
+                opened_sources[src_id] = _open_pikepdf(src_path, password=pw_map.get(src_id, ""))
+
+            src_pdf = opened_sources[src_id]
+            p_idx = int(entry["page_index"])
+            if p_idx < 0 or p_idx >= len(src_pdf.pages):
+                raise PDFEngineError(f"頁面索引超出範圍：{p_idx}")
+
+            # Append page and apply incremental rotation relative to source page
+            out_pdf.pages.append(src_pdf.pages[p_idx])
+            new_page = out_pdf.pages[-1]
+            delta_rot = int(entry.get("rotation", 0)) % 360
+            if delta_rot:
+                existing_rot = int(new_page.get("/Rotate", 0)) % 360
+                new_page.Rotate = (existing_rot + delta_rot) % 360
+
+        out_pdf.save(str(out_path))
+    finally:
+        for obj in opened_sources.values():
+            try:
+                obj.close()
+            except Exception:
+                pass
+        for obj in extra_pdfs:
+            try:
+                obj.close()
+            except Exception:
+                pass
+        out_pdf.close()
+
+    return {
+        "output_path": str(out_path),
+        "page_count": len(page_plan),
+        "size_bytes": out_path.stat().st_size,
+    }
+
+
+def split_pdf_extract(
+    input_path: str | Path,
+    page_indices: Sequence[int],
+    output_path: str | Path,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Extract specified 0-based page indices into a new PDF."""
+    if not page_indices:
+        raise PDFEngineError("請選擇至少一頁進行抽取。")
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with _open_pikepdf(input_path, password=password) as src:
+        total = len(src.pages)
+        out_pdf = pikepdf.Pdf.new()
+        try:
+            for idx in page_indices:
+                if idx < 0 or idx >= total:
+                    raise PDFEngineError(f"頁碼超出範圍（1–{total}）：{idx + 1}")
+                out_pdf.pages.append(src.pages[idx])
+            out_pdf.save(str(out_path))
+        finally:
+            out_pdf.close()
+    return {
+        "output_path": str(out_path),
+        "page_count": len(page_indices),
+        "size_bytes": out_path.stat().st_size,
+    }
+
+
+def split_pdf_every_n(
+    input_path: str | Path,
+    every_n: int,
+    output_dir: str | Path,
+    base_name: str = "split",
+    password: Optional[str] = None,
+    zip_output: Optional[str | Path] = None,
+) -> dict[str, Any]:
+    """Split a PDF into chunks of `every_n` pages, optionally packaging as a ZIP."""
+    if every_n < 1:
+        raise PDFEngineError("每份頁數必須大於或等於 1。")
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    created: list[Path] = []
+    with _open_pikepdf(input_path, password=password) as src:
+        total = len(src.pages)
+        if total == 0:
+            raise PDFEngineError("來源 PDF 沒有頁面。")
+        part_num = 1
+        for start in range(0, total, every_n):
+            end = min(start + every_n, total)
+            part_path = out_dir / f"{base_name}_part{part_num:03d}_p{start + 1}-{end}.pdf"
+            out_pdf = pikepdf.Pdf.new()
+            try:
+                for i in range(start, end):
+                    out_pdf.pages.append(src.pages[i])
+                out_pdf.save(str(part_path))
+            finally:
+                out_pdf.close()
+            created.append(part_path)
+            part_num += 1
+
+    zip_path_str = ""
+    if zip_output:
+        zp = Path(zip_output)
+        zp.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for f in created:
+                zf.write(f, arcname=f.name)
+        zip_path_str = str(zp)
+
+    return {
+        "files": [str(f) for f in created],
+        "count": len(created),
+        "zip_path": zip_path_str,
+    }
+
+
+def _build_watermark_overlay(
+    width: float,
+    height: float,
+    *,
+    text: str = "",
+    image_path: Optional[str | Path] = None,
+    font_size: float = 36.0,
+    opacity: float = 0.22,
+    angle: float = 35.0,
+    color: str = "#64748b",
+    tiled: bool = False,
+    image_scale: float = 0.35,
+) -> bytes:
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=(width, height))
+    opacity = max(0.03, min(float(opacity), 1.0))
+
+    if image_path:
+        img_p = Path(image_path)
+        if not img_p.is_file():
+            raise PDFEngineError(f"找不到浮水印圖片：{img_p}")
+        with Image.open(img_p) as im:
+            im_rgba = im.convert("RGBA")
+            r, g, b, a = im_rgba.split()
+            a = a.point(lambda px: int(px * opacity))
+            im_rgba.putalpha(a)
+            iw, ih = im_rgba.size
+            png_buf = io.BytesIO()
+            im_rgba.save(png_buf, format="PNG")
+            png_buf.seek(0)
+            reader = ImageReader(png_buf)
+
+        target_w = width * max(0.08, min(float(image_scale), 0.9))
+        target_h = target_w * (ih / iw)
+        positions = (
+            [(x, y) for x in (width * 0.25, width * 0.75) for y in (height * 0.25, height * 0.75)]
+            if tiled
+            else [(width / 2.0, height / 2.0)]
+        )
+        for cx, cy in positions:
+            c.saveState()
+            c.translate(cx, cy)
+            c.rotate(float(angle))
+            c.drawImage(reader, -target_w / 2.0, -target_h / 2.0, width=target_w, height=target_h, mask="auto")
+            c.restoreState()
+    else:
+        wm_text = (text or "").strip()
+        if not wm_text:
+            raise PDFEngineError("請輸入浮水印文字或選擇浮水印圖片。")
+        font_name = get_cjk_font_name()
+        c.setFont(font_name, float(font_size))
+        try:
+            c.setFillColor(HexColor(color))
+        except Exception:
+            c.setFillColor(HexColor("#64748b"))
+        c.setFillAlpha(opacity)
+
+        if tiled:
+            step_x = max(160.0, float(font_size) * max(4.0, len(wm_text) * 0.95))
+            step_y = max(130.0, float(font_size) * 4.2)
+            cols = max(2, int(math.ceil(width / step_x)) + 1)
+            rows = max(2, int(math.ceil(height / step_y)) + 1)
+            for row in range(rows):
+                for col in range(cols):
+                    cx = (col + (0.5 if row % 2 else 0.0)) * step_x
+                    cy = row * step_y + step_y * 0.4
+                    c.saveState()
+                    c.translate(cx, cy)
+                    c.rotate(float(angle))
+                    c.drawCentredString(0, 0, wm_text)
+                    c.restoreState()
+        else:
+            c.saveState()
+            c.translate(width / 2.0, height / 2.0)
+            c.rotate(float(angle))
+            c.drawCentredString(0, 0, wm_text)
+            c.restoreState()
+
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def _merge_overlay_onto_pdf(
+    input_path: str | Path,
+    output_path: str | Path,
+    overlay_builder: Callable[[int, int, float, float], Optional[bytes]],
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Apply per-page vector overlay PDFs cleanly onto a source PDF."""
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Normalize via pikepdf first so encrypted/quirky PDFs are always readable by pypdf
+    norm_buf = io.BytesIO()
+    with _open_pikepdf(input_path, password=password) as src:
+        src.save(norm_buf)
+    norm_buf.seek(0)
+
+    writer = pypdf.PdfWriter(clone_from=norm_buf)
+    total = len(writer.pages)
+
+    for idx, page in enumerate(writer.pages):
+        # Respect effective displayed page orientation
+        mb = page.mediabox
+        raw_w = float(mb.width)
+        raw_h = float(mb.height)
+        rot = int(page.get("/Rotate", 0) or 0) % 360
+        if rot in (90, 270):
+            page.transfer_rotation_to_content()
+            mb = page.mediabox
+            raw_w = float(mb.width)
+            raw_h = float(mb.height)
+
+        overlay_bytes = overlay_builder(idx, total, raw_w, raw_h)
+        if overlay_bytes:
+            ov_reader = pypdf.PdfReader(io.BytesIO(overlay_bytes))
+            page.merge_page(ov_reader.pages[0])
+
+    with open(out_path, "wb") as f:
+        writer.write(f)
+
+    return {
+        "output_path": str(out_path),
+        "page_count": total,
+        "size_bytes": out_path.stat().st_size,
+    }
+
+
+def apply_watermark(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    text: str = "",
+    image_path: Optional[str | Path] = None,
+    font_size: float = 36.0,
+    opacity: float = 0.22,
+    angle: float = 35.0,
+    color: str = "#64748b",
+    tiled: bool = False,
+    image_scale: float = 0.35,
+    page_indices: Optional[Sequence[int]] = None,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Stamp a text or image watermark onto specified (or all) pages."""
+    target_set = set(page_indices) if page_indices is not None else None
+
+    def builder(idx: int, total: int, w: float, h: float) -> Optional[bytes]:
+        if target_set is not None and idx not in target_set:
+            return None
+        return _build_watermark_overlay(
+            w,
+            h,
+            text=text,
+            image_path=image_path,
+            font_size=font_size,
+            opacity=opacity,
+            angle=angle,
+            color=color,
+            tiled=tiled,
+            image_scale=image_scale,
+        )
+
+    return _merge_overlay_onto_pdf(input_path, output_path, builder, password=password)
+
+
+def apply_header_footer(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    header_left: str = "",
+    header_center: str = "",
+    header_right: str = "",
+    footer_left: str = "",
+    footer_center: str = "",
+    footer_right: str = "",
+    start_number: int = 1,
+    font_size: float = 10.0,
+    margin_pt: float = 28.0,
+    color: str = "#334155",
+    page_indices: Optional[Sequence[int]] = None,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Add page numbers and/or custom headers & footers with Traditional Chinese support."""
+    fields = (header_left, header_center, header_right, footer_left, footer_center, footer_right)
+    if not any((f or "").strip() for f in fields):
+        raise PDFEngineError("請至少填寫一項頁首、頁尾或頁碼內容。")
+
+    target_set = set(page_indices) if page_indices is not None else None
+    font_name = get_cjk_font_name()
+
+    def fmt(tpl: str, n: int, total: int) -> str:
+        return (tpl or "").replace("{n}", str(n)).replace("{total}", str(total))
+
+    def builder(idx: int, total: int, w: float, h: float) -> Optional[bytes]:
+        if target_set is not None and idx not in target_set:
+            return None
+        page_num = start_number + idx
+        buf = io.BytesIO()
+        c = rl_canvas.Canvas(buf, pagesize=(w, h))
+        c.setFont(font_name, float(font_size))
+        try:
+            c.setFillColor(HexColor(color))
+        except Exception:
+            c.setFillColor(HexColor("#334155"))
+
+        top_y = h - float(margin_pt)
+        bot_y = float(margin_pt)
+        left_x = float(margin_pt)
+        center_x = w / 2.0
+        right_x = w - float(margin_pt)
+
+        hl = fmt(header_left, page_num, total)
+        hc = fmt(header_center, page_num, total)
+        hr = fmt(header_right, page_num, total)
+        fl = fmt(footer_left, page_num, total)
+        fc = fmt(footer_center, page_num, total)
+        fr = fmt(footer_right, page_num, total)
+
+        if hl:
+            c.drawString(left_x, top_y, hl)
+        if hc:
+            c.drawCentredString(center_x, top_y, hc)
+        if hr:
+            c.drawRightString(right_x, top_y, hr)
+        if fl:
+            c.drawString(left_x, bot_y, fl)
+        if fc:
+            c.drawCentredString(center_x, bot_y, fc)
+        if fr:
+            c.drawRightString(right_x, bot_y, fr)
+
+        c.showPage()
+        c.save()
+        return buf.getvalue()
+
+    return _merge_overlay_onto_pdf(input_path, output_path, builder, password=password)
+
+
+def _recompress_pdf_images(pdf: pikepdf.Pdf, max_dim: int, jpeg_quality: int) -> int:
+    """Downsample and recompress large raster images embedded inside a PDF."""
+    recompressed = 0
+    seen_objgens: set[tuple[int, int]] = set()
+    for page in pdf.pages:
+        resources = page.get("/Resources")
+        if not resources or "/XObject" not in resources:
+            continue
+        xobjects = resources["/XObject"]
+        for key in list(xobjects.keys()):
+            obj = xobjects[key]
+            if not isinstance(obj, pikepdf.Stream):
+                continue
+            if obj.get("/Subtype") != "/Image":
+                continue
+            if "/SMask" in obj or "/Mask" in obj:
+                continue  # Keep alpha-masked images intact to avoid visual artifacts
+            objgen = obj.objgen
+            if objgen != (0, 0):
+                if objgen in seen_objgens:
+                    continue
+                seen_objgens.add(objgen)
+            try:
+                pdf_img = pikepdf.PdfImage(obj)
+                pil_img = pdf_img.as_pil_image()
+            except Exception:
+                continue
+
+            if pil_img.mode not in ("RGB", "L"):
+                pil_img = pil_img.convert("RGB")
+            orig_w, orig_h = pil_img.size
+            if orig_w < 64 and orig_h < 64:
+                continue
+
+            new_img = pil_img
+            longest = max(orig_w, orig_h)
+            if longest > max_dim:
+                ratio = max_dim / float(longest)
+                new_size = (max(1, int(orig_w * ratio)), max(1, int(orig_h * ratio)))
+                new_img = pil_img.resize(new_size, Image.Resampling.LANCZOS)
+
+            out_buf = io.BytesIO()
+            new_img.save(out_buf, format="JPEG", quality=jpeg_quality, optimize=True)
+            jpeg_bytes = out_buf.getvalue()
+
+            # Replace only when actually smaller than existing stream data
+            try:
+                old_raw_len = len(obj.read_raw_bytes())
+            except Exception:
+                old_raw_len = len(jpeg_bytes) + 1
+            if len(jpeg_bytes) < old_raw_len:
+                obj.write(jpeg_bytes, filter=pikepdf.Name("/DCTDecode"))
+                obj["/Width"] = new_img.width
+                obj["/Height"] = new_img.height
+                obj["/BitsPerComponent"] = 8
+                obj["/ColorSpace"] = pikepdf.Name("/DeviceGray" if new_img.mode == "L" else "/DeviceRGB")
+                if "/DecodeParms" in obj:
+                    del obj["/DecodeParms"]
+                recompressed += 1
+    return recompressed
+
+
+def compress_pdf(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    level: str = "medium",
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Compress a PDF using lossless QPDF optimization + optional embedded image downsampling."""
+    src_path = Path(input_path)
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    orig_size = src_path.stat().st_size
+
+    level = (level or "medium").lower()
+    if level not in ("low", "medium", "high"):
+        raise PDFEngineError("無效的壓縮等級，請選擇 low、medium 或 high。")
+
+    with tempfile.TemporaryDirectory(prefix="foldpdf_cmp_") as tmp_dir:
+        tmp_out = Path(tmp_dir) / "compressed.pdf"
+        images_touched = 0
+        with _open_pikepdf(src_path, password=password) as pdf:
+            pdf.remove_unreferenced_resources()
+            if level == "medium":
+                images_touched = _recompress_pdf_images(pdf, max_dim=1600, jpeg_quality=75)
+            elif level == "high":
+                images_touched = _recompress_pdf_images(pdf, max_dim=1100, jpeg_quality=58)
+
+            pdf.save(
+                str(tmp_out),
+                compress_streams=True,
+                object_stream_mode=pikepdf.ObjectStreamMode.generate,
+                recompress_flate=True,
+                linearize=False,
+            )
+
+        # If high/medium ended up larger than lossless, fall back cleanly
+        if tmp_out.stat().st_size > orig_size and level != "low":
+            tmp_lossless = Path(tmp_dir) / "lossless.pdf"
+            with _open_pikepdf(src_path, password=password) as pdf:
+                pdf.remove_unreferenced_resources()
+                pdf.save(
+                    str(tmp_lossless),
+                    compress_streams=True,
+                    object_stream_mode=pikepdf.ObjectStreamMode.generate,
+                    recompress_flate=True,
+                )
+            if tmp_lossless.stat().st_size < tmp_out.stat().st_size:
+                tmp_out = tmp_lossless
+
+        out_path.write_bytes(tmp_out.read_bytes())
+
+    new_size = out_path.stat().st_size
+    saved = orig_size - new_size
+    pct = round((saved / orig_size) * 100.0, 1) if orig_size > 0 else 0.0
+    return {
+        "output_path": str(out_path),
+        "level": level,
+        "images_recompressed": images_touched,
+        "original_bytes": orig_size,
+        "compressed_bytes": new_size,
+        "saved_bytes": saved,
+        "saved_percent": pct,
+    }
+
+
+def protect_pdf(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    user_password: str = "",
+    owner_password: str = "",
+    allow_print: bool = True,
+    allow_copy: bool = True,
+    allow_modify: bool = False,
+    current_password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Encrypt a PDF using AES-256 (PDF 2.0 / R=6)."""
+    if not user_password and not owner_password:
+        raise PDFEngineError("請至少設定「開啟密碼」或「權限密碼」。")
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    owner_pw = owner_password or user_password
+    perms = pikepdf.Permissions(
+        print_lowres=allow_print,
+        print_highres=allow_print,
+        extract=allow_copy,
+        modify_assembly=allow_modify,
+        modify_annotation=allow_modify,
+        modify_form=allow_modify,
+        modify_other=allow_modify,
+    )
+    enc = pikepdf.Encryption(user=user_password, owner=owner_pw, R=6, allow=perms)
+    with _open_pikepdf(input_path, password=current_password) as pdf:
+        pdf.save(str(out_path), encryption=enc)
+
+    return {
+        "output_path": str(out_path),
+        "size_bytes": out_path.stat().st_size,
+        "encrypted": True,
+    }
+
+
+def unprotect_pdf(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    password: str,
+) -> dict[str, Any]:
+    """Remove password protection from a PDF given the valid password."""
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with _open_pikepdf(input_path, password=password) as pdf:
+        pdf.save(str(out_path))
+    return {
+        "output_path": str(out_path),
+        "size_bytes": out_path.stat().st_size,
+        "encrypted": False,
+    }
+
+
+def pdf_to_images(
+    input_path: str | Path,
+    output_dir: str | Path,
+    *,
+    fmt: str = "png",
+    dpi: int = 150,
+    page_indices: Optional[Sequence[int]] = None,
+    base_name: str = "page",
+    password: Optional[str] = None,
+    zip_output: Optional[str | Path] = None,
+) -> dict[str, Any]:
+    """Export PDF pages to PNG or JPEG images, optionally bundled into a ZIP."""
+    fmt = (fmt or "png").lower()
+    if fmt == "jpeg":
+        fmt = "jpg"
+    if fmt not in ("png", "jpg"):
+        raise PDFEngineError("僅支援輸出 PNG 或 JPG 圖片格式。")
+    dpi = max(72, min(int(dpi), 400))
+    scale = dpi / 72.0
+
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    created: list[Path] = []
+
+    try:
+        doc = pdfium.PdfDocument(str(input_path), password=password or None)
+    except pdfium.PdfiumError as exc:
+        if "password" in str(exc).lower():
+            raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
+        raise PDFEngineError(f"無法讀取 PDF：{exc}") from exc
+
+    try:
+        total = len(doc)
+        targets = list(range(total)) if page_indices is None else list(page_indices)
+        if not targets:
+            raise PDFEngineError("沒有要匯出的頁面。")
+        for idx in targets:
+            if idx < 0 or idx >= total:
+                raise PDFEngineError(f"頁碼超出範圍（1–{total}）：{idx + 1}")
+            page = doc[idx]
+            try:
+                bitmap = page.render(scale=scale)
+                pil_img = bitmap.to_pil()
+            finally:
+                page.close()
+
+            out_file = out_dir / f"{base_name}_p{idx + 1:03d}.{fmt}"
+            if fmt == "jpg":
+                pil_img.convert("RGB").save(out_file, format="JPEG", quality=92, optimize=True)
+            else:
+                pil_img.save(out_file, format="PNG")
+            created.append(out_file)
+    finally:
+        doc.close()
+
+    zip_path_str = ""
+    if zip_output:
+        zp = Path(zip_output)
+        zp.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for f in created:
+                zf.write(f, arcname=f.name)
+        zip_path_str = str(zp)
+
+    return {
+        "files": [str(f) for f in created],
+        "count": len(created),
+        "zip_path": zip_path_str,
+    }

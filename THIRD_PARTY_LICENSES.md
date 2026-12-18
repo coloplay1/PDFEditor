@@ -1,0 +1,39 @@
+# 第三方開源元件授權清冊（Third-Party Licenses）
+
+FoldPDF 以企業內部安心商用、無版權爭議為設計原則。所有底層元件皆採用寬鬆開源授權（MIT、Apache 2.0、BSD、MPL 2.0、SIL OFL 1.1），**不包含任何 GPL 或 AGPL 強制開源傳染性套件，亦不打包任何具版權限制之商用作業系統字型**。
+
+## 核心 PDF 與影像引擎
+
+| 元件名稱 | 用途 | 授權條款 | 專案網址 |
+| :--- | :--- | :--- | :--- |
+| **pypdfium2** / **PDFium** | 高速 PDF 頁面渲染與文字座標擷取 | Apache-2.0 / BSD-3-Clause | https://github.com/pypdfium2-team/pypdfium2 |
+| **pikepdf** | PDF 結構操作、AES-256 加密／解密、串流最佳化 | MPL-2.0 | https://github.com/pikepdf/pikepdf |
+| **QPDF**（隨 pikepdf 內建） | 底層 PDF 結構檢查、重組與加密引擎 | Apache-2.0 | https://github.com/qpdf/qpdf |
+| **pypdf** | PDF 頁面合併、拆分、書籤與表單讀寫 | BSD-3-Clause | https://github.com/py-pdf/pypdf |
+| **Pillow** | 圖片轉 PDF、PDF 轉圖片與影像重採樣壓縮 | MIT-CMU | https://python-pillow.org/ |
+| **ReportLab** | 浮水印、頁碼、頁首頁尾與註解疊加向量繪製 | BSD-3-Clause | https://www.reportlab.com/ |
+
+## Windows 桌面外殼與系統整合
+
+| 元件名稱 | 用途 | 授權條款 | 專案網址 |
+| :--- | :--- | :--- | :--- |
+| **pywebview** | 呼叫 Windows 系統內建 Edge WebView2 顯示桌面介面 | BSD-3-Clause | https://github.com/r0x0r/pywebview |
+| **pywin32** | 呼叫本機已授權之 Microsoft Office COM 介面進行轉檔與建立 Windows 捷徑 | PSF-2.0 | https://github.com/mhammond/pywin32 |
+
+## 開源繁體中文字型
+
+| 字型名稱 | 用途 | 授權條款 | 來源 |
+| :--- | :--- | :--- | :--- |
+| **Noto Sans TC（思源黑體繁中）** | 浮水印、頁碼、頁首頁尾與編輯疊加文字繪製 | SIL Open Font License 1.1 | https://github.com/notofonts/noto-cjk |
+
+## 未來階段預定整合元件（Phase 3）
+
+| 元件名稱 | 用途 | 授權條款 | 專案網址 |
+| :--- | :--- | :--- | :--- |
+| **RapidOCR（ONNX Runtime）** | 全離線繁體中文／英文掃描檔 OCR 文字辨識 | Apache-2.0 | https://github.com/RapidAI/RapidOCR |
+
+## 合規注意事項
+
+1. **Office 轉檔機制**：FoldPDF 本身不包含 Microsoft Office 程式碼，僅透過 Windows 標準 COM 介面呼叫使用者電腦上已合法安裝之 Microsoft Office（或免費開源之 LibreOffice）進行本機檔案轉換。
+2. **完全離線運作**：所有 PDF 處理均於本機完成，絕不上傳任何公司文件至外部伺服器。
+3. **字型合規**：Windows 免安裝發行包內建 SIL OFL 1.1 開源繁體中文字型，不重散布 Windows 專有字型（如標楷體、微軟正黑體）。

@@ -1,0 +1,11 @@
+[project]
+name = "foldpdf"
+version = "0.1.0"
+description = "Offline Windows PDF Editor and Batch Folder Merger (Commercial-safe Open Source)"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

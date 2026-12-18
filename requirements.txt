@@ -1,0 +1,5 @@
+pypdfium2>=4.30.0
+pikepdf>=9.0.0
+pypdf>=5.0.0
+pillow>=10.4.0
+reportlab>=4.2.0

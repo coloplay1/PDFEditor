@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+*.spec
+
+# FoldPDF runtime & bundled fonts downloaded during build
+foldpdf/assets/fonts/*.ttf
+foldpdf/assets/fonts/*.otf
+foldpdf/assets/fonts/*.ttc
+logs/
+*.log
+
+# Node / Playwright test artifacts
+node_modules/
+test-results/
+playwright-report/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,527 @@
+"""Non-destructive document editing session and batch merge queue for FoldPDF."""
+
+from __future__ import annotations
+
+import copy
+import os
+import shutil
+import tempfile
+import threading
+import uuid
+from collections import OrderedDict
+from pathlib import Path
+from typing import Any, Optional, Sequence
+
+from .office_converter import convert_office_to_pdf, is_office_file
+from .pdf_engine import (
+    IMAGE_EXTS,
+    SUPPORTED_MERGE_EXTS,
+    PDFEngineError,
+    assemble_document,
+    classify_file,
+    image_to_pdf_bytes,
+    inspect_pdf,
+    natural_sort_key,
+    render_blank_page_png,
+    render_page_png,
+)
+
+
+def _expand_paths(paths: Sequence[str | Path], recursive: bool = False) -> list[Path]:
+    """Expand files and directories into supported mergeable file paths."""
+    expanded: list[Path] = []
+    for raw in paths:
+        p = Path(raw)
+        if p.is_file():
+            if p.suffix.lower() in SUPPORTED_MERGE_EXTS:
+                expanded.append(p)
+        elif p.is_dir():
+            iterator = p.rglob("*") if recursive else p.iterdir()
+            children = [
+                c for c in iterator if c.is_file() and c.suffix.lower() in SUPPORTED_MERGE_EXTS
+            ]
+            children.sort(key=lambda item: natural_sort_key(item.name))
+            expanded.extend(children)
+    return expanded
+
+
+class DocumentSession:
+    """Tracks the currently open PDF, virtual page plan, undo/redo history, and render cache."""
+
+    MAX_HISTORY = 40
+    MAX_RENDER_CACHE = 80
+
+    def __init__(self, work_dir: Optional[Path] = None) -> None:
+        self._lock = threading.RLock()
+        self._owns_work_dir = work_dir is None
+        self.work_dir = work_dir or Path(tempfile.mkdtemp(prefix="foldpdf_session_"))
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+
+        self.doc_name: str = ""
+        self.origin_path: str = ""
+        self.sources: dict[str, Path] = {}
+        self.source_passwords: dict[str, str] = {}
+        self.pages: list[dict[str, Any]] = []
+        self.dirty: bool = False
+        self._undo_stack: list[list[dict[str, Any]]] = []
+        self._redo_stack: list[list[dict[str, Any]]] = []
+        self._render_cache: OrderedDict[tuple[str, float, int], bytes] = OrderedDict()
+
+    def close(self) -> None:
+        with self._lock:
+            self._render_cache.clear()
+            if self._owns_work_dir:
+                shutil.rmtree(self.work_dir, ignore_errors=True)
+
+    def _clear_doc_state(self) -> None:
+        self.doc_name = ""
+        self.origin_path = ""
+        self.sources.clear()
+        self.source_passwords.clear()
+        self.pages.clear()
+        self.dirty = False
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._render_cache.clear()
+
+    def _push_history(self) -> None:
+        self._undo_stack.append(copy.deepcopy(self.pages))
+        if len(self._undo_stack) > self.MAX_HISTORY:
+            self._undo_stack.pop(0)
+        self._redo_stack.clear()
+
+    def _register_source_pdf(self, pdf_path: Path, password: str = "") -> tuple[str, dict[str, Any]]:
+        src_id = uuid.uuid4().hex[:10]
+        local_copy = self.work_dir / f"src_{src_id}.pdf"
+        shutil.copy2(pdf_path, local_copy)
+        info = inspect_pdf(local_copy, password=password)
+        self.sources[src_id] = local_copy
+        if password:
+            self.source_passwords[src_id] = password
+        return src_id, info
+
+    def _ingest_any_as_pdf(self, path: Path, password: str = "", image_page_mode: str = "a4") -> Path:
+        kind = classify_file(path)
+        if kind == "pdf":
+            return path
+        if kind == "image":
+            out = self.work_dir / f"img_{uuid.uuid4().hex[:10]}.pdf"
+            out.write_bytes(image_to_pdf_bytes(path, page_mode=image_page_mode))
+            return out
+        if kind == "office":
+            out = self.work_dir / f"off_{uuid.uuid4().hex[:10]}.pdf"
+            convert_office_to_pdf(path, out)
+            return out
+        raise PDFEngineError(f"不支援開啟此檔案格式：{path.suffix or '(無副檔名)'}")
+
+    def open_path(self, path: str | Path, password: str = "", display_name: Optional[str] = None) -> dict[str, Any]:
+        p = Path(path)
+        if not p.is_file():
+            raise PDFEngineError(f"找不到檔案：{p}")
+        with self._lock:
+            ingested = self._ingest_any_as_pdf(p, password=password)
+            # Validate before clearing existing open document
+            tmp_id = uuid.uuid4().hex[:10]
+            tmp_copy = self.work_dir / f"src_{tmp_id}.pdf"
+            shutil.copy2(ingested, tmp_copy)
+            info = inspect_pdf(tmp_copy, password=password)
+
+            self._clear_doc_state()
+            self.sources[tmp_id] = tmp_copy
+            if password:
+                self.source_passwords[tmp_id] = password
+            self.doc_name = display_name or (p.stem + ".pdf")
+            self.origin_path = str(p) if classify_file(p) == "pdf" else ""
+            for page_info in info["pages"]:
+                self.pages.append(
+                    {
+                        "uid": uuid.uuid4().hex[:10],
+                        "source_id": tmp_id,
+                        "page_index": page_info["index"],
+                        "rotation": 0,
+                        "is_blank": False,
+                        "width": page_info["width"],
+                        "height": page_info["height"],
+                    }
+                )
+            return self.get_state()
+
+    def open_bytes(self, data: bytes, filename: str, password: str = "") -> dict[str, Any]:
+        safe_ext = Path(filename).suffix.lower() or ".pdf"
+        staged = self.work_dir / f"upload_{uuid.uuid4().hex[:10]}{safe_ext}"
+        staged.write_bytes(data)
+        return self.open_path(staged, password=password, display_name=Path(filename).stem + ".pdf")
+
+    def insert_path(
+        self,
+        path: str | Path,
+        *,
+        at_index: Optional[int] = None,
+        password: str = "",
+        image_page_mode: str = "a4",
+    ) -> dict[str, Any]:
+        p = Path(path)
+        if not p.is_file():
+            raise PDFEngineError(f"找不到要插入的檔案：{p}")
+        with self._lock:
+            ingested = self._ingest_any_as_pdf(p, password=password, image_page_mode=image_page_mode)
+            src_id, info = self._register_source_pdf(ingested, password=password)
+            new_entries = [
+                {
+                    "uid": uuid.uuid4().hex[:10],
+                    "source_id": src_id,
+                    "page_index": page_info["index"],
+                    "rotation": 0,
+                    "is_blank": False,
+                    "width": page_info["width"],
+                    "height": page_info["height"],
+                }
+                for page_info in info["pages"]
+            ]
+            self._push_history()
+            if not self.doc_name:
+                self.doc_name = p.stem + ".pdf"
+            pos = len(self.pages) if at_index is None else max(0, min(int(at_index), len(self.pages)))
+            self.pages[pos:pos] = new_entries
+            self.dirty = True
+            return self.get_state()
+
+    def insert_bytes(
+        self,
+        data: bytes,
+        filename: str,
+        *,
+        at_index: Optional[int] = None,
+        password: str = "",
+        image_page_mode: str = "a4",
+    ) -> dict[str, Any]:
+        safe_ext = Path(filename).suffix.lower() or ".pdf"
+        staged = self.work_dir / f"insert_{uuid.uuid4().hex[:10]}{safe_ext}"
+        staged.write_bytes(data)
+        return self.insert_path(staged, at_index=at_index, password=password, image_page_mode=image_page_mode)
+
+    def insert_blank_page(
+        self,
+        *,
+        at_index: Optional[int] = None,
+        preset: str = "match",
+    ) -> dict[str, Any]:
+        with self._lock:
+            pos = len(self.pages) if at_index is None else max(0, min(int(at_index), len(self.pages)))
+            width, height = 595.28, 841.89
+            if preset == "a4_landscape":
+                width, height = 841.89, 595.28
+            elif preset == "match" and self.pages:
+                ref = self.pages[max(0, min(pos - 1, len(self.pages) - 1))]
+                width, height = float(ref["width"]), float(ref["height"])
+
+            self._push_history()
+            if not self.doc_name:
+                self.doc_name = "未命名文件.pdf"
+            self.pages.insert(
+                pos,
+                {
+                    "uid": uuid.uuid4().hex[:10],
+                    "source_id": "",
+                    "page_index": -1,
+                    "rotation": 0,
+                    "is_blank": True,
+                    "width": round(width, 2),
+                    "height": round(height, 2),
+                },
+            )
+            self.dirty = True
+            return self.get_state()
+
+    def reorder_pages(self, ordered_uids: Sequence[str]) -> dict[str, Any]:
+        with self._lock:
+            if len(ordered_uids) != len(self.pages):
+                raise PDFEngineError("頁面排序清單與目前總頁數不相符。")
+            by_uid = {p["uid"]: p for p in self.pages}
+            new_order = []
+            for uid in ordered_uids:
+                if uid not in by_uid:
+                    raise PDFEngineError(f"無效的頁面識別碼：{uid}")
+                new_order.append(by_uid[uid])
+            if [p["uid"] for p in new_order] == [p["uid"] for p in self.pages]:
+                return self.get_state()
+            self._push_history()
+            self.pages = new_order
+            self.dirty = True
+            return self.get_state()
+
+    def rotate_pages(self, uids: Sequence[str], delta_degrees: int = 90) -> dict[str, Any]:
+        with self._lock:
+            target = set(uids)
+            if not target:
+                raise PDFEngineError("請先選擇要旋轉的頁面。")
+            delta = int(delta_degrees) % 360
+            if delta not in (0, 90, 180, 270):
+                raise PDFEngineError("旋轉角度必須為 90 度的倍數。")
+            self._push_history()
+            changed = 0
+            for page in self.pages:
+                if page["uid"] in target:
+                    page["rotation"] = (int(page["rotation"]) + delta) % 360
+                    if delta in (90, 270):
+                        page["width"], page["height"] = page["height"], page["width"]
+                    changed += 1
+            if changed == 0:
+                self._undo_stack.pop()
+                raise PDFEngineError("找不到指定的頁面。")
+            self.dirty = True
+            return self.get_state()
+
+    def delete_pages(self, uids: Sequence[str]) -> dict[str, Any]:
+        with self._lock:
+            target = set(uids)
+            if not target:
+                raise PDFEngineError("請先選擇要刪除的頁面。")
+            remaining = [p for p in self.pages if p["uid"] not in target]
+            if len(remaining) == len(self.pages):
+                raise PDFEngineError("找不到要刪除的頁面。")
+            if len(remaining) == 0:
+                raise PDFEngineError("至少需要保留一頁，無法刪除全部頁面。")
+            self._push_history()
+            self.pages = remaining
+            self.dirty = True
+            return self.get_state()
+
+    def undo(self) -> dict[str, Any]:
+        with self._lock:
+            if not self._undo_stack:
+                return self.get_state()
+            self._redo_stack.append(copy.deepcopy(self.pages))
+            self.pages = self._undo_stack.pop()
+            self.dirty = True
+            return self.get_state()
+
+    def redo(self) -> dict[str, Any]:
+        with self._lock:
+            if not self._redo_stack:
+                return self.get_state()
+            self._undo_stack.append(copy.deepcopy(self.pages))
+            self.pages = self._redo_stack.pop()
+            self.dirty = True
+            return self.get_state()
+
+    def render_page(self, uid: str, scale: float = 1.2) -> bytes:
+        with self._lock:
+            page = next((p for p in self.pages if p["uid"] == uid), None)
+            if page is None:
+                raise PDFEngineError(f"找不到頁面：{uid}")
+            rounded_scale = round(max(0.2, min(float(scale), 3.0)), 2)
+            rot = int(page["rotation"]) % 360
+            cache_key = (uid, rounded_scale, rot)
+            if cache_key in self._render_cache:
+                self._render_cache.move_to_end(cache_key)
+                return self._render_cache[cache_key]
+
+            is_blank = bool(page["is_blank"])
+            width = float(page["width"])
+            height = float(page["height"])
+            src_id = page["source_id"]
+            page_index = int(page["page_index"])
+            src_path = self.sources.get(src_id)
+            pw = self.source_passwords.get(src_id, "")
+
+        if is_blank:
+            png = render_blank_page_png(width, height, scale=rounded_scale)
+        else:
+            if not src_path:
+                raise PDFEngineError("來源檔案不存在。")
+            png = render_page_png(
+                src_path,
+                page_index=page_index,
+                scale=rounded_scale,
+                extra_rotation=rot,
+                password=pw,
+            )
+
+        with self._lock:
+            self._render_cache[cache_key] = png
+            while len(self._render_cache) > self.MAX_RENDER_CACHE:
+                self._render_cache.popitem(last=False)
+        return png
+
+    def export_assembled_pdf(self, output_path: str | Path, mark_clean: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if not self.pages:
+                raise PDFEngineError("目前沒有開啟任何文件。")
+            sources_copy = dict(self.sources)
+            plan_copy = copy.deepcopy(self.pages)
+            pw_copy = dict(self.source_passwords)
+
+        result = assemble_document(
+            sources_copy,
+            plan_copy,
+            output_path,
+            source_passwords=pw_copy,
+        )
+        if mark_clean:
+            with self._lock:
+                self.dirty = False
+                self.origin_path = str(Path(output_path).resolve())
+                self.doc_name = Path(output_path).name
+        return result
+
+    def materialize_temp_pdf(self) -> Path:
+        """Assemble current virtual pages to a temp PDF for downstream tools (watermark/split/compress/etc.)."""
+        out = self.work_dir / f"snapshot_{uuid.uuid4().hex[:10]}.pdf"
+        self.export_assembled_pdf(out, mark_clean=False)
+        return out
+
+    def get_state(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "has_document": len(self.pages) > 0,
+                "doc_name": self.doc_name,
+                "origin_path": self.origin_path,
+                "page_count": len(self.pages),
+                "dirty": self.dirty,
+                "can_undo": len(self._undo_stack) > 0,
+                "can_redo": len(self._redo_stack) > 0,
+                "pages": [
+                    {
+                        "uid": p["uid"],
+                        "page_number": i + 1,
+                        "rotation": p["rotation"],
+                        "is_blank": p["is_blank"],
+                        "width": p["width"],
+                        "height": p["height"],
+                    }
+                    for i, p in enumerate(self.pages)
+                ],
+            }
+
+
+class MergeQueue:
+    """Manages files queued for batch merging (including Windows multi-select IPC deliveries)."""
+
+    def __init__(self, staging_dir: Optional[Path] = None) -> None:
+        self._lock = threading.RLock()
+        self._owns_dir = staging_dir is None
+        self.staging_dir = staging_dir or Path(tempfile.mkdtemp(prefix="foldpdf_queue_"))
+        self.staging_dir.mkdir(parents=True, exist_ok=True)
+        self.items: list[dict[str, Any]] = []
+        self.incoming_seq: int = 0
+        self.last_incoming_mode: str = ""
+
+    def close(self) -> None:
+        with self._lock:
+            if self._owns_dir:
+                shutil.rmtree(self.staging_dir, ignore_errors=True)
+
+    def _build_item(self, path: Path, display_name: Optional[str] = None) -> dict[str, Any]:
+        kind = classify_file(path)
+        size = path.stat().st_size if path.is_file() else 0
+        mtime = path.stat().st_mtime if path.is_file() else 0.0
+        pages: Optional[int] = None
+        encrypted = False
+        if kind == "pdf":
+            try:
+                info = inspect_pdf(path)
+                pages = info["page_count"]
+                encrypted = info["is_encrypted"]
+            except Exception:
+                encrypted = True
+                pages = None
+        elif kind == "image":
+            pages = 1
+        return {
+            "id": uuid.uuid4().hex[:10],
+            "path": str(path.resolve()),
+            "name": display_name or path.name,
+            "kind": kind,
+            "ext": path.suffix.lower(),
+            "size_bytes": size,
+            "mtime": mtime,
+            "pages": pages,
+            "encrypted": encrypted,
+        }
+
+    def add_paths(
+        self,
+        paths: Sequence[str | Path],
+        *,
+        recursive: bool = False,
+        from_external: bool = False,
+    ) -> dict[str, Any]:
+        expanded = _expand_paths(paths, recursive=recursive)
+        skipped: list[str] = []
+        for raw in paths:
+            p = Path(raw)
+            if p.is_file() and p.suffix.lower() not in SUPPORTED_MERGE_EXTS:
+                skipped.append(p.name)
+
+        added_items: list[dict[str, Any]] = []
+        with self._lock:
+            existing_paths = {it["path"] for it in self.items}
+            for p in expanded:
+                resolved = str(p.resolve())
+                if from_external and resolved in existing_paths:
+                    continue
+                item = self._build_item(p)
+                self.items.append(item)
+                added_items.append(item)
+                existing_paths.add(resolved)
+            if from_external and added_items:
+                self.incoming_seq += 1
+                self.last_incoming_mode = "merge"
+            state = self.get_state()
+        state["added_count"] = len(added_items)
+        state["skipped"] = skipped
+        return state
+
+    def add_uploaded_file(self, filename: str, data: bytes) -> dict[str, Any]:
+        safe_name = Path(filename).name
+        ext = Path(safe_name).suffix.lower()
+        if ext not in SUPPORTED_MERGE_EXTS:
+            raise PDFEngineError(f"不支援的合併格式：{safe_name}")
+        staged = self.staging_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
+        staged.write_bytes(data)
+        with self._lock:
+            item = self._build_item(staged, display_name=safe_name)
+            self.items.append(item)
+            return self.get_state()
+
+    def reorder(self, ordered_ids: Sequence[str]) -> dict[str, Any]:
+        with self._lock:
+            by_id = {it["id"]: it for it in self.items}
+            new_list = [by_id[i] for i in ordered_ids if i in by_id]
+            if len(new_list) == len(self.items):
+                self.items = new_list
+            return self.get_state()
+
+    def sort_items(self, by: str = "name", reverse: bool = False) -> dict[str, Any]:
+        with self._lock:
+            if by == "mtime":
+                self.items.sort(key=lambda it: (it["mtime"], natural_sort_key(it["name"])), reverse=reverse)
+            elif by == "size":
+                self.items.sort(key=lambda it: (it["size_bytes"], natural_sort_key(it["name"])), reverse=reverse)
+            else:
+                self.items.sort(key=lambda it: natural_sort_key(it["name"]), reverse=reverse)
+            return self.get_state()
+
+    def remove(self, item_id: str) -> dict[str, Any]:
+        with self._lock:
+            self.items = [it for it in self.items if it["id"] != item_id]
+            return self.get_state()
+
+    def clear(self) -> dict[str, Any]:
+        with self._lock:
+            self.items.clear()
+            return self.get_state()
+
+    def get_file_paths(self) -> list[str]:
+        with self._lock:
+            return [it["path"] for it in self.items]
+
+    def get_state(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "count": len(self.items),
+                "incoming_seq": self.incoming_seq,
+                "last_incoming_mode": self.last_incoming_mode,
+                "items": copy.deepcopy(self.items),
+            }

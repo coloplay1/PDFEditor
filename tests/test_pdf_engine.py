@@ -1,0 +1,182 @@
+"""Unit and integration tests for FoldPDF core PDF engine using synthetic fixtures."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from pathlib import Path
+
+import pikepdf
+import pytest
+from PIL import Image, ImageDraw
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas as rl_canvas
+
+from foldpdf.pdf_engine import (
+    PDFEngineError,
+    PasswordRequiredError,
+    apply_header_footer,
+    apply_watermark,
+    compress_pdf,
+    inspect_pdf,
+    merge_files,
+    natural_sort_key,
+    parse_page_ranges,
+    pdf_to_images,
+    protect_pdf,
+    render_page_png,
+    split_pdf_every_n,
+    split_pdf_extract,
+    unprotect_pdf,
+)
+
+
+def _make_sample_pdf(path: Path, num_pages: int = 3, with_big_image: bool = False) -> Path:
+    c = rl_canvas.Canvas(str(path), pagesize=A4)
+    for i in range(1, num_pages + 1):
+        c.setFont("Helvetica", 20)
+        c.drawString(72, 760, f"Synthetic Page {i}")
+        if with_big_image:
+            # Uncompressed-looking noisy RGB image so compression has meaningful savings
+            img = Image.new("RGB", (1800, 1200), (240, 245, 255))
+            draw = ImageDraw.Draw(img)
+            for k in range(0, 1800, 30):
+                draw.line([(k, 0), (1800 - k, 1200)], fill=(40 + (k % 180), 90, 200), width=4)
+            tmp_img = path.parent / f"_tmp_img_{i}.png"
+            img.save(tmp_img, format="PNG")
+            c.drawImage(str(tmp_img), 60, 200, width=460, height=310)
+            tmp_img.unlink(missing_ok=True)
+        c.showPage()
+    c.save()
+    return path
+
+
+def _make_sample_image(path: Path, fmt: str = "PNG", size=(640, 480)) -> Path:
+    img = Image.new("RGBA" if fmt == "PNG" else "RGB", size, (37, 99, 235, 200) if fmt == "PNG" else (37, 99, 235))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([40, 40, size[0] - 40, size[1] - 40], outline=(255, 255, 255), width=6)
+    img.save(path, format=fmt)
+    return path
+
+
+def test_parse_page_ranges_and_natural_sort():
+    assert parse_page_ranges("1-3, 5, 8-9", 10) == [0, 1, 2, 4, 7, 8]
+    assert parse_page_ranges("3-1, 2", 5) == [2, 1, 0]
+    with pytest.raises(PDFEngineError):
+        parse_page_ranges("1-12", 5)
+    with pytest.raises(PDFEngineError):
+        parse_page_ranges("abc", 5)
+
+    names = ["doc10.pdf", "doc2.pdf", "doc1.pdf", "doc20.pdf"]
+    assert sorted(names, key=natural_sort_key) == ["doc1.pdf", "doc2.pdf", "doc10.pdf", "doc20.pdf"]
+
+
+def test_inspect_and_render_png(tmp_path: Path):
+    pdf = _make_sample_pdf(tmp_path / "sample.pdf", num_pages=2)
+    info = inspect_pdf(pdf)
+    assert info["page_count"] == 2
+    assert info["is_encrypted"] is False
+
+    png = render_page_png(pdf, 0, scale=1.0, extra_rotation=90)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    with Image.open(io.BytesIO(png)) as im:
+        assert im.width > im.height  # rotated A4 portrait becomes landscape
+
+
+def test_merge_mixed_pdf_and_images_with_bookmarks(tmp_path: Path):
+    p1 = _make_sample_pdf(tmp_path / "01_report.pdf", num_pages=2)
+    p2 = _make_sample_image(tmp_path / "02_scan.png", fmt="PNG")
+    p3 = _make_sample_image(tmp_path / "03_photo.jpg", fmt="JPEG", size=(900, 600))
+    # Multi-page TIFF
+    tif_path = tmp_path / "04_multi.tiff"
+    f1 = Image.new("RGB", (400, 300), (200, 50, 50))
+    f2 = Image.new("RGB", (400, 300), (50, 200, 50))
+    f1.save(tif_path, format="TIFF", save_all=True, append_images=[f2])
+
+    out = tmp_path / "merged.pdf"
+    res = merge_files([p1, p2, p3, tif_path], out, add_bookmarks=True, image_page_mode="a4")
+    assert res["total_pages"] == 6  # 2 + 1 + 1 + 2
+    assert inspect_pdf(out)["page_count"] == 6
+
+    with pikepdf.open(out) as merged:
+        with merged.open_outline() as outline:
+            titles = [item.title for item in outline.root]
+    assert titles == ["01_report", "02_scan", "03_photo", "04_multi"]
+
+
+def test_split_extract_and_every_n(tmp_path: Path):
+    src = _make_sample_pdf(tmp_path / "five.pdf", num_pages=5)
+    extracted = tmp_path / "extracted.pdf"
+    res = split_pdf_extract(src, [0, 2, 4], extracted)
+    assert res["page_count"] == 3
+    assert inspect_pdf(extracted)["page_count"] == 3
+
+    zip_out = tmp_path / "chunks.zip"
+    split_res = split_pdf_every_n(src, 2, tmp_path / "parts", base_name="five", zip_output=zip_out)
+    assert split_res["count"] == 3  # 2, 2, 1
+    assert zip_out.is_file()
+    with zipfile.ZipFile(zip_out) as zf:
+        assert len(zf.namelist()) == 3
+
+
+def test_traditional_chinese_watermark_and_header_footer(tmp_path: Path):
+    src = _make_sample_pdf(tmp_path / "doc.pdf", num_pages=2)
+    wm_out = tmp_path / "wm_text.pdf"
+    apply_watermark(src, wm_out, text="機密文件 僅供內部參考", tiled=True, opacity=0.25)
+    assert inspect_pdf(wm_out)["page_count"] == 2
+    assert render_page_png(wm_out, 0, scale=0.8).startswith(b"\x89PNG")
+
+    logo = _make_sample_image(tmp_path / "logo.png", fmt="PNG", size=(200, 120))
+    wm_img_out = tmp_path / "wm_img.pdf"
+    apply_watermark(src, wm_img_out, image_path=logo, opacity=0.3)
+    assert inspect_pdf(wm_img_out)["page_count"] == 2
+
+    hf_out = tmp_path / "hf.pdf"
+    apply_header_footer(
+        src,
+        hf_out,
+        header_center="FoldPDF 測試文件",
+        footer_center="第 {n} 頁 / 共 {total} 頁",
+        start_number=1,
+    )
+    assert inspect_pdf(hf_out)["page_count"] == 2
+    assert render_page_png(hf_out, 1, scale=0.8).startswith(b"\x89PNG")
+
+
+def test_compress_reduces_heavy_image_pdf(tmp_path: Path):
+    heavy = _make_sample_pdf(tmp_path / "heavy.pdf", num_pages=2, with_big_image=True)
+    out = tmp_path / "compressed.pdf"
+    res = compress_pdf(heavy, out, level="high")
+    assert res["compressed_bytes"] < res["original_bytes"]
+    assert res["saved_percent"] > 10.0
+    assert inspect_pdf(out)["page_count"] == 2
+
+
+def test_protect_and_unprotect_aes256(tmp_path: Path):
+    src = _make_sample_pdf(tmp_path / "plain.pdf", num_pages=2)
+    locked = tmp_path / "locked.pdf"
+    protect_pdf(src, locked, user_password="Secret123!", allow_print=True, allow_copy=False)
+
+    with pytest.raises(PasswordRequiredError):
+        inspect_pdf(locked)
+
+    info = inspect_pdf(locked, password="Secret123!")
+    assert info["is_encrypted"] is True
+    assert info["page_count"] == 2
+
+    unlocked = tmp_path / "unlocked.pdf"
+    unprotect_pdf(locked, unlocked, password="Secret123!")
+    info_open = inspect_pdf(unlocked)
+    assert info_open["is_encrypted"] is False
+    assert info_open["page_count"] == 2
+
+
+def test_pdf_to_images_and_zip(tmp_path: Path):
+    src = _make_sample_pdf(tmp_path / "imgs.pdf", num_pages=2)
+    zip_out = tmp_path / "imgs.zip"
+    res = pdf_to_images(src, tmp_path / "out_imgs", fmt="jpg", dpi=120, zip_output=zip_out)
+    assert res["count"] == 2
+    with zipfile.ZipFile(zip_out) as zf:
+        names = zf.namelist()
+        assert len(names) == 2
+        assert all(n.endswith(".jpg") for n in names)

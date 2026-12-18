@@ -1,0 +1,746 @@
+"""Local-only HTTP API server powering the FoldPDF desktop UI and IPC receiver."""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import os
+import secrets
+import shutil
+import tempfile
+import threading
+import urllib.parse
+import uuid
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from . import APP_NAME, APP_TAGLINE, APP_VERSION
+from .fonts import get_font_info
+from .office_converter import detect_office_capabilities
+from .pdf_engine import (
+    PDFEngineError,
+    PasswordRequiredError,
+    apply_header_footer,
+    apply_watermark,
+    compress_pdf,
+    merge_files,
+    parse_page_ranges,
+    pdf_to_images,
+    protect_pdf,
+    split_pdf_every_n,
+    split_pdf_extract,
+    unprotect_pdf,
+)
+from .session import DocumentSession, MergeQueue
+from .shell_integration import (
+    get_shell_integration_status,
+    install_context_menu,
+    install_sendto,
+    uninstall_context_menu,
+    uninstall_sendto,
+)
+
+
+def _get_web_dir() -> Path:
+    return Path(__file__).resolve().parent / "web"
+
+
+class FoldPDFAppState:
+    """Shared thread-safe application state bound to a local HTTP server instance."""
+
+    def __init__(
+        self,
+        *,
+        token: Optional[str] = None,
+        native_dialogs: Optional[dict[str, Callable[..., Any]]] = None,
+        on_activate_window: Optional[Callable[[], None]] = None,
+    ) -> None:
+        self.token = token or secrets.token_urlsafe(24)
+        self.session = DocumentSession()
+        self.merge_queue = MergeQueue()
+        self.export_dir = Path(tempfile.mkdtemp(prefix="foldpdf_exports_"))
+        self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
+        self.native_dialogs = native_dialogs or {}
+        self.on_activate_window = on_activate_window
+        self._lock = threading.RLock()
+        self.event_seq: int = 0
+        self.last_event: dict[str, Any] = {}
+
+    def close(self) -> None:
+        self.session.close()
+        self.merge_queue.close()
+        shutil.rmtree(self.export_dir, ignore_errors=True)
+
+    def register_download(self, file_path: Path, filename: str, mime: str = "application/pdf") -> str:
+        dl_id = uuid.uuid4().hex[:12]
+        with self._lock:
+            self.downloads[dl_id] = (file_path, filename, mime)
+            # Cap stored temp download handles
+            if len(self.downloads) > 30:
+                oldest = next(iter(self.downloads))
+                self.downloads.pop(oldest, None)
+        return dl_id
+
+    def emit_event(self, kind: str, payload: Optional[dict[str, Any]] = None) -> None:
+        with self._lock:
+            self.event_seq += 1
+            self.last_event = {"seq": self.event_seq, "kind": kind, "payload": payload or {}}
+
+
+class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    @property
+    def app_state(self) -> FoldPDFAppState:
+        return self.server.app_state  # type: ignore[attr-defined]
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        # Keep console output clean in desktop mode
+        return
+
+    def _send_bytes(
+        self,
+        data: bytes,
+        content_type: str,
+        status: int = 200,
+        extra_headers: Optional[dict[str, str]] = None,
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_json(self, obj: Any, status: int = 200) -> None:
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(raw, "application/json; charset=utf-8", status=status)
+
+    def _check_token(self, query: dict[str, list[str]]) -> bool:
+        hdr = self.headers.get("X-FoldPDF-Token", "")
+        qtok = (query.get("token") or [""])[0]
+        expected = self.app_state.token
+        return secrets.compare_digest(hdr, expected) or secrets.compare_digest(qtok, expected)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length <= 0:
+            return {}
+        if length > 250 * 1024 * 1024:
+            raise PDFEngineError("上傳內容超過單次請求大小限制（250 MB）。")
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except Exception as exc:
+            raise PDFEngineError("無效的 JSON 請求格式。") from exc
+        if not isinstance(data, dict):
+            raise PDFEngineError("請求主體必須為 JSON 物件。")
+        return data
+
+    def _serve_static(self, path: str) -> None:
+        web_dir = _get_web_dir()
+        rel = "index.html" if path in ("/", "") else path.lstrip("/")
+        target = (web_dir / rel).resolve()
+        if not str(target).startswith(str(web_dir.resolve())) or not target.is_file():
+            self._send_json({"error": "找不到資源"}, status=404)
+            return
+
+        if target.name == "index.html":
+            html = target.read_text(encoding="utf-8")
+            bootstrap = json.dumps(
+                {
+                    "token": self.app_state.token,
+                    "appName": APP_NAME,
+                    "version": APP_VERSION,
+                    "tagline": APP_TAGLINE,
+                    "hasNativeDialogs": bool(self.app_state.native_dialogs),
+                },
+                ensure_ascii=False,
+            )
+            inject = f'<script>window.__FOLDPDF_BOOTSTRAP__ = {bootstrap};</script>'
+            html = html.replace("<!--__FOLDPDF_BOOTSTRAP__-->", inject)
+            self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8")
+            return
+
+        mime, _ = mimetypes.guess_type(str(target))
+        self._send_bytes(target.read_bytes(), mime or "application/octet-stream")
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+
+        if not path.startswith("/api/"):
+            self._serve_static(path)
+            return
+
+        if path == "/api/health":
+            self._send_json({"ok": True, "app": APP_NAME, "version": APP_VERSION})
+            return
+
+        if not self._check_token(query):
+            self._send_json({"error": "無效的存取憑證"}, status=HTTPStatus.UNAUTHORIZED)
+            return
+
+        try:
+            if path == "/api/info":
+                self._send_json(
+                    {
+                        "app_name": APP_NAME,
+                        "version": APP_VERSION,
+                        "tagline": APP_TAGLINE,
+                        "font_info": get_font_info(),
+                        "office": detect_office_capabilities(),
+                        "shell_integration": get_shell_integration_status(),
+                        "has_native_dialogs": bool(self.app_state.native_dialogs),
+                    }
+                )
+                return
+
+            if path == "/api/state":
+                self._send_json(
+                    {
+                        "document": self.app_state.session.get_state(),
+                        "merge_queue": self.app_state.merge_queue.get_state(),
+                        "event": self.app_state.last_event,
+                    }
+                )
+                return
+
+            if path.startswith("/api/doc/page/") and path.endswith("/render"):
+                parts = path.strip("/").split("/")
+                # api / doc / page / <uid> / render
+                if len(parts) != 5:
+                    self._send_json({"error": "無效的頁面路徑"}, status=400)
+                    return
+                uid = parts[3]
+                scale = float((query.get("scale") or ["1.2"])[0])
+                png = self.app_state.session.render_page(uid, scale=scale)
+                self._send_bytes(png, "image/png")
+                return
+
+            if path.startswith("/api/download/"):
+                dl_id = path.split("/api/download/", 1)[1].strip("/")
+                with self.app_state._lock:
+                    entry = self.app_state.downloads.get(dl_id)
+                if not entry or not entry[0].is_file():
+                    self._send_json({"error": "下載項目已過期或不存在"}, status=404)
+                    return
+                file_path, filename, mime = entry
+                quoted = urllib.parse.quote(filename)
+                self._send_bytes(
+                    file_path.read_bytes(),
+                    mime,
+                    extra_headers={
+                        "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
+                    },
+                )
+                return
+
+            self._send_json({"error": "未知的 API 路徑"}, status=404)
+        except PasswordRequiredError as exc:
+            self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
+        except PDFEngineError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+        except Exception as exc:
+            self._send_json({"error": f"伺服器內部錯誤：{exc}"}, status=500)
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+
+        if not self._check_token(query):
+            self._send_json({"error": "無效的存取憑證"}, status=HTTPStatus.UNAUTHORIZED)
+            return
+
+        try:
+            body = self._read_json_body()
+            result = self._dispatch_post(path, body)
+            self._send_json(result)
+        except PasswordRequiredError as exc:
+            self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
+        except PDFEngineError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+        except Exception as exc:
+            self._send_json({"error": f"處理請求時發生錯誤：{exc}"}, status=500)
+
+    def _save_or_download(
+        self,
+        temp_output: Path,
+        default_filename: str,
+        *,
+        target_path: Optional[str] = None,
+        mime: str = "application/pdf",
+        use_native_save_dialog: bool = False,
+    ) -> dict[str, Any]:
+        saved_to = ""
+        chosen = (target_path or "").strip()
+        if not chosen and use_native_save_dialog and "save_file" in self.app_state.native_dialogs:
+            chosen = self.app_state.native_dialogs["save_file"](default_filename) or ""
+            if not chosen:
+                return {"cancelled": True}
+
+        if chosen:
+            dst = Path(chosen)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(temp_output, dst)
+            saved_to = str(dst)
+
+        dl_id = self.app_state.register_download(temp_output, default_filename, mime=mime)
+        return {
+            "cancelled": False,
+            "saved_path": saved_to,
+            "download_url": f"/api/download/{dl_id}?token={self.app_state.token}",
+            "filename": default_filename,
+            "size_bytes": temp_output.stat().st_size,
+        }
+
+    def _dispatch_post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        session = self.app_state.session
+        queue = self.app_state.merge_queue
+
+        # --- IPC from secondary processes ---
+        if path == "/api/ipc/enqueue":
+            mode = body.get("mode", "merge")
+            paths = body.get("paths") or []
+            if mode == "open" and len(paths) == 1 and Path(paths[0]).is_file():
+                state = session.open_path(paths[0])
+                self.app_state.emit_event("open", {"path": paths[0]})
+                if self.app_state.on_activate_window:
+                    self.app_state.on_activate_window()
+                return {"ok": True, "mode": "open", "document": state}
+            q_state = queue.add_paths(paths, recursive=False, from_external=True)
+            self.app_state.emit_event("merge", {"count": q_state["count"]})
+            if self.app_state.on_activate_window:
+                self.app_state.on_activate_window()
+            return {"ok": True, "mode": "merge", "merge_queue": q_state}
+
+        # --- Native dialog helpers (desktop mode) ---
+        if path == "/api/dialogs/pick_open_pdf":
+            picker = self.app_state.native_dialogs.get("open_pdf")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請直接使用檔案選擇器或拖放檔案。")
+            selected = picker()
+            if not selected:
+                return {"cancelled": True}
+            p = selected[0] if isinstance(selected, (list, tuple)) else selected
+            state = session.open_path(p)
+            return {"cancelled": False, "document": state}
+
+        if path == "/api/dialogs/pick_merge_files":
+            picker = self.app_state.native_dialogs.get("open_merge_files")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請直接使用檔案選擇器或拖放檔案。")
+            selected = picker()
+            if not selected:
+                return {"cancelled": True}
+            q_state = queue.add_paths(selected, recursive=False)
+            return {"cancelled": False, "merge_queue": q_state}
+
+        if path == "/api/dialogs/pick_merge_folder":
+            picker = self.app_state.native_dialogs.get("open_folder")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請直接拖放資料夾或選取多個檔案。")
+            folder = picker()
+            if not folder:
+                return {"cancelled": True}
+            f_path = folder[0] if isinstance(folder, (list, tuple)) else folder
+            q_state = queue.add_paths([f_path], recursive=bool(body.get("recursive", False)))
+            return {"cancelled": False, "merge_queue": q_state}
+
+        # --- Document open & page management ---
+        if path == "/api/doc/open":
+            password = str(body.get("password", ""))
+            if body.get("path"):
+                return {"document": session.open_path(body["path"], password=password)}
+            if body.get("data_base64"):
+                raw = base64.b64decode(body["data_base64"])
+                name = str(body.get("filename") or "document.pdf")
+                return {"document": session.open_bytes(raw, name, password=password)}
+            raise PDFEngineError("請提供要開啟的檔案。")
+
+        if path == "/api/doc/insert":
+            at_index = body.get("at_index")
+            password = str(body.get("password", ""))
+            image_page_mode = str(body.get("image_page_mode", "a4"))
+            if body.get("path"):
+                return {
+                    "document": session.insert_path(
+                        body["path"],
+                        at_index=at_index,
+                        password=password,
+                        image_page_mode=image_page_mode,
+                    )
+                }
+            if body.get("data_base64"):
+                raw = base64.b64decode(body["data_base64"])
+                name = str(body.get("filename") or "insert.pdf")
+                return {
+                    "document": session.insert_bytes(
+                        raw,
+                        name,
+                        at_index=at_index,
+                        password=password,
+                        image_page_mode=image_page_mode,
+                    )
+                }
+            raise PDFEngineError("請選擇要插入的檔案。")
+
+        if path == "/api/doc/insert_blank":
+            return {
+                "document": session.insert_blank_page(
+                    at_index=body.get("at_index"),
+                    preset=str(body.get("preset", "match")),
+                )
+            }
+
+        if path == "/api/doc/reorder":
+            return {"document": session.reorder_pages(body.get("ordered_uids") or [])}
+
+        if path == "/api/doc/rotate":
+            return {
+                "document": session.rotate_pages(
+                    body.get("uids") or [],
+                    delta_degrees=int(body.get("delta", 90)),
+                )
+            }
+
+        if path == "/api/doc/delete":
+            return {"document": session.delete_pages(body.get("uids") or [])}
+
+        if path == "/api/doc/undo":
+            return {"document": session.undo()}
+
+        if path == "/api/doc/redo":
+            return {"document": session.redo()}
+
+        if path == "/api/doc/save":
+            default_name = str(body.get("filename") or session.doc_name or "FoldPDF_output.pdf")
+            if not default_name.lower().endswith(".pdf"):
+                default_name += ".pdf"
+            out_tmp = self.app_state.export_dir / f"save_{uuid.uuid4().hex[:10]}.pdf"
+            session.export_assembled_pdf(out_tmp, mark_clean=False)
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            if not res.get("cancelled") and res.get("saved_path"):
+                session.dirty = False
+            res["document"] = session.get_state()
+            return res
+
+        # --- Batch merge queue ---
+        if path == "/api/merge/add":
+            if body.get("paths"):
+                return {
+                    "merge_queue": queue.add_paths(
+                        body["paths"],
+                        recursive=bool(body.get("recursive", False)),
+                    )
+                }
+            if body.get("data_base64"):
+                raw = base64.b64decode(body["data_base64"])
+                name = str(body.get("filename") or "file.pdf")
+                return {"merge_queue": queue.add_uploaded_file(name, raw)}
+            raise PDFEngineError("請選擇要加入合併清單的檔案。")
+
+        if path == "/api/merge/reorder":
+            return {"merge_queue": queue.reorder(body.get("ordered_ids") or [])}
+
+        if path == "/api/merge/sort":
+            return {
+                "merge_queue": queue.sort_items(
+                    by=str(body.get("by", "name")),
+                    reverse=bool(body.get("reverse", False)),
+                )
+            }
+
+        if path == "/api/merge/remove":
+            return {"merge_queue": queue.remove(str(body.get("id", "")))}
+
+        if path == "/api/merge/clear":
+            return {"merge_queue": queue.clear()}
+
+        if path == "/api/merge/execute":
+            file_paths = queue.get_file_paths()
+            if not file_paths:
+                raise PDFEngineError("合併清單目前是空的，請先加入檔案。")
+            default_name = str(body.get("filename") or "FoldPDF_合併結果.pdf")
+            if not default_name.lower().endswith(".pdf"):
+                default_name += ".pdf"
+            out_tmp = self.app_state.export_dir / f"merged_{uuid.uuid4().hex[:10]}.pdf"
+            summary = merge_files(
+                file_paths,
+                out_tmp,
+                add_bookmarks=bool(body.get("add_bookmarks", True)),
+                image_page_mode=str(body.get("image_page_mode", "a4")),
+                skip_errors=bool(body.get("skip_errors", False)),
+            )
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            if body.get("open_after_merge") and not res.get("cancelled"):
+                res["document"] = session.open_path(out_tmp, display_name=default_name)
+            return res
+
+        # --- File tools (operating on currently open document) ---
+        if path == "/api/tools/split_extract":
+            snap = session.materialize_temp_pdf()
+            total = session.get_state()["page_count"]
+            indices = parse_page_ranges(str(body.get("ranges", "")), total)
+            base = Path(session.doc_name or "document").stem
+            default_name = f"{base}_抽取頁面.pdf"
+            out_tmp = self.app_state.export_dir / f"extract_{uuid.uuid4().hex[:10]}.pdf"
+            summary = split_pdf_extract(snap, indices, out_tmp)
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            return res
+
+        if path == "/api/tools/split_every_n":
+            snap = session.materialize_temp_pdf()
+            every_n = int(body.get("every_n", 1))
+            base = Path(session.doc_name or "document").stem
+            split_dir = self.app_state.export_dir / f"split_{uuid.uuid4().hex[:10]}"
+            zip_tmp = self.app_state.export_dir / f"split_{uuid.uuid4().hex[:10]}.zip"
+            summary = split_pdf_every_n(snap, every_n, split_dir, base_name=base, zip_output=zip_tmp)
+            res = self._save_or_download(
+                zip_tmp,
+                f"{base}_拆分結果.zip",
+                target_path=body.get("target_path"),
+                mime="application/zip",
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            return res
+
+        if path == "/api/tools/watermark":
+            snap = session.materialize_temp_pdf()
+            total = session.get_state()["page_count"]
+            ranges_spec = str(body.get("ranges", "")).strip()
+            indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
+
+            wm_image_path: Optional[Path] = None
+            if body.get("image_base64"):
+                wm_image_path = self.app_state.export_dir / f"wm_{uuid.uuid4().hex[:8]}.png"
+                wm_image_path.write_bytes(base64.b64decode(body["image_base64"]))
+
+            out_tmp = self.app_state.export_dir / f"wm_out_{uuid.uuid4().hex[:10]}.pdf"
+            summary = apply_watermark(
+                snap,
+                out_tmp,
+                text=str(body.get("text", "")),
+                image_path=wm_image_path,
+                font_size=float(body.get("font_size", 36)),
+                opacity=float(body.get("opacity", 0.22)),
+                angle=float(body.get("angle", 35)),
+                color=str(body.get("color", "#64748b")),
+                tiled=bool(body.get("tiled", False)),
+                image_scale=float(body.get("image_scale", 0.35)),
+                page_indices=indices,
+            )
+            base = Path(session.doc_name or "document").stem
+            default_name = f"{base}_浮水印.pdf"
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            if body.get("apply_to_session") and not res.get("cancelled"):
+                res["document"] = session.open_path(out_tmp, display_name=session.doc_name or default_name)
+            return res
+
+        if path == "/api/tools/header_footer":
+            snap = session.materialize_temp_pdf()
+            total = session.get_state()["page_count"]
+            ranges_spec = str(body.get("ranges", "")).strip()
+            indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
+            out_tmp = self.app_state.export_dir / f"hf_out_{uuid.uuid4().hex[:10]}.pdf"
+            summary = apply_header_footer(
+                snap,
+                out_tmp,
+                header_left=str(body.get("header_left", "")),
+                header_center=str(body.get("header_center", "")),
+                header_right=str(body.get("header_right", "")),
+                footer_left=str(body.get("footer_left", "")),
+                footer_center=str(body.get("footer_center", "")),
+                footer_right=str(body.get("footer_right", "")),
+                start_number=int(body.get("start_number", 1)),
+                font_size=float(body.get("font_size", 10)),
+                margin_pt=float(body.get("margin_pt", 28)),
+                color=str(body.get("color", "#334155")),
+                page_indices=indices,
+            )
+            base = Path(session.doc_name or "document").stem
+            default_name = f"{base}_頁碼.pdf"
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            if body.get("apply_to_session") and not res.get("cancelled"):
+                res["document"] = session.open_path(out_tmp, display_name=session.doc_name or default_name)
+            return res
+
+        if path == "/api/tools/compress":
+            snap = session.materialize_temp_pdf()
+            level = str(body.get("level", "medium"))
+            out_tmp = self.app_state.export_dir / f"cmp_{uuid.uuid4().hex[:10]}.pdf"
+            summary = compress_pdf(snap, out_tmp, level=level)
+            base = Path(session.doc_name or "document").stem
+            default_name = f"{base}_壓縮.pdf"
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            return res
+
+        if path == "/api/tools/protect":
+            snap = session.materialize_temp_pdf()
+            out_tmp = self.app_state.export_dir / f"enc_{uuid.uuid4().hex[:10]}.pdf"
+            summary = protect_pdf(
+                snap,
+                out_tmp,
+                user_password=str(body.get("user_password", "")),
+                owner_password=str(body.get("owner_password", "")),
+                allow_print=bool(body.get("allow_print", True)),
+                allow_copy=bool(body.get("allow_copy", True)),
+                allow_modify=bool(body.get("allow_modify", False)),
+            )
+            base = Path(session.doc_name or "document").stem
+            default_name = f"{base}_加密.pdf"
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            return res
+
+        if path == "/api/tools/unprotect":
+            # Can either unprotect an uploaded/selected file directly or export current unlocked session
+            pw = str(body.get("password", ""))
+            if body.get("data_base64"):
+                src_tmp = self.app_state.export_dir / f"locked_{uuid.uuid4().hex[:10]}.pdf"
+                src_tmp.write_bytes(base64.b64decode(body["data_base64"]))
+                base = Path(str(body.get("filename") or "document.pdf")).stem
+                out_tmp = self.app_state.export_dir / f"unlocked_{uuid.uuid4().hex[:10]}.pdf"
+                summary = unprotect_pdf(src_tmp, out_tmp, password=pw)
+            elif body.get("path"):
+                base = Path(body["path"]).stem
+                out_tmp = self.app_state.export_dir / f"unlocked_{uuid.uuid4().hex[:10]}.pdf"
+                summary = unprotect_pdf(body["path"], out_tmp, password=pw)
+            else:
+                snap = session.materialize_temp_pdf()
+                base = Path(session.doc_name or "document").stem
+                out_tmp = self.app_state.export_dir / f"unlocked_{uuid.uuid4().hex[:10]}.pdf"
+                summary = unprotect_pdf(snap, out_tmp, password="")
+            default_name = f"{base}_已解除密碼.pdf"
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            return res
+
+        if path == "/api/tools/to_images":
+            snap = session.materialize_temp_pdf()
+            total = session.get_state()["page_count"]
+            ranges_spec = str(body.get("ranges", "")).strip()
+            indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
+            fmt = str(body.get("format", "png"))
+            dpi = int(body.get("dpi", 150))
+            base = Path(session.doc_name or "document").stem
+            img_dir = self.app_state.export_dir / f"imgs_{uuid.uuid4().hex[:10]}"
+            zip_tmp = self.app_state.export_dir / f"imgs_{uuid.uuid4().hex[:10]}.zip"
+            summary = pdf_to_images(
+                snap,
+                img_dir,
+                fmt=fmt,
+                dpi=dpi,
+                page_indices=indices,
+                base_name=base,
+                zip_output=zip_tmp,
+            )
+            res = self._save_or_download(
+                zip_tmp,
+                f"{base}_圖片匯出.zip",
+                target_path=body.get("target_path"),
+                mime="application/zip",
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            return res
+
+        # --- Windows shell integration ---
+        if path == "/api/shell/install_sendto":
+            return install_sendto()
+        if path == "/api/shell/uninstall_sendto":
+            return uninstall_sendto()
+        if path == "/api/shell/install_context_menu":
+            return install_context_menu()
+        if path == "/api/shell/uninstall_context_menu":
+            return uninstall_context_menu()
+
+        raise PDFEngineError(f"未知的操作路徑：{path}")
+
+
+class FoldPDFServer:
+    """Lifecycle wrapper around the local ThreadingHTTPServer."""
+
+    def __init__(
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        app_state: Optional[FoldPDFAppState] = None,
+    ) -> None:
+        self.app_state = app_state or FoldPDFAppState()
+        self._httpd = ThreadingHTTPServer((host, port), _FoldPDFRequestHandler)
+        self._httpd.app_state = self.app_state  # type: ignore[attr-defined]
+        self._httpd.daemon_threads = True
+        self.host, self.port = self._httpd.server_address[:2]
+        self._thread: Optional[threading.Thread] = None
+
+    @property
+    def url(self) -> str:
+        return f"http://{self.host}:{self.port}/"
+
+    def start(self) -> str:
+        self._thread = threading.Thread(target=self._httpd.serve_forever, name="FoldPDFHTTP", daemon=True)
+        self._thread.start()
+        return self.url
+
+    def stop(self) -> None:
+        try:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+        finally:
+            self.app_state.close()

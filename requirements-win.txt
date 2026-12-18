@@ -1,0 +1,4 @@
+-r requirements.txt
+pywebview>=5.3
+pywin32>=306; sys_platform == "win32"
+pyinstaller>=6.10.0
