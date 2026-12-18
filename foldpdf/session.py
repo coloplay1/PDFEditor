@@ -62,6 +62,7 @@ class DocumentSession:
         self.sources: dict[str, Path] = {}
         self.source_passwords: dict[str, str] = {}
         self.pages: list[dict[str, Any]] = []
+        self.bookmarks: list[dict[str, Any]] = []
         self.dirty: bool = False
         self._undo_stack: list[list[dict[str, Any]]] = []
         self._redo_stack: list[list[dict[str, Any]]] = []
@@ -79,6 +80,7 @@ class DocumentSession:
         self.sources.clear()
         self.source_passwords.clear()
         self.pages.clear()
+        self.bookmarks.clear()
         self.dirty = False
         self._undo_stack.clear()
         self._redo_stack.clear()
@@ -132,6 +134,7 @@ class DocumentSession:
                 self.source_passwords[tmp_id] = password
             self.doc_name = display_name or (p.stem + ".pdf")
             self.origin_path = str(p) if classify_file(p) == "pdf" else ""
+            self.bookmarks = list(info.get("bookmarks") or [])
             for page_info in info["pages"]:
                 self.pages.append(
                     {
@@ -381,6 +384,7 @@ class DocumentSession:
                 "dirty": self.dirty,
                 "can_undo": len(self._undo_stack) > 0,
                 "can_redo": len(self._redo_stack) > 0,
+                "bookmarks": copy.deepcopy(self.bookmarks),
                 "pages": [
                     {
                         "uid": p["uid"],

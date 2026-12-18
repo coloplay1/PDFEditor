@@ -2,13 +2,16 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.1.0",
+    version: "0.2.0",
     hasNativeDialogs: false,
   };
+  const Anim = window.FoldAnimations;
 
   const state = {
     activeTab: "editor",
-    doc: { has_document: false, pages: [], page_count: 0, doc_name: "", dirty: false, can_undo: false, can_redo: false },
+    leftTab: "thumbs",
+    propsOpen: true,
+    doc: { has_document: false, pages: [], bookmarks: [], page_count: 0, doc_name: "", dirty: false, can_undo: false, can_redo: false },
     mergeQueue: { count: 0, items: [], incoming_seq: 0 },
     currentUid: null,
     selectedUids: new Set(),
@@ -29,13 +32,21 @@
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   function toast(message, type = "info") {
     const stack = $("toast-stack");
     const el = document.createElement("div");
     el.className = `toast ${type}`;
     el.textContent = message;
     stack.appendChild(el);
-    setTimeout(() => el.remove(), 3800);
+    setTimeout(() => el.remove(), 3600);
   }
 
   function setLoading(visible, message = "處理中，請稍候…") {
@@ -96,7 +107,7 @@
     a.remove();
   }
 
-  function handleExportResponse(res, boxEl, extraSummaryHtml = "") {
+  function handleExportResponse(res, boxEl, extraSummaryHtml = "", feedbackKind = "save", feedbackMsg = "已儲存完成") {
     if (res.cancelled) {
       toast("已取消儲存。");
       return;
@@ -107,6 +118,9 @@
       triggerDownload(res.download_url, res.filename);
       toast(`已完成匯出：${res.filename}`, "success");
     }
+    if (Anim && feedbackKind) {
+      Anim.showFeedback(feedbackKind, feedbackMsg);
+    }
     if (boxEl) {
       const where = res.saved_path
         ? `已儲存至：<code>${escapeHtml(res.saved_path)}</code>`
@@ -116,12 +130,14 @@
     }
   }
 
-  function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+  function syncThemeControls() {
+    if (!Anim) return;
+    const mode = Anim.getStoredThemeMode();
+    const resolved = Anim.resolveTheme(mode);
+    $("select-theme-mode").value = mode;
+    $("ico-theme-moon").classList.toggle("hidden", resolved === "dark");
+    $("ico-theme-sun").classList.toggle("hidden", resolved !== "dark");
+    $("chk-reduced-motion").checked = Anim.isReducedMotion();
   }
 
   function switchTab(tabName) {
@@ -136,6 +152,21 @@
     });
   }
 
+  function switchLeftTab(tabName) {
+    state.leftTab = tabName;
+    document.querySelectorAll("[data-left-tab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.leftTab === tabName);
+    });
+    $("thumb-list").classList.toggle("hidden", tabName !== "thumbs");
+    $("bookmark-list").classList.toggle("hidden", tabName !== "bookmarks");
+  }
+
+  function setPropsPanelOpen(open) {
+    state.propsOpen = Boolean(open);
+    $("prop-panel").classList.toggle("collapsed", !state.propsOpen);
+    $("btn-toggle-props").classList.toggle("is-active", state.propsOpen);
+  }
+
   function askPassword(onSubmit) {
     state.pendingPasswordCallback = onSubmit;
     $("modal-password-input").value = "";
@@ -148,12 +179,12 @@
     state.pendingPasswordCallback = null;
   }
 
-  // --- Document Rendering & Page Management ---
+  // --- Document Rendering, Bookmarks & Page Management ---
   function pageRenderUrl(uid, scale, rotation) {
     return `/api/doc/page/${encodeURIComponent(uid)}/render?scale=${scale}&rot=${rotation}&token=${encodeURIComponent(BOOT.token)}`;
   }
 
-  function applyDocState(docState) {
+  function applyDocState(docState, { animateOpen = false } = {}) {
     state.doc = docState;
     const validUids = new Set(docState.pages.map((p) => p.uid));
     state.selectedUids = new Set([...state.selectedUids].filter((u) => validUids.has(u)));
@@ -169,18 +200,25 @@
     $("btn-clear-select").disabled = !hasDoc;
     $("btn-zoom-in").disabled = !hasDoc;
     $("btn-zoom-out").disabled = !hasDoc;
+    $("zoom-slider").disabled = !hasDoc;
     $("btn-undo").disabled = !docState.can_undo;
     $("btn-redo").disabled = !docState.can_redo;
 
     const actionCount = state.selectedUids.size || (state.currentUid ? 1 : 0);
-    $("btn-rotate-left").disabled = !hasDoc || actionCount === 0;
-    $("btn-rotate-right").disabled = !hasDoc || actionCount === 0;
-    $("btn-delete-pages").disabled = !hasDoc || docState.page_count <= 1 || actionCount === 0;
+    const canAct = hasDoc && actionCount > 0;
+    $("btn-rotate-left").disabled = !canAct;
+    $("btn-rotate-right").disabled = !canAct;
+    $("btn-delete-pages").disabled = !canAct || docState.page_count <= 1;
+    $("prop-btn-rot-l").disabled = !canAct;
+    $("prop-btn-rot-r").disabled = !canAct;
+    $("prop-btn-blank").disabled = !hasDoc;
+    $("prop-btn-extract-cur").disabled = !canAct;
 
-    $("thumb-summary").textContent = `${docState.page_count} 頁`;
+    $("thumb-summary").textContent = String(docState.page_count);
+    $("bookmark-summary").textContent = String((docState.bookmarks || []).length);
     $("tools-doc-name").textContent = hasDoc
       ? `${docState.doc_name}（共 ${docState.page_count} 頁）`
-      : "尚未開啟文件（請先在「頁面檢視與編輯」開啟 PDF）";
+      : "尚未開啟文件（請先在「閱讀與整理」開啟 PDF）";
 
     $("editor-dropzone").classList.toggle("hidden", hasDoc);
     $("preview-canvas-wrap").classList.toggle("hidden", !hasDoc);
@@ -194,7 +232,58 @@
     }
 
     renderThumbnails();
-    renderMainPreview();
+    renderBookmarks();
+    renderMainPreview(animateOpen);
+    renderRightProperties();
+  }
+
+  function renderRightProperties() {
+    const page = state.doc.pages.find((p) => p.uid === state.currentUid);
+    if (!page) {
+      $("prop-page-num").textContent = "—";
+      $("prop-page-size").textContent = "—";
+      $("prop-page-rot").textContent = "—";
+      $("prop-selected-count").textContent = "0 頁";
+      return;
+    }
+    $("prop-page-num").textContent = `第 ${page.page_number} / ${state.doc.page_count} 頁`;
+    $("prop-page-size").textContent = `${Math.round(page.width)} × ${Math.round(page.height)} pt`;
+    $("prop-page-rot").textContent = `${page.rotation}°`;
+    $("prop-selected-count").textContent = `${state.selectedUids.size || 1} 頁`;
+  }
+
+  function renderBookmarks() {
+    const list = $("bookmark-list");
+    const bookmarks = state.doc.bookmarks || [];
+    list.innerHTML = "";
+    if (!state.doc.has_document) {
+      list.innerHTML = '<div class="empty-hint">尚未開啟文件</div>';
+      return;
+    }
+    if (!bookmarks.length) {
+      list.innerHTML = '<div class="empty-hint">此文件無內建書籤（使用「資料夾批次合併」並勾選建立書籤後即可在此快速跳頁）</div>';
+      return;
+    }
+    const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
+    const curNum = curPage ? curPage.page_number : -1;
+
+    bookmarks.forEach((bm) => {
+      const btn = document.createElement("button");
+      btn.className = "bookmark-item" + (bm.page_number === curNum ? " active" : "");
+      btn.style.paddingLeft = `${12 + Math.min(3, bm.level || 0) * 12}px`;
+      btn.innerHTML = `
+        <span class="bookmark-title" title="${escapeHtml(bm.title)}">${escapeHtml(bm.title)}</span>
+        <span class="bookmark-page">P.${bm.page_number}</span>
+      `;
+      btn.addEventListener("click", () => {
+        const target = state.doc.pages[bm.page_number - 1];
+        if (target) {
+          state.currentUid = target.uid;
+          applyDocState(state.doc);
+        }
+      });
+      list.appendChild(btn);
+    });
   }
 
   function renderThumbnails() {
@@ -217,7 +306,7 @@
       const blankText = page.is_blank ? "（空白）" : "";
       item.innerHTML = `
         <div class="thumb-img-wrap">
-          <img loading="lazy" src="${pageRenderUrl(page.uid, 0.35, page.rotation)}" alt="第 ${page.page_number} 頁" />
+          <img loading="lazy" src="${pageRenderUrl(page.uid, 0.4, page.rotation)}" alt="第 ${page.page_number} 頁" />
         </div>
         <div class="thumb-meta">
           <label>
@@ -276,20 +365,36 @@
     });
   }
 
-  function renderMainPreview() {
+  function renderMainPreview(animateOpen = false) {
     const page = state.doc.pages.find((p) => p.uid === state.currentUid);
-    $("zoom-label").textContent = `${Math.round(state.zoom * 100)}%`;
+    const pct = Math.round(state.zoom * 100);
+    $("zoom-label").textContent = `${pct}%`;
+    $("zoom-slider").value = String(pct);
     if (!page) return;
-    const renderScale = Math.min(2.6, Math.max(0.5, state.zoom * 1.4));
-    $("preview-image").src = pageRenderUrl(page.uid, renderScale, page.rotation);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const renderScale = Math.min(3.0, Math.max(0.6, state.zoom * 1.25 * dpr));
+    const img = $("preview-image");
+    img.src = pageRenderUrl(page.uid, renderScale, page.rotation);
+    img.style.width = `${Math.round(page.width * state.zoom)}px`;
     $("page-indicator").textContent = `第 ${page.page_number} / ${state.doc.page_count} 頁`;
     $("btn-prev-page").disabled = page.page_number <= 1;
     $("btn-next-page").disabled = page.page_number >= state.doc.page_count;
+    if (animateOpen && Anim) {
+      Anim.animateSheetUnfold($("preview-canvas-wrap"));
+    }
   }
 
   function getTargetUids() {
     if (state.selectedUids.size > 0) return [...state.selectedUids];
     return state.currentUid ? [state.currentUid] : [];
+  }
+
+  function getTargetPageNumbersSpec() {
+    const uids = new Set(getTargetUids());
+    return state.doc.pages
+      .filter((p) => uids.has(p.uid))
+      .map((p) => p.page_number)
+      .join(", ");
   }
 
   async function openUploadedFile(file, password = "") {
@@ -303,9 +408,9 @@
       });
       state.selectedUids.clear();
       state.currentUid = null;
-      applyDocState(res.document);
+      applyDocState(res.document, { animateOpen: true });
       switchTab("editor");
-      toast(`已開啟 ${res.document.doc_name}`, "success");
+      if (Anim) Anim.showFeedback("open", `已展開 ${res.document.doc_name}`);
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
@@ -325,9 +430,9 @@
         if (!res.cancelled && res.document) {
           state.selectedUids.clear();
           state.currentUid = null;
-          applyDocState(res.document);
+          applyDocState(res.document, { animateOpen: true });
           switchTab("editor");
-          toast(`已開啟 ${res.document.doc_name}`, "success");
+          if (Anim) Anim.showFeedback("open", `已展開 ${res.document.doc_name}`);
         }
       } catch (err) {
         toast(err.message, "error");
@@ -449,7 +554,9 @@
       $("app-version").textContent = `v${info.version}`;
       $("info-ver").textContent = `${info.app_name} v${info.version}`;
       $("info-font").textContent = info.font_info || "預設";
-      $("info-msoffice").textContent = info.office.ms_office_available ? "已偵測到本機 Microsoft Office" : "未偵測到（Windows 裝有 Office 時自動啟用）";
+      $("info-msoffice").textContent = info.office.ms_office_available
+        ? "已偵測到本機 Microsoft Office"
+        : "未偵測到（Windows 裝有 Office 時自動啟用）";
       $("info-libreoffice").textContent = info.office.libreoffice_available
         ? `可用（${info.office.libreoffice_path}）`
         : "未安裝";
@@ -470,12 +577,11 @@
     }
   }
 
-  // --- Poll for External Windows Explorer Multi-Select IPC ---
   async function syncServerState(initial = false) {
     try {
       const data = await apiGet("/api/state");
       if (initial) {
-        applyDocState(data.document);
+        applyDocState(data.document, { animateOpen: data.document.has_document });
         applyMergeQueue(data.merge_queue);
         if (data.event && data.event.seq) state.lastEventSeq = data.event.seq;
         if (!data.document.has_document && data.merge_queue.count > 0) {
@@ -486,14 +592,14 @@
 
       if (data.event && data.event.seq && data.event.seq > state.lastEventSeq) {
         state.lastEventSeq = data.event.seq;
-        applyDocState(data.document);
+        applyDocState(data.document, { animateOpen: data.event.kind === "open" });
         applyMergeQueue(data.merge_queue);
         if (data.event.kind === "merge") {
           switchTab("merge");
-          toast(`已從檔案總管匯入檔案，合併清單目前共 ${data.merge_queue.count} 項。`, "success");
+          if (Anim) Anim.showFeedback("merge", `已匯入檔案（共 ${data.merge_queue.count} 項）`);
         } else if (data.event.kind === "open") {
           switchTab("editor");
-          toast(`已開啟 ${data.document.doc_name}`, "success");
+          if (Anim) Anim.showFeedback("open", `已展開 ${data.document.doc_name}`);
         }
       }
     } catch {
@@ -501,10 +607,67 @@
     }
   }
 
+  async function runRotate(delta) {
+    try {
+      const res = await apiPost("/api/doc/rotate", { uids: getTargetUids(), delta });
+      applyDocState(res.document);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function runInsertBlank() {
+    const curIdx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
+    const atIdx = curIdx >= 0 ? curIdx + 1 : state.doc.pages.length;
+    try {
+      const res = await apiPost("/api/doc/insert_blank", { at_index: atIdx, preset: "match" });
+      applyDocState(res.document);
+      toast("已插入空白頁。", "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
   function bindEvents() {
-    // Main tabs
+    // Theme & Reduced Motion controls
+    $("btn-theme-toggle").addEventListener("click", () => {
+      if (!Anim) return;
+      const cur = Anim.resolveTheme(Anim.getStoredThemeMode());
+      Anim.applyTheme(cur === "dark" ? "light" : "dark");
+      syncThemeControls();
+    });
+    $("select-theme-mode").addEventListener("change", (ev) => {
+      if (!Anim) return;
+      Anim.applyTheme(ev.target.value);
+      syncThemeControls();
+    });
+    $("chk-reduced-motion").addEventListener("change", (ev) => {
+      if (!Anim) return;
+      Anim.applyReducedMotion(ev.target.checked);
+      toast(ev.target.checked ? "已啟用減少動態效果。" : "已恢復標準品牌動態效果。");
+    });
+    $("btn-replay-splash").addEventListener("click", () => {
+      if (Anim) Anim.replaySplashPreview();
+    });
+
+    // Main tabs & Left sidebar tabs & Right panel collapse
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+    document.querySelectorAll("[data-left-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => switchLeftTab(btn.dataset.leftTab));
+    });
+    $("btn-toggle-props").addEventListener("click", () => setPropsPanelOpen(!state.propsOpen));
+    $("btn-close-props").addEventListener("click", () => setPropsPanelOpen(false));
+
+    // Quick jump buttons in right properties panel
+    document.querySelectorAll("[data-jump-tool]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchTab("tools");
+        const target = btn.dataset.jumpTool;
+        document.querySelectorAll(".tool-nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tool === target));
+        document.querySelectorAll(".tool-panel").forEach((p) => p.classList.toggle("active", p.id === `tool-${target}`));
+      });
     });
 
     // Top & empty open / save
@@ -524,7 +687,7 @@
           filename: state.doc.doc_name || "FoldPDF_輸出.pdf",
           use_dialog: BOOT.hasNativeDialogs,
         });
-        handleExportResponse(res, null);
+        handleExportResponse(res, null, "", "save", "PDF 儲存完成");
         if (res.document) applyDocState(res.document);
       } catch (err) {
         toast(err.message, "error");
@@ -554,7 +717,7 @@
       }
     });
 
-    // Editor toolbar actions
+    // Editor toolbar & right panel actions
     $("btn-insert-file").addEventListener("click", () => {
       $("input-insert-file").value = "";
       $("input-insert-file").click();
@@ -569,7 +732,7 @@
         const b64 = await fileToBase64(f);
         const res = await apiPost("/api/doc/insert", { filename: f.name, data_base64: b64, at_index: atIdx });
         applyDocState(res.document);
-        toast(`已插入 ${f.name}`, "success");
+        if (Anim) Anim.showFeedback("merge", `已插入 ${f.name}`);
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -577,33 +740,27 @@
       }
     });
 
-    $("btn-insert-blank").addEventListener("click", async () => {
-      const curIdx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
-      const atIdx = curIdx >= 0 ? curIdx + 1 : state.doc.pages.length;
-      try {
-        const res = await apiPost("/api/doc/insert_blank", { at_index: atIdx, preset: "match" });
-        applyDocState(res.document);
-        toast("已插入空白頁。", "success");
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    });
+    $("btn-insert-blank").addEventListener("click", runInsertBlank);
+    $("prop-btn-blank").addEventListener("click", runInsertBlank);
+    $("btn-rotate-left").addEventListener("click", () => runRotate(270));
+    $("prop-btn-rot-l").addEventListener("click", () => runRotate(270));
+    $("btn-rotate-right").addEventListener("click", () => runRotate(90));
+    $("prop-btn-rot-r").addEventListener("click", () => runRotate(90));
 
-    $("btn-rotate-left").addEventListener("click", async () => {
+    $("prop-btn-extract-cur").addEventListener("click", async () => {
+      const spec = getTargetPageNumbersSpec();
+      if (!spec) return;
+      setLoading(true, "正在抽取選取頁面…");
       try {
-        const res = await apiPost("/api/doc/rotate", { uids: getTargetUids(), delta: 270 });
-        applyDocState(res.document);
+        const res = await apiPost("/api/tools/split_extract", {
+          ranges: spec,
+          use_dialog: BOOT.hasNativeDialogs,
+        });
+        handleExportResponse(res, null, "", "split", `已抽取第 ${spec} 頁`);
       } catch (err) {
         toast(err.message, "error");
-      }
-    });
-
-    $("btn-rotate-right").addEventListener("click", async () => {
-      try {
-        const res = await apiPost("/api/doc/rotate", { uids: getTargetUids(), delta: 90 });
-        applyDocState(res.document);
-      } catch (err) {
-        toast(err.message, "error");
+      } finally {
+        setLoading(false);
       }
     });
 
@@ -636,11 +793,15 @@
     });
 
     $("btn-zoom-in").addEventListener("click", () => {
-      state.zoom = Math.min(2.5, +(state.zoom + 0.2).toFixed(2));
+      state.zoom = Math.min(2.2, +(state.zoom + 0.15).toFixed(2));
       renderMainPreview();
     });
     $("btn-zoom-out").addEventListener("click", () => {
-      state.zoom = Math.max(0.4, +(state.zoom - 0.2).toFixed(2));
+      state.zoom = Math.max(0.5, +(state.zoom - 0.15).toFixed(2));
+      renderMainPreview();
+    });
+    $("zoom-slider").addEventListener("input", (ev) => {
+      state.zoom = Number(ev.target.value) / 100;
       renderMainPreview();
     });
 
@@ -750,11 +911,11 @@
           use_dialog: BOOT.hasNativeDialogs,
         });
         const extra = res.summary ? `<div><strong>合併完成：</strong>共 ${res.summary.total_pages} 頁</div>` : "";
-        handleExportResponse(res, $("merge-result-box"), extra);
+        handleExportResponse(res, $("merge-result-box"), extra, "merge", `已合併完成（共 ${res.summary ? res.summary.total_pages : ""} 頁）`);
         if (res.document) {
           state.selectedUids.clear();
           state.currentUid = null;
-          applyDocState(res.document);
+          applyDocState(res.document, { animateOpen: true });
         }
       } catch (err) {
         toast(err.message, "error");
@@ -782,7 +943,7 @@
           ranges: $("split-ranges").value,
           use_dialog: BOOT.hasNativeDialogs,
         });
-        handleExportResponse(res, $("tools-result-box"), `<div>已抽取 ${res.summary.page_count} 頁。</div>`);
+        handleExportResponse(res, $("tools-result-box"), `<div>已抽取 ${res.summary.page_count} 頁。</div>`, "split", `已抽取 ${res.summary.page_count} 頁`);
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -797,7 +958,7 @@
           every_n: Number($("split-every-n").value || 1),
           use_dialog: BOOT.hasNativeDialogs,
         });
-        handleExportResponse(res, $("tools-result-box"), `<div>已拆分為 ${res.summary.count} 份 PDF 檔案。</div>`);
+        handleExportResponse(res, $("tools-result-box"), `<div>已拆分為 ${res.summary.count} 份 PDF 檔案。</div>`, "split", `已拆分為 ${res.summary.count} 份 PDF`);
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -842,7 +1003,7 @@
         };
         const res = await apiPost("/api/tools/watermark", payload);
         if (res.document) applyDocState(res.document);
-        handleExportResponse(res, $("tools-result-box"), "<div>浮水印套用完成。</div>");
+        handleExportResponse(res, $("tools-result-box"), "<div>浮水印套用完成。</div>", "save", "浮水印套用完成");
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -873,7 +1034,7 @@
           use_dialog: BOOT.hasNativeDialogs,
         });
         if (res.document) applyDocState(res.document);
-        handleExportResponse(res, $("tools-result-box"), "<div>頁碼與頁首頁尾套用完成。</div>");
+        handleExportResponse(res, $("tools-result-box"), "<div>頁碼與頁首頁尾套用完成。</div>", "save", "頁碼與頁首頁尾完成");
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -889,7 +1050,7 @@
         const res = await apiPost("/api/tools/compress", { level, use_dialog: BOOT.hasNativeDialogs });
         const s = res.summary;
         const extra = `<div><strong>壓縮完成：</strong>${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}（節省 ${s.saved_percent}%）</div>`;
-        handleExportResponse(res, $("tools-result-box"), extra);
+        handleExportResponse(res, $("tools-result-box"), extra, "save", `壓縮完成（節省 ${s.saved_percent}%）`);
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -909,7 +1070,7 @@
           allow_modify: $("sec-allow-modify").checked,
           use_dialog: BOOT.hasNativeDialogs,
         });
-        handleExportResponse(res, $("tools-result-box"), "<div>已完成 AES-256 密碼保護。</div>");
+        handleExportResponse(res, $("tools-result-box"), "<div>已完成 AES-256 密碼保護。</div>", "save", "AES-256 加密完成");
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -938,7 +1099,7 @@
           payload.data_base64 = await fileToBase64(state.unprotectFile);
         }
         const res = await apiPost("/api/tools/unprotect", payload);
-        handleExportResponse(res, $("tools-result-box"), "<div>已成功解除密碼保護。</div>");
+        handleExportResponse(res, $("tools-result-box"), "<div>已成功解除密碼保護。</div>", "save", "已解除密碼保護");
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -956,7 +1117,7 @@
           ranges: $("img-ranges").value,
           use_dialog: BOOT.hasNativeDialogs,
         });
-        handleExportResponse(res, $("tools-result-box"), `<div>已匯出 ${res.summary.count} 張圖片。</div>`);
+        handleExportResponse(res, $("tools-result-box"), `<div>已匯出 ${res.summary.count} 張圖片。</div>`, "save", `已匯出 ${res.summary.count} 張圖片`);
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -983,7 +1144,8 @@
   }
 
   bindEvents();
-  refreshSystemInfo();
-  syncServerState(true);
+  syncThemeControls();
+  const initPromise = Promise.all([refreshSystemInfo(), syncServerState(true)]);
+  if (Anim) Anim.dismissSplashWhenReady(initPromise);
   setInterval(() => syncServerState(false), 1200);
 })();

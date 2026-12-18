@@ -1,51 +1,80 @@
 <!doctype html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FoldPDF — 離線 PDF 編輯與資料夾批次合併工具</title>
-  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="icon" type="image/svg+xml" href="/brand/Logo.svg" />
   <!--__FOLDPDF_BOOTSTRAP__-->
+  <link rel="stylesheet" href="/brand-tokens.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- Non-blocking Brand Splash Screen (800-1200ms; dismisses automatically when ready) -->
+  <div class="splash-overlay" id="splash-overlay" role="status" aria-label="FoldPDF 啟動中">
+    <div class="splash-card playing" id="splash-card">
+      <div class="splash-lockup">
+        <svg class="splash-logo" viewBox="0 0 120 120" aria-hidden="true">
+          <polygon class="sp-left" points="14,18 60,44 60,104 14,78" fill="#00B8A5"/>
+          <polygon class="sp-right" points="60,44 106,18 106,78 60,104" fill="#00695F"/>
+          <polygon class="sp-f" points="24.12,35.72 50.8,50.8 50.8,59.2 31.02,48.02 31.02,55.22 45.28,63.28 45.28,71.08 31.02,63.02 31.02,76.22 24.12,72.32" fill="#FFFFFF"/>
+          <polygon points="58.5,43.15 60,44 61.5,43.15 60.25,103.85 59.75,103.85" fill="#FFFFFF"/>
+        </svg>
+        <div class="splash-wordmark"><span class="wm-fold">Fold</span><span class="wm-pdf">PDF</span></div>
+      </div>
+      <div class="splash-bar"><div class="splash-bar-fill"></div></div>
+    </div>
+  </div>
+
+  <!-- Reusable Brand Micro-Animation Feedback Banner -->
+  <div class="action-feedback hidden" id="action-feedback" role="status" aria-live="polite">
+    <span id="action-feedback-icon"></span>
+    <span id="action-feedback-text"></span>
+  </div>
+
   <div class="app-shell">
     <!-- Top Header / Navigation -->
     <header class="topbar">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
-            <rect x="3" y="3" width="16" height="22" rx="3" fill="#2563eb"/>
-            <path d="M13 3L25 9V22C25 23.6569 23.6569 25 22 25H13V3Z" fill="#60a5fa" opacity="0.9"/>
-            <path d="M7 11H15M7 15H15M7 19H12" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
-          </svg>
-        </div>
-        <div class="brand-text">
-          <span class="brand-name">FoldPDF</span>
-          <span class="brand-ver" id="app-version">v0.1.1</span>
-        </div>
+        <img class="brand-mark" src="/brand/Logo.svg" alt="FoldPDF Logo" />
+        <span class="brand-name"><span class="wm-fold">Fold</span><span class="wm-pdf">PDF</span></span>
+        <span class="brand-ver" id="app-version">v0.2.0</span>
       </div>
 
       <nav class="main-tabs" role="tablist" aria-label="主要功能">
         <button class="tab-btn active" data-tab="editor" role="tab" aria-selected="true">
-          頁面檢視與編輯
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          閱讀與整理
         </button>
         <button class="tab-btn" data-tab="merge" role="tab" aria-selected="false">
+          <svg class="ico" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
           資料夾批次合併
           <span class="badge hidden" id="merge-count-badge">0</span>
         </button>
         <button class="tab-btn" data-tab="tools" role="tab" aria-selected="false">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
           檔案工具箱
         </button>
         <button class="tab-btn" data-tab="settings" role="tab" aria-selected="false">
-          設定與右鍵整合
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          設定與整合
         </button>
       </nav>
 
       <div class="topbar-actions">
-        <span class="offline-pill" title="所有檔案均在本機離線處理，絕不上傳雲端">離線安全</span>
-        <button class="btn btn-secondary" id="btn-top-open">開啟檔案</button>
-        <button class="btn btn-primary" id="btn-top-save" disabled>儲存 PDF</button>
+        <button class="btn btn-secondary btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
+          <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <button class="btn btn-secondary" id="btn-top-open">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+          開啟檔案
+        </button>
+        <button class="btn btn-primary" id="btn-top-save" disabled>
+          <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          儲存 PDF
+        </button>
       </div>
     </header>
 
@@ -56,54 +85,80 @@
     <input type="file" id="input-wm-image" class="hidden" accept=".png,.jpg,.jpeg,.webp" />
     <input type="file" id="input-unprotect-pdf" class="hidden" accept=".pdf" />
 
-    <!-- TAB 1: Editor & Page Management -->
+    <!-- TAB 1: Fluent Editor & Page Management -->
     <main class="view active" id="view-editor">
       <div class="subtoolbar">
         <div class="tool-group">
-          <button class="btn btn-ghost" id="btn-insert-file" disabled title="插入其他 PDF、圖片或 Office 檔案">＋ 插入檔案</button>
-          <button class="btn btn-ghost" id="btn-insert-blank" disabled title="在目前頁面後方插入空白頁">＋ 空白頁</button>
+          <button class="btn btn-ghost" id="btn-insert-file" disabled title="插入其他 PDF、圖片或 Office 檔案">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+            插入檔案
+          </button>
+          <button class="btn btn-ghost" id="btn-insert-blank" disabled title="在目前頁面後方插入空白頁">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="12" y1="9" x2="12" y2="15"/><line x1="9" y1="12" x2="15" y2="12"/></svg>
+            空白頁
+          </button>
           <span class="divider"></span>
-          <button class="btn btn-ghost" id="btn-rotate-left" disabled title="將選取頁面逆時針旋轉 90°">↺ 左轉</button>
-          <button class="btn btn-ghost" id="btn-rotate-right" disabled title="將選取頁面順時針旋轉 90°">↻ 右轉</button>
-          <button class="btn btn-ghost btn-danger-text" id="btn-delete-pages" disabled title="刪除選取頁面">刪除頁</button>
+          <button class="btn btn-ghost" id="btn-rotate-left" disabled title="逆時針旋轉 90°">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+            左轉
+          </button>
+          <button class="btn btn-ghost" id="btn-rotate-right" disabled title="順時針旋轉 90°">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            右轉
+          </button>
+          <button class="btn btn-ghost btn-danger-text" id="btn-delete-pages" disabled title="刪除選取頁面">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+            刪除頁
+          </button>
           <span class="divider"></span>
-          <button class="btn btn-ghost" id="btn-undo" disabled title="復原 (Ctrl+Z)">復原</button>
-          <button class="btn btn-ghost" id="btn-redo" disabled title="重做 (Ctrl+Y)">重做</button>
+          <button class="btn btn-ghost" id="btn-undo" disabled title="復原 (Ctrl+Z)">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+            復原
+          </button>
+          <button class="btn btn-ghost" id="btn-redo" disabled title="重做 (Ctrl+Y)">
+            <svg class="ico" viewBox="0 0 24 24"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+            重做
+          </button>
         </div>
 
         <div class="tool-group">
           <button class="btn btn-ghost" id="btn-select-all" disabled>全選</button>
           <button class="btn btn-ghost" id="btn-clear-select" disabled>取消選取</button>
           <span class="divider"></span>
-          <button class="btn btn-ghost" id="btn-zoom-out" disabled>−</button>
-          <span class="zoom-label" id="zoom-label">100%</span>
-          <button class="btn btn-ghost" id="btn-zoom-in" disabled>＋</button>
+          <button class="btn btn-ghost is-active" id="btn-toggle-props" title="展開或收合右側屬性設定面板">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+            屬性面板
+          </button>
         </div>
       </div>
 
       <div class="editor-layout">
-        <!-- Left thumbnail sidebar -->
+        <!-- Left Sidebar: Thumbnails & Bookmarks -->
         <aside class="thumb-sidebar">
-          <div class="sidebar-header">
-            <span>頁面縮圖</span>
-            <span class="muted" id="thumb-summary">0 頁</span>
+          <div class="sidebar-tabs" role="tablist">
+            <button class="sidebar-tab-btn active" data-left-tab="thumbs">縮圖（<span id="thumb-summary">0</span>）</button>
+            <button class="sidebar-tab-btn" data-left-tab="bookmarks">書籤（<span id="bookmark-summary">0</span>）</button>
           </div>
           <div class="thumb-list" id="thumb-list">
             <div class="empty-hint">尚未開啟文件</div>
           </div>
+          <div class="bookmark-list hidden" id="bookmark-list">
+            <div class="empty-hint">目前文件沒有書籤</div>
+          </div>
         </aside>
 
-        <!-- Main preview area -->
+        <!-- Center Clean Reading Stage -->
         <section class="preview-stage" id="preview-stage">
           <div class="empty-dropzone" id="editor-dropzone">
             <div class="dropzone-card">
-              <h2>開始編輯或整理您的 PDF</h2>
-              <p>拖曳 PDF、圖片或 Office 檔案到此處開啟，或使用批次合併一次整合多份文件。</p>
+              <img class="dropzone-logo" src="/brand/Logo.svg" alt="FoldPDF" />
+              <h2>開始檢視、編輯或整理您的 PDF</h2>
+              <p>拖曳 PDF、圖片或 Office 檔案到此處開啟；一次拖曳多個檔案將自動帶入批次合併中心。</p>
               <div class="dropzone-actions">
                 <button class="btn btn-primary btn-lg" id="btn-empty-open">選擇檔案開啟</button>
                 <button class="btn btn-secondary btn-lg" id="btn-empty-goto-merge">前往資料夾批次合併</button>
               </div>
-              <div class="dropzone-note">完全本機離線處理 • 支援 PDF / JPG / PNG / Word / Excel / PowerPoint</div>
+              <div class="dropzone-note">100% 本機離線處理 • 支援 PDF / JPG / PNG / Word / Excel / PowerPoint</div>
             </div>
           </div>
 
@@ -111,14 +166,66 @@
             <img id="preview-image" alt="PDF 頁面預覽" />
           </div>
         </section>
+
+        <!-- Right Collapsible Property Panel -->
+        <aside class="prop-panel" id="prop-panel">
+          <div class="prop-header">
+            <span>頁面與快速屬性</span>
+            <button class="btn btn-ghost btn-icon" id="btn-close-props" title="收合屬性面板" aria-label="收合屬性面板">
+              <svg class="ico" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          </div>
+          <div class="prop-body">
+            <div class="prop-section">
+              <div class="prop-title">目前頁面資訊</div>
+              <dl class="prop-kv">
+                <dt>目前頁碼</dt><dd id="prop-page-num">—</dd>
+                <dt>頁面尺寸</dt><dd id="prop-page-size">—</dd>
+                <dt>旋轉角度</dt><dd id="prop-page-rot">—</dd>
+                <dt>已選取頁數</dt><dd id="prop-selected-count">0 頁</dd>
+              </dl>
+            </div>
+
+            <div class="prop-section">
+              <div class="prop-title">快速頁面操作</div>
+              <div class="prop-grid-2">
+                <button class="btn btn-secondary" id="prop-btn-rot-l" disabled>↺ 左轉</button>
+                <button class="btn btn-secondary" id="prop-btn-rot-r" disabled>↻ 右轉</button>
+                <button class="btn btn-secondary" id="prop-btn-blank" disabled>＋ 空白頁</button>
+                <button class="btn btn-secondary" id="prop-btn-extract-cur" disabled>抽取選取頁</button>
+              </div>
+            </div>
+
+            <div class="prop-section">
+              <div class="prop-title">檔案工具捷徑</div>
+              <button class="btn btn-secondary" data-jump-tool="watermark">加入繁中／圖片浮水印</button>
+              <button class="btn btn-secondary" data-jump-tool="header-footer">加入頁碼與頁首頁尾</button>
+              <button class="btn btn-secondary" data-jump-tool="compress">壓縮瘦身（三段模式）</button>
+              <button class="btn btn-secondary" data-jump-tool="security">AES-256 密碼保護／解除</button>
+              <button class="btn btn-secondary" data-jump-tool="to-images">PDF 匯出為高畫質圖片</button>
+            </div>
+          </div>
+        </aside>
       </div>
 
+      <!-- Bottom Statusbar -->
       <footer class="statusbar">
-        <div id="status-doc-info">尚未開啟文件</div>
+        <div class="status-left">
+          <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
+          <span id="status-doc-info">尚未開啟文件</span>
+        </div>
+
         <div id="status-page-nav" class="page-nav hidden">
           <button class="btn btn-xs" id="btn-prev-page">上一頁</button>
           <span id="page-indicator">第 1 / 1 頁</span>
           <button class="btn btn-xs" id="btn-next-page">下一頁</button>
+        </div>
+
+        <div class="zoom-controls">
+          <button class="btn btn-xs" id="btn-zoom-out" disabled>−</button>
+          <input type="range" class="zoom-slider" id="zoom-slider" min="50" max="220" value="100" disabled />
+          <span class="zoom-label" id="zoom-label">100%</span>
+          <button class="btn btn-xs" id="btn-zoom-in" disabled>＋</button>
         </div>
       </footer>
     </main>
@@ -142,7 +249,7 @@
           </div>
 
           <div class="merge-drop-banner" id="merge-dropzone">
-            拖曳多個檔案到此處加入合併清單（Windows 亦可在資料夾多選檔案後按右鍵「傳送到 → FoldPDF 合併成 PDF」）
+            拖曳多個檔案到此處加入合併清單（Windows 可直接在資料夾框選多檔按右鍵「在 FoldPDF 中合併檔案...」）
           </div>
 
           <div class="merge-list" id="merge-list">
@@ -247,7 +354,7 @@
                   </div>
                   <div class="form-field">
                     <label for="wm-color">文字顏色</label>
-                    <input type="color" id="wm-color" value="#64748b" />
+                    <input type="color" id="wm-color" value="#00695F" />
                   </div>
                   <div class="form-field">
                     <label for="wm-angle">旋轉角度（度）</label>
@@ -434,26 +541,55 @@
     <main class="view" id="view-settings">
       <div class="settings-grid">
         <div class="card">
-          <h3>Windows 檔案總管多選合併整合（免管理員權限）</h3>
-          <p class="muted" id="shell-note">可一鍵註冊至目前使用者的「傳送到」與右鍵選單，在任何資料夾框選多個 PDF／圖片／Office 檔案即可一次合併。</p>
+          <h3>外觀與動態偏好</h3>
           <div class="setting-item">
             <div>
-              <strong>右鍵「傳送到 → FoldPDF 合併成 PDF」</strong>
-              <div class="muted" id="status-sendto">檢查中…</div>
+              <strong>介面色彩模式</strong>
+              <div class="muted">支援淺色、深色與跟隨 Windows 系統主題</div>
             </div>
-            <div class="btn-row">
-              <button class="btn btn-primary" id="btn-install-sendto">啟用</button>
-              <button class="btn btn-secondary" id="btn-uninstall-sendto">移除</button>
-            </div>
+            <select id="select-theme-mode" style="padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--text);">
+              <option value="system">跟隨系統</option>
+              <option value="light">淺色模式</option>
+              <option value="dark">深色模式</option>
+            </select>
           </div>
           <div class="setting-item">
             <div>
-              <strong>檔案總管右鍵選單（支援多選合併與資料夾合併）</strong>
+              <strong>減少動態效果</strong>
+              <div class="muted">關閉摺頁展開、靠攏與過渡動畫，提供無干擾操作體驗</div>
+            </div>
+            <label class="check-row"><input type="checkbox" id="chk-reduced-motion" /> 啟用</label>
+          </div>
+          <div class="setting-item">
+            <div>
+              <strong>品牌啟動畫面</strong>
+              <div class="muted">重播 960ms 摺紙展開啟動畫面</div>
+            </div>
+            <button class="btn btn-secondary" id="btn-replay-splash">重播預覽</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Windows 檔案總管多選合併整合（免管理員權限）</h3>
+          <p class="muted" id="shell-note">可一鍵註冊至目前使用者的右鍵選單與「傳送到」，支援 PDF／圖片／Office 混合多選一次合併。</p>
+          <div class="setting-item">
+            <div>
+              <strong>檔案總管右鍵選單（支援混合多選與資料夾合併）</strong>
               <div class="muted" id="status-ctx">檢查中…</div>
             </div>
             <div class="btn-row">
               <button class="btn btn-primary" id="btn-install-ctx">啟用</button>
               <button class="btn btn-secondary" id="btn-uninstall-ctx">移除</button>
+            </div>
+          </div>
+          <div class="setting-item">
+            <div>
+              <strong>右鍵「傳送到 → FoldPDF 合併成 PDF」（超過 15 檔必備）</strong>
+              <div class="muted" id="status-sendto">檢查中…</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-install-sendto">啟用</button>
+              <button class="btn btn-secondary" id="btn-uninstall-sendto">移除</button>
             </div>
           </div>
         </div>
@@ -496,6 +632,7 @@
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack"></div>
 
+  <script src="/animations.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

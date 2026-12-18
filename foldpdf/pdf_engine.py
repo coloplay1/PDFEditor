@@ -119,8 +119,48 @@ def _open_pikepdf(path: str | Path, password: Optional[str] = None) -> pikepdf.P
         raise PDFEngineError(f"無法開啟 PDF 檔案：{exc}") from exc
 
 
+def _extract_bookmarks(pdf: pikepdf.Pdf) -> list[dict[str, Any]]:
+    """Extract flattened PDF outline bookmarks with 1-based page numbers."""
+    bookmarks: list[dict[str, Any]] = []
+    page_objgen_to_num: dict[tuple[int, int], int] = {}
+    for idx, page in enumerate(pdf.pages):
+        try:
+            page_objgen_to_num[page.obj.objgen] = idx + 1
+        except Exception:
+            continue
+
+    def walk(items: Any, level: int = 0) -> None:
+        for item in items:
+            if len(bookmarks) >= 300:
+                return
+            title = str(getattr(item, "title", "") or "").strip()
+            page_num: Optional[int] = None
+            try:
+                dest = getattr(item, "destination", None)
+                if dest is not None and len(dest) > 0:
+                    target = dest[0]
+                    if hasattr(target, "objgen") and target.objgen in page_objgen_to_num:
+                        page_num = page_objgen_to_num[target.objgen]
+                    elif isinstance(target, int) and 0 <= target < len(pdf.pages):
+                        page_num = target + 1
+            except Exception:
+                page_num = None
+            if title and page_num is not None:
+                bookmarks.append({"title": title, "page_number": page_num, "level": level})
+            children = getattr(item, "children", None)
+            if children:
+                walk(children, level + 1)
+
+    try:
+        with pdf.open_outline() as outline:
+            walk(outline.root, 0)
+    except Exception:
+        return []
+    return bookmarks
+
+
 def inspect_pdf(path: str | Path, password: Optional[str] = None) -> dict[str, Any]:
-    """Inspect basic metadata and per-page dimensions of a PDF file."""
+    """Inspect basic metadata, bookmarks, and per-page dimensions of a PDF file."""
     p = Path(path)
     if not p.is_file():
         raise PDFEngineError(f"找不到檔案：{p}")
@@ -150,6 +190,7 @@ def inspect_pdf(path: str | Path, password: Optional[str] = None) -> dict[str, A
             "page_count": len(pdf.pages),
             "is_encrypted": bool(pdf.is_encrypted),
             "pages": pages_info,
+            "bookmarks": _extract_bookmarks(pdf),
         }
 
 

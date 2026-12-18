@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 120" width="420" height="120" role="img" aria-label="FoldPDF">
+  <g id="foldpdf-mark" transform="translate(8 10) scale(0.84)">
+    <polygon points="14,18 60,44 60,104 14,78" fill="#00B8A5"/>
+    <polygon points="60,44 106,18 106,78 60,104" fill="#00695F"/>
+    <polygon points="24.12,35.72 50.8,50.8 50.8,59.2 31.02,48.02 31.02,55.22 45.28,63.28 45.28,71.08 31.02,63.02 31.02,76.22 24.12,72.32" fill="#FFFFFF"/>
+    <polygon points="58.5,43.15 60,44 61.5,43.15 60.25,103.85 59.75,103.85" fill="#FFFFFF"/>
+  </g>
+  <text x="122" y="80" font-family="'Segoe UI Variable Display', 'Segoe UI', 'Noto Sans TC', sans-serif" font-size="60" font-weight="700" letter-spacing="-1.2"><tspan fill="#FFFFFF">Fold</tspan><tspan fill="#00B8A5">PDF</tspan></text>
+</svg>

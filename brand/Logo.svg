@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="FoldPDF Logo">
+  <g id="foldpdf-mark">
+    <polygon points="14,18 60,44 60,104 14,78" fill="#00B8A5"/>
+    <polygon points="60,44 106,18 106,78 60,104" fill="#00695F"/>
+    <polygon points="24.12,35.72 50.8,50.8 50.8,59.2 31.02,48.02 31.02,55.22 45.28,63.28 45.28,71.08 31.02,63.02 31.02,76.22 24.12,72.32" fill="#FFFFFF"/>
+    <polygon points="58.5,43.15 60,44 61.5,43.15 60.25,103.85 59.75,103.85" fill="#FFFFFF"/>
+  </g>
+</svg>

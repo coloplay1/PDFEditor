@@ -134,9 +134,10 @@ def main() -> int:
     shutil.rmtree(dist_dir, ignore_errors=True)
     shutil.rmtree(build_dir, ignore_errors=True)
 
-    icon_path = ROOT / "foldpdf" / "assets" / "foldpdf.ico"
-    if not icon_path.is_file():
-        subprocess.run([sys.executable, str(ROOT / "scripts" / "generate_icon.py")], cwd=ROOT, check=True)
+    icon_path = ROOT / "brand" / "AppIcon.ico"
+    pdf_file_icon = ROOT / "brand" / "PDF-FileIcon.ico"
+    if not icon_path.is_file() or not pdf_file_icon.is_file():
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "build_brand_assets.py")], cwd=ROOT, check=True)
 
     entry = ROOT / "launcher.py"
     sep = ";" if sys.platform == "win32" else ":"
@@ -155,6 +156,8 @@ def main() -> int:
         str(icon_path),
         "--add-data",
         f"{ROOT / 'foldpdf' / 'web'}{sep}foldpdf/web",
+        "--add-data",
+        f"{ROOT / 'brand'}{sep}brand",
         "--collect-all",
         "pypdfium2",
         "--collect-all",
@@ -200,7 +203,8 @@ def main() -> int:
     if not bundle_dir.is_dir():
         raise RuntimeError(f"Expected bundle directory not found: {bundle_dir}")
 
-    # Ship license & quick-start guide inside the portable folder
+    # Ship brand file icon, licenses & quick-start guide inside the portable folder
+    shutil.copy2(pdf_file_icon, bundle_dir / "PDF-FileIcon.ico")
     shutil.copy2(ROOT / "LICENSE", bundle_dir / "LICENSE")
     shutil.copy2(ROOT / "THIRD_PARTY_LICENSES.md", bundle_dir / "THIRD_PARTY_LICENSES.md")
     (bundle_dir / "使用說明.txt").write_text(PORTABLE_README, encoding="utf-8")

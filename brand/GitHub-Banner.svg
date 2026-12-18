@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-label="FoldPDF GitHub Banner">
+  <defs>
+    <clipPath id="bannerClip"><rect width="1280" height="420" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#bannerClip)">
+    <rect width="1280" height="420" fill="#0B2239"/>
+    <polygon points="720,420 1280,120 1280,420" fill="#073D4A"/>
+    <polygon points="810,420 1070,220 1280,420" fill="#00695F"/>
+    <polygon points="940,420 1280,140 1280,310 1090,420" fill="#00B8A5" opacity="0.72"/>
+    <polygon points="1030,420 1280,245 1280,420" fill="#00695F" opacity="0.92"/>
+    <polygon points="855,420 1020,258 1110,420" fill="#00B8A5" opacity="0.45"/>
+  <g id="foldpdf-mark" transform="translate(112 118) scale(1.55)">
+    <polygon points="14,18 60,44 60,104 14,78" fill="#00B8A5"/>
+    <polygon points="60,44 106,18 106,78 60,104" fill="#00695F"/>
+    <polygon points="24.12,35.72 50.8,50.8 50.8,59.2 31.02,48.02 31.02,55.22 45.28,63.28 45.28,71.08 31.02,63.02 31.02,76.22 24.12,72.32" fill="#FFFFFF"/>
+    <polygon points="58.5,43.15 60,44 61.5,43.15 60.25,103.85 59.75,103.85" fill="#FFFFFF"/>
+  </g>
+    <text x="330" y="238" font-family="'Segoe UI Variable Display', 'Segoe UI', 'Noto Sans TC', sans-serif" font-size="112" font-weight="700" letter-spacing="-2"><tspan fill="#FFFFFF">Fold</tspan><tspan fill="#00B8A5">PDF</tspan></text>
+  </g>
+</svg>

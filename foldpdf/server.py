@@ -55,6 +55,16 @@ def _get_web_dir() -> Path:
     return Path(__file__).resolve().parent / "web"
 
 
+def _get_brand_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            cand = Path(meipass) / "brand"
+            if cand.is_dir():
+                return cand
+    return Path(__file__).resolve().parent.parent / "brand"
+
+
 class FoldPDFAppState:
     """Shared thread-safe application state bound to a local HTTP server instance."""
 
@@ -151,6 +161,27 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         return data
 
     def _serve_static(self, path: str) -> None:
+        if path == "/favicon.ico":
+            fav = _get_brand_dir() / "favicon.ico"
+            if fav.is_file():
+                self._send_bytes(fav.read_bytes(), "image/x-icon")
+                return
+
+        if path.startswith("/brand/"):
+            brand_dir = _get_brand_dir().resolve()
+            rel = path[len("/brand/"):].lstrip("/")
+            target = (brand_dir / rel).resolve()
+            if not str(target).startswith(str(brand_dir)) or not target.is_file():
+                self._send_json({"error": "找不到品牌資源"}, status=404)
+                return
+            mime, _ = mimetypes.guess_type(str(target))
+            if target.suffix.lower() == ".svg":
+                mime = "image/svg+xml"
+            elif target.suffix.lower() == ".ico":
+                mime = "image/x-icon"
+            self._send_bytes(target.read_bytes(), mime or "application/octet-stream")
+            return
+
         web_dir = _get_web_dir()
         rel = "index.html" if path in ("/", "") else path.lstrip("/")
         target = (web_dir / rel).resolve()
