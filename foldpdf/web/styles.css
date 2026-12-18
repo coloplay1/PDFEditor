@@ -2225,3 +2225,41 @@ html, body {
   #word-format-bar #font-preview-trigger { width: 124px; }
   #word-format-bar .wf-sep { display: none; }
 }
+
+/* About & support */
+.tabstrip-right { flex-shrink: 0; }
+#btn-help { white-space: nowrap; }
+#about-dialog {
+  margin: auto;
+  width: min(500px, 92vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 22px 24px 12px;
+  box-shadow: var(--shadow-md);
+  font-size: 14px;
+  line-height: 1.7;
+}
+#about-dialog::backdrop { background: rgba(5, 20, 36, .58); }
+#about-dialog header, .about-actions { display: flex; align-items: center; gap: 10px; }
+#about-dialog h2 { font-size: 19px; margin: 0; }
+#about-dialog h3 { font-size: 14px; margin: 0; }
+#about-close { margin-left: auto; }
+#about-version { color: var(--accent-text); background: var(--accent-soft); border-radius: 6px; padding: 1px 7px; font-size: 12px; }
+#about-dialog p { margin: .7em 0; }
+.about-contact { padding: 14px 16px; border-radius: var(--radius-md); background: var(--surface-subtle); margin: 16px 0; }
+#about-dialog .about-contact p:last-child { margin-bottom: 0; }
+.about-actions { flex-wrap: wrap; gap: 7px; }
+#about-email { margin-right: auto; user-select: all; font-weight: 600; }
+#compose-email { text-decoration: none; }
+#copy-feedback { color: var(--accent-text); font-size: 12px; }
+#about-dialog details { border-top: 1px solid var(--border); font-size: 13px; }
+#about-dialog summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
+#about-dialog summary::marker { color: var(--accent-text); }
+#about-dialog ul { margin: 0 0 10px; padding-left: 20px; }
+
+#about-environment .sub-card { margin: 0 0 12px; padding: 12px 16px; line-height: 1.65; }
+#about-environment h4 { font-size: 14px; margin: 0 0 6px; }

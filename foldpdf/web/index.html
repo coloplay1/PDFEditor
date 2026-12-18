@@ -7,6 +7,7 @@
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
   <link rel="icon" type="image/svg+xml" href="/brand/Logo.svg" />
   <!--__FOLDPDF_BOOTSTRAP__-->
+  <script src="/animations.js"></script>
   <link rel="stylesheet" href="/brand-tokens.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -59,7 +60,10 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.7.0</span>
+        <span class="muted" id="app-version">v0.7.1</span>
+        <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
+        </button>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -885,7 +889,7 @@
                 </div>
               </div>
 
-              <div class="sub-card">
+              <div class="sub-card" id="environment-card">
                 <h4>環境與授權合規</h4>
                 <div class="muted" id="info-ver">—</div>
                 <div class="muted" id="info-font">—</div>
@@ -900,6 +904,39 @@
       </aside>
     </div>
   </div>
+
+  <dialog id="about-dialog" aria-labelledby="about-title">
+    <header>
+      <img src="/brand/Logo.svg" width="38" height="38" alt="" />
+      <h2 id="about-title">關於 FoldPDF</h2>
+      <span id="about-version"></span>
+      <button type="button" id="about-close" class="btn btn-ghost btn-icon" aria-label="關閉說明" autofocus>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+      </button>
+    </header>
+    <p>FoldPDF 是由 <strong>Colo</strong> 規劃、委託 AI 開發的離線 PDF 編輯工具。你可以在電腦上編輯文字、加入批註、整理頁面及合併檔案，無需上傳文件。</p>
+    <section class="about-contact" aria-labelledby="contact-title">
+      <h3 id="contact-title">問題回報與建議</h3>
+      <p>使用上遇到問題，或有想增加的功能，歡迎來信給 Colo。</p>
+      <div class="about-actions">
+        <span id="about-email">lookcolo@gmail.com</span>
+        <button type="button" class="btn btn-secondary" id="copy-email">複製信箱</button>
+        <a class="btn btn-primary" id="compose-email" href="mailto:lookcolo@gmail.com">撰寫郵件</a>
+      </div>
+      <span id="copy-feedback" role="status"></span>
+      <p class="muted">回報時請附上版本、操作步驟和錯誤訊息。若提供截圖，請先遮蔽個人或機密資料。</p>
+    </section>
+    <div id="about-environment"></div>
+    <details>
+      <summary>常用操作與快捷鍵</summary>
+      <ul>
+        <li>選「改字」後雙擊文字。按 Enter 完成，按 Esc 取消。</li>
+        <li>按住 Ctrl 點選多段，或用 Ctrl+A 全選本頁，再選擇字型。</li>
+        <li>按 Ctrl+Z 復原、Ctrl+Y 重做、Ctrl+S 儲存、Ctrl+P 列印。</li>
+        <li>改字會遮蓋原文，原文仍可能被搜尋或複製。移除機密內容請用「永久塗黑」。</li>
+      </ul>
+    </details>
+  </dialog>
 
   <div class="modal-backdrop hidden" id="pending-save" role="dialog" aria-modal="true" aria-labelledby="pending-title">
     <div class="modal-card">
@@ -1111,7 +1148,6 @@
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack"></div>
 
-  <script src="/animations.js"></script>
   <script src="/editor_tools.js"></script>
   <script src="/app.js"></script>
 </body>

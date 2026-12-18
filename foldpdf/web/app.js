@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.7.0",
+    version: "0.7.1",
     hasNativeDialogs: false,
   };
   const Anim = window.FoldAnimations;
@@ -199,6 +199,18 @@
   });
 
   // --- Layout & Panel Controls ---
+  // Paint immediately and serialize saves so the final choice wins even
+  // when the user toggles several times in a row.
+  let themeSave = Promise.resolve();
+  function chooseTheme(mode) {
+    const choice = Anim.applyTheme(mode).mode;
+    syncThemeControls();
+    themeSave = themeSave.then(() => apiPost("/api/preferences/theme", { mode: choice }))
+      .catch(() => {
+        if (choice === Anim.getStoredThemeMode()) toast("主題已切換，但無法儲存。下次啟動可能恢復原設定。", "error");
+      });
+  }
+
   function syncThemeControls() {
     if (!Anim) return;
     const mode = Anim.getStoredThemeMode();
@@ -1839,17 +1851,48 @@
     $("btn-drawer-back").addEventListener("click", () => openRightDrawer(null));
     $("btn-open-settings").addEventListener("click", () => openRightDrawer("settings"));
 
+    const about = $("about-dialog");
+    const email = $("about-email");
+    // Show the live settings card in the dialog, then return it on close.
+    // This also handles /api/info completing while Help is open.
+    const environment = $("environment-card");
+    const environmentHome = environment.parentElement;
+    about.addEventListener("close", () => environmentHome.appendChild(environment));
+    $("about-version").textContent = "v" + BOOT.version;
+    $("compose-email").href = "mailto:" + email.textContent + "?subject=" +
+      encodeURIComponent("FoldPDF v" + BOOT.version + " 使用回饋");
+    $("btn-help").addEventListener("click", () => {
+      $("copy-feedback").textContent = "";
+      about.querySelectorAll("details").forEach(section => { section.open = false; });
+      $("about-environment").appendChild(environment);
+      about.showModal();
+      about.scrollTop = 0;
+    });
+    $("about-close").addEventListener("click", () => about.close());
+    about.addEventListener("keydown", ev => {
+      ev.stopPropagation();
+      if (ev.key === "F1") ev.preventDefault();
+    });
+    $("copy-email").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(email.textContent);
+        $("copy-feedback").textContent = "已複製信箱";
+      } catch {
+        window.getSelection().selectAllChildren(email);
+        $("copy-feedback").textContent = "已選取信箱，請按 Ctrl+C 複製。";
+      }
+    });
+
     // Theme & Reduced Motion
+    window.addEventListener("foldpdf-theme-changed", syncThemeControls);
     $("btn-theme-toggle").addEventListener("click", () => {
       if (!Anim) return;
       const cur = Anim.resolveTheme(Anim.getStoredThemeMode());
-      Anim.applyTheme(cur === "dark" ? "light" : "dark");
-      syncThemeControls();
+      chooseTheme(cur === "dark" ? "light" : "dark");
     });
     $("select-theme-mode").addEventListener("change", (ev) => {
       if (!Anim) return;
-      Anim.applyTheme(ev.target.value);
-      syncThemeControls();
+      chooseTheme(ev.target.value);
     });
     $("chk-reduced-motion").addEventListener("change", (ev) => {
       if (!Anim) return;
@@ -2586,6 +2629,11 @@
     document.addEventListener("keydown", (ev) => {
       if (saving || !$("loading-overlay").classList.contains("hidden")) return;
       if (ev.key !== "Escape" && document.querySelector(".modal-backdrop:not(.hidden)")) return;
+      if (ev.key === "F1") {
+        ev.preventDefault();
+        $("btn-help").click();
+        return;
+      }
       if (ev.key === "Escape") {
         $("pending-save").classList.add("hidden");
         closePageContextMenu();

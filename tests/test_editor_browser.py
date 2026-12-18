@@ -230,3 +230,74 @@ def test_chinese_batch_and_layout(tmp_path: Path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf import APP_VERSION
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome")
+        first = FoldPDFServer()
+        try:
+            page = browser.new_page(color_scheme="light")
+            page.goto(first.start())
+            with page.expect_response("**/api/preferences/theme") as saved:
+                page.click("#btn-theme-toggle")
+            assert saved.value.ok
+            expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+            page.close()
+            second = FoldPDFServer()
+        finally:
+            first.stop()
+        try:
+            page = browser.new_page(color_scheme="light", viewport={"width": 1285, "height": 845})
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(second.start())
+            loc = page.locator
+            expect(loc("html")).to_have_attribute("data-theme", "dark")
+            expect(loc("#select-theme-mode")).to_have_value("dark")
+            page.click("#btn-help")
+            dialog = loc("#about-dialog")
+            expect(dialog).to_be_visible()
+            expect(dialog).to_contain_text("委託 AI 開發")
+            expect(dialog).to_contain_text("Colo")
+            card = loc("#about-dialog #environment-card")
+            expect(card).to_be_visible()
+            for text in ["環境與授權合規", APP_VERSION, "繁中字型", "離線 OCR", "MS Office", "LibreOffice", "SIL OFL"]:
+                expect(card).to_contain_text(text)
+            assert loc("#compose-email").get_attribute("href").startswith("mailto:lookcolo@gmail.com?subject=FoldPDF")
+            assert APP_VERSION in loc("#compose-email").get_attribute("href")
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.screenshot(path="test-results/about-dark.png")
+            page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page.click("#copy-email")
+            expect(loc("#copy-feedback")).to_have_text("已複製信箱")
+            assert page.evaluate("navigator.clipboard.readText()") == "lookcolo@gmail.com"
+            page.keyboard.press("Escape")
+            expect(dialog).to_be_hidden()
+            page.click("#btn-open-settings")
+            expect(loc("#drawer-settings #environment-card")).to_be_visible()
+            with page.expect_response("**/api/preferences/theme"):
+                page.select_option("#select-theme-mode", "light")
+            page.reload()
+            expect(loc("#select-theme-mode")).to_have_value("light")
+            page.keyboard.press("F1")
+            expect(dialog).to_be_visible()
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.screenshot(path="test-results/about-light.png")
+            page.click("#about-close")
+            page.click("#btn-open-settings")
+            with page.expect_response("**/api/preferences/theme"):
+                page.select_option("#select-theme-mode", "system")
+            page.emulate_media(color_scheme="dark")
+            expect(loc("html")).to_have_attribute("data-theme", "dark")
+            expect(loc("#ico-theme-sun")).to_be_visible()
+            expect(loc("#select-theme-mode")).to_have_value("system")
+            assert not errors
+        finally:
+            second.stop()
+            browser.close()
