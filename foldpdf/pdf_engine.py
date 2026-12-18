@@ -1360,7 +1360,12 @@ def compress_pdf(
                 best_path = tmp_lossless
                 mode_used = "lossless_fallback"
 
-        out_path.write_bytes(best_path.read_bytes())
+        # Never inflate an already-optimal PDF when user didn't force grayscale/metadata/rasterize
+        if not eff_gray and not eff_meta and not eff_raster and best_path.stat().st_size > orig_size:
+            out_path.write_bytes(src_path.read_bytes())
+            mode_used = "original_kept"
+        else:
+            out_path.write_bytes(best_path.read_bytes())
 
     new_size = out_path.stat().st_size
     saved = orig_size - new_size

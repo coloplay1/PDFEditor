@@ -120,7 +120,22 @@ html, body {
   gap: 2px;
   height: 100%;
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
 }
+
+.doc-tabs-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.doc-tabs-strip::-webkit-scrollbar { display: none; }
 
 .brand-mini {
   display: inline-flex;
@@ -138,7 +153,7 @@ html, body {
 
 .doc-tab {
   height: 32px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: 6px 6px 0 0;
@@ -150,9 +165,10 @@ html, body {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  flex-shrink: 0;
   transition: background var(--dur-btn) ease, color var(--dur-btn) ease;
-  max-width: 260px;
+  max-width: 240px;
 }
 
 .doc-tab:hover {
@@ -749,7 +765,20 @@ html, body {
 .quick-card strong { font-size: 14px; }
 .quick-card span { font-size: 12px; color: var(--muted); line-height: 1.45; }
 
-/* ============ Right Classic Vertical Tool Rail & Drawer (Acrobat DC style) ============ */
+/* ============ Right Resizable & Collapsible Tool Rail & Drawer ============ */
+.right-resizer {
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  flex-shrink: 0;
+  position: relative;
+  transition: background 140ms ease;
+}
+.right-resizer:hover,
+.right-resizer.dragging {
+  background: var(--brand-primary);
+}
+
 .right-pane {
   width: 212px;
   background: var(--surface);
@@ -763,24 +792,44 @@ html, body {
               border-left-width var(--dur-panel) ease;
 }
 
+.right-pane.resizing {
+  transition: none !important;
+  user-select: none;
+}
+
 .right-pane.drawer-open {
   width: 344px;
 }
 
+.right-pane.compact-rail:not(.drawer-open) {
+  width: 54px !important;
+}
+
 .right-pane.collapsed {
-  width: 0;
+  width: 0 !important;
   opacity: 0;
   border-left-width: 0;
   pointer-events: none;
 }
 
 .tool-search-wrap {
-  padding: 10px 10px 8px;
+  padding: 8px 8px 8px;
   border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rail-compact-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  font-size: 13px;
 }
 
 .tool-search-input {
   width: 100%;
+  min-width: 0;
   height: 30px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -792,6 +841,30 @@ html, body {
 }
 
 .tool-search-input:focus { outline: none; border-color: var(--brand-primary); }
+
+/* Compact icon-only right rail mode */
+.right-pane.compact-rail:not(.drawer-open) .tool-search-wrap {
+  justify-content: center;
+  padding: 8px 4px;
+}
+.right-pane.compact-rail:not(.drawer-open) .tool-search-input,
+.right-pane.compact-rail:not(.drawer-open) .rail-footer,
+.right-pane.compact-rail:not(.drawer-open) .rail-item > span:not(.rail-ico):not(.rail-badge) {
+  display: none;
+}
+.right-pane.compact-rail:not(.drawer-open) .rail-item {
+  justify-content: center;
+  padding: 8px 4px;
+  position: relative;
+}
+.right-pane.compact-rail:not(.drawer-open) .rail-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  margin-left: 0;
+  padding: 0 4px;
+  font-size: 9px;
+}
 
 .tool-rail-list {
   flex: 1;

@@ -67,8 +67,11 @@ def _get_brand_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "brand"
 
 
+from collections import OrderedDict
+
+
 class FoldPDFAppState:
-    """Shared thread-safe application state bound to a local HTTP server instance."""
+    """Shared thread-safe application state supporting multiple open PDF tabs."""
 
     def __init__(
         self,
@@ -78,20 +81,122 @@ class FoldPDFAppState:
         on_activate_window: Optional[Callable[[], None]] = None,
     ) -> None:
         self.token = token or secrets.token_urlsafe(24)
-        self.session = DocumentSession()
+        self._lock = threading.RLock()
+        first_id = f"tab_{uuid.uuid4().hex[:8]}"
+        self.tabs: OrderedDict[str, DocumentSession] = OrderedDict([(first_id, DocumentSession())])
+        self.active_tab_id: str = first_id
         self.merge_queue = MergeQueue()
         self.export_dir = Path(tempfile.mkdtemp(prefix="foldpdf_exports_"))
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
         self.native_dialogs = native_dialogs or {}
         self.on_activate_window = on_activate_window
-        self._lock = threading.RLock()
         self.event_seq: int = 0
         self.last_event: dict[str, Any] = {}
         self.last_heartbeat: float = 0.0
         self.shutdown_event = threading.Event()
 
+    @property
+    def session(self) -> DocumentSession:
+        with self._lock:
+            if self.active_tab_id not in self.tabs:
+                tid = f"tab_{uuid.uuid4().hex[:8]}"
+                self.tabs[tid] = DocumentSession()
+                self.active_tab_id = tid
+            return self.tabs[self.active_tab_id]
+
+    def get_tabs_state(self) -> list[dict[str, Any]]:
+        with self._lock:
+            items: list[dict[str, Any]] = []
+            for tid, sess in self.tabs.items():
+                st = sess.get_state()
+                if not st["has_document"]:
+                    continue
+                items.append(
+                    {
+                        "tab_id": tid,
+                        "doc_name": st["doc_name"] or "未命名.pdf",
+                        "page_count": st["page_count"],
+                        "dirty": bool(st["dirty"]),
+                        "active": tid == self.active_tab_id,
+                    }
+                )
+            return items
+
+    def open_in_new_tab(
+        self,
+        path: str | Path,
+        *,
+        password: str = "",
+        display_name: Optional[str] = None,
+        mark_dirty: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock:
+            cur = self.session
+            if not cur.get_state()["has_document"]:
+                st = cur.open_path(path, password=password, display_name=display_name)
+                if mark_dirty:
+                    cur.dirty = True
+                    st = cur.get_state()
+                return st
+            new_sess = DocumentSession()
+            try:
+                st = new_sess.open_path(path, password=password, display_name=display_name)
+                if mark_dirty:
+                    new_sess.dirty = True
+                    st = new_sess.get_state()
+            except Exception:
+                new_sess.close()
+                raise
+            new_tid = f"tab_{uuid.uuid4().hex[:8]}"
+            self.tabs[new_tid] = new_sess
+            self.active_tab_id = new_tid
+            return st
+
+    def open_bytes_in_new_tab(self, data: bytes, filename: str, *, password: str = "") -> dict[str, Any]:
+        with self._lock:
+            cur = self.session
+            if not cur.get_state()["has_document"]:
+                return cur.open_bytes(data, filename, password=password)
+            new_sess = DocumentSession()
+            try:
+                st = new_sess.open_bytes(data, filename, password=password)
+            except Exception:
+                new_sess.close()
+                raise
+            new_tid = f"tab_{uuid.uuid4().hex[:8]}"
+            self.tabs[new_tid] = new_sess
+            self.active_tab_id = new_tid
+            return st
+
+    def switch_tab(self, tab_id: str) -> dict[str, Any]:
+        with self._lock:
+            if tab_id not in self.tabs:
+                raise PDFEngineError("找不到指定的分頁。")
+            self.active_tab_id = tab_id
+            return self.tabs[tab_id].get_state()
+
+    def close_tab(self, tab_id: Optional[str] = None) -> dict[str, Any]:
+        with self._lock:
+            target = tab_id or self.active_tab_id
+            if target not in self.tabs:
+                return self.session.get_state()
+            tab_ids = list(self.tabs.keys())
+            if len(tab_ids) <= 1:
+                return self.tabs[target].close_document()
+            idx = tab_ids.index(target)
+            old_sess = self.tabs.pop(target)
+            old_sess.close()
+            remaining = list(self.tabs.keys())
+            if self.active_tab_id == target:
+                next_idx = max(0, min(idx - 1, len(remaining) - 1))
+                self.active_tab_id = remaining[next_idx]
+            return self.session.get_state()
+
     def close(self) -> None:
-        self.session.close()
+        with self._lock:
+            for sess in list(self.tabs.values()):
+                sess.close()
+            self.tabs.clear()
         self.merge_queue.close()
         shutil.rmtree(self.export_dir, ignore_errors=True)
 
@@ -99,7 +204,6 @@ class FoldPDFAppState:
         dl_id = uuid.uuid4().hex[:12]
         with self._lock:
             self.downloads[dl_id] = (file_path, filename, mime)
-            # Cap stored temp download handles
             if len(self.downloads) > 30:
                 oldest = next(iter(self.downloads))
                 self.downloads.pop(oldest, None)
@@ -249,6 +353,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(
                     {
                         "document": self.app_state.session.get_state(),
+                        "tabs": self.app_state.get_tabs_state(),
+                        "active_tab_id": self.app_state.active_tab_id,
                         "merge_queue": self.app_state.merge_queue.get_state(),
                         "event": self.app_state.last_event,
                     }
@@ -362,6 +468,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         try:
             body = self._read_json_body()
             result = self._dispatch_post(path, body)
+            if isinstance(result, dict) and "document" in result and "tabs" not in result:
+                result["tabs"] = self.app_state.get_tabs_state()
+                result["active_tab_id"] = self.app_state.active_tab_id
             self._send_json(result)
         except PasswordRequiredError as exc:
             self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
@@ -447,8 +556,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if not selected:
                 return {"cancelled": True}
             p = selected[0] if isinstance(selected, (list, tuple)) else selected
+            use_new_tab = bool(body.get("new_tab", False))
             try:
-                state = session.open_path(p)
+                state = (
+                    self.app_state.open_in_new_tab(p)
+                    if use_new_tab
+                    else session.open_path(p)
+                )
                 return {"cancelled": False, "document": state}
             except PasswordRequiredError:
                 return {"cancelled": False, "password_required": True, "path": str(p)}
@@ -504,17 +618,31 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             return {"cancelled": False, "filename": Path(p).name, "document": state}
 
+        # --- Multi-tab management ---
+        if path == "/api/tabs/switch":
+            tab_id = str(body.get("tab_id") or "").strip()
+            return {"document": self.app_state.switch_tab(tab_id)}
+
+        if path == "/api/tabs/close":
+            tab_id = str(body.get("tab_id") or "").strip() or None
+            return {"document": self.app_state.close_tab(tab_id)}
+
         # --- Document open & page management ---
         if path == "/api/doc/close":
-            return {"document": session.close_document()}
+            return {"document": self.app_state.close_tab()}
 
         if path == "/api/doc/open":
             password = str(body.get("password", ""))
+            use_new_tab = bool(body.get("new_tab", False))
             if body.get("path"):
+                if use_new_tab:
+                    return {"document": self.app_state.open_in_new_tab(body["path"], password=password)}
                 return {"document": session.open_path(body["path"], password=password)}
             if body.get("data_base64"):
                 raw = base64.b64decode(body["data_base64"])
                 name = str(body.get("filename") or "document.pdf")
+                if use_new_tab:
+                    return {"document": self.app_state.open_bytes_in_new_tab(raw, name, password=password)}
                 return {"document": session.open_bytes(raw, name, password=password)}
             raise PDFEngineError("請提供要開啟的檔案。")
 
@@ -701,7 +829,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
-            if preview_only or body.get("apply_to_session"):
+            if body.get("open_in_new_tab"):
+                res["document"] = self.app_state.open_in_new_tab(out_tmp, display_name=default_name, mark_dirty=True)
+            elif preview_only or body.get("apply_to_session"):
                 res["document"] = session.replace_with_pdf(out_tmp, display_name=default_name)
             return res
 

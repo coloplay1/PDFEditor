@@ -191,3 +191,72 @@ def test_api_auth_and_end_to_end_workflow(tmp_path: Path):
         assert status == 200 and json.loads(close_body)["document"]["has_document"] is False
     finally:
         server.stop()
+
+
+def test_api_multitab_extract_switch_and_close():
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+    tok = state.token
+
+    try:
+        pdf5 = base64.b64encode(_make_pdf_bytes(5)).decode("ascii")
+        pdf2 = base64.b64encode(_make_pdf_bytes(2)).decode("ascii")
+
+        # Open original 5-page PDF in first tab
+        status, body, _ = _req(
+            f"{base}/api/doc/open",
+            token=tok,
+            payload={"filename": "report.pdf", "data_base64": pdf5, "new_tab": True},
+        )
+        assert status == 200
+        open_res = json.loads(body)
+        assert open_res["document"]["page_count"] == 5
+        assert len(open_res["tabs"]) == 1
+        orig_tab_id = open_res["active_tab_id"]
+
+        # Extract page 3 to a brand-new tab; original tab must remain untouched
+        status, ext_body, _ = _req(
+            f"{base}/api/tools/split_extract",
+            token=tok,
+            payload={"ranges": "3", "preview_only": True, "open_in_new_tab": True},
+        )
+        assert status == 200
+        ext_res = json.loads(ext_body)
+        assert ext_res["document"]["page_count"] == 1
+        assert ext_res["document"]["doc_name"].endswith("_第3頁.pdf")
+        assert len(ext_res["tabs"]) == 2
+        ext_tab_id = ext_res["active_tab_id"]
+        assert ext_tab_id != orig_tab_id
+
+        # Edit extracted tab (insert blank page) and verify original tab still has 5 pages
+        status, ins_body, _ = _req(f"{base}/api/doc/insert_blank", token=tok, payload={"at_index": 1})
+        assert status == 200 and json.loads(ins_body)["document"]["page_count"] == 2
+
+        status, sw_body, _ = _req(f"{base}/api/tabs/switch", token=tok, payload={"tab_id": orig_tab_id})
+        assert status == 200
+        sw_res = json.loads(sw_body)
+        assert sw_res["active_tab_id"] == orig_tab_id
+        assert sw_res["document"]["page_count"] == 5
+        assert sw_res["document"]["doc_name"] == "report.pdf"
+
+        # Open another PDF in a third tab
+        status, open2_body, _ = _req(
+            f"{base}/api/doc/open",
+            token=tok,
+            payload={"filename": "annex.pdf", "data_base64": pdf2, "new_tab": True},
+        )
+        assert status == 200
+        open2_res = json.loads(open2_body)
+        assert len(open2_res["tabs"]) == 3
+        assert open2_res["document"]["doc_name"] == "annex.pdf"
+
+        # Close extracted tab and confirm 2 tabs remain
+        status, cl_body, _ = _req(f"{base}/api/tabs/close", token=tok, payload={"tab_id": ext_tab_id})
+        assert status == 200
+        cl_res = json.loads(cl_body)
+        assert len(cl_res["tabs"]) == 2
+        assert cl_res["document"]["has_document"] is True
+    finally:
+        server.stop()
+

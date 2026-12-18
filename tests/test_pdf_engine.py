@@ -316,3 +316,12 @@ def test_compress_vector_grayscale_and_smask_png_visual_change(tmp_path: Path):
         if max(abs(raw[i] - raw[i + 1]), abs(raw[i + 1] - raw[i + 2]), abs(raw[i] - raw[i + 2])) > 12
     )
     assert colored == 0, f"Expected all vector & SMask colors to become grayscale, found {colored} colored pixels"
+
+
+def test_compress_never_inflates_already_minimal_pdf(tmp_path: Path):
+    src = _make_sample_pdf(tmp_path / "minimal.pdf", num_pages=2)
+    out = tmp_path / "minimal_cmp.pdf"
+    res = compress_pdf(src, out, level="medium")
+    assert res["compressed_bytes"] <= res["original_bytes"]
+    assert inspect_pdf(out)["page_count"] == 2
+
