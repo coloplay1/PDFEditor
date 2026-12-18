@@ -87,10 +87,12 @@ _WIN_FRIENDLY_NAMES: dict[str, tuple[str, str, int]] = {
 def _bundle_font_dirs() -> list[Path]:
     roots = [Path(__file__).resolve().parent]
     if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
         meipass = getattr(sys, "_MEIPASS", None)
         if meipass:
             roots.insert(0, Path(meipass) / "foldpdf")
-        roots.insert(0, Path(sys.executable).resolve().parent / "foldpdf")
+        roots.insert(0, exe_dir / "_internal" / "foldpdf")
+        roots.insert(0, exe_dir / "foldpdf")
     return [r / "assets" / "fonts" for r in roots]
 
 

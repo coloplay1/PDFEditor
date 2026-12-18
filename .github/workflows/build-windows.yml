@@ -27,8 +27,8 @@ jobs:
       - name: Run Windows test suite
         run: pytest -v
 
-      - name: Download open-source Traditional Chinese font
-        run: python scripts/download_fonts.py
+      - name: Download open-source Traditional Chinese fonts (4 SIL OFL)
+        run: python scripts/download_fonts.py --strict
 
       - name: Ensure Inno Setup is available
         shell: pwsh

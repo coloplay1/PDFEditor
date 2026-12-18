@@ -115,7 +115,10 @@ def main() -> int:
             print(f"ERROR: render {idx} returned invalid PNG ({len(data)} bytes)", file=sys.stderr)
             return 1
 
-    print(f"Packaged FoldPDF.exe smoke test passed: {len(pngs)} concurrent PNG renders verified.")
+    print(
+        f"Packaged FoldPDF.exe smoke test passed: {len(builtins)} bundled OFL fonts, "
+        f"{len(systems)} OS system fonts, {len(pngs)} concurrent PNG renders verified."
+    )
     return 0
 
 

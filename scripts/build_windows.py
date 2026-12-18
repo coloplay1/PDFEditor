@@ -211,6 +211,9 @@ def main() -> int:
     if not bundle_dir.is_dir():
         raise RuntimeError(f"Expected bundle directory not found: {bundle_dir}")
 
+    bundled_ttfs = sorted(bundle_dir.rglob("*.ttf"))
+    print(f"Bundled TTF fonts in package ({len(bundled_ttfs)}): {[p.name for p in bundled_ttfs]}")
+
     # Ship brand file icon, licenses & quick-start guide inside the portable folder
     shutil.copy2(pdf_file_icon, bundle_dir / "PDF-FileIcon.ico")
     shutil.copy2(ROOT / "LICENSE", bundle_dir / "LICENSE")

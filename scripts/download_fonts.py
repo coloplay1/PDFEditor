@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 import urllib.request
 from pathlib import Path
@@ -18,34 +19,58 @@ FONT_DIR = ROOT / "foldpdf" / "assets" / "fonts"
 FONT_TARGETS: list[tuple[str, str, list[str]]] = [
     (
         "NotoSansTC-Regular.ttf",
-        "思源黑體 (Noto Sans TC)",
+        "Noto Sans TC",
         [
             "https://github.com/google/fonts/raw/main/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf",
         ],
     ),
     (
         "NotoSerifTC-Regular.ttf",
-        "思源宋體 (Noto Serif TC)",
+        "Noto Serif TC",
         [
             "https://github.com/google/fonts/raw/main/ofl/notoseriftc/NotoSerifTC%5Bwght%5D.ttf",
         ],
     ),
     (
         "LXGWWenKaiTC-Regular.ttf",
-        "霞鶩文楷 (LXGW WenKai TC)",
+        "LXGW WenKai TC",
         [
             "https://github.com/google/fonts/raw/main/ofl/lxgwwenkaitc/LXGWWenKaiTC-Regular.ttf",
         ],
     ),
     (
         "jf-openhuninn-Regular.ttf",
-        "粉圓體 (jf-openhuninn 2.1)",
+        "jf-openhuninn 2.1",
         [
             "https://github.com/justfont/open-huninn-font/releases/download/v2.1/jf-openhuninn-2.1.ttf",
             "https://github.com/google/fonts/raw/main/ofl/zenmarugothic/ZenMaruGothic-Regular.ttf",
         ],
     ),
 ]
+
+
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _download_file(url: str, target: Path) -> None:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "FoldPDF-Builder/1.0 (+https://github.com/coloplay1/PDFEditor)"},
+    )
+    tmp_path = target.with_suffix(target.suffix + ".part")
+    try:
+        with urllib.request.urlopen(req, timeout=90) as resp, open(tmp_path, "wb") as out:
+            shutil.copyfileobj(resp, out)
+        tmp_path.replace(target)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _verify_reportlab_ttf(font_path: Path, idx: int) -> bool:
@@ -60,14 +85,21 @@ def _verify_reportlab_ttf(font_path: Path, idx: int) -> bool:
         return False
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
+    args = argv if argv is not None else sys.argv[1:]
+    strict = "--strict" in args
+
     FONT_DIR.mkdir(parents=True, exist_ok=True)
     ok_count = 0
 
     for idx, (filename, label, urls) in enumerate(FONT_TARGETS):
         target = FONT_DIR / filename
         if target.is_file() and _verify_reportlab_ttf(target, idx):
-            print(f"[OK] Already present & verified: {label} -> {target.name} ({target.stat().st_size / (1024 * 1024):.1f} MB)")
+            print(
+                f"[OK] Already present & verified: {label} -> {target.name} "
+                f"({target.stat().st_size / (1024 * 1024):.1f} MB)"
+            )
             ok_count += 1
             continue
 
@@ -75,9 +107,12 @@ def main() -> int:
         for url in urls:
             try:
                 print(f"Downloading {label} from {url} ...")
-                urllib.request.urlretrieve(url, target)
+                _download_file(url, target)
                 if _verify_reportlab_ttf(target, idx):
-                    print(f"[OK] Verified {label}: {target.name} ({target.stat().st_size / (1024 * 1024):.1f} MB)")
+                    print(
+                        f"[OK] Verified {label}: {target.name} "
+                        f"({target.stat().st_size / (1024 * 1024):.1f} MB)"
+                    )
                     ok_count += 1
                     downloaded = True
                     break
@@ -86,9 +121,18 @@ def main() -> int:
                 print(f"Download failed ({url}): {exc}", file=sys.stderr)
                 target.unlink(missing_ok=True)
         if not downloaded:
-            print(f"[WARN] Could not download {label}; runtime OS / fallback font remains active.", file=sys.stderr)
+            print(
+                f"[WARN] Could not download {label}; runtime OS / fallback font remains active.",
+                file=sys.stderr,
+            )
 
     print(f"Bundled SIL OFL fonts ready: {ok_count}/{len(FONT_TARGETS)}")
+    if strict and ok_count < len(FONT_TARGETS):
+        print(
+            f"[ERROR] Strict mode enabled: expected {len(FONT_TARGETS)} fonts, got {ok_count}.",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
