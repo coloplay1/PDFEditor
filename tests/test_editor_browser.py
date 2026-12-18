@@ -1,6 +1,5 @@
 """Exercise the shipped HTML, JS and server together on the Linux CI runner."""
 import os
-import re
 from pathlib import Path
 
 import pytest
@@ -35,9 +34,8 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.set_default_timeout(12000)
             page.goto(url)
-            page.on("pageerror", lambda e: print("JS error", e))
             loc = page.locator
-            expect(loc("#right-pane")).to_have_class("right-pane collapsed")
+            expect(loc("#right-pane")).to_have_attribute("inert", "")
             page.click('#edit-rail [data-canvas-tool="text_edit"]')
             expect(loc("#editor-floating-bar")).to_be_hidden()
             assert loc("#word-format-bar").evaluate("e => e.offsetHeight < 50 && e.scrollWidth <= e.clientWidth")
@@ -125,7 +123,9 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             expect(loc("#btn-redo")).to_be_enabled()
             page.click("#btn-redo")
             expect(loc("#btn-undo")).to_be_enabled()
-            expect(loc(".overlay-text-block").first).to_have_attribute("title", re.compile("9999"))
+            loc(".overlay-text-block").first.dblclick()
+            expect(inline).to_have_value("Invoice 9999 page 1")
+            page.keyboard.press("Escape")
             page.click('#edit-rail [data-canvas-tool="arrow"]')
             expect(loc("#brush-settings")).to_be_visible()
             expect(loc("#word-format-bar")).to_be_hidden()
@@ -146,6 +146,78 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             page.keyboard.press("Control+z")
             expect(line).to_have_count(1)
             assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_chinese_batch_and_layout(tmp_path: Path):
+    from playwright.sync_api import expect, sync_playwright
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    font = Path("foldpdf/assets/fonts/NotoSansTC-Regular.ttf")
+    if not font.exists():
+        pytest.skip("Requires the bundled Traditional Chinese fonts")
+    pdfmetrics.registerFont(TTFont("DemoTC", str(font)))
+    sample = tmp_path / "編輯指南.pdf"
+    c = Canvas(str(sample), pagesize=(600, 1700))
+    c.setFillColorRGB(.01, .43, .40)
+    c.setFont("DemoTC", 10)
+    c.drawString(46, 1662, "FoldPDF 使用指南")
+    c.setFillColorRGB(.08, .16, .23)
+    c.setFont("DemoTC", 20)
+    c.drawString(46, 1623, "編輯 PDF 的常用操作")
+    c.setFont("DemoTC", 11)
+    tips = ["雙擊文字，在原來的位置輸入新的內容。", "按住 Ctrl 點選多段，或拖曳框選。", "把滑鼠移到字型名稱上，預覽選取段落的外觀。",
+            "按 Ctrl + Z 復原，或開啟歷史紀錄。", "按 Ctrl + S 儲存目前文件。"]
+    for i in range(68):
+        y = 1580 - i * 22
+        c.drawString(46, y, f"{i + 1:02}. {tips[i % len(tips)]}")
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(sample)
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1285, "height": 845}, color_scheme="dark")
+            page.goto(url)
+            loc = page.locator
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            blocks = loc(".overlay-text-block")
+            expect(blocks).to_have_count(70)
+            expect(blocks.nth(1)).to_have_css("border-top-color", "rgba(0, 0, 0, 0)")
+            page.click("#toggle-bounds")
+            expect(blocks.nth(1)).not_to_have_css("border-top-color", "rgba(0, 0, 0, 0)")
+            page.click("#toggle-bounds")
+            blocks.nth(1).dblclick()
+            page.fill(".inline-pdf-text", "編輯 PDF 的五個小技巧")
+            blocks.nth(2).click()
+            expect(loc(".source-edit")).to_contain_text("五個小技巧")
+            expect(blocks.nth(2)).to_have_class("overlay-text-block selected")
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.evaluate("document.fonts.ready")
+                page.mouse.move(20, 30)
+                page.screenshot(path="test-results/chinese.png")
+            page.keyboard.press("Control+a")
+            page.click("#font-preview-trigger")
+            loc(".font-preview-row").filter(has_text="霞鶩文楷").click()
+            expect(loc(".source-edit")).to_have_count(70)
+            expect(loc("#edit-history button")).to_have_count(3)
+            expect(loc(".source-edit").first).to_contain_text("五個小技巧")
+            page.keyboard.press("Control+z")
+            expect(loc(".source-edit")).to_have_count(1)
+            page.keyboard.press("Control+y")
+            expect(loc(".source-edit")).to_have_count(70)
+            page.click("#btn-te-clear-sel")
+            page.click("#btn-history")
+            expect(loc("#edit-history button").last).to_contain_text("70 段")
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.wait_for_timeout(450)
+                page.evaluate("document.fonts.ready")
+                page.screenshot(path="test-results/batch.png")
             browser.close()
     finally:
         server.stop()

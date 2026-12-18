@@ -105,6 +105,7 @@
         drafts: ed.drafts, redactions: ed.redactions, undo, redo, historyOffset, mode: ed.mode,
         fmt: ed.fmt, image: ed.pendingImageDataUrl, aspect: ed.pendingImageAspect,
         label: ed.pendingImageLabel, kind: ed.pendingImageKind,
+        drawing: drawingStyle(),
         redactLabel: $("redact-label").value, redactColor: $("redact-color").value,
         redactSearch: $("redact-search-input").value,
       });
@@ -123,6 +124,11 @@
     ed.pendingImageAspect = saved?.aspect || 2;
     ed.pendingImageLabel = saved?.label || "";
     ed.pendingImageKind = saved?.kind || "stamp";
+    $("brush-opacity").max = ed.mode === "highlight" ? 85 : 100;
+    $("brush-opacity").value = (saved?.drawing.opacity ?? 1) * 100;
+    $("brush-width").value = saved?.drawing.stroke_width ?? 2;
+    $("brush-pattern").value = saved?.drawing.dashed ? "dash" : "solid";
+    $("ann-color").value = saved?.drawing.color || "#e11d48";
     $("redact-label").value = saved?.redactLabel || "";
     $("redact-color").value = saved?.redactColor || "#000000";
     $("redact-search-input").value = saved?.redactSearch || "";
@@ -131,9 +137,6 @@
     selectionRequest++;
     closeEditorModals();
     $("fmt-font-size").value = ed.fmt.font_size;
-    document.querySelectorAll("#ann-tool-grid [data-canvas-tool]").forEach(btn => {
-      btn.classList.toggle("active", btn.dataset.canvasTool === ed.mode);
-    });
   }
 
   function snapshot() {
@@ -423,7 +426,11 @@
 
   function syncFontFormatUI() {
     const selTop = $("fmt-font-select");
-    $("fmt-font-size").value = ed.fmt.font_size;
+    const sizes = $("fmt-font-size");
+    if (ed.fmt.font_size && !Array.from(sizes.options).some(opt => opt.value === ed.fmt.font_size)) {
+      sizes.add(new Option(ed.fmt.font_size + " pt", ed.fmt.font_size));
+    }
+    sizes.value = ed.fmt.font_size;
     if (selTop && ed.fmt.font_id) selTop.value = ed.fmt.font_id;
 
     const trigger = $("font-preview-trigger");
@@ -652,9 +659,6 @@
     if (ed.mode && host.ensureReaderView) {
       host.ensureReaderView();
     }
-    document.querySelectorAll("#ann-tool-grid .tool-chip[data-canvas-tool]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.canvasTool === ed.mode);
-    });
 
     $("brush-opacity").max = mode === "highlight" ? 85 : 100;
     $("brush-opacity").value = mode === "highlight" ? 36 : 100;
@@ -891,11 +895,20 @@
     if (cancel || tab !== activeTab || original === input.value) return;
     const old = ed.drafts.find(d => d.sourceBlockKey === uid + "::" + block.id);
     checkpoint("修改文字", "第 " + (pageIndex + 1) + " 頁");
-    upsertTextEditForBlock(uid, pageIndex, block, {
+    const item = upsertTextEditForBlock(uid, pageIndex, block, {
       ...(old || blockStyle(block)), text: input.value,
     });
     updateFloatingBar();
-    renderOverlayForPage(uid);
+    // Keep the next click target alive when leaving an inline field.
+    const entry = ed.pageElements.get(uid);
+    if (entry) {
+      const { layer, pageInfo } = entry;
+      const box = createDraggableBoxElement(item, false, layer.clientHeight / pageInfo.height, layer, uid);
+      box.classList.add("source-edit");
+      const previous = Array.from(layer.querySelectorAll(".source-edit")).find(el => el.dataset.id === item.id);
+      if (previous) previous.replaceWith(box);
+      else layer.appendChild(box);
+    }
   }
 
   function openSingleBlockEditor(uid, pageIndex, block) {
@@ -1022,7 +1035,6 @@
 
     const isDrawMode = ["highlight", "underline", "rect", "ink", "redact", "text_edit", "line", "arrow", "ellipse", "eraser"].includes(ed.mode);
     const isClickMode = ["textbox", "note", "stamp", "signature", "image"].includes(ed.mode);
-    layer.classList.toggle("editing-text", ed.mode === "text_edit");
     layer.classList.toggle("interactive", isDrawMode);
     layer.classList.toggle("brushing", ["line", "arrow", "ink", "underline", "eraser", "rect", "ellipse", "highlight"].includes(ed.mode));
     layer.classList.toggle("erasing", ed.mode === "eraser");
@@ -1050,7 +1062,7 @@
         const el = document.createElement("div");
         el.className = "overlay-text-block" + (ed.selectedBlocks.has(bKey) ? " selected" : "");
         el.dataset.key = bKey;
-        el.title = `點擊選取（Ctrl 多選）／雙擊改字：${b.text}`;
+        el.title = "點擊選取 · Ctrl 多選 · 雙擊改字";
         el.style.left = `${b.nx * 100}%`;
         el.style.top = `${b.ny * 100}%`;
         el.style.width = `${b.nw * 100}%`;
@@ -1169,6 +1181,7 @@
 
   function createDraggableBoxElement(item, isRedact, scaleFactor, layer, uid) {
     const el = document.createElement("div");
+    el.dataset.id = item.id;
     el.className = `overlay-draft-item kind-${isRedact ? "redact" : item.type}` + (ed.selectedId === item.id ? " selected" : "");
     el.style.left = `${item.nx * 100}%`;
     el.style.top = `${item.ny * 100}%`;
@@ -1210,6 +1223,7 @@
       el.textContent = `📌 ${item.text || "便利貼"}`;
     }
 
+    if (item.sourceBlockKey) return el;
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "draft-del-btn";
@@ -1239,7 +1253,7 @@
         const dx = (mv.clientX - startX) / Math.max(1, rect.width);
         const dy = (mv.clientY - startY) / Math.max(1, rect.height);
         if (!moved && (dx || dy)) {
-          checkpoint("移動物件");
+          checkpoint("調整物件大小");
           moved = true;
           updateFloatingBar();
         }
@@ -1507,8 +1521,9 @@
             const nw = isNote ? 0.24 : 0.30;
             const nh = isNote ? 0.11 : 0.065;
             checkpoint();
+            ed.selectedId = uidShort();
             ed.drafts.push({
-              id: uidShort(),
+              id: ed.selectedId,
               type: isNote ? "note" : "textbox",
               page_index: pageIndex,
               nx: Math.max(0, Math.min(1 - nw, startNx)),
@@ -1527,6 +1542,7 @@
               border_color: isNote ? "#CA8A04" : "#00B8A5",
               summaryLabel: isNote ? "便利貼" : `文字方塊 (${getFontLabel(fontId)})`,
             });
+            syncSelectionStyle();
             updateFloatingBar();
             renderOverlayForPage(uid);
           },
@@ -1709,9 +1725,7 @@
       });
       if (tab !== activeTab || !res.document) return false;
       clearEdits();
-      if (res.document) {
-        host.applyDocState(res.document, { switchToReader: true });
-      }
+      host.applyDocState(res.document);
       updateFloatingBar();
       return true;
     } catch (err) {
@@ -2091,6 +2105,9 @@
   // --- Bind Word Toolbar, Drawer & Modal Controls ---
   function bindControls() {
     initFontPreview();
+    document.addEventListener("pointerdown", ev => {
+      if (inlineEdit && inlineEdit.input !== ev.target) finishInline();
+    }, true);
     const format = (key, value, continuing = false) => {
       ed.fmt[key] = value;
       syncFontFormatUI();
@@ -2279,10 +2296,10 @@
   }
 
   function onDrawerOpened(drawerName) {
-    if (drawerName === "forms") {
+    if (drawerName === "history") {
+      renderHistory();
+    } else if (drawerName === "forms") {
       loadFormFields();
-    } else if (drawerName === "text-edit" && hasDoc()) {
-      setMode("text_edit");
     } else if (drawerName === "redact" && hasDoc()) {
       setMode("redact");
     } else if (drawerName === "annotate") {

@@ -338,3 +338,32 @@ def test_api_ipc_activation_reprompt_and_merge_new_tab(tmp_path: Path):
         server.stop()
 
 
+
+
+def test_save_includes_edits_only_after_dialog_confirms(tmp_path: Path):
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    source, dest = tmp_path / "before.pdf", tmp_path / "after.pdf"
+    source.write_bytes(_make_pdf_bytes(1))
+    state = FoldPDFAppState()
+    state.open_in_new_tab(source)
+    server = FoldPDFServer(port=0, app_state=state)
+    url = server.start().rstrip("/") + "/api/doc/save"
+    try:
+        before = state.session.get_state()
+        block = extract_page_text_blocks(source, 0)["blocks"][0]
+        payload = {"use_dialog": True, "expected_tab_id": state.active_tab_id,
+                   "annotations": [dict(block, page_index=0, type="text_edit", text="Changed")]}
+        state.native_dialogs["save_file"] = lambda name: ""
+        result = json.loads(_req(url, state.token, payload)[1])
+        assert result["cancelled"]
+        assert state.session.get_state() == before
+        state.native_dialogs["save_file"] = lambda name: str(dest)
+        result = json.loads(_req(url, state.token, payload)[1])
+        assert result["saved_path"] == str(dest)
+        assert not result["document"]["dirty"]
+        assert result["document"]["can_undo"]
+        assert extract_page_text_blocks(dest, 0)["blocks"][0]["text"] == "Changed"
+        assert state.session.undo()["pages"] == before["pages"]
+    finally:
+        server.stop()
