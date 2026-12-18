@@ -76,6 +76,7 @@
   let undo = [];
   let redo = [];
   let selectionRequest = 0;
+  let pageRevision = "";
 
   function pending(tab = activeTab) {
     const data = tab === activeTab ? ed : tabDrafts.get(tab);
@@ -93,6 +94,8 @@
         drafts: ed.drafts, redactions: ed.redactions, undo, redo, mode: ed.mode,
         fmt: ed.fmt, image: ed.pendingImageDataUrl, aspect: ed.pendingImageAspect,
         label: ed.pendingImageLabel, kind: ed.pendingImageKind,
+        redactLabel: $("redact-label").value, redactColor: $("redact-color").value,
+        redactSearch: $("redact-search-input").value,
       });
     }
     const saved = tabDrafts.get(tab);
@@ -108,6 +111,9 @@
     ed.pendingImageAspect = saved?.aspect || 2;
     ed.pendingImageLabel = saved?.label || "";
     ed.pendingImageKind = saved?.kind || "stamp";
+    $("redact-label").value = saved?.redactLabel || "";
+    $("redact-color").value = saved?.redactColor || "#000000";
+    $("redact-search-input").value = saved?.redactSearch || "";
     ed.selectedId = null;
     ed.selectedBlocks.clear();
     selectionRequest++;
@@ -771,16 +777,15 @@
   async function fetchTextBlocksForUid(uid) {
     if (ed.textBlocksByUid.has(uid)) return ed.textBlocksByUid.get(uid);
     if (ed.loadingTextUids.has(uid)) return ed.loadingTextUids.get(uid);
-    const entry = ed.pageElements.get(uid);
     const request = host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks`)
       .then(res => {
-        if (ed.pageElements.get(uid) !== entry) return null;
+        if (ed.loadingTextUids.get(uid) !== request) return null;
         const blocks = res.blocks || [];
         ed.textBlocksByUid.set(uid, blocks);
         renderOverlayForPage(uid);
         return blocks;
       }).catch(() => {
-        if (ed.pageElements.get(uid) === entry) host.toast("無法讀取本頁文字，請稍後重試。", "error");
+        if (ed.loadingTextUids.get(uid) === request) host.toast("無法讀取本頁文字，請稍後重試。", "error");
         return null;
       }).finally(() => {
         if (ed.loadingTextUids.get(uid) === request) ed.loadingTextUids.delete(uid);
@@ -826,7 +831,7 @@
     const ticket = ++selectionRequest;
     const blocks = await fetchTextBlocksForUid(uid);
     if (ticket !== selectionRequest) return;
-    if (!blocks || ed.mode !== "text_edit" || getActivePageEntry() !== entry) return;
+    if (!blocks || ed.mode !== "text_edit" || getActivePageEntry()?.pageInfo.uid !== uid) return;
     clearSelectedBlocks();
     if (!blocks.length) {
       host.toast("此頁未偵測到文字層；若為掃描檔，請先執行「掃描檔 OCR」即可偵測段落！", "error");
@@ -2123,11 +2128,13 @@
     $("input-overlay-image").addEventListener("change", (ev) => {
       const f = ev.target.files[0];
       if (!f) return;
+      const tab = activeTab;
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = String(reader.result || "");
         const probe = new Image();
         probe.onload = () => {
+          if (activeTab !== tab) return;
           const aspect = probe.naturalWidth / Math.max(1, probe.naturalHeight);
           armImagePlacement(ed.pendingImageKind || "image", dataUrl, aspect, f.name);
         };
@@ -2235,13 +2242,19 @@
   }
 
   function onDocumentChanged() {
-    selectionRequest++;
     ed.pageObserver?.disconnect();
     ed.pageElements.clear();
-    ed.textBlocksByUid.clear();
-    ed.loadingTextUids.clear();
-    ed.selectedBlocks.clear();
-    ed.activeFormHighlight = null;
+    // Resizing the drawer or zooming rebuilds DOM nodes without changing
+    // the PDF. Preserve in-flight requests and selection across that redraw.
+    const revision = activeTab + ":" + getDocPages().map(p => p.uid + "/" + p.rotation).join(",");
+    if (pageRevision !== revision) {
+      pageRevision = revision;
+      selectionRequest++;
+      ed.textBlocksByUid.clear();
+      ed.loadingTextUids.clear();
+      ed.selectedBlocks.clear();
+      ed.activeFormHighlight = null;
+    }
     updateFloatingBar();
   }
 
