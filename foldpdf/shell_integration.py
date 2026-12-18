@@ -1,10 +1,12 @@
 """User-level Windows Explorer integration (no administrator privileges required).
 
 Provides two seamless ways to merge multi-selected files from any folder:
-1. Windows 'Send to' ('傳送到 -> FoldPDF 合併成 PDF'): native Windows multi-select
-   passes all selected file paths in a single command-line invocation.
-2. Per-user Explorer context menu (HKCU\\Software\\Classes): '使用 FoldPDF 開啟'
-   and '使用 FoldPDF 合併為 PDF' on PDFs, images, Office files, and folders.
+1. Per-user Explorer context menu (HKCU\\Software\\Classes):
+   - `.pdf` files: '使用 FoldPDF 開啟與編輯'
+   - All files (`*\\shell`): '在 FoldPDF 中合併檔案...' (supports mixed PDF + Image + Office multi-select)
+   - Folders (`Directory\\shell`): '在 FoldPDF 中合併資料夾內檔案...'
+2. Windows 'Send to' ('傳送到 -> FoldPDF 合併成 PDF'): native Windows multi-select
+   passes all selected file paths in a single command-line invocation (no 15-file limit).
 """
 
 from __future__ import annotations
@@ -26,7 +28,6 @@ def _get_launch_command(extra_args: str) -> tuple[str, str]:
     if getattr(sys, "frozen", False):
         exe = str(Path(sys.executable).resolve())
         return exe, extra_args
-    # Dev fallback: pythonw.exe -m foldpdf ...
     py_exe = Path(sys.executable).resolve()
     pythonw = py_exe.with_name("pythonw.exe")
     target = str(pythonw if pythonw.is_file() else py_exe)
@@ -61,7 +62,7 @@ def get_shell_integration_status() -> dict[str, Any]:
 
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
-            rf"Software\Classes\SystemFileAssociations\.pdf\shell\{CONTEXT_MERGE_KEY}",
+            rf"Software\Classes\*\shell\{CONTEXT_MERGE_KEY}",
         ):
             ctx_installed = True
     except OSError:
@@ -78,7 +79,7 @@ def get_shell_integration_status() -> dict[str, Any]:
 
 
 def install_sendto() -> dict[str, Any]:
-    """Create a 'Send To -> FoldPDF 合併成 PDF' shortcut (best native multi-select method)."""
+    """Create a 'Send To -> FoldPDF 合併成 PDF' shortcut (best for >15 multi-selected files)."""
     if sys.platform != "win32":
         return {"ok": False, "message": "僅支援於 Windows 系統註冊「傳送到」捷徑。"}
     sendto_path = _get_sendto_path()
@@ -130,46 +131,52 @@ def _delete_reg_tree(root: Any, subkey: str) -> None:
 
 
 def install_context_menu() -> dict[str, Any]:
-    """Register per-user HKCU Explorer context menu entries for PDF, images, Office files, and folders."""
+    """Register per-user HKCU Explorer context menu entries supporting mixed-type multi-select."""
     if sys.platform != "win32":
         return {"ok": False, "message": "僅支援於 Windows 系統註冊檔案總管右鍵選單。"}
     try:
         import winreg
+
+        # Remove legacy per-extension merge entries from v0.1.0 to avoid duplicate menu items
+        for ext in sorted(SUPPORTED_MERGE_EXTS):
+            _delete_reg_tree(
+                winreg.HKEY_CURRENT_USER,
+                rf"Software\Classes\SystemFileAssociations\{ext}\shell\{CONTEXT_MERGE_KEY}",
+            )
 
         exe, open_base_args = _get_launch_command("--open")
         _, merge_base_args = _get_launch_command("--merge")
         open_cmd = f'"{exe}" {open_base_args} "%1"'
         merge_cmd = f'"{exe}" {merge_base_args} "%1"'
 
-        # 1. Open with FoldPDF on .pdf files
+        # 1. Open & edit with FoldPDF on .pdf files
         open_key_path = rf"Software\Classes\SystemFileAssociations\.pdf\shell\{CONTEXT_OPEN_KEY}"
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, open_key_path) as k:
-            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "使用 FoldPDF 開啟")
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "使用 FoldPDF 開啟與編輯")
             winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, f'"{exe}",0')
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, f"{open_key_path}\\command") as k:
             winreg.SetValueEx(k, "", 0, winreg.REG_SZ, open_cmd)
 
-        # 2. Merge with FoldPDF on all supported file types
-        for ext in sorted(SUPPORTED_MERGE_EXTS):
-            merge_key_path = rf"Software\Classes\SystemFileAssociations\{ext}\shell\{CONTEXT_MERGE_KEY}"
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, merge_key_path) as k:
-                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "使用 FoldPDF 合併為 PDF")
-                winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, f'"{exe}",0')
-                winreg.SetValueEx(k, "MultiSelectModel", 0, winreg.REG_SZ, "Player")
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, f"{merge_key_path}\\command") as k:
-                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, merge_cmd)
+        # 2. Merge in FoldPDF on all files (*\shell) so mixed PDF + Office + Image multi-select always works
+        merge_key_path = rf"Software\Classes\*\shell\{CONTEXT_MERGE_KEY}"
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, merge_key_path) as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "在 FoldPDF 中合併檔案...")
+            winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, f'"{exe}",0')
+            winreg.SetValueEx(k, "MultiSelectModel", 0, winreg.REG_SZ, "Player")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, f"{merge_key_path}\\command") as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, merge_cmd)
 
         # 3. Folder right-click: merge all supported files inside folder
         dir_key_path = rf"Software\Classes\Directory\shell\{CONTEXT_MERGE_KEY}"
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, dir_key_path) as k:
-            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "使用 FoldPDF 合併資料夾內檔案為 PDF")
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "在 FoldPDF 中合併資料夾內檔案...")
             winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, f'"{exe}",0')
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, f"{dir_key_path}\\command") as k:
             winreg.SetValueEx(k, "", 0, winreg.REG_SZ, merge_cmd)
     except Exception as exc:
         return {"ok": False, "message": f"註冊右鍵選單失敗：{exc}"}
 
-    return {"ok": True, "message": "已成功註冊檔案總管右鍵選單（免管理員權限）。", **get_shell_integration_status()}
+    return {"ok": True, "message": "已成功註冊檔案總管右鍵選單（支援 PDF／圖片／Office 混合多選，免管理員權限）。", **get_shell_integration_status()}
 
 
 def uninstall_context_menu() -> dict[str, Any]:
@@ -181,6 +188,10 @@ def uninstall_context_menu() -> dict[str, Any]:
         _delete_reg_tree(
             winreg.HKEY_CURRENT_USER,
             rf"Software\Classes\SystemFileAssociations\.pdf\shell\{CONTEXT_OPEN_KEY}",
+        )
+        _delete_reg_tree(
+            winreg.HKEY_CURRENT_USER,
+            rf"Software\Classes\*\shell\{CONTEXT_MERGE_KEY}",
         )
         for ext in sorted(SUPPORTED_MERGE_EXTS):
             _delete_reg_tree(

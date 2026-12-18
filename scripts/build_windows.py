@@ -1,7 +1,8 @@
-"""Build a portable (no-install, --onedir) Windows ZIP package for FoldPDF."""
+"""Build FoldPDF Windows portable ZIP (--onedir) and optional Inno Setup installer (.exe)."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -18,15 +19,113 @@ PORTABLE_README = f"""{APP_NAME} v{APP_VERSION}（Windows 免安裝綠色版）
 ==============================================
 
 1. 解壓縮整個資料夾到任意固定位置（例如 D:\\Tools\\FoldPDF\\）。
-2. 直接雙擊 FoldPDF.exe 即可啟動使用，不需要安裝也不需要管理員權限。
-3. 建議開啟後切換到「設定與右鍵整合」分頁，點擊啟用：
-   - 右鍵「傳送到 → FoldPDF 合併成 PDF」（最推薦：資料夾多選多檔一次合併）
-   - 檔案總管右鍵選單「使用 FoldPDF 合併為 PDF / 開啟」
+2. 直接雙擊 FoldPDF.exe 即可開啟獨立桌面視窗使用，無須安裝也不需管理員權限。
+3. 開啟後可切換到「設定與右鍵整合」分頁，一鍵啟用：
+   - 檔案總管右鍵選單（「使用 FoldPDF 開啟與編輯」／「在 FoldPDF 中合併檔案...」）
+   - 右鍵「傳送到 → FoldPDF 合併成 PDF」（適合一次多選超過 15 個檔案）
 4. 支援 PDF、圖片（PNG/JPG/BMP/TIFF/WebP）與 Office（Word/Excel/PPT）混合合併。
    （Office 轉檔會自動呼叫電腦上已安裝的 Microsoft Office 或 LibreOffice。）
-5. 所有檔案皆於本機離線處理，不會上傳至任何外部網路。
+5. 所有檔案皆於本機離線處理，絕不上傳任何外部網路。
    開源授權細節請參閱本資料夾內的 LICENSE 與 THIRD_PARTY_LICENSES.md。
 """
+
+
+def _find_iscc() -> Path | None:
+    found = shutil.which("ISCC") or shutil.which("iscc")
+    if found:
+        return Path(found)
+    for base in (
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        os.environ.get("ProgramFiles", r"C:\Program Files"),
+    ):
+        cand = Path(base) / "Inno Setup 6" / "ISCC.exe"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _build_inno_installer(dist_dir: Path, bundle_dir: Path, icon_path: Path) -> Path | None:
+    iscc = _find_iscc()
+    if not iscc:
+        print("Inno Setup (ISCC.exe) not found; skipping FoldPDF-Setup.exe build.")
+        return None
+
+    # Use UTF-8 with BOM so Inno Setup 6 renders Traditional Chinese UI strings cleanly
+    lang_file = iscc.parent / "Languages" / "ChineseTraditional.isl"
+    if lang_file.is_file():
+        lang_line = 'Name: "chinesetraditional"; MessagesFile: "compiler:Languages\\ChineseTraditional.isl"'
+    else:
+        lang_line = 'Name: "english"; MessagesFile: "compiler:Default.isl"'
+
+    iss_content = f"""[Setup]
+AppId={{{{7F6A0C4D-9C68-4F6F-A6C2-8F6D51B5E2A1}}}}
+AppName={APP_NAME}
+AppVersion={APP_VERSION}
+AppPublisher={APP_NAME} Contributors
+AppPublisherURL=https://github.com/coloplay1/PDFEditor
+DefaultDirName={{autopf}}\\{APP_NAME}
+DefaultGroupName={APP_NAME}
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir={dist_dir}
+OutputBaseFilename={APP_NAME}-Setup
+SetupIconFile={icon_path}
+UninstallDisplayIcon={{app}}\\{APP_NAME}.exe
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+DisableProgramGroupPage=yes
+
+[Languages]
+{lang_line}
+
+[Tasks]
+Name: "desktopicon"; Description: "建立桌面捷徑（FoldPDF）"; GroupDescription: "捷徑與系統整合："
+Name: "contextmenu"; Description: "加入檔案總管右鍵選單（「使用 FoldPDF 開啟與編輯」、「在 FoldPDF 中合併檔案...」）"; GroupDescription: "捷徑與系統整合："
+Name: "sendto"; Description: "加入右鍵「傳送到 → FoldPDF 合併成 PDF」（支援一次合併超過 15 個檔案）"; GroupDescription: "捷徑與系統整合："
+
+[Files]
+Source: "{bundle_dir}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{{autoprograms}}\\{APP_NAME}"; Filename: "{{app}}\\{APP_NAME}.exe"
+Name: "{{autodesktop}}\\{APP_NAME}"; Filename: "{{app}}\\{APP_NAME}.exe"; Tasks: desktopicon
+Name: "{{usersendto}}\\FoldPDF 合併成 PDF"; Filename: "{{app}}\\{APP_NAME}.exe"; Parameters: "--merge"; IconFilename: "{{app}}\\{APP_NAME}.exe"; Tasks: sendto
+
+[Registry]
+; 1. Open & edit .pdf files with FoldPDF
+Root: HKCU; Subkey: "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\FoldPDF.Open"; ValueType: string; ValueName: ""; ValueData: "使用 FoldPDF 開啟與編輯"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\FoldPDF.Open"; ValueType: string; ValueName: "Icon"; ValueData: """{{app}}\\{APP_NAME}.exe"",0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\FoldPDF.Open\\command"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\{APP_NAME}.exe"" --open ""%1"""; Tasks: contextmenu
+
+; 2. Mixed multi-select merge on all files (*\\shell)
+Root: HKCU; Subkey: "Software\\Classes\\*\\shell\\FoldPDF.Merge"; ValueType: string; ValueName: ""; ValueData: "在 FoldPDF 中合併檔案..."; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\\Classes\\*\\shell\\FoldPDF.Merge"; ValueType: string; ValueName: "Icon"; ValueData: """{{app}}\\{APP_NAME}.exe"",0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\\Classes\\*\\shell\\FoldPDF.Merge"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\\Classes\\*\\shell\\FoldPDF.Merge\\command"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\{APP_NAME}.exe"" --merge ""%1"""; Tasks: contextmenu
+
+; 3. Folder right-click merge
+Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge"; ValueType: string; ValueName: ""; ValueData: "在 FoldPDF 中合併資料夾內檔案..."; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge"; ValueType: string; ValueName: "Icon"; ValueData: """{{app}}\\{APP_NAME}.exe"",0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge\\command"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\{APP_NAME}.exe"" --merge ""%1"""; Tasks: contextmenu
+
+[Run]
+Filename: "{{app}}\\{APP_NAME}.exe"; Description: "安裝完成後立即啟動 {APP_NAME}"; Flags: nowait postinstall skipifsilent
+"""
+
+    iss_path = ROOT / "build" / "foldpdf_generated.iss"
+    iss_path.parent.mkdir(parents=True, exist_ok=True)
+    iss_path.write_text(iss_content, encoding="utf-8-sig")
+
+    print(f"Building Inno Setup installer with {iscc} ...")
+    subprocess.run([str(iscc), str(iss_path)], cwd=ROOT, check=True)
+    setup_exe = dist_dir / f"{APP_NAME}-Setup.exe"
+    if not setup_exe.is_file():
+        raise RuntimeError(f"Expected installer not created: {setup_exe}")
+    print(f"Created Windows installer: {setup_exe} ({setup_exe.stat().st_size / (1024 * 1024):.2f} MB)")
+    return setup_exe
 
 
 def main() -> int:
@@ -34,6 +133,10 @@ def main() -> int:
     build_dir = ROOT / "build"
     shutil.rmtree(dist_dir, ignore_errors=True)
     shutil.rmtree(build_dir, ignore_errors=True)
+
+    icon_path = ROOT / "foldpdf" / "assets" / "foldpdf.ico"
+    if not icon_path.is_file():
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "generate_icon.py")], cwd=ROOT, check=True)
 
     entry = ROOT / "launcher.py"
     sep = ";" if sys.platform == "win32" else ":"
@@ -48,6 +151,8 @@ def main() -> int:
         "--windowed",
         "--name",
         APP_NAME,
+        "--icon",
+        str(icon_path),
         "--add-data",
         f"{ROOT / 'foldpdf' / 'web'}{sep}foldpdf/web",
         "--collect-all",
@@ -58,6 +163,16 @@ def main() -> int:
         "pikepdf",
         "--collect-all",
         "webview",
+        "--collect-all",
+        "pythonnet",
+        "--collect-all",
+        "clr_loader",
+        "--hidden-import",
+        "clr",
+        "--hidden-import",
+        "webview.platforms.winforms",
+        "--hidden-import",
+        "webview.platforms.edgechromium",
         "--hidden-import",
         "reportlab.pdfbase._fontdata_enc_winansi",
         "--hidden-import",
@@ -99,6 +214,9 @@ def main() -> int:
                 zf.write(file_path, arcname=str(arc))
 
     print(f"Created portable package ({APP_VERSION}): {zip_path} ({zip_path.stat().st_size / (1024 * 1024):.2f} MB)")
+
+    if sys.platform == "win32":
+        _build_inno_installer(dist_dir, bundle_dir, icon_path)
     return 0
 
 

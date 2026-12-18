@@ -1,4 +1,4 @@
-name: Build Windows Portable
+name: Build Windows Portable & Installer
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-win.txt -r requirements-dev.txt
@@ -30,10 +30,31 @@ jobs:
       - name: Download open-source Traditional Chinese font
         run: python scripts/download_fonts.py
 
-      - name: Build FoldPDF portable package
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ISCC -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build FoldPDF portable ZIP and FoldPDF-Setup.exe installer
         run: python scripts/build_windows.py
 
-      - name: Smoke-test packaged FoldPDF.exe server startup
+      - name: Verify native desktop window (pywebview / pythonnet / WebView2) in FoldPDF.exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\FoldPDF\FoldPDF.exe" -ArgumentList "--check-webview" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            $logFile = Join-Path $env:LOCALAPPDATA "FoldPDF\logs\foldpdf.log"
+            if (Test-Path $logFile) {
+              Write-Host "=== foldpdf.log ==="
+              Get-Content $logFile -Tail 60
+            }
+            throw "FoldPDF.exe --check-webview failed with exit code $($p.ExitCode)."
+          }
+          Write-Host "Native desktop WebView2 check passed."
+
+      - name: Smoke-test packaged FoldPDF.exe server and UI
         shell: pwsh
         run: |
           $proc = Start-Process -FilePath "dist\FoldPDF\FoldPDF.exe" -ArgumentList "--serve-only","--port","18945","--no-ipc" -PassThru
@@ -71,17 +92,28 @@ jobs:
             }
           }
 
-      - name: Upload portable ZIP artifact
+      - name: Verify both installer and portable outputs exist
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist\FoldPDF-Setup.exe")) { throw "Missing dist\FoldPDF-Setup.exe" }
+          if (-not (Test-Path "dist\FoldPDF-win64-portable.zip")) { throw "Missing dist\FoldPDF-win64-portable.zip" }
+          Get-Item "dist\FoldPDF-Setup.exe","dist\FoldPDF-win64-portable.zip" | Format-Table Name,Length
+
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: FoldPDF-win64-portable
-          path: dist/FoldPDF-win64-portable.zip
+          name: FoldPDF-win64-release-files
+          path: |
+            dist/FoldPDF-Setup.exe
+            dist/FoldPDF-win64-portable.zip
           if-no-files-found: error
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: FoldPDF ${{ github.ref_name }}（Windows 免安裝綠色版）
-          files: dist/FoldPDF-win64-portable.zip
+          name: FoldPDF ${{ github.ref_name }}（Windows 安裝版 & 免安裝版）
+          files: |
+            dist/FoldPDF-Setup.exe
+            dist/FoldPDF-win64-portable.zip
           generate_release_notes: true

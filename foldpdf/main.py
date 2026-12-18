@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import shutil
+import subprocess
 import sys
 import traceback
 import webbrowser
@@ -48,6 +50,11 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--browser", action="store_true", help="改以系統預設瀏覽器開啟介面")
     parser.add_argument("--no-ipc", action="store_true", help="停用單一實例 IPC 轉發")
     parser.add_argument(
+        "--check-webview",
+        action="store_true",
+        help="內部診斷：檢查原生桌面視窗（pywebview / pythonnet / WebView2）是否完整封裝",
+    )
+    parser.add_argument(
         "--office-convert-worker",
         nargs=2,
         metavar=("SRC", "DST"),
@@ -73,12 +80,56 @@ def _resolve_initial_intent(args: argparse.Namespace) -> tuple[str, list[str]]:
     return "", []
 
 
-def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
-    """Try launching a native Edge WebView2 / platform desktop window via pywebview."""
+def _check_webview_packaging() -> int:
+    """Verify native desktop window dependencies are importable (used by Windows CI)."""
     try:
         import webview  # type: ignore
-    except ImportError:
+
+        logging.info("pywebview loaded: %s", getattr(webview, "__file__", "ok"))
+        if sys.platform == "win32":
+            import clr  # type: ignore  # noqa: F401
+            import webview.platforms.edgechromium  # type: ignore  # noqa: F401
+            import webview.platforms.winforms  # type: ignore  # noqa: F401
+
+            logging.info("Windows pywebview / pythonnet / edgechromium verified.")
+        return 0
+    except Exception:
+        logging.exception("WebView packaging verification failed.")
+        return 1
+
+
+def _find_edge_or_chrome_app_exe() -> Optional[str]:
+    """Locate Microsoft Edge or Chrome on Windows for frameless --app fallback."""
+    if sys.platform != "win32":
+        return None
+    candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+        / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+        / "Google" / "Chrome" / "Application" / "chrome.exe",
+    ]
+    for c in candidates:
+        if c.is_file():
+            return str(c)
+    return shutil.which("msedge") or shutil.which("chrome")
+
+
+def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
+    """Launch a standalone native Windows Edge WebView2 window via pywebview."""
+    try:
+        import webview  # type: ignore
+    except Exception:
+        logging.exception("匯入 pywebview 失敗。")
         return False
+
+    file_dialog_enum = getattr(webview, "FileDialog", None)
+    dlg_open = getattr(file_dialog_enum, "OPEN", getattr(webview, "OPEN_DIALOG", 10))
+    dlg_folder = getattr(file_dialog_enum, "FOLDER", getattr(webview, "FOLDER_DIALOG", 20))
+    dlg_save = getattr(file_dialog_enum, "SAVE", getattr(webview, "SAVE_DIALOG", 30))
 
     window_ref: dict[str, object] = {}
 
@@ -87,7 +138,7 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         if not win:
             return None
         file_types = ("PDF 與支援檔案 (*.pdf;*.png;*.jpg;*.jpeg;*.docx;*.xlsx;*.pptx)", "所有檔案 (*.*)")
-        return win.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False, file_types=file_types)
+        return win.create_file_dialog(dlg_open, allow_multiple=False, file_types=file_types)
 
     def open_merge_files_dialog():
         win = window_ref.get("win")
@@ -100,13 +151,13 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
             "Office 檔案 (*.doc;*.docx;*.xls;*.xlsx;*.ppt;*.pptx)",
             "所有檔案 (*.*)",
         )
-        return win.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True, file_types=file_types)
+        return win.create_file_dialog(dlg_open, allow_multiple=True, file_types=file_types)
 
     def open_folder_dialog():
         win = window_ref.get("win")
         if not win:
             return None
-        return win.create_file_dialog(webview.FOLDER_DIALOG)
+        return win.create_file_dialog(dlg_folder)
 
     def save_file_dialog(default_filename: str):
         win = window_ref.get("win")
@@ -117,7 +168,7 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         else:
             file_types = ("PDF 檔案 (*.pdf)", "所有檔案 (*.*)")
         res = win.create_file_dialog(
-            webview.SAVE_DIALOG,
+            dlg_save,
             save_filename=default_filename,
             file_types=file_types,
         )
@@ -151,12 +202,37 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
     )
     window_ref["win"] = win
     try:
-        webview.start(debug=False)
+        if sys.platform == "win32":
+            webview.start(gui="edgechromium", debug=False)
+        else:
+            webview.start(debug=False)
         return True
     except Exception:
-        logging.exception("WebView 啟動失敗，將改用系統預設瀏覽器開啟。")
+        logging.exception("WebView2 原生視窗啟動失敗，將嘗試獨立 App 視窗模式。")
         app_state.native_dialogs = {}
         return False
+
+
+def _launch_frameless_app_fallback(url: str) -> Optional[subprocess.Popen]:
+    """Fallback to Edge/Chrome --app window (no address bar or tabs) if WebView2 fails."""
+    exe = _find_edge_or_chrome_app_exe()
+    if not exe:
+        return None
+    profile_dir = get_runtime_dir() / "app_window_profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        exe,
+        f"--app={url}",
+        f"--user-data-dir={profile_dir}",
+        "--window-size=1320,860",
+        "--no-first-run",
+        "--no-default-browser-check",
+    ]
+    try:
+        return subprocess.Popen(cmd)
+    except Exception:
+        logging.exception("Edge/Chrome --app 模式啟動失敗。")
+        return None
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -167,6 +243,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return run_cli_worker(args.office_convert_worker)
 
     _setup_logging()
+
+    if args.check_webview:
+        return _check_webview_packaging()
+
     mode, initial_paths = _resolve_initial_intent(args)
 
     election_lock: Optional[StartupElectionLock] = None
@@ -214,6 +294,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         opened_native = False if args.browser else _launch_desktop_window(url, app_state)
         if not opened_native:
+            app_proc = None if args.browser else _launch_frameless_app_fallback(url)
+            if app_proc is not None:
+                logging.info("%s started in standalone Edge/Chrome app window: %s", APP_NAME, url)
+                app_proc.wait()
+                return 0
+
             webbrowser.open(url)
             logging.info("%s started in browser: %s", APP_NAME, url)
             if sys.stdout is not None:
