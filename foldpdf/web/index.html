@@ -39,6 +39,7 @@
   <input type="file" id="input-merge-files" class="hidden" multiple accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx" />
   <input type="file" id="input-wm-image" class="hidden" accept=".png,.jpg,.jpeg,.webp" />
   <input type="file" id="input-unprotect-pdf" class="hidden" accept=".pdf" />
+  <input type="file" id="input-overlay-image" class="hidden" accept=".png,.jpg,.jpeg,.webp" />
 
   <!-- Hidden iframe for native OS PDF printing -->
   <iframe id="print-frame" class="hidden" title="FoldPDF 列印頁"></iframe>
@@ -58,7 +59,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.4.1</span>
+        <span class="muted" id="app-version">v0.5.0</span>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -230,6 +231,11 @@
             <h2 style="margin: 0 0 6px; font-size: 18px;">FoldPDF 所有工具</h2>
             <p class="muted" style="margin: 0 0 18px;">點選任意工具將於右側展開設定面板，套用後直接在中央畫布預覽結果，滿意後再列印或儲存。</p>
             <div class="quick-grid">
+              <button class="quick-card" data-open-drawer="annotate"><strong>批註與辦公簽核</strong><span>螢光筆、底線、框選、手繪塗鴉、便利貼、文字方塊、圖片、公司章與手寫簽名</span></button>
+              <button class="quick-card" data-open-drawer="text-edit"><strong>輕度改字</strong><span>點選原有文字區塊遮蓋並以開源繁中字型改寫（修錯字／改日期／改金額）</span></button>
+              <button class="quick-card" data-open-drawer="forms"><strong>表單填寫</strong><span>自動偵測 PDF 互動表單欄位即時填寫，並支援平面化鎖定</span></button>
+              <button class="quick-card" data-open-drawer="redact"><strong>敏感資料塗黑（Redaction）</strong><span>真正永久清除底層文字與影像，支援關鍵字一鍵搜尋標記</span></button>
+              <button class="quick-card" data-open-drawer="ocr"><strong>掃描檔離線 OCR</strong><span>全離線繁中／英文文字辨識，將掃描 PDF 轉為可搜尋可複製文件</span></button>
               <button class="quick-card" data-open-drawer="create"><strong>建立 PDF</strong><span>將圖片或 Word / Excel / PPT 轉換為 PDF 預覽</span></button>
               <button class="quick-card" data-open-drawer="merge"><strong>合併檔案</strong><span>資料夾與多檔批次混合合併，支援自然排序與自動書籤</span></button>
               <button class="quick-card" data-action="organize"><strong>組織頁面</strong><span>多頁網格全景檢視，拖曳排序、旋轉、刪除與插頁</span></button>
@@ -239,13 +245,27 @@
               <button class="quick-card" data-open-drawer="compress"><strong>壓縮最佳化</strong><span>五種方案與詳細自訂：DPI、畫質滑桿、灰階、清中繼資料與強力重壓</span></button>
               <button class="quick-card" data-open-drawer="to-images"><strong>轉存為圖片</strong><span>輸出 150–300 DPI 高畫質 PNG / JPG 圖片壓縮包</span></button>
               <button class="quick-card" data-open-drawer="security"><strong>保護與解除密碼</strong><span>AES-256 密碼保護權限設定，或解除已知密碼開檔預覽</span></button>
-              <button class="quick-card" data-open-drawer="settings"><strong>設定與右鍵整合</strong><span>深色／淺色模式、減少動態效果與 Windows 右鍵整合</span></button>
+              <button class="quick-card" data-open-drawer="settings"><strong>設定與右鍵整合</strong><span>深色／淺色模式、關閉提醒、減少動態效果與 Windows 右鍵整合</span></button>
             </div>
           </div>
         </section>
 
         <!-- Center View 3: Document Preview & Continuous Multi-Page Reader -->
         <section class="stage-view" id="stage-reader">
+          <!-- Interactive Canvas Mode Floating Action Bar -->
+          <div class="editor-floating-bar hidden" id="editor-floating-bar">
+            <div class="editor-floating-info">
+              <span class="editor-mode-pill" id="editor-mode-pill">批註模式</span>
+              <span class="editor-mode-hint" id="editor-mode-hint">在頁面上拖曳或點擊即可新增項目</span>
+              <span class="editor-pending-badge hidden" id="editor-pending-badge">待套用：0</span>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-secondary btn-xs" id="btn-canvas-undo-draft" disabled>撤回最後一筆</button>
+              <button class="btn btn-ghost btn-xs btn-danger-text" id="btn-canvas-clear-draft" disabled>清除暫存</button>
+              <button class="btn btn-primary btn-xs" id="btn-canvas-commit" disabled>套用至 PDF 預覽</button>
+              <button class="btn btn-ghost btn-xs" id="btn-canvas-exit" title="結束互動編輯模式">✕ 退出模式</button>
+            </div>
+          </div>
           <div class="reader-scroll" id="reader-scroll">
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
           </div>
@@ -285,6 +305,26 @@
             <button class="btn btn-ghost btn-icon rail-compact-btn" id="btn-right-compact" title="切換精簡圖示列／完整工具列" aria-label="切換精簡圖示列">⇔</button>
           </div>
           <div class="tool-rail-list" id="tool-rail-list">
+            <button class="rail-item" data-open-drawer="annotate" data-keywords="批註 螢光筆 底線 框選 手繪 塗鴉 便利貼 文字方塊 圖片 印章 公司章 職章 簽名 簽核">
+              <span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></span>
+              <span>批註與簽核</span>
+            </button>
+            <button class="rail-item" data-open-drawer="text-edit" data-keywords="改字 編輯文字 修改 錯字 日期 金額">
+              <span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span>
+              <span>輕度改字</span>
+            </button>
+            <button class="rail-item" data-open-drawer="forms" data-keywords="表單 填寫 欄位 勾選 acroform">
+              <span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/><polyline points="15 15 16.5 16.5 19 13.5"/></svg></span>
+              <span>表單填寫</span>
+            </button>
+            <button class="rail-item" data-open-drawer="redact" data-keywords="塗黑 遮蔽 資安 個資 敏感 redaction 清除文字">
+              <span class="rail-ico ri-rose"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="6" y="10" width="12" height="4" fill="currentColor"/></svg></span>
+              <span>敏感資料塗黑</span>
+            </button>
+            <button class="rail-item" data-open-drawer="ocr" data-keywords="ocr 掃描 辨識 文字 可搜尋 複製">
+              <span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="10" x2="17" y2="10"/><line x1="7" y1="14" x2="14" y2="14"/></svg></span>
+              <span>掃描檔 OCR</span>
+            </button>
             <button class="rail-item" data-open-drawer="create" data-keywords="建立 轉檔 圖片 word excel ppt">
               <span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></span>
               <span>建立 PDF</span>
@@ -322,7 +362,7 @@
               <span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
               <span>保護與解密</span>
             </button>
-            <button class="rail-item" data-open-drawer="settings" data-keywords="設定 右鍵 傳送到 主題 深色 淺色 動態">
+            <button class="rail-item" data-open-drawer="settings" data-keywords="設定 右鍵 傳送到 主題 深色 淺色 動態 關閉 提醒">
               <span class="rail-ico ri-slate"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></span>
               <span>設定與右鍵整合</span>
             </button>
@@ -578,10 +618,198 @@
               <div class="result-box hidden" id="sec-result-box"></div>
             </div>
 
+            <!-- Drawer: Annotate, Stamp & Signature -->
+            <div class="drawer-section" id="drawer-annotate">
+              <div class="sub-card">
+                <h4>繪圖與文字批註（直接在頁面上拖曳或點擊）</h4>
+                <div class="tool-chip-grid" id="ann-tool-grid">
+                  <button class="tool-chip" data-canvas-tool="highlight">螢光筆</button>
+                  <button class="tool-chip" data-canvas-tool="underline">底線</button>
+                  <button class="tool-chip" data-canvas-tool="rect">框選方框</button>
+                  <button class="tool-chip" data-canvas-tool="ink">手繪塗鴉</button>
+                  <button class="tool-chip" data-canvas-tool="textbox">文字方塊</button>
+                  <button class="tool-chip" data-canvas-tool="note">便利貼</button>
+                  <button class="tool-chip" id="btn-ann-insert-img">插入圖片…</button>
+                </div>
+                <div class="form-grid-2" style="margin-top:10px;">
+                  <div class="form-field" style="margin-bottom:0;">
+                    <label for="ann-color">顏色</label>
+                    <input type="color" id="ann-color" value="#FDE047" />
+                  </div>
+                  <div class="form-field" style="margin-bottom:0;">
+                    <label for="ann-size">線寬／字級</label>
+                    <input type="number" id="ann-size" value="13" min="2" max="48" />
+                  </div>
+                </div>
+                <div class="swatch-row" id="ann-color-swatches">
+                  <button type="button" class="color-swatch" data-swatch="#FDE047" style="background:#FDE047" title="螢光黃"></button>
+                  <button type="button" class="color-swatch" data-swatch="#86EFAC" style="background:#86EFAC" title="螢光綠"></button>
+                  <button type="button" class="color-swatch" data-swatch="#F9A8D4" style="background:#F9A8D4" title="螢光粉"></button>
+                  <button type="button" class="color-swatch" data-swatch="#E11D48" style="background:#E11D48" title="印泥紅"></button>
+                  <button type="button" class="color-swatch" data-swatch="#00695F" style="background:#00695F" title="品牌孔雀綠"></button>
+                  <button type="button" class="color-swatch" data-swatch="#2563EB" style="background:#2563EB" title="簽核藍"></button>
+                  <button type="button" class="color-swatch" data-swatch="#111827" style="background:#111827" title="深黑"></button>
+                </div>
+              </div>
+
+              <div class="sub-card">
+                <h4>公司章／職章</h4>
+                <div class="btn-row" style="margin-bottom:8px;">
+                  <button class="btn btn-secondary btn-xs" data-quick-stamp="核准|#C81E1E|rect">核准</button>
+                  <button class="btn btn-secondary btn-xs" data-quick-stamp="機密|#C81E1E|rect">機密</button>
+                  <button class="btn btn-secondary btn-xs" data-quick-stamp="已審核|#00695F|rect">已審核</button>
+                  <button class="btn btn-secondary btn-xs" data-quick-stamp="副本|#1D4ED8|rect">副本</button>
+                  <button class="btn btn-secondary btn-xs" data-quick-stamp="已收件|#00695F|round">已收件</button>
+                  <button class="btn btn-secondary btn-xs" data-quick-stamp="作廢|#64748B|rect">作廢</button>
+                </div>
+                <div class="form-field">
+                  <label for="stamp-custom-text">自訂印章文字（例如：財務部審核／王小明）</label>
+                  <input type="text" id="stamp-custom-text" value="已核准" />
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-field">
+                    <label for="stamp-shape">章型</label>
+                    <select id="stamp-shape">
+                      <option value="rect" selected>方章／橢圓職章</option>
+                      <option value="round">圓形公司章</option>
+                    </select>
+                  </div>
+                  <div class="form-field">
+                    <label for="stamp-color">印泥色</label>
+                    <input type="color" id="stamp-color" value="#C81E1E" />
+                  </div>
+                </div>
+                <label class="check-row"><input type="checkbox" id="stamp-include-date" checked /> 自動附帶今日日期</label>
+                <div class="btn-row">
+                  <button class="btn btn-primary" style="flex:1;" id="btn-place-custom-stamp">產生印章並蓋在頁面上</button>
+                  <button class="btn btn-secondary" id="btn-upload-stamp-img">匯入印章圖…</button>
+                </div>
+              </div>
+
+              <div class="sub-card">
+                <h4>手寫簽名</h4>
+                <p class="muted" style="margin:0 0 8px;">使用滑鼠或觸控板手寫簽名（可儲存供日後一鍵重用），再點擊 PDF 頁面放置並調整大小。</p>
+                <div class="saved-sig-list" id="saved-sig-list"></div>
+                <button class="btn btn-primary btn-block" id="btn-open-sig-modal">開啟手寫簽名板</button>
+              </div>
+
+              <div class="sub-card">
+                <h4>待套用批註清單（<span id="ann-draft-count">0</span>）</h4>
+                <div class="draft-items-list" id="ann-draft-list">
+                  <div class="empty-hint">選擇上方工具後，直接在中央 PDF 頁面上操作</div>
+                </div>
+                <button class="btn btn-primary btn-block" id="btn-apply-annotations" disabled>套用所有批註至 PDF 預覽</button>
+              </div>
+            </div>
+
+            <!-- Drawer: Light Text Edit -->
+            <div class="drawer-section" id="drawer-text-edit">
+              <div class="sub-card">
+                <h4>輕度改字（修錯字／改日期／改金額／改編號）</h4>
+                <p class="muted" style="margin:0 0 10px;">啟用後會自動偵測頁面上的原有文字區塊；點擊任意文字即可遮蓋原字並以開源繁中字型寫回新文字，也可直接框選自訂區域改字。</p>
+                <div class="form-grid-2">
+                  <div class="form-field">
+                    <label for="te-default-bg">預設遮罩底色</label>
+                    <input type="color" id="te-default-bg" value="#FFFFFF" />
+                  </div>
+                  <div class="form-field">
+                    <label for="te-default-fg">預設文字顏色</label>
+                    <input type="color" id="te-default-fg" value="#202124" />
+                  </div>
+                </div>
+                <button class="btn btn-primary btn-block" id="btn-start-text-edit">啟用點選改字模式</button>
+              </div>
+              <div class="sub-card">
+                <h4>待套用文字修改（<span id="te-draft-count">0</span>）</h4>
+                <div class="draft-items-list" id="te-draft-list">
+                  <div class="empty-hint">尚未新增文字修改項目</div>
+                </div>
+                <button class="btn btn-primary btn-block" id="btn-apply-text-edits" disabled>套用改字至 PDF 預覽</button>
+              </div>
+            </div>
+
+            <!-- Drawer: Form Filling -->
+            <div class="drawer-section" id="drawer-forms">
+              <div class="sub-card">
+                <h4>PDF 表單填寫</h4>
+                <p class="muted" style="margin:0 0 8px;">自動偵測文件中的互動表單欄位（文字框、核取方塊、單選鈕、下拉選單），支援繁體中文直接寫入與平面化鎖定。</p>
+                <button class="btn btn-secondary btn-block" id="btn-reload-forms">重新掃描表單欄位</button>
+              </div>
+              <div class="forms-fields-list" id="forms-fields-list">
+                <div class="empty-hint">開啟 PDF 後將自動掃描表單欄位</div>
+              </div>
+              <div class="sub-card hidden" id="forms-apply-card">
+                <label class="check-row"><input type="checkbox" id="forms-flatten" /> 平面化表單（鎖定填寫內容防止再修改）</label>
+                <button class="btn btn-primary btn-block" id="btn-apply-forms">套用表單內容至 PDF 預覽</button>
+              </div>
+            </div>
+
+            <!-- Drawer: True Permanent Redaction -->
+            <div class="drawer-section" id="drawer-redact">
+              <div class="sub-card">
+                <h4>真正的敏感資料塗黑（Redaction）</h4>
+                <p class="muted" style="margin:0 0 8px;">不只是蓋上黑框！執行塗黑時會將受影響頁面徹底重繪並<strong>永久清除底層文字與原始物件</strong>，確保無法搜尋或複製出個資。</p>
+                <button class="btn btn-secondary btn-block" id="btn-start-redact-draw">在頁面上框選塗黑區域</button>
+              </div>
+              <div class="sub-card">
+                <h4>依關鍵字一鍵搜尋並標記塗黑</h4>
+                <div class="form-field">
+                  <label for="redact-search-input">敏感字詞（如身分證號、電話、姓名）</label>
+                  <input type="text" id="redact-search-input" placeholder="輸入關鍵字…" />
+                </div>
+                <button class="btn btn-secondary btn-block" id="btn-redact-search">搜尋全文件並加入塗黑清單</button>
+              </div>
+              <div class="sub-card">
+                <h4>塗黑樣式設定</h4>
+                <div class="form-grid-2">
+                  <div class="form-field">
+                    <label for="redact-color">塗黑顏色</label>
+                    <input type="color" id="redact-color" value="#000000" />
+                  </div>
+                  <div class="form-field">
+                    <label for="redact-label">覆蓋標籤（選填）</label>
+                    <input type="text" id="redact-label" placeholder="如：已塗黑" />
+                  </div>
+                </div>
+                <h4>待塗黑區域（<span id="redact-draft-count">0</span>）</h4>
+                <div class="draft-items-list" id="redact-draft-list">
+                  <div class="empty-hint">尚未標記任何塗黑區域</div>
+                </div>
+                <button class="btn btn-danger btn-block" id="btn-apply-redactions" disabled>永久執行塗黑（清除底層文字）</button>
+              </div>
+            </div>
+
+            <!-- Drawer: Offline OCR -->
+            <div class="drawer-section" id="drawer-ocr">
+              <div class="sub-card">
+                <h4>掃描檔全離線 OCR（繁體中文／英文）</h4>
+                <p class="muted" style="margin:0 0 10px;">使用 Apache-2.0 開源 RapidOCR 離線辨識掃描影像 PDF，保留原始畫面並嵌入透明可搜尋／可複製文字層，全程不上傳雲端。</p>
+                <div class="form-field">
+                  <label for="ocr-ranges">頁碼範圍（留空＝全部頁面）</label>
+                  <input type="text" id="ocr-ranges" placeholder="留空處理全部頁面，例如：1-5" />
+                </div>
+                <div class="form-field">
+                  <label for="ocr-dpi">辨識解析度（DPI）</label>
+                  <select id="ocr-dpi">
+                    <option value="150">150 DPI（快速）</option>
+                    <option value="180" selected>180 DPI（標準平衡 — 推薦）</option>
+                    <option value="220">220 DPI（細字高精準）</option>
+                  </select>
+                </div>
+                <label class="check-row"><input type="checkbox" id="ocr-skip-existing" /> 自動略過原本已有文字層的頁面</label>
+                <button class="btn btn-primary btn-block" id="btn-run-ocr">開始離線 OCR 辨識</button>
+              </div>
+              <div class="result-box hidden" id="ocr-result-box">
+                <div id="ocr-result-summary"></div>
+                <textarea class="ocr-text-preview" id="ocr-text-output" rows="8" readonly placeholder="OCR 辨識結果文字將顯示於此…"></textarea>
+                <button class="btn btn-secondary btn-block" id="btn-ocr-copy-text" style="margin-top:8px;">一鍵複製全部辨識文字</button>
+              </div>
+            </div>
+
             <!-- Drawer: Settings & Shell Integration -->
             <div class="drawer-section" id="drawer-settings">
               <div class="sub-card">
-                <h4>外觀與動態</h4>
+                <h4>外觀、提醒與動態</h4>
                 <div class="form-field">
                   <label for="select-theme-mode">色彩主題</label>
                   <select id="select-theme-mode">
@@ -590,6 +818,7 @@
                     <option value="dark">深色模式</option>
                   </select>
                 </div>
+                <label class="check-row"><input type="checkbox" id="chk-confirm-close-tab" checked /> 關閉 PDF 分頁前顯示確認提醒</label>
                 <label class="check-row"><input type="checkbox" id="chk-reduced-motion" /> 減少動態效果</label>
                 <button class="btn btn-secondary btn-block" id="btn-replay-splash">重播品牌啟動畫面</button>
               </div>
@@ -619,6 +848,7 @@
                 <h4>環境與授權合規</h4>
                 <div class="muted" id="info-ver">—</div>
                 <div class="muted" id="info-font">—</div>
+                <div class="muted" id="info-ocr">—</div>
                 <div class="muted" id="info-msoffice">—</div>
                 <div class="muted" id="info-libreoffice">—</div>
                 <div class="muted" style="margin-top:6px;">MIT + Apache-2.0 + BSD + MPL-2.0 + SIL OFL（零 GPL/AGPL）</div>
@@ -627,6 +857,86 @@
           </div>
         </div>
       </aside>
+    </div>
+  </div>
+
+  <!-- Close PDF Tab Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="close-tab-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="close-tab-title">
+    <div class="modal-card">
+      <h3 id="close-tab-title" style="margin:0 0 8px;">確定要關閉這份 PDF 嗎？</h3>
+      <p class="muted" id="close-tab-message" style="margin:0 0 12px;">即將關閉文件分頁。</p>
+      <div class="close-tab-dirty-warn hidden" id="close-tab-dirty-warn">此文件有尚未儲存的編輯變更，關閉後未儲存的修改將會遺失。</div>
+      <label class="check-row" style="margin:12px 0 16px;">
+        <input type="checkbox" id="chk-close-dont-ask" /> 不再提醒（之後關閉 PDF 分頁直接關閉，可於設定重新開啟）
+      </label>
+      <div class="modal-actions modal-actions-split">
+        <button class="btn btn-secondary" id="btn-close-tab-cancel">取消</button>
+        <div class="btn-row">
+          <button class="btn btn-secondary btn-danger-text" id="btn-close-tab-confirm">確認關閉</button>
+          <button class="btn btn-primary hidden" id="btn-close-tab-save-and-close">儲存並關閉</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Handwritten Signature Pad Modal -->
+  <div class="modal-backdrop hidden" id="signature-modal" role="dialog" aria-modal="true" aria-labelledby="sig-modal-title">
+    <div class="modal-card modal-card-merge">
+      <div class="modal-head-row">
+        <span class="modal-ok-badge" aria-hidden="true">✍</span>
+        <div>
+          <h3 id="sig-modal-title" style="margin:0;">手寫簽名板</h3>
+          <div class="muted">請在下方空白區域用滑鼠或觸控筆簽名，完成後點擊 PDF 任意頁面放置。</div>
+        </div>
+      </div>
+      <div class="sig-toolbar">
+        <span class="muted" style="font-size:12px;">墨水顏色：</span>
+        <button type="button" class="color-swatch active" data-sig-color="#111827" style="background:#111827" title="黑色"></button>
+        <button type="button" class="color-swatch" data-sig-color="#1D4ED8" style="background:#1D4ED8" title="藍色"></button>
+        <button type="button" class="color-swatch" data-sig-color="#C81E1E" style="background:#C81E1E" title="紅色"></button>
+        <span class="muted" style="font-size:12px; margin-left:8px;">筆觸粗細：</span>
+        <input type="range" id="sig-stroke-width" min="1.5" max="6" step="0.5" value="3" style="width:90px;" />
+        <button class="btn btn-ghost btn-xs" id="btn-sig-clear" style="margin-left:auto;">清除重寫</button>
+      </div>
+      <div class="sig-pad-wrap">
+        <canvas id="signature-canvas" width="560" height="200"></canvas>
+      </div>
+      <label class="check-row" style="margin:10px 0 14px;">
+        <input type="checkbox" id="chk-sig-save-local" checked /> 儲存此簽名於本機供日後快速重用
+      </label>
+      <div class="modal-actions modal-actions-split">
+        <button class="btn btn-secondary" id="btn-sig-cancel">取消</button>
+        <button class="btn btn-primary" id="btn-sig-use">使用此簽名並點擊頁面放置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Light Text Edit / Textbox / Note Input Modal -->
+  <div class="modal-backdrop hidden" id="text-edit-modal" role="dialog" aria-modal="true" aria-labelledby="text-edit-modal-title">
+    <div class="modal-card">
+      <h3 id="text-edit-modal-title" style="margin:0 0 8px;">編輯文字</h3>
+      <div class="form-field">
+        <label for="te-modal-text">文字內容（支援繁體中文）</label>
+        <textarea id="te-modal-text" rows="3" placeholder="輸入文字內容…"></textarea>
+      </div>
+      <div class="form-grid-3" id="te-modal-style-grid">
+        <div class="form-field">
+          <label for="te-modal-size">字級（pt）</label>
+          <input type="number" id="te-modal-size" value="12" min="6" max="72" step="0.5" />
+        </div>
+        <div class="form-field">
+          <label for="te-modal-fg">文字顏色</label>
+          <input type="color" id="te-modal-fg" value="#202124" />
+        </div>
+        <div class="form-field" id="te-modal-bg-wrap">
+          <label for="te-modal-bg">遮罩底色</label>
+          <input type="color" id="te-modal-bg" value="#FFFFFF" />
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" id="btn-te-modal-cancel">取消</button>
+        <button class="btn btn-primary" id="btn-te-modal-ok">確定加入</button>
+      </div>
     </div>
   </div>
 
@@ -732,6 +1042,7 @@
   <div class="toast-stack" id="toast-stack"></div>
 
   <script src="/animations.js"></script>
+  <script src="/editor_tools.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -449,6 +449,21 @@ def assemble_document(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     pw_map = source_passwords or {}
 
+    # Fast path: unmodified single-source document preserves /AcroForm, outlines, and metadata 100% intact
+    if page_plan and all(not e.get("is_blank") and int(e.get("rotation", 0)) % 360 == 0 for e in page_plan):
+        first_sid = str(page_plan[0]["source_id"])
+        if all(str(e["source_id"]) == first_sid for e in page_plan):
+            src_path = source_paths.get(first_sid)
+            if src_path:
+                with _open_pikepdf(src_path, password=pw_map.get(first_sid, "")) as src_pdf:
+                    if [int(e["page_index"]) for e in page_plan] == list(range(len(src_pdf.pages))):
+                        src_pdf.save(str(out_path))
+                        return {
+                            "output_path": str(out_path),
+                            "page_count": len(page_plan),
+                            "size_bytes": out_path.stat().st_size,
+                        }
+
     opened_sources: dict[str, pikepdf.Pdf] = {}
     extra_pdfs: list[pikepdf.Pdf] = []
     out_pdf = pikepdf.Pdf.new()

@@ -26,11 +26,14 @@ FoldPDF 以企業內部安心商用、無版權爭議為設計原則。所有底
 | :--- | :--- | :--- | :--- |
 | **Noto Sans TC（思源黑體繁中）** | 浮水印、頁碼、頁首頁尾與編輯疊加文字繪製 | SIL Open Font License 1.1 | https://github.com/notofonts/noto-cjk |
 
-## 未來階段預定整合元件（Phase 3）
+## 離線掃描檔 OCR 引擎（v0.5.0 起內建）
 
 | 元件名稱 | 用途 | 授權條款 | 專案網址 |
 | :--- | :--- | :--- | :--- |
-| **RapidOCR（ONNX Runtime）** | 全離線繁體中文／英文掃描檔 OCR 文字辨識 | Apache-2.0 | https://github.com/RapidAI/RapidOCR |
+| **RapidOCR (`rapidocr-onnxruntime`)** | 全離線繁體中文／簡體中文／英文掃描檔 OCR 文字辨識 | Apache-2.0 | https://github.com/RapidAI/RapidOCR |
+| **ONNX Runtime** | 本機離線神經網路推論引擎 | MIT | https://github.com/microsoft/onnxruntime |
+| **OpenCV (`opencv-python`)** | OCR 影像前處理與文字區塊幾何運算 | Apache-2.0 | https://github.com/opencv/opencv-python |
+| **Shapely / pyclipper / NumPy** | OCR 文字框多邊形與數值運算 | BSD-3-Clause / MIT | https://github.com/shapely/shapely |
 
 ## 合規注意事項
 

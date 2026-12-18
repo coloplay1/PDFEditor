@@ -6,8 +6,14 @@
     hasNativeDialogs: false,
   };
   const Anim = window.FoldAnimations;
+  const Editor = window.FoldPDFEditor;
 
   const DRAWER_TITLES = {
+    annotate: "批註與簽核",
+    "text-edit": "輕度改字",
+    forms: "表單填寫",
+    redact: "敏感資料塗黑",
+    ocr: "掃描檔離線 OCR",
     create: "建立 PDF",
     merge: "合併檔案",
     split: "拆分與抽取",
@@ -49,6 +55,7 @@
     activeDrawer: null, // null -> show vertical tool rail; string -> show drawer
     tabs: [],
     activeTabId: null,
+    pendingCloseTabId: null,
     doc: { has_document: false, pages: [], bookmarks: [], page_count: 0, size_bytes: 0, doc_name: "", dirty: false, can_undo: false, can_redo: false },
     mergeQueue: { count: 0, items: [], incoming_seq: 0 },
     currentUid: null,
@@ -243,9 +250,49 @@
       });
     }
     applyRightPaneWidth();
+    if (Editor && drawerName) {
+      Editor.onDrawerOpened(drawerName);
+    }
     if (state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
     }
+  }
+
+  function isCloseConfirmDisabled() {
+    return localStorage.getItem("foldpdf_skip_close_confirm") === "1";
+  }
+
+  function syncCloseConfirmCheckbox() {
+    const chk = $("chk-confirm-close-tab");
+    if (chk) chk.checked = !isCloseConfirmDisabled();
+  }
+
+  function requestCloseDocTab(tabId) {
+    const tab = (state.tabs || []).find((t) => t.tab_id === tabId);
+    if (!tab) {
+      closeDocTab(tabId);
+      return;
+    }
+    if (isCloseConfirmDisabled()) {
+      closeDocTab(tabId);
+      return;
+    }
+    state.pendingCloseTabId = tabId;
+    $("close-tab-title").textContent = "確定要關閉這份 PDF 嗎？";
+    $("close-tab-message").textContent = `即將關閉「${tab.doc_name}」（共 ${tab.page_count} 頁）。`;
+    const dirtyWarn = $("close-tab-dirty-warn");
+    const saveCloseBtn = $("btn-close-tab-save-and-close");
+    if (dirtyWarn) dirtyWarn.classList.toggle("hidden", !tab.dirty);
+    if (saveCloseBtn) saveCloseBtn.classList.toggle("hidden", !tab.dirty);
+    const dontAsk = $("chk-close-dont-ask");
+    if (dontAsk) dontAsk.checked = false;
+    $("close-tab-confirm-modal").classList.remove("hidden");
+  }
+
+  function closeTabConfirmModal() {
+    const modal = $("close-tab-confirm-modal");
+    if (modal) modal.classList.add("hidden");
+    state.pendingCloseTabId = null;
   }
 
   function renderDocTabs() {
@@ -272,7 +319,7 @@
       });
       el.querySelector(".tab-close").addEventListener("click", (ev) => {
         ev.stopPropagation();
-        closeDocTab(tab.tab_id);
+        requestCloseDocTab(tab.tab_id);
       });
       strip.appendChild(el);
     });
@@ -286,6 +333,7 @@
       hidePreviewBanner();
       const cmpBox = $("cmp-result-box");
       if (cmpBox) cmpBox.classList.add("hidden");
+      if (Editor) Editor.onDocumentChanged({ clearDrafts: true });
       applyDocState(res.document, { animateOpen: false, switchToReader: true });
     } catch (err) {
       toast(err.message, "error");
@@ -303,6 +351,7 @@
       if (!res.document.has_document) {
         state.docFromMerge = false;
       }
+      if (Editor) Editor.onDocumentChanged({ clearDrafts: true });
       applyDocState(res.document, { switchToReader: res.document.has_document });
       if (!res.document.has_document) setCenterView("home");
     } catch (err) {
@@ -749,8 +798,11 @@
 
     if (!state.doc.has_document || !state.doc.pages.length) {
       stack.innerHTML = "";
+      if (Editor) Editor.onDocumentChanged({ clearDrafts: false });
       return;
     }
+
+    if (Editor) Editor.onDocumentChanged({ clearDrafts: false });
 
     const activePage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
     state.currentUid = activePage.uid;
@@ -787,6 +839,7 @@
 
       const wrap = document.createElement("div");
       wrap.className = "preview-canvas-wrap";
+      wrap.style.position = "relative";
       wrap.style.width = `${dispW}px`;
       wrap.style.height = `${dispH}px`;
 
@@ -794,6 +847,10 @@
       img.alt = `第 ${page.page_number} 頁預覽`;
       img.dataset.src = url;
       wrap.appendChild(img);
+
+      if (Editor) {
+        Editor.attachToPageElement(wrap, page, idx);
+      }
 
       const cap = document.createElement("div");
       cap.className = "reader-page-caption";
@@ -1273,6 +1330,12 @@
       $("app-version").textContent = `v${info.version}`;
       $("info-ver").textContent = `版本：${info.app_name} v${info.version}`;
       $("info-font").textContent = `繁中字型：${info.font_info || "預設"}`;
+      const ocrInfo = $("info-ocr");
+      if (ocrInfo) {
+        ocrInfo.textContent = info.ocr_available
+          ? "離線 OCR：RapidOCR（ONNX Runtime）已就緒"
+          : "離線 OCR：尚未安裝 rapidocr-onnxruntime";
+      }
       $("info-msoffice").textContent = info.office.ms_office_available
         ? "MS Office：已偵測可用"
         : "MS Office：未偵測（Windows 裝有 Office 時自動啟用）";
@@ -1547,6 +1610,9 @@
         action: () => runExportPagePng(page.uid, page.page_number),
       },
       { sep: true },
+      { ico: "✎", label: "批註、蓋章與手寫簽名…", action: () => openRightDrawer("annotate") },
+      { ico: "T", label: "輕度改字（點選修改文字）…", action: () => openRightDrawer("text-edit") },
+      { ico: "■", label: "敏感資料永久塗黑…", action: () => openRightDrawer("redact") },
       { ico: "💧", label: "加入浮水印…", action: () => openRightDrawer("watermark") },
       { ico: "#", label: "加入頁碼與頁首頁尾…", action: () => openRightDrawer("header-footer") },
       { ico: "⚡", label: "壓縮最佳化…", action: () => openRightDrawer("compress") },
@@ -2379,6 +2445,43 @@
       if (ev.target.id === "merge-confirm-modal") closeMergeConfirmModal();
     });
 
+    // Close PDF tab confirmation modal & setting toggle
+    const chkConfirmClose = $("chk-confirm-close-tab");
+    if (chkConfirmClose) {
+      chkConfirmClose.addEventListener("change", (ev) => {
+        localStorage.setItem("foldpdf_skip_close_confirm", ev.target.checked ? "0" : "1");
+        toast(ev.target.checked ? "已開啟關閉 PDF 分頁確認提醒。" : "已關閉 PDF 分頁關閉提醒。");
+      });
+    }
+    $("btn-close-tab-cancel").addEventListener("click", closeTabConfirmModal);
+    $("close-tab-confirm-modal").addEventListener("click", (ev) => {
+      if (ev.target.id === "close-tab-confirm-modal") closeTabConfirmModal();
+    });
+    const applyDontAskPref = () => {
+      const dontAsk = $("chk-close-dont-ask");
+      if (dontAsk && dontAsk.checked) {
+        localStorage.setItem("foldpdf_skip_close_confirm", "1");
+        syncCloseConfirmCheckbox();
+      }
+    };
+    $("btn-close-tab-confirm").addEventListener("click", async () => {
+      const targetTabId = state.pendingCloseTabId;
+      applyDontAskPref();
+      closeTabConfirmModal();
+      if (targetTabId) await closeDocTab(targetTabId);
+    });
+    $("btn-close-tab-save-and-close").addEventListener("click", async () => {
+      const targetTabId = state.pendingCloseTabId;
+      applyDontAskPref();
+      closeTabConfirmModal();
+      if (!targetTabId) return;
+      if (targetTabId !== state.activeTabId) {
+        await switchDocTab(targetTabId);
+      }
+      await saveCurrentDocument();
+      await closeDocTab(targetTabId);
+    });
+
     // Dismiss right-click context menu on outside click, scroll, or Escape
     document.addEventListener("click", closePageContextMenu);
     document.addEventListener("scroll", closePageContextMenu, true);
@@ -2389,7 +2492,9 @@
         closePageContextMenu();
         closeMergePrepModal();
         closeMergeConfirmModal();
+        closeTabConfirmModal();
         closePasswordModal();
+        if (Editor) Editor.closeEditorModals();
         return;
       }
       if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA") return;
@@ -2412,9 +2517,28 @@
     });
   }
 
+  if (Editor) {
+    Editor.init({
+      apiGet,
+      apiPost,
+      toast,
+      setLoading,
+      applyDocState,
+      showPreviewBanner,
+      openRightDrawer,
+      scrollToPageUid,
+      getDoc: () => state.doc,
+      ensureReaderView: () => {
+        if (state.centerView !== "reader" && state.doc.has_document) {
+          setCenterView("reader");
+        }
+      },
+    });
+  }
   bindEvents();
   applyRightPaneWidth();
   syncThemeControls();
+  syncCloseConfirmCheckbox();
   sendHeartbeat();
   setInterval(sendHeartbeat, 3000);
   const initPromise = Promise.all([refreshSystemInfo(), syncServerState(true)]);

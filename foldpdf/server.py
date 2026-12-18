@@ -21,6 +21,16 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from . import APP_NAME, APP_TAGLINE, APP_VERSION
+from .editor_ops import (
+    apply_annotations,
+    apply_redactions,
+    extract_page_text_blocks,
+    fill_form_fields,
+    inspect_form_fields,
+    is_ocr_available,
+    ocr_pdf_to_searchable,
+    search_pdf_text,
+)
 from .fonts import get_font_info
 from .office_converter import detect_office_capabilities
 from .pdf_engine import (
@@ -345,6 +355,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         "office": detect_office_capabilities(),
                         "shell_integration": get_shell_integration_status(),
                         "has_native_dialogs": bool(self.app_state.native_dialogs),
+                        "ocr_available": is_ocr_available(),
                     }
                 )
                 return
@@ -371,6 +382,39 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 scale = float((query.get("scale") or ["1.2"])[0])
                 png = self.app_state.session.render_page(uid, scale=scale)
                 self._send_bytes(png, "image/png")
+                return
+
+            if path.startswith("/api/doc/page/") and path.endswith("/text_blocks"):
+                parts = path.strip("/").split("/")
+                if len(parts) != 5:
+                    self._send_json({"error": "無效的頁面路徑"}, status=400)
+                    return
+                uid = parts[3]
+                st = self.app_state.session.get_state()
+                idx = next((i for i, p in enumerate(st["pages"]) if p["uid"] == uid), -1)
+                if idx < 0:
+                    self._send_json({"error": "找不到指定的頁面"}, status=404)
+                    return
+                snap = self.app_state.session.materialize_temp_pdf()
+                try:
+                    blocks = extract_page_text_blocks(snap, idx)
+                    blocks["uid"] = uid
+                    self._send_json(blocks)
+                finally:
+                    snap.unlink(missing_ok=True)
+                return
+
+            if path == "/api/doc/forms":
+                st = self.app_state.session.get_state()
+                if not st["has_document"]:
+                    self._send_json({"fields": []})
+                    return
+                snap = self.app_state.session.materialize_temp_pdf()
+                try:
+                    fields = inspect_form_fields(snap)
+                    self._send_json({"fields": fields, "count": len(fields)})
+                finally:
+                    snap.unlink(missing_ok=True)
                 return
 
             if path == "/api/doc/inline.pdf":
@@ -1054,6 +1098,117 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
+            return res
+
+        # --- Phase 2 & 3: Annotations, Light Text Edit, Forms, True Redaction & Offline OCR ---
+        if path == "/api/tools/annotate":
+            snap = session.materialize_temp_pdf()
+            out_tmp = self.app_state.export_dir / f"ann_{uuid.uuid4().hex[:10]}.pdf"
+            try:
+                annotations = body.get("annotations") or []
+                summary = apply_annotations(snap, out_tmp, annotations)
+            finally:
+                snap.unlink(missing_ok=True)
+            base = Path(session.doc_name or "document").stem
+            default_name = f"{base}_批註.pdf"
+            preview_only = bool(body.get("preview_only", True))
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
+                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+            return res
+
+        if path == "/api/tools/redact_search":
+            snap = session.materialize_temp_pdf()
+            try:
+                query_text = str(body.get("query") or "")
+                case_sensitive = bool(body.get("case_sensitive", False))
+                matches = search_pdf_text(snap, query_text, case_sensitive=case_sensitive)
+            finally:
+                snap.unlink(missing_ok=True)
+            return {"matches": matches, "count": len(matches)}
+
+        if path == "/api/tools/redact":
+            snap = session.materialize_temp_pdf()
+            out_tmp = self.app_state.export_dir / f"redact_{uuid.uuid4().hex[:10]}.pdf"
+            try:
+                redactions = body.get("redactions") or []
+                dpi = int(body.get("dpi", 220))
+                summary = apply_redactions(snap, out_tmp, redactions, dpi=dpi)
+            finally:
+                snap.unlink(missing_ok=True)
+            base = Path(session.doc_name or "document").stem
+            default_name = f"{base}_已塗黑.pdf"
+            preview_only = bool(body.get("preview_only", True))
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
+                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+            return res
+
+        if path == "/api/tools/fill_forms":
+            snap = session.materialize_temp_pdf()
+            out_tmp = self.app_state.export_dir / f"form_{uuid.uuid4().hex[:10]}.pdf"
+            try:
+                values = body.get("values") or {}
+                flatten = bool(body.get("flatten", False))
+                summary = fill_form_fields(snap, out_tmp, values, flatten=flatten)
+            finally:
+                snap.unlink(missing_ok=True)
+            base = Path(session.doc_name or "document").stem
+            default_name = f"{base}_已填表單.pdf"
+            preview_only = bool(body.get("preview_only", True))
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
+                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+            return res
+
+        if path == "/api/tools/ocr":
+            snap = session.materialize_temp_pdf()
+            out_tmp = self.app_state.export_dir / f"ocr_{uuid.uuid4().hex[:10]}.pdf"
+            try:
+                total = session.get_state()["page_count"]
+                ranges_spec = str(body.get("ranges", "")).strip()
+                indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
+                dpi = int(body.get("dpi", 180))
+                skip_existing = bool(body.get("skip_existing_text", False))
+                summary = ocr_pdf_to_searchable(
+                    snap,
+                    out_tmp,
+                    page_indices=indices,
+                    dpi=dpi,
+                    skip_existing_text=skip_existing,
+                )
+            finally:
+                snap.unlink(missing_ok=True)
+            base = Path(session.doc_name or "document").stem
+            default_name = f"{base}_OCR可搜尋.pdf"
+            preview_only = bool(body.get("preview_only", True))
+            res = self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
+            )
+            res["summary"] = summary
+            if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
+                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
             return res
 
         # --- Windows shell integration ---

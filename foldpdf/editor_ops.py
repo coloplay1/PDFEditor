@@ -1,0 +1,1059 @@
+"""Phase 2 & 3 PDF editing operations for FoldPDF (100% offline & commercial-safe).
+
+Provides:
+- Interactive vector & image annotations burn-in (highlight, underline, rect, ink,
+  Traditional Chinese text box, sticky note, stamps, signatures, images, light text edits)
+- PDFium text block extraction & keyword search (for light text edit & keyword redaction)
+- True permanent Redaction (destroys underlying pixels & text content streams on redacted pages)
+- Interactive PDF AcroForm inspection & filling (editable or flattened with CJK visual rendering)
+- 100% offline Traditional Chinese / English OCR via RapidOCR (ONNX Runtime, Apache-2.0)
+  producing searchable/copyable PDFs while preserving original page appearance
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import math
+import threading
+from pathlib import Path
+from typing import Any, Optional, Sequence
+
+import pikepdf
+import pypdf
+import pypdfium2 as pdfium
+from PIL import Image, ImageDraw
+from reportlab.lib.colors import HexColor
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfgen import canvas as rl_canvas
+
+from .fonts import get_cjk_font_name
+from .pdf_engine import (
+    _PDFIUM_LOCK,
+    PDFEngineError,
+    _merge_overlay_onto_pdf,
+    _open_pikepdf,
+    render_page_png,
+)
+
+_OCR_LOCK = threading.Lock()
+_OCR_ENGINE: Any = None
+_OCR_AVAILABLE_CACHE: Optional[bool] = None
+
+
+def is_ocr_available() -> bool:
+    """Check whether RapidOCR (ONNX Runtime) is installed and ready."""
+    global _OCR_AVAILABLE_CACHE
+    if _OCR_AVAILABLE_CACHE is not None:
+        return _OCR_AVAILABLE_CACHE
+    try:
+        import rapidocr_onnxruntime  # noqa: F401
+
+        _OCR_AVAILABLE_CACHE = True
+    except Exception:
+        _OCR_AVAILABLE_CACHE = False
+    return _OCR_AVAILABLE_CACHE
+
+
+def _get_ocr_engine() -> Any:
+    global _OCR_ENGINE
+    with _OCR_LOCK:
+        if _OCR_ENGINE is None:
+            try:
+                from rapidocr_onnxruntime import RapidOCR
+            except Exception as exc:
+                raise PDFEngineError("此環境尚未安裝離線 OCR 引擎（rapidocr-onnxruntime）。") from exc
+            _OCR_ENGINE = RapidOCR()
+        return _OCR_ENGINE
+
+
+def _safe_hex_color(value: Optional[str], fallback: str = "#202124") -> HexColor:
+    raw = (value or "").strip()
+    if raw.startswith("#") and len(raw) in (4, 7):
+        try:
+            return HexColor(raw)
+        except Exception:
+            pass
+    return HexColor(fallback)
+
+
+def _hex_to_rgb_tuple(value: Optional[str], fallback: tuple[int, int, int] = (0, 0, 0)) -> tuple[int, int, int]:
+    raw = (value or "").strip().lstrip("#")
+    if len(raw) == 3:
+        raw = "".join(ch * 2 for ch in raw)
+    if len(raw) == 6:
+        try:
+            return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16))
+        except ValueError:
+            pass
+    return fallback
+
+
+def _decode_data_url_or_b64(raw: str) -> bytes:
+    cleaned = (raw or "").strip()
+    if "," in cleaned and cleaned.lower().startswith("data:"):
+        cleaned = cleaned.split(",", 1)[1]
+    return base64.b64decode(cleaned)
+
+
+def _wrap_text_lines(text: str, font_name: str, font_size: float, max_width: float) -> list[str]:
+    """Wrap CJK/Latin text cleanly to fit within max_width points."""
+    out: list[str] = []
+    max_w = max(24.0, float(max_width))
+    for para in (text or "").replace("\r\n", "\n").split("\n"):
+        if not para:
+            out.append("")
+            continue
+        cur = ""
+        for ch in para:
+            cand = cur + ch
+            if cur and stringWidth(cand, font_name, font_size) > max_w:
+                out.append(cur)
+                cur = ch
+            else:
+                cur = cand
+        if cur:
+            out.append(cur)
+    return out or [""]
+
+
+# ---------------------------------------------------------------------------
+# 1. Text Block Extraction & Keyword Search (via PDFium, Apache-2.0)
+# ---------------------------------------------------------------------------
+
+
+def extract_page_text_blocks(
+    pdf_path: str | Path,
+    page_index: int,
+    *,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Extract visual text bounding boxes on a page in normalized top-left coords (0..1)."""
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(pdf_path), password=password or None)
+        try:
+            if page_index < 0 or page_index >= len(doc):
+                raise PDFEngineError(f"頁碼索引超出範圍：{page_index + 1}")
+            page = doc[page_index]
+            try:
+                pw, ph = page.get_size()
+                pw = max(1.0, float(pw))
+                ph = max(1.0, float(ph))
+                textpage = page.get_textpage()
+                try:
+                    n_rects = textpage.count_rects()
+                    blocks: list[dict[str, Any]] = []
+                    for r_idx in range(n_rects):
+                        left, bottom, right, top = textpage.get_rect(r_idx)
+                        txt = (textpage.get_text_bounded(left, bottom, right, top) or "").strip()
+                        if not txt:
+                            continue
+                        bw = max(1.0, float(right - left))
+                        bh = max(1.0, float(top - bottom))
+                        # Convert PDF bottom-left coords to normalized top-left coords
+                        nx = max(0.0, min(1.0, float(left) / pw))
+                        ny = max(0.0, min(1.0, (ph - float(top)) / ph))
+                        nw = max(0.004, min(1.0 - nx, bw / pw))
+                        nh = max(0.006, min(1.0 - ny, bh / ph))
+                        est_font = max(7.0, min(48.0, round(bh * 0.82, 1)))
+                        blocks.append(
+                            {
+                                "id": f"tb_{page_index}_{r_idx}",
+                                "text": txt,
+                                "nx": round(nx, 5),
+                                "ny": round(ny, 5),
+                                "nw": round(nw, 5),
+                                "nh": round(nh, 5),
+                                "font_size": est_font,
+                            }
+                        )
+                    return {
+                        "page_index": page_index,
+                        "width": pw,
+                        "height": ph,
+                        "blocks": blocks,
+                    }
+                finally:
+                    textpage.close()
+            finally:
+                page.close()
+        finally:
+            doc.close()
+
+
+def search_pdf_text(
+    pdf_path: str | Path,
+    query: str,
+    *,
+    password: Optional[str] = None,
+    case_sensitive: bool = False,
+) -> list[dict[str, Any]]:
+    """Search for keyword matches across all pages, returning normalized top-left boxes."""
+    needle = (query or "").strip()
+    if not needle:
+        raise PDFEngineError("請輸入要搜尋的關鍵字。")
+
+    matches: list[dict[str, Any]] = []
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(pdf_path), password=password or None)
+        try:
+            for p_idx in range(len(doc)):
+                page = doc[p_idx]
+                try:
+                    pw, ph = page.get_size()
+                    pw = max(1.0, float(pw))
+                    ph = max(1.0, float(ph))
+                    textpage = page.get_textpage()
+                    try:
+                        searcher = textpage.search(needle, match_case=case_sensitive)
+                        try:
+                            while True:
+                                found = searcher.get_next()
+                                if found is None:
+                                    break
+                                char_idx, char_count = found
+                                if char_count <= 0:
+                                    continue
+                                xs: list[float] = []
+                                ys: list[float] = []
+                                for ci in range(char_idx, char_idx + char_count):
+                                    try:
+                                        l, b, r, t = textpage.get_charbox(ci)
+                                        if r > l or t > b:
+                                            xs.extend([float(l), float(r)])
+                                            ys.extend([float(b), float(t)])
+                                    except Exception:
+                                        continue
+                                if not xs or not ys:
+                                    continue
+                                pad_x = 1.5
+                                pad_y = 1.5
+                                left = max(0.0, min(xs) - pad_x)
+                                right = min(pw, max(xs) + pad_x)
+                                bottom = max(0.0, min(ys) - pad_y)
+                                top = min(ph, max(ys) + pad_y)
+                                nx = max(0.0, min(1.0, left / pw))
+                                ny = max(0.0, min(1.0, (ph - top) / ph))
+                                nw = max(0.004, min(1.0 - nx, (right - left) / pw))
+                                nh = max(0.006, min(1.0 - ny, (top - bottom) / ph))
+                                snippet = (textpage.get_text_range(char_idx, char_count) or needle).strip()
+                                matches.append(
+                                    {
+                                        "page_index": p_idx,
+                                        "page_number": p_idx + 1,
+                                        "text": snippet,
+                                        "nx": round(nx, 5),
+                                        "ny": round(ny, 5),
+                                        "nw": round(nw, 5),
+                                        "nh": round(nh, 5),
+                                    }
+                                )
+                        finally:
+                            searcher.close()
+                    finally:
+                        textpage.close()
+                finally:
+                    page.close()
+        finally:
+            doc.close()
+    return matches
+
+
+# ---------------------------------------------------------------------------
+# 2. Vector/Image Annotations, Stamps, Signatures & Light Text Edits
+# ---------------------------------------------------------------------------
+
+
+def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, h: float, font_name: str) -> None:
+    kind = str(ann.get("type") or "").strip().lower()
+    nx = float(ann.get("nx", 0.0))
+    ny = float(ann.get("ny", 0.0))
+    nw = float(ann.get("nw", 0.0))
+    nh = float(ann.get("nh", 0.0))
+
+    x = nx * w
+    rect_w = max(1.0, nw * w)
+    rect_h = max(1.0, nh * h)
+    # Convert normalized top-left y to PDF bottom-left y
+    y = h - (ny + nh) * h
+
+    c.saveState()
+    try:
+        if kind == "highlight":
+            col = _safe_hex_color(ann.get("color"), "#FDE047")
+            opacity = max(0.1, min(float(ann.get("opacity", 0.36)), 0.85))
+            c.setFillColor(col)
+            c.setFillAlpha(opacity)
+            c.rect(x, y, rect_w, rect_h, fill=1, stroke=0)
+
+        elif kind == "underline":
+            col = _safe_hex_color(ann.get("color"), "#E11D48")
+            sw = max(0.8, min(float(ann.get("stroke_width", 2.0)), 12.0))
+            c.setStrokeColor(col)
+            c.setLineWidth(sw)
+            c.setLineCap(1)
+            c.line(x, y + sw * 0.5, x + rect_w, y + sw * 0.5)
+
+        elif kind == "rect":
+            col = _safe_hex_color(ann.get("color"), "#00695F")
+            sw = max(0.8, min(float(ann.get("stroke_width", 2.0)), 14.0))
+            fill_op = max(0.0, min(float(ann.get("fill_opacity", 0.0)), 0.6))
+            c.setStrokeColor(col)
+            c.setLineWidth(sw)
+            if fill_op > 0.01:
+                c.setFillColor(col)
+                c.setFillAlpha(fill_op)
+                c.rect(x, y, rect_w, rect_h, fill=1, stroke=1)
+            else:
+                c.rect(x, y, rect_w, rect_h, fill=0, stroke=1)
+
+        elif kind == "ink":
+            pts = ann.get("points") or []
+            if len(pts) >= 2:
+                col = _safe_hex_color(ann.get("color"), "#E11D48")
+                sw = max(0.8, min(float(ann.get("stroke_width", 2.4)), 18.0))
+                opacity = max(0.15, min(float(ann.get("opacity", 1.0)), 1.0))
+                c.setStrokeColor(col)
+                c.setStrokeAlpha(opacity)
+                c.setLineWidth(sw)
+                c.setLineCap(1)
+                c.setLineJoin(1)
+                p = c.beginPath()
+                px0 = float(pts[0][0]) * w
+                py0 = h - float(pts[0][1]) * h
+                p.moveTo(px0, py0)
+                for pt in pts[1:]:
+                    p.lineTo(float(pt[0]) * w, h - float(pt[1]) * h)
+                c.drawPath(p, stroke=1, fill=0)
+
+        elif kind == "textbox":
+            text = str(ann.get("text") or "").strip()
+            if not text:
+                return
+            font_size = max(7.0, min(float(ann.get("font_size", 13.0)), 72.0))
+            col = _safe_hex_color(ann.get("color"), "#202124")
+            bg = ann.get("bg_color")
+            border = ann.get("border_color")
+            if bg and bg != "transparent":
+                c.setFillColor(_safe_hex_color(bg, "#FFFFFF"))
+                c.setFillAlpha(float(ann.get("bg_opacity", 0.92)))
+                if border and border != "transparent":
+                    c.setStrokeColor(_safe_hex_color(border, "#00B8A5"))
+                    c.setLineWidth(0.9)
+                    c.roundRect(x, y, rect_w, rect_h, 3, fill=1, stroke=1)
+                else:
+                    c.rect(x, y, rect_w, rect_h, fill=1, stroke=0)
+            c.setFillAlpha(1.0)
+            c.setFillColor(col)
+            c.setFont(font_name, font_size)
+            pad = 4.0
+            lines = _wrap_text_lines(text, font_name, font_size, max(24.0, rect_w - pad * 2))
+            line_h = font_size * 1.28
+            top_y = y + rect_h - pad - font_size * 0.88
+            for idx, ln in enumerate(lines):
+                cy = top_y - idx * line_h
+                if cy < y - font_size * 0.4:
+                    break
+                c.drawString(x + pad, cy, ln)
+
+        elif kind == "note":
+            text = str(ann.get("text") or "").strip()
+            bg_col = _safe_hex_color(ann.get("color"), "#FEF08A")
+            border_col = _safe_hex_color(ann.get("border_color"), "#CA8A04")
+            note_w = max(90.0, rect_w)
+            font_size = max(8.0, min(float(ann.get("font_size", 10.5)), 24.0))
+            lines = _wrap_text_lines(text or "便利貼", font_name, font_size, note_w - 14.0)
+            line_h = font_size * 1.32
+            note_h = max(rect_h, 22.0 + len(lines) * line_h + 8.0)
+            note_y = max(4.0, h - ny * h - note_h)
+            c.setFillColor(bg_col)
+            c.setFillAlpha(0.95)
+            c.setStrokeColor(border_col)
+            c.setLineWidth(1.0)
+            c.roundRect(x, note_y, note_w, note_h, 5, fill=1, stroke=1)
+            # Top accent header bar
+            c.setFillColor(border_col)
+            c.setFillAlpha(0.22)
+            c.rect(x, note_y + note_h - 15.0, note_w, 15.0, fill=1, stroke=0)
+            c.setFillAlpha(1.0)
+            c.setFillColor(_safe_hex_color("#422006", "#422006"))
+            c.setFont(font_name, 8.0)
+            c.drawString(x + 7.0, note_y + note_h - 11.0, "便利貼")
+            c.setFont(font_name, font_size)
+            c.setFillColor(_safe_hex_color("#1F2937", "#1F2937"))
+            start_y = note_y + note_h - 19.0 - font_size * 0.85
+            for idx, ln in enumerate(lines):
+                c.drawString(x + 7.0, start_y - idx * line_h, ln)
+
+        elif kind in ("image", "signature", "stamp"):
+            b64 = str(ann.get("image_base64") or "")
+            if not b64:
+                return
+            raw_bytes = _decode_data_url_or_b64(b64)
+            with Image.open(io.BytesIO(raw_bytes)) as im:
+                im_rgba = im.convert("RGBA")
+                opacity = max(0.05, min(float(ann.get("opacity", 1.0)), 1.0))
+                if opacity < 0.99:
+                    r, g, b, a = im_rgba.split()
+                    a = a.point(lambda px: int(px * opacity))
+                    im_rgba.putalpha(a)
+                png_buf = io.BytesIO()
+                im_rgba.save(png_buf, format="PNG")
+                png_buf.seek(0)
+            reader = ImageReader(png_buf)
+            c.drawImage(reader, x, y, width=rect_w, height=rect_h, mask="auto")
+
+        elif kind == "text_edit":
+            # Light text editing: opaque background cover rect + rewrite in open-source CJK font
+            new_text = str(ann.get("text") or "")
+            bg = _safe_hex_color(ann.get("bg_color"), "#FFFFFF")
+            fg = _safe_hex_color(ann.get("color"), "#202124")
+            pad_x = 1.5
+            pad_y = 1.5
+            cover_x = max(0.0, x - pad_x)
+            cover_y = max(0.0, y - pad_y)
+            cover_w = rect_w + pad_x * 2
+            cover_h = rect_h + pad_y * 2
+            c.setFillColor(bg)
+            c.setFillAlpha(1.0)
+            c.rect(cover_x, cover_y, cover_w, cover_h, fill=1, stroke=0)
+            if new_text:
+                font_size = max(6.5, min(float(ann.get("font_size", max(9.0, rect_h * 0.78))), 72.0))
+                c.setFillColor(fg)
+                lines = new_text.replace("\r\n", "\n").split("\n")
+                if len(lines) == 1:
+                    # Auto-shrink slightly if single-line replacement overflows the box significantly
+                    tw = stringWidth(lines[0], font_name, font_size)
+                    if tw > cover_w * 1.15 and cover_w > 24.0:
+                        font_size = max(6.5, font_size * ((cover_w * 1.08) / tw))
+                    c.setFont(font_name, font_size)
+                    baseline = y + max(1.0, (rect_h - font_size * 0.82) * 0.5)
+                    c.drawString(x, baseline, lines[0])
+                else:
+                    c.setFont(font_name, font_size)
+                    line_h = font_size * 1.24
+                    top_y = y + rect_h - font_size * 0.85
+                    for idx, ln in enumerate(lines):
+                        c.drawString(x, top_y - idx * line_h, ln)
+    finally:
+        c.restoreState()
+
+
+def apply_annotations(
+    input_path: str | Path,
+    output_path: str | Path,
+    annotations: Sequence[dict[str, Any]],
+    *,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Burn interactive annotations, stamps, signatures, images, and light text edits onto a PDF."""
+    if not annotations:
+        raise PDFEngineError("目前沒有待套用的批註或文字修改項目。")
+
+    by_page: dict[int, list[dict[str, Any]]] = {}
+    for ann in annotations:
+        p_idx = int(ann.get("page_index", 0))
+        by_page.setdefault(p_idx, []).append(ann)
+
+    font_name = get_cjk_font_name()
+
+    def builder(idx: int, total: int, w: float, h: float) -> Optional[bytes]:
+        items = by_page.get(idx)
+        if not items:
+            return None
+        buf = io.BytesIO()
+        c = rl_canvas.Canvas(buf, pagesize=(w, h))
+        for ann in items:
+            _draw_single_annotation(c, ann, w, h, font_name)
+        c.showPage()
+        c.save()
+        return buf.getvalue()
+
+    res = _merge_overlay_onto_pdf(input_path, output_path, builder, password=password)
+    res["annotation_count"] = len(annotations)
+    res["pages_modified"] = len(by_page)
+    return res
+
+
+# ---------------------------------------------------------------------------
+# 3. True Permanent Redaction (Destroys Underlying Text & Pixels!)
+# ---------------------------------------------------------------------------
+
+
+def apply_redactions(
+    input_path: str | Path,
+    output_path: str | Path,
+    redactions: Sequence[dict[str, Any]],
+    *,
+    dpi: int = 220,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Permanently redact specified regions by rasterizing affected pages with opaque masks.
+
+    Guarantees that underlying text, vector glyphs, and embedded images within redacted
+    regions are physically erased from the PDF content stream and cannot be copied or searched.
+    Pages without redaction boxes remain untouched vector pages.
+    """
+    if not redactions:
+        raise PDFEngineError("請先在頁面上框選或搜尋至少一處要塗黑的敏感區域。")
+
+    by_page: dict[int, list[dict[str, Any]]] = {}
+    for r in redactions:
+        p_idx = int(r.get("page_index", 0))
+        by_page.setdefault(p_idx, []).append(r)
+
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    eff_dpi = max(150, min(int(dpi), 300))
+    scale = eff_dpi / 72.0
+    font_name = get_cjk_font_name()
+
+    with _open_pikepdf(input_path, password=password) as src:
+        total = len(src.pages)
+        out_pdf = pikepdf.Pdf.new()
+        temp_pdfs: list[pikepdf.Pdf] = []
+        try:
+            for p_idx in range(total):
+                page_rects = by_page.get(p_idx)
+                if not page_rects:
+                    out_pdf.pages.append(src.pages[p_idx])
+                    continue
+
+                # Determine exact visual page size in PDF points
+                with _PDFIUM_LOCK:
+                    fdoc = pdfium.PdfDocument(str(input_path), password=password or None)
+                    try:
+                        fpage = fdoc[p_idx]
+                        try:
+                            vis_w, vis_h = fpage.get_size()
+                        finally:
+                            fpage.close()
+                    finally:
+                        fdoc.close()
+
+                # Render affected page to crisp RGB bitmap and paint solid opaque masks directly on pixels
+                png_bytes = render_page_png(input_path, p_idx, scale=scale, password=password)
+                with Image.open(io.BytesIO(png_bytes)) as im:
+                    rgb = im.convert("RGB")
+                    iw, ih = rgb.size
+                    draw = ImageDraw.Draw(rgb)
+                    bleed_px = max(2, int(round(scale * 1.2)))
+                    for rect in page_rects:
+                        nx = max(0.0, min(1.0, float(rect.get("nx", 0.0))))
+                        ny = max(0.0, min(1.0, float(rect.get("ny", 0.0))))
+                        nw = max(0.002, min(1.0 - nx, float(rect.get("nw", 0.0))))
+                        nh = max(0.002, min(1.0 - ny, float(rect.get("nh", 0.0))))
+                        x0 = max(0, int(math.floor(nx * iw)) - bleed_px)
+                        y0 = max(0, int(math.floor(ny * ih)) - bleed_px)
+                        x1 = min(iw, int(math.ceil((nx + nw) * iw)) + bleed_px)
+                        y1 = min(ih, int(math.ceil((ny + nh) * ih)) + bleed_px)
+                        fill_rgb = _hex_to_rgb_tuple(rect.get("color"), (0, 0, 0))
+                        draw.rectangle([x0, y0, x1, y1], fill=fill_rgb)
+
+                    img_buf = io.BytesIO()
+                    rgb.save(img_buf, format="JPEG", quality=92, optimize=True)
+                    img_buf.seek(0)
+
+                # Build brand-new clean single-page PDF containing ONLY the redacted image (+ optional label)
+                page_buf = io.BytesIO()
+                c = rl_canvas.Canvas(page_buf, pagesize=(vis_w, vis_h))
+                c.drawImage(ImageReader(img_buf), 0, 0, width=vis_w, height=vis_h)
+                for rect in page_rects:
+                    label = str(rect.get("label") or "").strip()
+                    if not label:
+                        continue
+                    nx = max(0.0, min(1.0, float(rect.get("nx", 0.0))))
+                    ny = max(0.0, min(1.0, float(rect.get("ny", 0.0))))
+                    nw = max(0.002, min(1.0 - nx, float(rect.get("nw", 0.0))))
+                    nh = max(0.002, min(1.0 - ny, float(rect.get("nh", 0.0))))
+                    rx = nx * vis_w
+                    rw = nw * vis_w
+                    rh = nh * vis_h
+                    ry = vis_h - (ny + nh) * vis_h
+                    fs = max(6.0, min(11.0, rh * 0.55))
+                    tw = stringWidth(label, font_name, fs)
+                    if tw > rw * 0.92 and rw > 16.0:
+                        fs = max(5.5, fs * ((rw * 0.9) / tw))
+                    c.setFillColor(HexColor("#FFFFFF"))
+                    c.setFont(font_name, fs)
+                    c.drawCentredString(rx + rw * 0.5, ry + (rh - fs * 0.72) * 0.5, label)
+                c.showPage()
+                c.save()
+
+                page_buf.seek(0)
+                redacted_pdf = pikepdf.open(page_buf)
+                temp_pdfs.append(redacted_pdf)
+                out_pdf.pages.append(redacted_pdf.pages[0])
+
+            out_pdf.remove_unreferenced_resources()
+            out_pdf.save(str(out_path), object_stream_mode=pikepdf.ObjectStreamMode.generate)
+        finally:
+            for tp in temp_pdfs:
+                try:
+                    tp.close()
+                except Exception:
+                    pass
+            out_pdf.close()
+
+    return {
+        "output_path": str(out_path),
+        "page_count": total,
+        "redacted_pages": sorted(p + 1 for p in by_page.keys()),
+        "redaction_count": len(redactions),
+        "size_bytes": out_path.stat().st_size,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 4. Interactive PDF AcroForm Inspection & Filling
+# ---------------------------------------------------------------------------
+
+
+def _resolve_field_full_name(annot_obj: Any) -> str:
+    parts: list[str] = []
+    cur = annot_obj
+    depth = 0
+    while cur is not None and depth < 12:
+        t = cur.get("/T")
+        if t:
+            parts.append(str(t))
+        parent = cur.get("/Parent")
+        cur = parent.get_object() if hasattr(parent, "get_object") else parent
+        depth += 1
+    parts.reverse()
+    return ".".join(parts)
+
+
+def _resolve_inherited(annot_obj: Any, key: str) -> Any:
+    cur = annot_obj
+    depth = 0
+    while cur is not None and depth < 12:
+        if key in cur:
+            val = cur.get(key)
+            return val.get_object() if hasattr(val, "get_object") else val
+        parent = cur.get("/Parent")
+        cur = parent.get_object() if hasattr(parent, "get_object") else parent
+        depth += 1
+    return None
+
+
+def inspect_form_fields(pdf_path: str | Path, *, password: Optional[str] = None) -> list[dict[str, Any]]:
+    """Inspect all AcroForm widget fields across pages with normalized coordinates."""
+    norm_buf = io.BytesIO()
+    with _open_pikepdf(pdf_path, password=password) as src:
+        src.save(norm_buf)
+    norm_buf.seek(0)
+
+    reader = pypdf.PdfReader(norm_buf)
+    fields: list[dict[str, Any]] = []
+    seen_names: dict[str, dict[str, Any]] = {}
+
+    for p_idx, page in enumerate(reader.pages):
+        box = page.cropbox if page.cropbox is not None else page.mediabox
+        x0 = float(box.left)
+        y0 = float(box.bottom)
+        pw = max(1.0, float(box.right) - x0)
+        ph = max(1.0, float(box.top) - y0)
+
+        annots = page.get("/Annots") or []
+        if hasattr(annots, "get_object"):
+            annots = annots.get_object()
+        for ref in annots:
+            try:
+                obj = ref.get_object()
+            except Exception:
+                continue
+            if str(obj.get("/Subtype", "")) != "/Widget":
+                continue
+            ft = str(_resolve_inherited(obj, "/FT") or "")
+            if ft not in ("/Tx", "/Btn", "/Ch"):
+                continue
+            name = _resolve_field_full_name(obj)
+            if not name:
+                continue
+
+            rect = obj.get("/Rect")
+            nx = ny = nw = nh = 0.0
+            if rect and len(rect) == 4:
+                rl, rb, rr, rt = [float(v) for v in rect]
+                left = min(rl, rr) - x0
+                right = max(rl, rr) - x0
+                bottom = min(rb, rt) - y0
+                top = max(rb, rt) - y0
+                nx = max(0.0, min(1.0, left / pw))
+                ny = max(0.0, min(1.0, (ph - top) / ph))
+                nw = max(0.01, min(1.0 - nx, (right - left) / pw))
+                nh = max(0.01, min(1.0 - ny, (top - bottom) / ph))
+
+            ff = int(_resolve_inherited(obj, "/Ff") or 0)
+            raw_val = _resolve_inherited(obj, "/V")
+            val_str = "" if raw_val is None else str(raw_val).lstrip("/")
+
+            on_state = "Yes"
+            ap = obj.get("/AP")
+            if ap and hasattr(ap, "get_object"):
+                ap = ap.get_object()
+            if isinstance(ap, dict) and "/N" in ap:
+                ap_n = ap["/N"]
+                if hasattr(ap_n, "get_object"):
+                    ap_n = ap_n.get_object()
+                if isinstance(ap_n, dict):
+                    states = [str(k).lstrip("/") for k in ap_n.keys() if str(k) != "/Off"]
+                    if states:
+                        on_state = states[0]
+
+            if ft == "/Tx":
+                field_type = "text"
+                value: Any = "" if raw_val is None else str(raw_val)
+                options: list[str] = []
+            elif ft == "/Ch":
+                field_type = "choice"
+                value = "" if raw_val is None else str(raw_val)
+                raw_opt = _resolve_inherited(obj, "/Opt") or []
+                options = []
+                for o in raw_opt:
+                    if isinstance(o, (list, tuple)) and o:
+                        options.append(str(o[-1]))
+                    else:
+                        options.append(str(o))
+            else:
+                is_radio = bool(ff & (1 << 15))
+                is_push = bool(ff & (1 << 16))
+                if is_push:
+                    continue
+                if is_radio:
+                    field_type = "radio"
+                    value = val_str if val_str != "Off" else ""
+                    options = [on_state]
+                else:
+                    field_type = "checkbox"
+                    as_val = str(obj.get("/AS", "") or "").lstrip("/")
+                    checked = (val_str not in ("", "Off")) or (as_val not in ("", "Off"))
+                    value = checked
+                    options = []
+
+            if name in seen_names and field_type == "radio":
+                if on_state not in seen_names[name]["options"]:
+                    seen_names[name]["options"].append(on_state)
+                continue
+
+            alt_label = str(_resolve_inherited(obj, "/TU") or "").strip() or name
+            entry = {
+                "name": name,
+                "label": alt_label,
+                "field_type": field_type,
+                "value": value,
+                "options": options,
+                "on_state": on_state,
+                "page_index": p_idx,
+                "page_number": p_idx + 1,
+                "nx": round(nx, 5),
+                "ny": round(ny, 5),
+                "nw": round(nw, 5),
+                "nh": round(nh, 5),
+            }
+            seen_names[name] = entry
+            fields.append(entry)
+
+    return fields
+
+
+def fill_form_fields(
+    input_path: str | Path,
+    output_path: str | Path,
+    values: dict[str, Any],
+    *,
+    flatten: bool = False,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Fill PDF AcroForm fields (with crisp Noto Sans TC visual support & optional flattening)."""
+    fields = inspect_form_fields(input_path, password=password)
+    if not fields:
+        raise PDFEngineError("此 PDF 不包含互動式表單欄位；您可直接用「批註與簽核 → 文字方塊／手寫簽名」填寫靜態表單。")
+
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    field_map = {f["name"]: f for f in fields}
+
+    norm_buf = io.BytesIO()
+    with _open_pikepdf(input_path, password=password) as src:
+        src.save(norm_buf)
+    norm_buf.seek(0)
+
+    writer = pypdf.PdfWriter(clone_from=norm_buf)
+    if "/AcroForm" in writer.root_object:
+        acro = writer.root_object["/AcroForm"]
+        if hasattr(acro, "get_object"):
+            acro = acro.get_object()
+        acro[pypdf.generic.NameObject("/NeedAppearances")] = pypdf.generic.BooleanObject(True)
+
+    # Update AcroForm values per page
+    pypdf_updates: dict[str, Any] = {}
+    visual_overlays: dict[int, list[dict[str, Any]]] = {}
+
+    for fname, raw_v in values.items():
+        meta = field_map.get(fname)
+        if not meta:
+            continue
+        ftype = meta["field_type"]
+        if ftype == "checkbox":
+            checked = bool(raw_v) and str(raw_v).lower() not in ("false", "0", "off", "")
+            pypdf_updates[fname] = f"/{meta['on_state']}" if checked else "/Off"
+            if flatten and checked:
+                visual_overlays.setdefault(meta["page_index"], []).append(
+                    {"kind": "check", "meta": meta}
+                )
+        elif ftype == "radio":
+            s = str(raw_v or "").strip()
+            pypdf_updates[fname] = f"/{s}" if s else "/Off"
+            if flatten and s:
+                visual_overlays.setdefault(meta["page_index"], []).append(
+                    {"kind": "text", "meta": meta, "text": "●"}
+                )
+        else:
+            s = "" if raw_v is None else str(raw_v)
+            pypdf_updates[fname] = s
+            # Render visual CJK text when flattening OR when text contains non-ASCII CJK characters
+            needs_cjk_overlay = flatten or any(ord(ch) > 127 for ch in s)
+            if needs_cjk_overlay and s.strip():
+                visual_overlays.setdefault(meta["page_index"], []).append(
+                    {"kind": "text", "meta": meta, "text": s}
+                )
+
+    for page in writer.pages:
+        try:
+            writer.update_page_form_field_values(page, pypdf_updates, auto_regenerate=not flatten)
+        except Exception:
+            pass
+
+    if flatten:
+        # Remove interactive Widget annotations so form values are locked permanently
+        for page in writer.pages:
+            annots = page.get("/Annots")
+            if not annots:
+                continue
+            arr = annots.get_object() if hasattr(annots, "get_object") else annots
+            kept = pypdf.generic.ArrayObject()
+            for ref in arr:
+                try:
+                    obj = ref.get_object()
+                    if str(obj.get("/Subtype", "")) == "/Widget":
+                        continue
+                except Exception:
+                    pass
+                kept.append(ref)
+            if len(kept) > 0:
+                page[pypdf.generic.NameObject("/Annots")] = kept
+            elif "/Annots" in page:
+                del page["/Annots"]
+        if "/AcroForm" in writer.root_object:
+            del writer.root_object["/AcroForm"]
+
+    mid_buf = io.BytesIO()
+    writer.write(mid_buf)
+    mid_buf.seek(0)
+
+    if visual_overlays:
+        tmp_mid = out_path.with_suffix(".formtmp.pdf")
+        tmp_mid.write_bytes(mid_buf.getvalue())
+        font_name = get_cjk_font_name()
+        try:
+            def builder(idx: int, total: int, w: float, h: float) -> Optional[bytes]:
+                items = visual_overlays.get(idx)
+                if not items:
+                    return None
+                buf = io.BytesIO()
+                c = rl_canvas.Canvas(buf, pagesize=(w, h))
+                for item in items:
+                    m = item["meta"]
+                    fx = float(m["nx"]) * w
+                    fw = max(6.0, float(m["nw"]) * w)
+                    fh = max(6.0, float(m["nh"]) * h)
+                    fy = h - (float(m["ny"]) + float(m["nh"])) * h
+                    if item["kind"] == "check":
+                        c.setStrokeColor(HexColor("#0B2239"))
+                        c.setLineWidth(max(1.2, min(2.4, fh * 0.14)))
+                        c.setLineCap(1)
+                        c.setLineJoin(1)
+                        p = c.beginPath()
+                        p.moveTo(fx + fw * 0.2, fy + fh * 0.5)
+                        p.lineTo(fx + fw * 0.42, fy + fh * 0.24)
+                        p.lineTo(fx + fw * 0.82, fy + fh * 0.78)
+                        c.drawPath(p, stroke=1, fill=0)
+                    else:
+                        txt = item["text"]
+                        # Cover raw viewer glyph if non-ASCII editable field to avoid double-drawing
+                        if not flatten:
+                            c.setFillColor(HexColor("#FFFFFF"))
+                            c.rect(fx + 0.5, fy + 0.5, max(1.0, fw - 1.0), max(1.0, fh - 1.0), fill=1, stroke=0)
+                        fs = max(8.0, min(14.0, fh * 0.62))
+                        c.setFillColor(HexColor("#111827"))
+                        c.setFont(font_name, fs)
+                        if fh > fs * 2.1:
+                            lines = _wrap_text_lines(txt, font_name, fs, max(20.0, fw - 6.0))
+                            lh = fs * 1.25
+                            top_y = fy + fh - 3.0 - fs * 0.85
+                            for li, ln in enumerate(lines):
+                                cy = top_y - li * lh
+                                if cy < fy:
+                                    break
+                                c.drawString(fx + 3.0, cy, ln)
+                        else:
+                            tw = stringWidth(txt, font_name, fs)
+                            if tw > fw - 4.0 and fw > 20.0:
+                                fs = max(6.5, fs * ((fw - 4.0) / tw))
+                                c.setFont(font_name, fs)
+                            c.drawString(fx + 3.0, fy + max(1.5, (fh - fs * 0.82) * 0.5), txt)
+                c.showPage()
+                c.save()
+                return buf.getvalue()
+
+            _merge_overlay_onto_pdf(tmp_mid, out_path, builder)
+        finally:
+            tmp_mid.unlink(missing_ok=True)
+    else:
+        out_path.write_bytes(mid_buf.getvalue())
+
+    return {
+        "output_path": str(out_path),
+        "filled_count": len(pypdf_updates),
+        "flattened": flatten,
+        "page_count": len(writer.pages),
+        "size_bytes": out_path.stat().st_size,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 5. Offline Traditional Chinese / English Scanned PDF OCR (RapidOCR ONNX)
+# ---------------------------------------------------------------------------
+
+
+def ocr_pdf_to_searchable(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    page_indices: Optional[Sequence[int]] = None,
+    dpi: int = 180,
+    skip_existing_text: bool = False,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Run 100% offline RapidOCR on scanned PDF pages and inject an invisible searchable text layer."""
+    import numpy as np
+
+    ocr = _get_ocr_engine()
+    eff_dpi = max(120, min(int(dpi), 260))
+    scale = eff_dpi / 72.0
+    font_name = get_cjk_font_name()
+
+    with _open_pikepdf(input_path, password=password) as src:
+        total_pages = len(src.pages)
+    if total_pages <= 0:
+        raise PDFEngineError("文件沒有任何頁面可執行 OCR。")
+
+    targets = set(page_indices) if page_indices is not None else set(range(total_pages))
+    ocr_by_page: dict[int, list[tuple[list[list[float]], str, float]]] = {}
+    img_dims_by_page: dict[int, tuple[int, int]] = {}
+    page_texts: list[dict[str, Any]] = []
+    skipped_pages: list[int] = []
+    total_lines = 0
+
+    for p_idx in sorted(targets):
+        if p_idx < 0 or p_idx >= total_pages:
+            continue
+
+        if skip_existing_text:
+            existing = extract_page_text_blocks(input_path, p_idx, password=password)
+            existing_chars = sum(len(b["text"]) for b in existing["blocks"])
+            if existing_chars >= 15:
+                skipped_pages.append(p_idx + 1)
+                page_texts.append(
+                    {
+                        "page_number": p_idx + 1,
+                        "skipped": True,
+                        "text": "\n".join(b["text"] for b in existing["blocks"]),
+                    }
+                )
+                continue
+
+        png_bytes = render_page_png(input_path, p_idx, scale=scale, password=password)
+        with Image.open(io.BytesIO(png_bytes)) as im:
+            rgb = im.convert("RGB")
+            iw, ih = rgb.size
+            arr = np.array(rgb)
+
+        with _OCR_LOCK:
+            result, _ = ocr(arr)
+
+        lines: list[tuple[list[list[float]], str, float]] = []
+        txt_chunks: list[str] = []
+        if result:
+            for item in result:
+                if not item or len(item) < 2:
+                    continue
+                box, text = item[0], str(item[1] or "").strip()
+                score = float(item[2]) if len(item) > 2 else 0.9
+                if not text:
+                    continue
+                lines.append((box, text, score))
+                txt_chunks.append(text)
+
+        ocr_by_page[p_idx] = lines
+        img_dims_by_page[p_idx] = (iw, ih)
+        total_lines += len(lines)
+        page_texts.append(
+            {
+                "page_number": p_idx + 1,
+                "skipped": False,
+                "line_count": len(lines),
+                "text": "\n".join(txt_chunks),
+            }
+        )
+
+    def builder(idx: int, total: int, w: float, h: float) -> Optional[bytes]:
+        lines = ocr_by_page.get(idx)
+        if not lines:
+            return None
+        iw, ih = img_dims_by_page[idx]
+        if iw <= 0 or ih <= 0:
+            return None
+
+        buf = io.BytesIO()
+        c = rl_canvas.Canvas(buf, pagesize=(w, h))
+        for box, text, _score in lines:
+            xs = [float(pt[0]) for pt in box]
+            ys = [float(pt[1]) for pt in box]
+            bx0 = (min(xs) / iw) * w
+            bx1 = (max(xs) / iw) * w
+            by_top = h - (min(ys) / ih) * h
+            by_bot = h - (max(ys) / ih) * h
+            bw = max(4.0, bx1 - bx0)
+            bh = max(4.0, by_top - by_bot)
+
+            font_size = max(5.0, min(72.0, bh * 0.85))
+            tw = stringWidth(text, font_name, font_size)
+            horiz_scale = 100.0
+            if tw > 0.5:
+                horiz_scale = max(35.0, min(220.0, (bw / tw) * 100.0))
+
+            tobj = c.beginText()
+            tobj.setTextRenderMode(3)  # Invisible searchable/selectable text layer
+            tobj.setFont(font_name, font_size)
+            tobj.setHorizScale(horiz_scale)
+            tobj.setTextOrigin(bx0, by_bot + bh * 0.14)
+            tobj.textOut(text)
+            c.drawText(tobj)
+
+        c.showPage()
+        c.save()
+        return buf.getvalue()
+
+    res = _merge_overlay_onto_pdf(input_path, output_path, builder, password=password)
+    res["ocr_pages"] = len(ocr_by_page)
+    res["skipped_pages"] = skipped_pages
+    res["total_lines"] = total_lines
+    res["pages"] = page_texts
+    res["full_text"] = "\n\n".join(
+        f"--- 第 {pt['page_number']} 頁 ---\n{pt['text']}" for pt in page_texts if pt.get("text")
+    )
+    return res

@@ -60,12 +60,20 @@ def main() -> int:
         return 1
     token = json.loads(m.group(1))["token"]
 
-    # Verify brand SVG and favicon
-    for asset in ("/brand/Logo.svg", "/favicon.ico", "/brand-tokens.css", "/animations.js"):
+    # Verify brand SVG, favicon, animations & Phase 2/3 editor script
+    for asset in ("/brand/Logo.svg", "/favicon.ico", "/brand-tokens.css", "/animations.js", "/editor_tools.js"):
         with urllib.request.urlopen(f"{base}{asset}", timeout=5) as resp:
             if resp.status != 200 or len(resp.read()) == 0:
                 print(f"ERROR: failed to serve {asset}", file=sys.stderr)
                 return 1
+
+    # Verify offline RapidOCR is bundled in packaged FoldPDF.exe
+    info_req = urllib.request.Request(f"{base}/api/info", headers={"X-FoldPDF-Token": token})
+    with urllib.request.urlopen(info_req, timeout=5) as resp:
+        info_data = json.loads(resp.read().decode("utf-8"))
+        if not info_data.get("ocr_available"):
+            print("ERROR: RapidOCR is not available inside packaged FoldPDF.exe", file=sys.stderr)
+            return 1
 
     # Open 4-page PDF and concurrently render all pages as PNG
     payload = json.dumps({"filename": "中文測試報告.pdf", "data_base64": _make_pdf_b64(4)}).encode("utf-8")
