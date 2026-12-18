@@ -11,18 +11,19 @@ import sys
 import traceback
 import webbrowser
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Optional, Sequence
 
 from . import APP_NAME, APP_VERSION
 from .ipc import (
-    StartupElectionLock,
+    SingleInstanceGuard,
     clear_instance_info,
     get_runtime_dir,
     try_forward_with_retry,
     write_instance_info,
 )
-from .office_converter import run_cli_worker
-from .server import FoldPDFAppState, FoldPDFServer
+
+if TYPE_CHECKING:
+    from .server import FoldPDFAppState
 
 
 def _setup_logging() -> Path:
@@ -278,6 +279,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     # Internal isolated COM conversion worker mode (for frozen Windows executable)
     if args.office_convert_worker:
+        from .office_converter import run_cli_worker
+
         return run_cli_worker(args.office_convert_worker)
 
     _setup_logging()
@@ -287,16 +290,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     mode, initial_paths = _resolve_initial_intent(args)
 
-    election_lock: Optional[StartupElectionLock] = None
+    instance_guard: Optional[SingleInstanceGuard] = None
     if not args.serve_only and not args.no_ipc:
-        if initial_paths and try_forward_with_retry(mode or "merge", initial_paths, wait_seconds=0.35):
-            return 0
-        election_lock = StartupElectionLock()
-        if not election_lock.acquire():
-            # Another process is starting right now; wait and forward our paths to it
-            if try_forward_with_retry(mode or "merge", initial_paths, wait_seconds=3.0):
+        instance_guard = SingleInstanceGuard()
+        if not instance_guard.acquire():
+            # Primary instance is already running or starting up right now.
+            # Wait patiently through cold start and forward our intent/paths to it.
+            forwarded = try_forward_with_retry(
+                mode or "merge",
+                initial_paths,
+                wait_seconds=20.0,
+                stop_if_no_lock=False,
+            )
+            if forwarded:
+                logging.info("已將 %d 個路徑轉交給執行中的 FoldPDF 視窗。", len(initial_paths))
                 return 0
+            # Re-check once in case primary exited right before we finished forwarding
+            if not instance_guard.acquire():
+                logging.warning("偵測到已有 FoldPDF 正在執行但逾時未回應，略過開啟重複視窗。")
+                return 0
+        # We are the sole primary instance: remove any stale instance.json before booting server
+        clear_instance_info()
 
+    from .server import FoldPDFAppState, FoldPDFServer
     from .win_dialogs import build_native_dialogs
 
     app_state = FoldPDFAppState(native_dialogs=build_native_dialogs())
@@ -305,12 +321,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     _wait_server_ready(server.port)
 
     try:
-        if not args.serve_only and not args.no_ipc:
-            write_instance_info(server.port, app_state.token)
-        if election_lock:
-            election_lock.release()
-
-        # Pre-load initial CLI files if any
+        # Pre-load initial CLI files BEFORE publishing instance.json so the first paint already has them
         if initial_paths:
             if mode == "open" and len(initial_paths) == 1 and Path(initial_paths[0]).is_file():
                 try:
@@ -318,8 +329,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 except Exception:
                     logging.exception("開啟初始檔案失敗：%s", initial_paths[0])
             else:
-                app_state.merge_queue.add_paths(initial_paths, recursive=False, from_external=True)
-                app_state.emit_event("merge", {"count": app_state.merge_queue.get_state()["count"]})
+                q_state = app_state.merge_queue.add_paths(initial_paths, recursive=False, from_external=True)
+                app_state.emit_event(
+                    "merge",
+                    {"count": q_state["count"], "incoming_seq": q_state["incoming_seq"]},
+                )
+
+        if not args.serve_only and not args.no_ipc:
+            write_instance_info(server.port, app_state.token)
 
         if args.serve_only:
             logging.info("FoldPDF server ready: %s", url)
@@ -357,11 +374,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         logging.error("未預期錯誤：\n%s", traceback.format_exc())
         return 1
     finally:
-        if election_lock:
-            election_lock.release()
         if not args.serve_only and not args.no_ipc:
             clear_instance_info(expected_pid=os.getpid())
         server.stop()
+        if instance_guard:
+            instance_guard.release()
 
 
 if __name__ == "__main__":

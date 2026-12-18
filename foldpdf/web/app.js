@@ -19,19 +19,41 @@
     settings: "設定與右鍵整合",
   };
 
+  const COMPRESS_PRESETS_UI = {
+    lossless: {
+      desc: "不更動圖片畫質與色彩，僅清理冗餘物件並最佳化 PDF 串流結構。",
+      dpi: "none", quality: 92, color: "keep", unref: true, streams: true, metadata: false, rasterize: false,
+    },
+    balanced: {
+      desc: "均衡縮放內嵌大圖至 150 DPI（品質 76%），兼顧閱讀清晰度與顯著瘦身。",
+      dpi: "150", quality: 76, color: "keep", unref: true, streams: true, metadata: false, rasterize: false,
+    },
+    email: {
+      desc: "適合 Email 附檔寄送：120 DPI、品質 62%，並清除檔案中繼資料。",
+      dpi: "120", quality: 62, color: "keep", unref: true, streams: true, metadata: true, rasterize: false,
+    },
+    extreme: {
+      desc: "針對龐大掃描檔極致瘦身：100 DPI 灰階並啟用全頁重繪壓縮。",
+      dpi: "100", quality: 50, color: "grayscale", unref: true, streams: true, metadata: true, rasterize: true,
+    },
+  };
+
   const state = {
     centerView: "home", // home | tools | reader | organize
     leftOpen: false,    // collapsed by default like Acrobat DC for maximum reading space
     leftTab: "thumbs",
     rightOpen: true,
     activeDrawer: null, // null -> show vertical tool rail; string -> show drawer
-    doc: { has_document: false, pages: [], bookmarks: [], page_count: 0, doc_name: "", dirty: false, can_undo: false, can_redo: false },
+    doc: { has_document: false, pages: [], bookmarks: [], page_count: 0, size_bytes: 0, doc_name: "", dirty: false, can_undo: false, can_redo: false },
     mergeQueue: { count: 0, items: [], incoming_seq: 0 },
     currentUid: null,
     selectedUids: new Set(),
     zoomMode: "fit-width", // fit-width | fit-page | custom
     zoom: 1.0,
     lastEventSeq: 0,
+    lastAutoMergedSeq: 0,
+    autoMergeTimer: null,
+    autoMergeInFlight: false,
     mergeSortReverse: false,
     wmImageBase64: "",
     unprotectFile: null,
@@ -244,11 +266,19 @@
   }
 
   function applyDocState(docState, { animateOpen = false, switchToReader = false } = {}) {
+    const prevPage = state.doc.pages.find((p) => p.uid === state.currentUid);
+    const prevPageNum = prevPage ? prevPage.page_number : 1;
+
     state.doc = docState;
     const validUids = new Set(docState.pages.map((p) => p.uid));
     state.selectedUids = new Set([...state.selectedUids].filter((u) => validUids.has(u)));
     if (!state.currentUid || !validUids.has(state.currentUid)) {
-      state.currentUid = docState.pages.length ? docState.pages[0].uid : null;
+      if (docState.pages.length) {
+        const clampedIdx = Math.max(0, Math.min(prevPageNum - 1, docState.pages.length - 1));
+        state.currentUid = docState.pages[clampedIdx].uid;
+      } else {
+        state.currentUid = null;
+      }
     }
 
     const hasDoc = docState.has_document;
@@ -277,6 +307,12 @@
     $("page-total-label").textContent = String(docState.page_count);
     $("thumb-summary").textContent = String(docState.page_count);
     $("bookmark-summary").textContent = String((docState.bookmarks || []).length);
+    const cmpMeta = $("cmp-doc-meta");
+    if (cmpMeta) {
+      cmpMeta.textContent = hasDoc
+        ? `${formatBytes(docState.size_bytes)}（${docState.page_count} 頁）`
+        : "尚未開啟文件";
+    }
 
     if (!hasDoc) {
       $("input-page-jump").value = "0";
@@ -645,12 +681,21 @@
     }
   }
 
-  // --- Merge Queue UI ---
+  // --- Merge Queue UI & Auto-Merge Preview for Right-Click Multi-Select ---
   function applyMergeQueue(qState) {
     state.mergeQueue = qState;
     const badge = $("merge-count-badge");
     badge.textContent = String(qState.count);
     badge.classList.toggle("hidden", qState.count === 0);
+
+    const callout = $("home-queue-callout");
+    if (callout) {
+      callout.classList.toggle("hidden", qState.count === 0);
+      if (qState.count > 0) {
+        $("home-queue-title").textContent = `合併清單已有 ${qState.count} 個待合併檔案`;
+        $("home-queue-desc").textContent = "可在右側調整順序或增刪檔案，按右側按鈕即可合併並在中央預覽。";
+      }
+    }
 
     const list = $("merge-list");
     list.innerHTML = "";
@@ -703,6 +748,65 @@
       });
       list.appendChild(row);
     });
+  }
+
+  async function runMergePreview({ isAuto = false } = {}) {
+    if (!state.mergeQueue.count) return;
+    if (state.autoMergeInFlight) return;
+    state.autoMergeInFlight = true;
+    const seqAtStart = state.mergeQueue.incoming_seq || 0;
+    setLoading(true, isAuto ? `正在自動合併預覽 ${state.mergeQueue.count} 個檔案…` : "正在合併檔案並載入預覽…");
+    try {
+      const res = await apiPost("/api/merge/execute", {
+        filename: $("merge-filename").value.trim() || "FoldPDF_合併結果.pdf",
+        image_page_mode: $("merge-image-mode").value,
+        add_bookmarks: $("merge-add-bookmarks").checked,
+        skip_errors: $("merge-skip-errors").checked,
+        preview_only: true,
+      });
+      state.lastAutoMergedSeq = Math.max(state.lastAutoMergedSeq, seqAtStart);
+      state.selectedUids.clear();
+      state.currentUid = null;
+      if (res.document) {
+        applyDocState(res.document, { animateOpen: true, switchToReader: true });
+        if (isAuto && !state.leftOpen) {
+          setLeftOpen(true);
+        }
+      }
+      const prefix = isAuto ? `已自動合併 ${state.mergeQueue.count} 個檔案` : "合併完成";
+      showPreviewBanner(
+        `${prefix}（共 ${res.summary.total_pages} 頁，${formatBytes(res.size_bytes)}），可於右側調整順序重合併，或直接編輯、列印與儲存。`,
+        "merge",
+        `已合併 ${res.summary.total_pages} 頁`
+      );
+      $("merge-result-box").innerHTML = `<strong>已載入預覽：</strong>共 ${res.summary.total_pages} 頁（${formatBytes(res.size_bytes)}）`;
+      $("merge-result-box").classList.remove("hidden");
+    } catch (err) {
+      state.lastAutoMergedSeq = Math.max(state.lastAutoMergedSeq, seqAtStart);
+      toast(err.message, "error");
+    } finally {
+      state.autoMergeInFlight = false;
+      setLoading(false);
+      // If more files arrived from Windows Explorer while we were merging, coalesce again
+      if ((state.mergeQueue.incoming_seq || 0) > state.lastAutoMergedSeq && state.mergeQueue.count > 0) {
+        scheduleExternalAutoMerge();
+      }
+    }
+  }
+
+  function scheduleExternalAutoMerge() {
+    if (state.autoMergeTimer) clearTimeout(state.autoMergeTimer);
+    const box = $("merge-result-box");
+    if (box) {
+      box.innerHTML = `正在接收檔案並準備自動合併預覽（目前已匯入 ${state.mergeQueue.count} 項）…`;
+      box.classList.remove("hidden");
+    }
+    state.autoMergeTimer = setTimeout(() => {
+      state.autoMergeTimer = null;
+      if ((state.mergeQueue.incoming_seq || 0) > state.lastAutoMergedSeq && state.mergeQueue.count > 0) {
+        runMergePreview({ isAuto: true });
+      }
+    }, 850);
   }
 
   async function moveMergeItem(from, to) {
@@ -774,6 +878,9 @@
         if (data.event && data.event.seq) state.lastEventSeq = data.event.seq;
         if (!data.document.has_document && data.merge_queue.count > 0) {
           openRightDrawer("merge");
+          if ((data.merge_queue.incoming_seq || 0) > state.lastAutoMergedSeq) {
+            scheduleExternalAutoMerge();
+          }
         }
         return;
       }
@@ -784,6 +891,9 @@
         if (data.event.kind === "merge") {
           openRightDrawer("merge");
           if (Anim) Anim.showFeedback("merge", `已從資料夾匯入（共 ${data.merge_queue.count} 項）`);
+          if ((data.merge_queue.incoming_seq || 0) > state.lastAutoMergedSeq) {
+            scheduleExternalAutoMerge();
+          }
         } else if (data.event.kind === "open") {
           applyDocState(data.document, { animateOpen: true, switchToReader: true });
           if (Anim) Anim.showFeedback("open", `已開啟 ${data.document.doc_name}`);
@@ -1106,32 +1216,11 @@
       $("merge-result-box").classList.add("hidden");
     });
 
-    $("btn-merge-run").addEventListener("click", async () => {
-      setLoading(true, "正在合併檔案並載入預覽…");
-      try {
-        const res = await apiPost("/api/merge/execute", {
-          filename: $("merge-filename").value.trim() || "FoldPDF_合併結果.pdf",
-          image_page_mode: $("merge-image-mode").value,
-          add_bookmarks: $("merge-add-bookmarks").checked,
-          skip_errors: $("merge-skip-errors").checked,
-          preview_only: true,
-        });
-        state.selectedUids.clear();
-        state.currentUid = null;
-        if (res.document) applyDocState(res.document, { animateOpen: true, switchToReader: true });
-        showPreviewBanner(
-          `合併完成（共 ${res.summary.total_pages} 頁，${formatBytes(res.size_bytes)}），已開啟預覽供檢查、編輯、列印或儲存。`,
-          "merge",
-          `已合併 ${res.summary.total_pages} 頁`
-        );
-        $("merge-result-box").innerHTML = `<strong>已載入預覽：</strong>共 ${res.summary.total_pages} 頁（${formatBytes(res.size_bytes)}）`;
-        $("merge-result-box").classList.remove("hidden");
-      } catch (err) {
-        toast(err.message, "error");
-      } finally {
-        setLoading(false);
-      }
-    });
+    $("btn-merge-run").addEventListener("click", () => runMergePreview({ isAuto: false }));
+    const homeMergeNow = $("btn-home-merge-now");
+    if (homeMergeNow) {
+      homeMergeNow.addEventListener("click", () => runMergePreview({ isAuto: false }));
+    }
 
     // Split drawer (Extract -> preview; Split every N -> user clicks download link)
     $("btn-run-extract").addEventListener("click", async () => {
@@ -1226,6 +1315,8 @@
           start_number: Number($("hf-start").value || 1),
           font_size: Number($("hf-size").value || 10),
           margin_pt: Number($("hf-margin").value || 28),
+          color: $("hf-color").value || "#202124",
+          ranges: $("hf-ranges").value,
           preview_only: true,
         });
         if (res.document) applyDocState(res.document, { switchToReader: true });
@@ -1237,17 +1328,76 @@
       }
     });
 
-    // Compress drawer (PREVIEW FIRST!)
+    // Compress drawer (Detailed presets + custom controls, PREVIEW FIRST!)
+    const updateQualityBadge = () => {
+      const q = Number($("cmp-quality").value || 76);
+      const label = q >= 85 ? "高畫質" : q >= 68 ? "均衡" : q >= 50 ? "精簡" : "極致瘦身";
+      $("cmp-quality-val").textContent = `${q}%（${label}）`;
+    };
+    const applyCompressPresetToForm = (presetKey) => {
+      const p = COMPRESS_PRESETS_UI[presetKey];
+      if (!p) {
+        $("cmp-preset-desc").textContent = "依下方自訂參數進行精細最佳化與壓縮。";
+        return;
+      }
+      $("cmp-preset-desc").textContent = p.desc;
+      $("cmp-dpi").value = p.dpi;
+      $("cmp-quality").value = String(p.quality);
+      $("cmp-color").value = p.color;
+      $("cmp-unref").checked = p.unref;
+      $("cmp-streams").checked = p.streams;
+      $("cmp-metadata").checked = p.metadata;
+      $("cmp-rasterize").checked = p.rasterize;
+      updateQualityBadge();
+    };
+    const markCompressCustom = () => {
+      $("cmp-preset").value = "custom";
+      $("cmp-preset-desc").textContent = "已切換為自訂進階設定，將依您的勾選參數壓縮。";
+    };
+    $("cmp-preset").addEventListener("change", (ev) => applyCompressPresetToForm(ev.target.value));
+    $("cmp-quality").addEventListener("input", () => {
+      updateQualityBadge();
+      markCompressCustom();
+    });
+    ["cmp-dpi", "cmp-color", "cmp-unref", "cmp-streams", "cmp-metadata", "cmp-rasterize"].forEach((id) => {
+      $(id).addEventListener("change", markCompressCustom);
+    });
+    applyCompressPresetToForm($("cmp-preset").value);
+
     $("btn-run-compress").addEventListener("click", async () => {
-      const level = document.querySelector('input[name="cmp-level"]:checked').value;
-      setLoading(true, "正在壓縮並載入預覽…");
+      const preset = $("cmp-preset").value;
+      const dpiVal = $("cmp-dpi").value;
+      setLoading(true, "正在執行最佳化壓縮並載入預覽…");
       try {
-        const res = await apiPost("/api/tools/compress", { level, preview_only: true });
+        const res = await apiPost("/api/tools/compress", {
+          level: preset,
+          image_dpi: dpiVal === "none" ? null : Number(dpiVal),
+          jpeg_quality: Number($("cmp-quality").value || 76),
+          grayscale: $("cmp-color").value === "grayscale",
+          remove_unreferenced: $("cmp-unref").checked,
+          recompress_streams: $("cmp-streams").checked,
+          remove_metadata: $("cmp-metadata").checked,
+          rasterize_pages: $("cmp-rasterize").checked,
+          preview_only: true,
+        });
         const s = res.summary;
         if (res.document) applyDocState(res.document, { switchToReader: true });
-        const msg = `壓縮完成：${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}（節省 ${s.saved_percent}%），請於預覽確認畫質後再儲存。`;
-        showPreviewBanner(msg, "save", `節省 ${s.saved_percent}%`);
-        $("cmp-result-box").innerHTML = `<strong>${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}</strong>（節省 ${s.saved_percent}%）`;
+        const savedText = s.saved_bytes > 0
+          ? `節省 ${s.saved_percent}%（減少 ${formatBytes(s.saved_bytes)}）`
+          : "檔案原已相當精簡";
+        const modeMap = {
+          structural: "結構與圖片最佳化",
+          rasterized: "全頁重繪強力瘦身",
+          lossless_fallback: "自動改採無損最佳化（避免體積膨脹）",
+        };
+        const modeLabel = modeMap[s.mode_used] || "最佳化完成";
+        const msg = `壓縮完成：${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}（${savedText}），請於預覽確認畫質後再儲存。`;
+        showPreviewBanner(msg, "save", s.saved_bytes > 0 ? `節省 ${s.saved_percent}%` : "最佳化完成");
+        $("cmp-result-box").innerHTML = `
+          <div><strong>${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}</strong></div>
+          <div>${escapeHtml(savedText)}</div>
+          <div class="muted" style="margin-top:4px;">模式：${escapeHtml(modeLabel)} • 處理影像：${s.images_recompressed} 張</div>
+        `;
         $("cmp-result-box").classList.remove("hidden");
       } catch (err) {
         toast(err.message, "error");
@@ -1383,5 +1533,5 @@
   setInterval(sendHeartbeat, 3000);
   const initPromise = Promise.all([refreshSystemInfo(), syncServerState(true)]);
   if (Anim) Anim.dismissSplashWhenReady(initPromise);
-  setInterval(() => syncServerState(false), 1200);
+  setInterval(() => syncServerState(false), 750);
 })();

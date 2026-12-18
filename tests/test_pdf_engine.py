@@ -197,3 +197,80 @@ def test_concurrent_render_and_chinese_path(tmp_path: Path):
 
     assert len(results) == 24
     assert all(b.startswith(b"\x89PNG\r\n\x1a\n") for b in results)
+
+
+def test_header_footer_visible_on_offset_cropbox_and_rotated_pdf(tmp_path: Path):
+    import io
+    import pikepdf
+
+    src = _make_sample_pdf(tmp_path / "cropped.pdf", num_pages=2)
+    with pikepdf.open(src, allow_overwriting_input=True) as pdf:
+        pdf.pages[0].CropBox = [50, 50, 550, 750]
+        pdf.pages[1].Rotate = 180
+        pdf.save(src)
+
+    out = tmp_path / "cropped_hf.pdf"
+    apply_header_footer(
+        src,
+        out,
+        footer_center="第 {n} 頁 / 共 {total} 頁",
+        margin_pt=20,
+        font_size=12,
+        color="#000000",
+    )
+
+    for page_idx in (0, 1):
+        png = render_page_png(out, page_idx, scale=1.5)
+        im = Image.open(io.BytesIO(png)).convert("L")
+        w, h = im.size
+        bottom_strip = im.crop((0, int(h * 0.85), w, h))
+        dark_px = sum(1 for px in bottom_strip.tobytes() if px < 200)
+        assert dark_px > 40, f"Expected visible footer pixels on page {page_idx + 1}, got {dark_px}"
+
+
+def test_compress_granular_options_grayscale_metadata_and_rasterize(tmp_path: Path):
+    import pikepdf
+
+    # Build a realistic photo/scan-like high-res RGB image PDF with metadata
+    photo = Image.effect_noise((1600, 1100), 40).convert("RGB")
+    photo_path = tmp_path / "scan_photo.png"
+    photo.save(photo_path, format="PNG")
+
+    heavy = tmp_path / "heavy_meta.pdf"
+    c = rl_canvas.Canvas(str(heavy), pagesize=A4)
+    for i in range(2):
+        c.setFont("Helvetica", 14)
+        c.drawString(50, 800, f"Scan Page {i + 1}")
+        c.drawImage(str(photo_path), 40, 220, width=515, height=354)
+        c.showPage()
+    c.save()
+
+    with pikepdf.open(heavy, allow_overwriting_input=True) as pdf:
+        pdf.docinfo["/Author"] = "Sensitive Author"
+        pdf.docinfo["/Title"] = "Internal Draft"
+        pdf.save(heavy)
+
+    out_custom = tmp_path / "compressed_custom.pdf"
+    res = compress_pdf(
+        heavy,
+        out_custom,
+        level="custom",
+        image_dpi=100,
+        jpeg_quality=55,
+        grayscale=True,
+        remove_metadata=True,
+        rasterize_pages=False,
+    )
+    assert res["compressed_bytes"] < res["original_bytes"]
+    assert res["saved_percent"] > 50.0
+    assert res["settings"]["grayscale"] is True
+    assert res["settings"]["remove_metadata"] is True
+    with pikepdf.open(out_custom) as pdf:
+        assert "/Author" not in pdf.docinfo
+        assert len(pdf.pages) == 2
+
+    out_raster = tmp_path / "compressed_extreme.pdf"
+    res_r = compress_pdf(heavy, out_raster, level="extreme")
+    assert res_r["compressed_bytes"] < res_r["original_bytes"]
+    assert res_r["mode_used"] == "rasterized"
+    assert inspect_pdf(out_raster)["page_count"] == 2

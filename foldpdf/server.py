@@ -418,7 +418,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         # --- IPC from secondary processes ---
         if path == "/api/ipc/enqueue":
             mode = body.get("mode", "merge")
-            paths = body.get("paths") or []
+            paths = [p for p in (body.get("paths") or []) if p]
+            if mode == "activate" or not paths:
+                if self.app_state.on_activate_window:
+                    self.app_state.on_activate_window()
+                return {"ok": True, "mode": "activate"}
             if mode == "open" and len(paths) == 1 and Path(paths[0]).is_file():
                 state = session.open_path(paths[0])
                 self.app_state.emit_event("open", {"path": paths[0]})
@@ -426,7 +430,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     self.app_state.on_activate_window()
                 return {"ok": True, "mode": "open", "document": state}
             q_state = queue.add_paths(paths, recursive=False, from_external=True)
-            self.app_state.emit_event("merge", {"count": q_state["count"]})
+            self.app_state.emit_event(
+                "merge",
+                {"count": q_state["count"], "incoming_seq": q_state["incoming_seq"]},
+            )
             if self.app_state.on_activate_window:
                 self.app_state.on_activate_window()
             return {"ok": True, "mode": "merge", "merge_queue": q_state}
@@ -748,8 +755,27 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/tools/compress":
             snap = session.materialize_temp_pdf()
             level = str(body.get("level", "medium"))
+            raw_dpi = body.get("image_dpi")
+            image_dpi = None if raw_dpi in (None, "", "none") else int(raw_dpi)
+            raw_q = body.get("jpeg_quality")
+            jpeg_quality = None if raw_q in (None, "") else int(raw_q)
+
+            def _opt_bool(key: str) -> Optional[bool]:
+                return None if key not in body or body[key] is None else bool(body[key])
+
             out_tmp = self.app_state.export_dir / f"cmp_{uuid.uuid4().hex[:10]}.pdf"
-            summary = compress_pdf(snap, out_tmp, level=level)
+            summary = compress_pdf(
+                snap,
+                out_tmp,
+                level=level,
+                image_dpi=image_dpi,
+                jpeg_quality=jpeg_quality,
+                grayscale=_opt_bool("grayscale"),
+                remove_metadata=_opt_bool("remove_metadata"),
+                remove_unreferenced=_opt_bool("remove_unreferenced"),
+                recompress_streams=_opt_bool("recompress_streams"),
+                rasterize_pages=_opt_bool("rasterize_pages"),
+            )
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_壓縮.pdf"
             preview_only = bool(body.get("preview_only", False))

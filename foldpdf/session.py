@@ -409,11 +409,21 @@ class DocumentSession:
 
     def get_state(self) -> dict[str, Any]:
         with self._lock:
+            used_sources = {p["source_id"] for p in self.pages if p.get("source_id")}
+            est_size = 0
+            for sid in used_sources:
+                sp = self.sources.get(sid)
+                if sp and sp.is_file():
+                    try:
+                        est_size += sp.stat().st_size
+                    except OSError:
+                        pass
             return {
                 "has_document": len(self.pages) > 0,
                 "doc_name": self.doc_name,
                 "origin_path": self.origin_path,
                 "page_count": len(self.pages),
+                "size_bytes": est_size,
                 "dirty": self.dirty,
                 "can_undo": len(self._undo_stack) > 0,
                 "can_redo": len(self._redo_stack) > 0,

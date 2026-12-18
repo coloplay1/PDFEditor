@@ -136,6 +136,32 @@ def test_api_auth_and_end_to_end_workflow(tmp_path: Path):
         status, index_html, _ = _req(f"{base}/")
         assert status == 200 and b'type="password"' not in index_html
 
+        # Detailed compression API payload (custom DPI, quality, grayscale, metadata strip)
+        status, cmp_body, _ = _req(
+            f"{base}/api/tools/compress",
+            token=tok,
+            payload={
+                "level": "custom",
+                "image_dpi": 120,
+                "jpeg_quality": 65,
+                "grayscale": True,
+                "remove_metadata": True,
+                "remove_unreferenced": True,
+                "recompress_streams": True,
+                "rasterize_pages": False,
+                "preview_only": True,
+            },
+        )
+        assert status == 200
+        cmp_res = json.loads(cmp_body)
+        assert cmp_res["summary"]["settings"]["grayscale"] is True
+        assert cmp_res["summary"]["settings"]["image_dpi"] == 120
+        assert cmp_res["document"]["size_bytes"] > 0
+
+        # IPC activate mode without paths succeeds cleanly
+        status, act_body, _ = _req(f"{base}/api/ipc/enqueue", token=tok, payload={"mode": "activate", "paths": []})
+        assert status == 200 and json.loads(act_body)["mode"] == "activate"
+
         # Undo & close document
         status, undo_body, _ = _req(f"{base}/api/doc/undo", token=tok, payload={})
         assert status == 200 and json.loads(undo_body)["document"]["page_count"] == 6

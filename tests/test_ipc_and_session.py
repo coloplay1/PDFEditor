@@ -136,3 +136,55 @@ def test_office_converter_rejects_missing_and_invalid_safely(tmp_path: Path):
     bad.write_text("hello", encoding="utf-8")
     with pytest.raises(OfficeConversionError):
         convert_office_to_pdf(bad, tmp_path / "out.pdf")
+
+
+def test_single_instance_guard_and_delayed_cold_start_forward(tmp_path: Path):
+    import threading
+    import time
+    from foldpdf.ipc import SingleInstanceGuard, try_forward_with_retry
+
+    runtime_dir = tmp_path / "guard_rt"
+    runtime_dir.mkdir()
+    f1 = _make_pdf(tmp_path / "multi1.pdf", pages=1)
+    f2 = _make_pdf(tmp_path / "multi2.pdf", pages=1)
+
+    guard1 = SingleInstanceGuard(runtime_dir=runtime_dir)
+    guard2 = SingleInstanceGuard(runtime_dir=runtime_dir)
+    assert guard1.acquire() is True
+    assert guard2.acquire() is False
+
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    try:
+        # Simulate primary taking 0.45s to finish cold start before writing instance.json
+        def delayed_boot():
+            time.sleep(0.45)
+            server.start()
+            state.merge_queue.add_paths([str(f1)], from_external=True)
+            write_instance_info(server.port, state.token, runtime_dir=runtime_dir)
+
+        t = threading.Thread(target=delayed_boot, daemon=True)
+        t.start()
+
+        # Secondary process (which lost guard election) waits without prematurely bailing out
+        forwarded = try_forward_with_retry(
+            "merge",
+            [str(f2)],
+            runtime_dir=runtime_dir,
+            wait_seconds=5.0,
+            stop_if_no_lock=False,
+        )
+        t.join(timeout=5.0)
+        assert forwarded is True
+        q_state = state.merge_queue.get_state()
+        assert q_state["count"] == 2
+        assert q_state["incoming_seq"] >= 2
+        assert {it["name"] for it in q_state["items"]} == {"multi1.pdf", "multi2.pdf"}
+    finally:
+        clear_instance_info(runtime_dir=runtime_dir)
+        server.stop()
+        guard1.release()
+
+    # Once primary releases guard, a new primary can acquire it cleanly
+    assert guard2.acquire() is True
+    guard2.release()

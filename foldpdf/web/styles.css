@@ -728,7 +728,7 @@ html, body {
 }
 
 .right-pane.drawer-open {
-  width: 316px;
+  width: 344px;
 }
 
 .right-pane.collapsed {
@@ -837,6 +837,7 @@ html, body {
 .drawer-wrap {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -858,43 +859,119 @@ html, body {
 .drawer-body {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 12px;
 }
 
-.drawer-section { display: none; }
+.drawer-section { display: none; min-width: 0; }
 .drawer-section.active { display: block; }
 
-/* Compact Forms Inside Drawer */
-.form-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+/* Compact Forms Inside Drawer (strictly bounded, zero horizontal clipping) */
+.form-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; min-width: 0; }
 .form-field label { font-size: 12px; font-weight: 600; color: var(--text); }
 .form-field input[type="text"],
 .form-field input[type="number"],
 .form-field input[type="password"],
 .form-field select {
+  width: 100%;
+  min-width: 0;
   padding: 6px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-size: 12px;
   font-family: inherit;
-  background: var(--surface-subtle);
+  background: var(--surface);
   color: var(--text);
 }
 .form-field input:focus, .form-field select:focus { outline: none; border-color: var(--brand-primary); }
 .secret-input { -webkit-text-security: disc; }
-.form-field input[type="color"] { height: 30px; width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; background: var(--surface-subtle); }
+.form-field input[type="color"] { height: 30px; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; background: var(--surface); }
 
-.form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.form-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.form-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.form-grid-2 > *, .form-grid-3 > * { min-width: 0; }
+
+.inline-field-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.inline-field-row:last-child { margin-bottom: 0; }
+.inline-field-row label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+}
+.inline-field-row input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-family: inherit;
+  background: var(--surface);
+  color: var(--text);
+}
+.inline-field-row input[type="text"]:focus { outline: none; border-color: var(--brand-primary); }
+
+.range-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.range-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-text);
+}
+.form-field input[type="range"] {
+  width: 100%;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+
+.doc-size-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+
+.home-queue-callout {
+  background: var(--accent-soft);
+  border: 1.5px solid var(--brand-primary);
+  border-radius: var(--radius-lg);
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
 
 .check-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   margin: 6px 0;
   cursor: pointer;
   font-size: 12px;
+  line-height: 1.45;
 }
-.check-row input { accent-color: var(--brand-primary); }
+.check-row input { accent-color: var(--brand-primary); margin-top: 2px; flex-shrink: 0; }
 
 .radio-row {
   display: flex;
@@ -921,6 +998,7 @@ html, body {
   border-radius: var(--radius-md);
   padding: 10px;
   margin-bottom: 10px;
+  min-width: 0;
 }
 
 .sub-card h4 { margin: 0 0 8px; font-size: 13px; }

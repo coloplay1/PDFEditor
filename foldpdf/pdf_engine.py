@@ -670,7 +670,12 @@ def _merge_overlay_onto_pdf(
     overlay_builder: Callable[[int, int, float, float], Optional[bytes]],
     password: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Apply per-page vector overlay PDFs cleanly onto a source PDF."""
+    """Apply per-page vector overlay PDFs cleanly onto a source PDF.
+
+    Normalizes any non-zero page rotation (90/180/270) and aligns the overlay
+    origin to the page's visible CropBox so headers, footers, and watermarks
+    never render off-page or upside-down.
+    """
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -684,21 +689,24 @@ def _merge_overlay_onto_pdf(
     total = len(writer.pages)
 
     for idx, page in enumerate(writer.pages):
-        # Respect effective displayed page orientation
-        mb = page.mediabox
-        raw_w = float(mb.width)
-        raw_h = float(mb.height)
         rot = int(page.get("/Rotate", 0) or 0) % 360
-        if rot in (90, 270):
+        if rot != 0:
             page.transfer_rotation_to_content()
-            mb = page.mediabox
-            raw_w = float(mb.width)
-            raw_h = float(mb.height)
 
-        overlay_bytes = overlay_builder(idx, total, raw_w, raw_h)
+        box = page.cropbox if page.cropbox is not None else page.mediabox
+        x0 = float(box.left)
+        y0 = float(box.bottom)
+        vis_w = max(1.0, float(box.right) - x0)
+        vis_h = max(1.0, float(box.top) - y0)
+
+        overlay_bytes = overlay_builder(idx, total, vis_w, vis_h)
         if overlay_bytes:
             ov_reader = pypdf.PdfReader(io.BytesIO(overlay_bytes))
-            page.merge_page(ov_reader.pages[0])
+            ov_page = ov_reader.pages[0]
+            if abs(x0) > 0.01 or abs(y0) > 0.01:
+                page.merge_transformed_page(ov_page, pypdf.Transformation().translate(x0, y0))
+            else:
+                page.merge_page(ov_page)
 
     with open(out_path, "wb") as f:
         writer.write(f)
@@ -771,6 +779,7 @@ def apply_header_footer(
 
     target_set = set(page_indices) if page_indices is not None else None
     font_name = get_cjk_font_name()
+    fsize = max(6.0, min(float(font_size), 48.0))
 
     def fmt(tpl: str, n: int, total: int) -> str:
         return (tpl or "").replace("{n}", str(n)).replace("{total}", str(total))
@@ -781,17 +790,18 @@ def apply_header_footer(
         page_num = start_number + idx
         buf = io.BytesIO()
         c = rl_canvas.Canvas(buf, pagesize=(w, h))
-        c.setFont(font_name, float(font_size))
+        c.setFont(font_name, fsize)
         try:
             c.setFillColor(HexColor(color))
         except Exception:
             c.setFillColor(HexColor("#334155"))
 
-        top_y = h - float(margin_pt)
-        bot_y = float(margin_pt)
-        left_x = float(margin_pt)
+        margin = max(8.0, min(float(margin_pt), min(w, h) * 0.35))
+        top_y = h - margin - fsize * 0.72
+        bot_y = margin
+        left_x = margin
         center_x = w / 2.0
-        right_x = w - float(margin_pt)
+        right_x = w - margin
 
         hl = fmt(header_left, page_num, total)
         hc = fmt(header_center, page_num, total)
@@ -820,66 +830,273 @@ def apply_header_footer(
     return _merge_overlay_onto_pdf(input_path, output_path, builder, password=password)
 
 
-def _recompress_pdf_images(pdf: pikepdf.Pdf, max_dim: int, jpeg_quality: int) -> int:
-    """Downsample and recompress large raster images embedded inside a PDF."""
+COMPRESS_PRESETS: dict[str, dict[str, Any]] = {
+    "lossless": {
+        "image_dpi": None,
+        "jpeg_quality": 92,
+        "grayscale": False,
+        "remove_metadata": False,
+        "remove_unreferenced": True,
+        "recompress_streams": True,
+        "rasterize_pages": False,
+    },
+    "low": {
+        "image_dpi": None,
+        "jpeg_quality": 92,
+        "grayscale": False,
+        "remove_metadata": False,
+        "remove_unreferenced": True,
+        "recompress_streams": True,
+        "rasterize_pages": False,
+    },
+    "balanced": {
+        "image_dpi": 150,
+        "jpeg_quality": 76,
+        "grayscale": False,
+        "remove_metadata": False,
+        "remove_unreferenced": True,
+        "recompress_streams": True,
+        "rasterize_pages": False,
+    },
+    "medium": {
+        "image_dpi": 150,
+        "jpeg_quality": 76,
+        "grayscale": False,
+        "remove_metadata": False,
+        "remove_unreferenced": True,
+        "recompress_streams": True,
+        "rasterize_pages": False,
+    },
+    "email": {
+        "image_dpi": 120,
+        "jpeg_quality": 62,
+        "grayscale": False,
+        "remove_metadata": True,
+        "remove_unreferenced": True,
+        "recompress_streams": True,
+        "rasterize_pages": False,
+    },
+    "high": {
+        "image_dpi": 100,
+        "jpeg_quality": 58,
+        "grayscale": False,
+        "remove_metadata": True,
+        "remove_unreferenced": True,
+        "recompress_streams": True,
+        "rasterize_pages": False,
+    },
+    "extreme": {
+        "image_dpi": 100,
+        "jpeg_quality": 50,
+        "grayscale": True,
+        "remove_metadata": True,
+        "remove_unreferenced": True,
+        "recompress_streams": True,
+        "rasterize_pages": True,
+    },
+    "custom": {
+        "image_dpi": 150,
+        "jpeg_quality": 75,
+        "grayscale": False,
+        "remove_metadata": False,
+        "remove_unreferenced": True,
+        "recompress_streams": True,
+        "rasterize_pages": False,
+    },
+}
+
+
+def _dpi_to_max_dim(image_dpi: Optional[int]) -> Optional[int]:
+    """Map target DPI (relative to an A4 long edge ~11.7 in) to a max pixel dimension."""
+    if image_dpi is None or int(image_dpi) <= 0:
+        return None
+    dpi = max(60, min(int(image_dpi), 600))
+    return max(500, int(round(dpi * 10.6)))
+
+
+def _recompress_xobject_dict(
+    xobjects: Any,
+    *,
+    max_dim: Optional[int],
+    jpeg_quality: int,
+    grayscale: bool,
+    seen_objgens: set[tuple[int, int]],
+    depth: int = 0,
+) -> int:
+    if depth > 6:
+        return 0
+    recompressed = 0
+    for key in list(xobjects.keys()):
+        try:
+            obj = xobjects[key]
+        except Exception:
+            continue
+        if not isinstance(obj, pikepdf.Stream):
+            continue
+        subtype = obj.get("/Subtype")
+        if subtype == "/Form":
+            sub_res = obj.get("/Resources")
+            if sub_res and "/XObject" in sub_res:
+                recompressed += _recompress_xobject_dict(
+                    sub_res["/XObject"],
+                    max_dim=max_dim,
+                    jpeg_quality=jpeg_quality,
+                    grayscale=grayscale,
+                    seen_objgens=seen_objgens,
+                    depth=depth + 1,
+                )
+            continue
+        if subtype != "/Image":
+            continue
+        if "/SMask" in obj or "/Mask" in obj:
+            continue  # Keep alpha-masked images intact to avoid visual artifacts
+        objgen = obj.objgen
+        if objgen != (0, 0):
+            if objgen in seen_objgens:
+                continue
+            seen_objgens.add(objgen)
+        try:
+            pdf_img = pikepdf.PdfImage(obj)
+            pil_img = pdf_img.as_pil_image()
+        except Exception:
+            continue
+
+        orig_w, orig_h = pil_img.size
+        if orig_w < 48 and orig_h < 48:
+            continue
+
+        if grayscale:
+            new_img = pil_img.convert("L")
+        elif pil_img.mode not in ("RGB", "L"):
+            new_img = pil_img.convert("RGB")
+        else:
+            new_img = pil_img
+
+        longest = max(orig_w, orig_h)
+        if max_dim is not None and longest > max_dim:
+            ratio = max_dim / float(longest)
+            new_size = (max(1, int(orig_w * ratio)), max(1, int(orig_h * ratio)))
+            new_img = new_img.resize(new_size, Image.Resampling.LANCZOS)
+
+        import zlib
+
+        out_buf = io.BytesIO()
+        new_img.save(out_buf, format="JPEG", quality=jpeg_quality, optimize=True)
+        jpeg_bytes = out_buf.getvalue()
+
+        # Also compare FlateDecode when grayscale or when JPEG doesn't beat flat graphics/line-art
+        best_bytes = jpeg_bytes
+        best_filter = pikepdf.Name("/DCTDecode")
+        try:
+            old_raw_len = len(obj.read_raw_bytes())
+        except Exception:
+            old_raw_len = len(jpeg_bytes) + 1
+
+        if grayscale or len(jpeg_bytes) >= old_raw_len:
+            flate_bytes = zlib.compress(new_img.tobytes(), level=9)
+            if len(flate_bytes) < len(best_bytes):
+                best_bytes = flate_bytes
+                best_filter = pikepdf.Name("/FlateDecode")
+
+        # Replace when smaller OR when user explicitly requested grayscale conversion
+        if len(best_bytes) < old_raw_len or (grayscale and pil_img.mode != "L"):
+            obj.write(best_bytes, filter=best_filter)
+            obj["/Width"] = new_img.width
+            obj["/Height"] = new_img.height
+            obj["/BitsPerComponent"] = 8
+            obj["/ColorSpace"] = pikepdf.Name("/DeviceGray" if new_img.mode == "L" else "/DeviceRGB")
+            if "/DecodeParms" in obj:
+                del obj["/DecodeParms"]
+            recompressed += 1
+    return recompressed
+
+
+def _recompress_pdf_images(
+    pdf: pikepdf.Pdf,
+    max_dim: Optional[int],
+    jpeg_quality: int,
+    *,
+    grayscale: bool = False,
+) -> int:
+    """Downsample and recompress raster images embedded inside a PDF (including Form XObjects)."""
     recompressed = 0
     seen_objgens: set[tuple[int, int]] = set()
     for page in pdf.pages:
         resources = page.get("/Resources")
         if not resources or "/XObject" not in resources:
             continue
-        xobjects = resources["/XObject"]
-        for key in list(xobjects.keys()):
-            obj = xobjects[key]
-            if not isinstance(obj, pikepdf.Stream):
-                continue
-            if obj.get("/Subtype") != "/Image":
-                continue
-            if "/SMask" in obj or "/Mask" in obj:
-                continue  # Keep alpha-masked images intact to avoid visual artifacts
-            objgen = obj.objgen
-            if objgen != (0, 0):
-                if objgen in seen_objgens:
-                    continue
-                seen_objgens.add(objgen)
-            try:
-                pdf_img = pikepdf.PdfImage(obj)
-                pil_img = pdf_img.as_pil_image()
-            except Exception:
-                continue
-
-            if pil_img.mode not in ("RGB", "L"):
-                pil_img = pil_img.convert("RGB")
-            orig_w, orig_h = pil_img.size
-            if orig_w < 64 and orig_h < 64:
-                continue
-
-            new_img = pil_img
-            longest = max(orig_w, orig_h)
-            if longest > max_dim:
-                ratio = max_dim / float(longest)
-                new_size = (max(1, int(orig_w * ratio)), max(1, int(orig_h * ratio)))
-                new_img = pil_img.resize(new_size, Image.Resampling.LANCZOS)
-
-            out_buf = io.BytesIO()
-            new_img.save(out_buf, format="JPEG", quality=jpeg_quality, optimize=True)
-            jpeg_bytes = out_buf.getvalue()
-
-            # Replace only when actually smaller than existing stream data
-            try:
-                old_raw_len = len(obj.read_raw_bytes())
-            except Exception:
-                old_raw_len = len(jpeg_bytes) + 1
-            if len(jpeg_bytes) < old_raw_len:
-                obj.write(jpeg_bytes, filter=pikepdf.Name("/DCTDecode"))
-                obj["/Width"] = new_img.width
-                obj["/Height"] = new_img.height
-                obj["/BitsPerComponent"] = 8
-                obj["/ColorSpace"] = pikepdf.Name("/DeviceGray" if new_img.mode == "L" else "/DeviceRGB")
-                if "/DecodeParms" in obj:
-                    del obj["/DecodeParms"]
-                recompressed += 1
+        recompressed += _recompress_xobject_dict(
+            resources["/XObject"],
+            max_dim=max_dim,
+            jpeg_quality=jpeg_quality,
+            grayscale=grayscale,
+            seen_objgens=seen_objgens,
+        )
     return recompressed
+
+
+def _rasterize_pdf_to_compressed(
+    input_path: Path,
+    output_path: Path,
+    *,
+    dpi: int = 120,
+    jpeg_quality: int = 60,
+    grayscale: bool = False,
+    password: Optional[str] = None,
+) -> int:
+    """Re-render every page to JPEG-backed PDF pages for stubborn heavy scans/vectors."""
+    target_dpi = max(72, min(int(dpi or 120), 300))
+    scale = target_dpi / 72.0
+    pdf_bytes = input_path.read_bytes()
+
+    rendered_pages: list[tuple[float, float, bytes]] = []
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(pdf_bytes, password=password or None)
+        try:
+            for idx in range(len(doc)):
+                page = doc[idx]
+                try:
+                    w_pt, h_pt = page.get_size()
+                    bitmap = page.render(scale=scale)
+                    pil_img = bitmap.to_pil()
+                finally:
+                    page.close()
+                img_conv = pil_img.convert("L") if grayscale else pil_img.convert("RGB")
+                img_buf = io.BytesIO()
+                img_conv.save(img_buf, format="JPEG", quality=jpeg_quality, optimize=True)
+                rendered_pages.append((float(w_pt), float(h_pt), img_buf.getvalue()))
+        finally:
+            doc.close()
+
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf)
+    for w_pt, h_pt, jpeg_bytes in rendered_pages:
+        c.setPageSize((w_pt, h_pt))
+        c.drawImage(ImageReader(io.BytesIO(jpeg_bytes)), 0, 0, width=w_pt, height=h_pt)
+        c.showPage()
+    c.save()
+
+    with pikepdf.open(io.BytesIO(buf.getvalue())) as out_pdf:
+        out_pdf.save(
+            str(output_path),
+            compress_streams=True,
+            object_stream_mode=pikepdf.ObjectStreamMode.generate,
+        )
+    return len(rendered_pages)
+
+
+def _strip_pdf_metadata(pdf: pikepdf.Pdf) -> None:
+    """Remove DocInfo and XMP metadata streams for privacy and smaller footprint."""
+    try:
+        for k in list(pdf.docinfo.keys()):
+            del pdf.docinfo[k]
+    except Exception:
+        pass
+    try:
+        if "/Metadata" in pdf.Root:
+            del pdf.Root["/Metadata"]
+    except Exception:
+        pass
 
 
 def compress_pdf(
@@ -887,63 +1104,139 @@ def compress_pdf(
     output_path: str | Path,
     *,
     level: str = "medium",
+    image_dpi: Optional[int] = None,
+    jpeg_quality: Optional[int] = None,
+    grayscale: Optional[bool] = None,
+    remove_metadata: Optional[bool] = None,
+    remove_unreferenced: Optional[bool] = None,
+    recompress_streams: Optional[bool] = None,
+    rasterize_pages: Optional[bool] = None,
     password: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Compress a PDF using lossless QPDF optimization + optional embedded image downsampling."""
+    """Compress a PDF with granular presets and custom controls (DPI, quality, grayscale, metadata, rasterize)."""
     src_path = Path(input_path)
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     orig_size = src_path.stat().st_size
 
-    level = (level or "medium").lower()
-    if level not in ("low", "medium", "high"):
-        raise PDFEngineError("無效的壓縮等級，請選擇 low、medium 或 high。")
+    preset_key = (level or "medium").lower().strip()
+    if preset_key not in COMPRESS_PRESETS:
+        raise PDFEngineError("無效的壓縮模式，請選擇預設方案或自訂設定。")
+
+    cfg = dict(COMPRESS_PRESETS[preset_key])
+    if image_dpi is not None:
+        cfg["image_dpi"] = None if int(image_dpi) <= 0 else int(image_dpi)
+    if jpeg_quality is not None:
+        cfg["jpeg_quality"] = max(25, min(int(jpeg_quality), 98))
+    if grayscale is not None:
+        cfg["grayscale"] = bool(grayscale)
+    if remove_metadata is not None:
+        cfg["remove_metadata"] = bool(remove_metadata)
+    if remove_unreferenced is not None:
+        cfg["remove_unreferenced"] = bool(remove_unreferenced)
+    if recompress_streams is not None:
+        cfg["recompress_streams"] = bool(recompress_streams)
+    if rasterize_pages is not None:
+        cfg["rasterize_pages"] = bool(rasterize_pages)
+
+    max_dim = _dpi_to_max_dim(cfg["image_dpi"])
+    eff_quality = int(cfg["jpeg_quality"])
+    eff_gray = bool(cfg["grayscale"])
+    eff_meta = bool(cfg["remove_metadata"])
+    eff_unref = bool(cfg["remove_unreferenced"])
+    eff_streams = bool(cfg["recompress_streams"])
+    eff_raster = bool(cfg["rasterize_pages"])
 
     with tempfile.TemporaryDirectory(prefix="foldpdf_cmp_") as tmp_dir:
-        tmp_out = Path(tmp_dir) / "compressed.pdf"
+        tmp_dir_p = Path(tmp_dir)
+        tmp_struct = tmp_dir_p / "structural.pdf"
         images_touched = 0
+        mode_used = "structural"
+
         with _open_pikepdf(src_path, password=password) as pdf:
-            pdf.remove_unreferenced_resources()
-            if level == "medium":
-                images_touched = _recompress_pdf_images(pdf, max_dim=1600, jpeg_quality=75)
-            elif level == "high":
-                images_touched = _recompress_pdf_images(pdf, max_dim=1100, jpeg_quality=58)
+            if eff_unref:
+                pdf.remove_unreferenced_resources()
+            if eff_meta:
+                _strip_pdf_metadata(pdf)
+
+            should_touch_images = (max_dim is not None) or eff_gray or (preset_key == "custom" and eff_quality < 92)
+            if should_touch_images:
+                images_touched = _recompress_pdf_images(
+                    pdf,
+                    max_dim=max_dim,
+                    jpeg_quality=eff_quality,
+                    grayscale=eff_gray,
+                )
 
             pdf.save(
-                str(tmp_out),
-                compress_streams=True,
-                object_stream_mode=pikepdf.ObjectStreamMode.generate,
-                recompress_flate=True,
+                str(tmp_struct),
+                compress_streams=eff_streams,
+                object_stream_mode=(
+                    pikepdf.ObjectStreamMode.generate if eff_streams else pikepdf.ObjectStreamMode.preserve
+                ),
+                recompress_flate=eff_streams,
                 linearize=False,
             )
 
-        # If high/medium ended up larger than lossless, fall back cleanly
-        if tmp_out.stat().st_size > orig_size and level != "low":
-            tmp_lossless = Path(tmp_dir) / "lossless.pdf"
+        best_path = tmp_struct
+
+        if eff_raster:
+            tmp_raster = tmp_dir_p / "rasterized.pdf"
+            raster_pages = _rasterize_pdf_to_compressed(
+                src_path,
+                tmp_raster,
+                dpi=cfg["image_dpi"] or 120,
+                jpeg_quality=eff_quality,
+                grayscale=eff_gray,
+                password=password,
+            )
+            # Pick rasterized result when smaller OR when grayscale was requested (ensures full-page grayscale)
+            if tmp_raster.stat().st_size < best_path.stat().st_size or eff_gray:
+                best_path = tmp_raster
+                images_touched = max(images_touched, raster_pages)
+                mode_used = "rasterized"
+
+        # If not explicitly forcing grayscale and result grew larger than lossless, fall back to lossless
+        if not eff_gray and best_path.stat().st_size > orig_size and preset_key not in ("lossless", "low"):
+            tmp_lossless = tmp_dir_p / "lossless.pdf"
             with _open_pikepdf(src_path, password=password) as pdf:
-                pdf.remove_unreferenced_resources()
+                if eff_unref:
+                    pdf.remove_unreferenced_resources()
+                if eff_meta:
+                    _strip_pdf_metadata(pdf)
                 pdf.save(
                     str(tmp_lossless),
                     compress_streams=True,
                     object_stream_mode=pikepdf.ObjectStreamMode.generate,
                     recompress_flate=True,
                 )
-            if tmp_lossless.stat().st_size < tmp_out.stat().st_size:
-                tmp_out = tmp_lossless
+            if tmp_lossless.stat().st_size < best_path.stat().st_size:
+                best_path = tmp_lossless
+                mode_used = "lossless_fallback"
 
-        out_path.write_bytes(tmp_out.read_bytes())
+        out_path.write_bytes(best_path.read_bytes())
 
     new_size = out_path.stat().st_size
     saved = orig_size - new_size
     pct = round((saved / orig_size) * 100.0, 1) if orig_size > 0 else 0.0
     return {
         "output_path": str(out_path),
-        "level": level,
+        "level": preset_key,
+        "mode_used": mode_used,
         "images_recompressed": images_touched,
         "original_bytes": orig_size,
         "compressed_bytes": new_size,
         "saved_bytes": saved,
         "saved_percent": pct,
+        "settings": {
+            "image_dpi": cfg["image_dpi"],
+            "jpeg_quality": eff_quality,
+            "grayscale": eff_gray,
+            "remove_metadata": eff_meta,
+            "remove_unreferenced": eff_unref,
+            "recompress_streams": eff_streams,
+            "rasterize_pages": eff_raster,
+        },
     }
 
 

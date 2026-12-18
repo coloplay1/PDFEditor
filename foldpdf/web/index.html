@@ -62,7 +62,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.3.1</span>
+        <span class="muted" id="app-version">v0.3.2</span>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -190,6 +190,13 @@
         <!-- Center View 1: Home -->
         <section class="stage-view active" id="stage-home">
           <div class="home-container">
+            <div class="home-queue-callout hidden" id="home-queue-callout">
+              <div>
+                <strong id="home-queue-title">合併清單已匯入檔案</strong>
+                <div class="muted" id="home-queue-desc">可於右側調整順序，或立即合併並開啟中央預覽。</div>
+              </div>
+              <button class="btn btn-primary" id="btn-home-merge-now">立即合併並預覽</button>
+            </div>
             <div class="home-hero">
               <img class="home-logo" src="/brand/Logo.svg" alt="FoldPDF" />
               <h2>歡迎使用 FoldPDF</h2>
@@ -232,8 +239,8 @@
               <button class="quick-card" data-action="organize"><strong>組織頁面</strong><span>多頁網格全景檢視，拖曳排序、旋轉、刪除與插頁</span></button>
               <button class="quick-card" data-open-drawer="split"><strong>拆分與抽取</strong><span>抽取指定頁碼預覽，或依固定頁數批次拆成 ZIP</span></button>
               <button class="quick-card" data-open-drawer="watermark"><strong>浮水印</strong><span>繁體中文文字（支援全頁平鋪）或圖片浮水印即時預覽</span></button>
-              <button class="quick-card" data-open-drawer="header-footer"><strong>頁碼與頁首頁尾</strong><span>支援 {n} / {total} 範本，套用後立即預覽與復原</span></button>
-              <button class="quick-card" data-open-drawer="compress"><strong>壓縮最佳化</strong><span>三段壓縮瘦身並載入預覽檢查畫質與節省比例</span></button>
+              <button class="quick-card" data-open-drawer="header-footer"><strong>頁碼與頁首頁尾</strong><span>支援 {n} / {total} 範本、顏色與指定頁碼範圍即時預覽</span></button>
+              <button class="quick-card" data-open-drawer="compress"><strong>壓縮最佳化</strong><span>五種方案與詳細自訂：DPI、畫質滑桿、灰階、清中繼資料與強力重壓</span></button>
               <button class="quick-card" data-open-drawer="to-images"><strong>轉存為圖片</strong><span>輸出 150–300 DPI 高畫質 PNG / JPG 圖片壓縮包</span></button>
               <button class="quick-card" data-open-drawer="security"><strong>保護與解除密碼</strong><span>AES-256 密碼保護權限設定，或解除已知密碼開檔預覽</span></button>
               <button class="quick-card" data-open-drawer="settings"><strong>設定與右鍵整合</strong><span>深色／淺色模式、減少動態效果與 Windows 右鍵整合</span></button>
@@ -435,39 +442,95 @@
 
             <!-- Drawer: Header & Footer -->
             <div class="drawer-section" id="drawer-header-footer">
-              <p class="muted" style="margin:0 0 8px;">變數：<code>{n}</code> 頁碼、<code>{total}</code> 總頁數</p>
-              <div class="btn-row" style="margin-bottom:8px;">
+              <p class="muted" style="margin:0 0 8px;">可用變數：<code>{n}</code> 目前頁碼、<code>{total}</code> 總頁數</p>
+              <div class="btn-row" style="margin-bottom:10px;">
                 <button class="btn btn-xs" data-hf-preset="第 {n} 頁 / 共 {total} 頁">第 n / total 頁</button>
                 <button class="btn btn-xs" data-hf-preset="- {n} -">- n -</button>
                 <button class="btn btn-xs" data-hf-preset="{n} / {total}">n / total</button>
+                <button class="btn btn-xs" data-hf-preset="P.{n}">P.n</button>
+              </div>
+              <div class="sub-card">
+                <h4>頁首文字（選填）</h4>
+                <div class="inline-field-row"><label for="hf-hl">左</label><input type="text" id="hf-hl" placeholder="頁首靠左文字" /></div>
+                <div class="inline-field-row"><label for="hf-hc">中</label><input type="text" id="hf-hc" placeholder="頁首置中文字" /></div>
+                <div class="inline-field-row"><label for="hf-hr">右</label><input type="text" id="hf-hr" placeholder="頁首靠右文字" /></div>
+              </div>
+              <div class="sub-card">
+                <h4>頁尾文字（選填）</h4>
+                <div class="inline-field-row"><label for="hf-fl">左</label><input type="text" id="hf-fl" placeholder="頁尾靠左文字" /></div>
+                <div class="inline-field-row"><label for="hf-fc">中</label><input type="text" id="hf-fc" value="第 {n} 頁 / 共 {total} 頁" /></div>
+                <div class="inline-field-row"><label for="hf-fr">右</label><input type="text" id="hf-fr" placeholder="頁尾靠右文字" /></div>
               </div>
               <div class="form-grid-3">
-                <div class="form-field"><label for="hf-hl">頁首左</label><input type="text" id="hf-hl" /></div>
-                <div class="form-field"><label for="hf-hc">頁首中</label><input type="text" id="hf-hc" /></div>
-                <div class="form-field"><label for="hf-hr">頁首右</label><input type="text" id="hf-hr" /></div>
-                <div class="form-field"><label for="hf-fl">頁尾左</label><input type="text" id="hf-fl" /></div>
-                <div class="form-field"><label for="hf-fc">頁尾中</label><input type="text" id="hf-fc" value="第 {n} 頁 / 共 {total} 頁" /></div>
-                <div class="form-field"><label for="hf-fr">頁尾右</label><input type="text" id="hf-fr" /></div>
+                <div class="form-field"><label for="hf-start">起始頁碼</label><input type="number" id="hf-start" value="1" min="0" /></div>
+                <div class="form-field"><label for="hf-size">字級 (pt)</label><input type="number" id="hf-size" value="10" min="6" max="36" /></div>
+                <div class="form-field"><label for="hf-margin">邊距 (pt)</label><input type="number" id="hf-margin" value="28" min="8" max="100" /></div>
               </div>
-              <div class="form-grid-3">
-                <div class="form-field"><label for="hf-start">起始</label><input type="number" id="hf-start" value="1" min="0" /></div>
-                <div class="form-field"><label for="hf-size">字級</label><input type="number" id="hf-size" value="10" min="6" max="36" /></div>
-                <div class="form-field"><label for="hf-margin">邊距</label><input type="number" id="hf-margin" value="28" min="10" max="100" /></div>
+              <div class="form-grid-2">
+                <div class="form-field"><label for="hf-color">文字顏色</label><input type="color" id="hf-color" value="#202124" /></div>
+                <div class="form-field"><label for="hf-ranges">套用頁碼（留空全頁）</label><input type="text" id="hf-ranges" placeholder="例如：2-10" /></div>
               </div>
               <button class="btn btn-primary btn-block" id="btn-run-hf">套用到預覽（可復原）</button>
             </div>
 
             <!-- Drawer: Compress -->
             <div class="drawer-section" id="drawer-compress">
-              <div class="sub-card">
-                <label class="check-row"><input type="radio" name="cmp-level" value="low" /> <strong>輕度（無損最佳化）</strong></label>
-                <div class="muted" style="padding-left:20px; margin-bottom:8px;">不更動圖片畫質，清理冗餘物件。</div>
-                <label class="check-row"><input type="radio" name="cmp-level" value="medium" checked /> <strong>中度（辦公建議）</strong></label>
-                <div class="muted" style="padding-left:20px; margin-bottom:8px;">均衡壓縮內嵌大圖，清晰且顯著瘦身。</div>
-                <label class="check-row"><input type="radio" name="cmp-level" value="high" /> <strong>高度（掃描檔瘦身）</strong></label>
-                <div class="muted" style="padding-left:20px;">適合 Email 寄送大型掃描檔案。</div>
+              <div class="doc-size-chip">
+                <span>目前文件大小</span>
+                <span id="cmp-doc-meta">尚未開啟文件</span>
               </div>
-              <button class="btn btn-primary btn-block" id="btn-run-compress">壓縮並載入預覽</button>
+
+              <div class="form-field">
+                <label for="cmp-preset">壓縮方案</label>
+                <select id="cmp-preset">
+                  <option value="lossless">無損最佳化（不降畫質，清理冗餘）</option>
+                  <option value="balanced" selected>辦公均衡（推薦：150 DPI、品質 76%）</option>
+                  <option value="email">Email 精簡（120 DPI、品質 62%、清中繼資料）</option>
+                  <option value="extreme">極致掃描瘦身（100 DPI、灰階、全頁重繪）</option>
+                  <option value="custom">自訂進階設定</option>
+                </select>
+                <div class="muted" id="cmp-preset-desc" style="margin-top:2px;">均衡縮放內嵌大圖，兼顧閱讀清晰度與瘦身效果。</div>
+              </div>
+
+              <div class="sub-card">
+                <h4>圖片與畫質設定</h4>
+                <div class="form-field">
+                  <label for="cmp-dpi">圖片解析度上限</label>
+                  <select id="cmp-dpi">
+                    <option value="none">不縮放（維持原圖像素）</option>
+                    <option value="300">300 DPI（印刷高清）</option>
+                    <option value="200">200 DPI（清晰辦公）</option>
+                    <option value="150" selected>150 DPI（辦公均衡）</option>
+                    <option value="120">120 DPI（Email 精簡）</option>
+                    <option value="100">100 DPI（掃描檔瘦身）</option>
+                    <option value="72">72 DPI（螢幕檢視／最小體積）</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <div class="range-head">
+                    <label for="cmp-quality">JPEG 圖片品質</label>
+                    <span class="range-val" id="cmp-quality-val">76%（均衡）</span>
+                  </div>
+                  <input type="range" id="cmp-quality" min="30" max="95" step="1" value="76" />
+                </div>
+                <div class="form-field" style="margin-bottom:0;">
+                  <label for="cmp-color">色彩模式</label>
+                  <select id="cmp-color">
+                    <option value="keep" selected>維持原始色彩</option>
+                    <option value="grayscale">轉為灰階（黑白掃描檔可大幅瘦身）</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="sub-card">
+                <h4>檔案結構與進階最佳化</h4>
+                <label class="check-row"><input type="checkbox" id="cmp-unref" checked /> 清理未引用的圖片、字型與冗餘物件</label>
+                <label class="check-row"><input type="checkbox" id="cmp-streams" checked /> 最佳化物件串流與 Flate 重壓</label>
+                <label class="check-row"><input type="checkbox" id="cmp-metadata" /> 移除中繼資料（作者／標題／建立工具，兼顧隱私）</label>
+                <label class="check-row"><input type="checkbox" id="cmp-rasterize" /> 強力全頁重繪壓縮（適合難瘦身的掃描／複雜向量檔；文字將轉影像）</label>
+              </div>
+
+              <button class="btn btn-primary btn-block" id="btn-run-compress">壓縮並載入預覽（可復原）</button>
               <div class="result-box hidden" id="cmp-result-box"></div>
             </div>
 
