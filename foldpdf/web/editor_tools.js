@@ -289,6 +289,8 @@
     const select = $("fmt-font-select");
     const trigger = $("font-preview-trigger");
     const menu = $("font-preview-menu");
+    // Keep the fixed popup outside the scrolling format strip.
+    document.body.appendChild(menu);
     const search = $("font-preview-search");
     const list = $("font-preview-list");
     const preview = (id) => {
@@ -1096,8 +1098,9 @@
     const pageDrafts = ed.drafts.filter(d => d.page_index === pageIndex);
     // Preview only in this render, never mutate drafts, history or the save payload.
     if (previewFont) {
+      const visibleKeys = new Set(pageDrafts.map(d => d.sourceBlockKey));
       ed.selectedBlocks.forEach(({ block, uid: source }, key) => {
-        if (source !== uid || pageDrafts.some(d => d.sourceBlockKey === key)) return;
+        if (source !== uid || visibleKeys.has(key)) return;
         pageDrafts.push({ ...block, ...blockStyle(block), id: key, sourceBlockKey: key, type: "text_edit" });
       });
     }
@@ -2285,6 +2288,13 @@
     // the PDF. Preserve in-flight requests and selection across that redraw.
     const revision = activeTab + ":" + getDocPages().map(p => p.uid + "/" + p.rotation).join(",");
     if (pageRevision !== revision) {
+      // A prior PDF revision may have a different page order. Its abandoned
+      // redo steps must never land on the current page at the same index.
+      if (pageRevision.startsWith(activeTab + ":") && !pending().total) {
+        undo = [];
+        redo = [];
+        historyOffset = 0;
+      }
       pageRevision = revision;
       selectionRequest++;
       ed.textBlocksByUid.clear();

@@ -129,7 +129,9 @@
   async function apiPost(path, payload = {}) {
     // Operations on the PDF must see what the reader shows. Committing the
     // overlays replaces page IDs, so remap any page references by position.
-    const needsDocument = /^\/api\/(doc\/(rotate|insert|insert_blank|delete|reorder|page\/export_image)|dialogs\/pick_insert_file|tools\/(?!annotate|redact|unprotect))/.test(path);
+    const needsDocument = /^\/api\/doc\/(rotate|insert|insert_blank|delete|reorder|page\/export_image)$/.test(path) ||
+      path === "/api/dialogs/pick_insert_file" ||
+      (path.startsWith("/api/tools/") && !["/api/tools/annotate", "/api/tools/redact", "/api/tools/redact_search"].includes(path));
     if (needsDocument && Editor?.pending().total) {
       if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
       const tab = state.activeTabId;
@@ -301,7 +303,7 @@
       return;
     }
     const pending = Editor?.pending(tabId).total || 0;
-    if (isCloseConfirmDisabled() && !pending) {
+    if (isCloseConfirmDisabled() && !pending && !tab.dirty) {
       closeDocTab(tabId);
       return;
     }

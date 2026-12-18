@@ -218,6 +218,15 @@ def test_chinese_batch_and_layout(tmp_path: Path):
                 page.wait_for_timeout(450)
                 page.evaluate("document.fonts.ready")
                 page.screenshot(path="test-results/batch.png")
+            assert loc("#word-format-bar").evaluate("e => e.scrollWidth <= e.clientWidth")
+            assert loc("#edit-rail button").evaluate_all("buttons => buttons.every(e => e.scrollWidth <= e.clientWidth)")
+            with page.expect_download() as download:
+                page.keyboard.press("Control+s")
+            from foldpdf.editor_ops import extract_page_text_blocks
+            output = extract_page_text_blocks(download.value.path(), 0)["blocks"]
+            assert len(output) == 70
+            assert output[1]["text"] == "編輯 PDF 的五個小技巧"
+            assert all(tips[i % len(tips)] in b["text"] for i, b in enumerate(output[2:]))
             browser.close()
     finally:
         server.stop()

@@ -2127,7 +2127,9 @@ html, body {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  width: 46px;
+  width: 48px;
+  padding: 0;
+  white-space: nowrap;
   flex: 0 0 43px;
   line-height: 1.15;
   font-family: inherit;
@@ -2201,8 +2203,7 @@ html, body {
 .show-bounds .overlay-text-block:not(.selected) { border-color: rgba(0, 184, 165, .50); }
 .overlay-text-block:hover { border-color: var(--brand-primary); background: rgba(0, 184, 165, .10); }
 .overlay-text-block.selected { border: 1px solid var(--brand-primary); background: rgba(0, 184, 165, .14); box-shadow: none; }
-.overlay-draft-item.source-edit { outline: none; pointer-events: none; }
-.source-edit .draft-del-btn, .source-edit .draft-resize-handle { display: none; }
+.overlay-draft-item.source-edit { outline: none; pointer-events: none; overflow: visible; }
 .overlay-draft-item.kind-redact { z-index: 4; }
 .inline-pdf-text {
   position: absolute; z-index: 5; min-height: 22px; padding: 0; border: none;
@@ -2210,3 +2211,17 @@ html, body {
   caret-color: var(--brand-primary); box-shadow: var(--shadow-sm);
 }
 .erasing .page-overlay-svg > *:hover { cursor: pointer; opacity: .45; }
+
+/* Compact the single formatting row as the document pane narrows. */
+#word-format-bar { container-type: inline-size; }
+#wf-sel-group button { gap: 0; }
+@container (max-width: 960px) {
+  #word-format-bar #font-preview-trigger { width: 148px; font-size: 12px; }
+  #word-format-bar .wf-group { gap: 2px; }
+  #word-format-bar .wf-btn, #wf-sel-group button { padding-inline: 5px; }
+  #wf-sel-group span { display: none; }
+}
+@container (max-width: 735px) {
+  #word-format-bar #font-preview-trigger { width: 124px; }
+  #word-format-bar .wf-sep { display: none; }
+}
