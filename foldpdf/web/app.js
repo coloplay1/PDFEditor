@@ -57,6 +57,7 @@
     readerObserver: null,
     scrollSyncRaf: null,
     suppressScrollSyncUntil: 0,
+    docFromMerge: false,
     mergeSortReverse: false,
     wmImageBase64: "",
     unprotectFile: null,
@@ -807,6 +808,7 @@
     try {
       const b64 = await fileToBase64(file);
       const res = await apiPost("/api/doc/open", { filename: file.name, data_base64: b64, password });
+      state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
       applyDocState(res.document, { animateOpen: true, switchToReader: true });
@@ -828,6 +830,7 @@
     setLoading(true, "正在解鎖並開啟文件…");
     try {
       const res = await apiPost("/api/doc/open", { path: filePath, password });
+      state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
       applyDocState(res.document, { animateOpen: true, switchToReader: true });
@@ -877,6 +880,7 @@
           return;
         }
         if (res.document) {
+          state.docFromMerge = false;
           state.selectedUids.clear();
           state.currentUid = null;
           applyDocState(res.document, { animateOpen: true, switchToReader: true });
@@ -961,12 +965,57 @@
     });
   }
 
+  function showMergeConfirmModal(res, sourceItems) {
+    const modal = $("merge-confirm-modal");
+    if (!modal) return;
+    const totalPages = res.summary ? res.summary.total_pages : (res.document ? res.document.page_count : 0);
+    const outName = (res.document && res.document.doc_name) || res.filename || "FoldPDF_合併結果.pdf";
+    const items = (res.summary && res.summary.items) || [];
+    const okCount = items.filter((it) => it.status === "ok").length || sourceItems.length;
+    const errItems = items.filter((it) => it.status !== "ok");
+
+    $("merge-confirm-subtitle").textContent = `已合併 ${okCount} 個檔案，共 ${totalPages} 頁（${formatBytes(res.size_bytes)}）`;
+    $("merge-confirm-summary").innerHTML = `
+      <div><strong>檔案名稱：</strong>${escapeHtml(outName)}</div>
+      <div><strong>預覽狀態：</strong>已載入左側縮圖與中央連續捲動預覽，可直接檢查、調整頁序、加頁碼／浮水印，或立即另存與列印。</div>
+      ${errItems.length ? `<div style="color:var(--danger);margin-top:4px;">已略過 ${errItems.length} 個異常檔案</div>` : ""}
+    `;
+    const listEl = $("merge-confirm-items");
+    listEl.innerHTML = "";
+    const displayRows = sourceItems.length
+      ? sourceItems.map((src, i) => ({
+          name: src.name,
+          pages: items[i] ? items[i].pages_added : src.pages,
+          status: items[i] ? items[i].status : "ok",
+        }))
+      : items.map((it) => ({ name: it.name, pages: it.pages_added, status: it.status }));
+
+    displayRows.forEach((row, i) => {
+      const div = document.createElement("div");
+      div.className = "merge-confirm-item";
+      const badge = row.status === "ok" ? `${row.pages != null ? row.pages : "?"} 頁` : "略過";
+      div.innerHTML = `
+        <span class="merge-confirm-item-name" title="${escapeHtml(row.name)}">${i + 1}. ${escapeHtml(row.name)}</span>
+        <span class="muted" style="flex-shrink:0;">${badge}</span>
+      `;
+      listEl.appendChild(div);
+    });
+    modal.classList.remove("hidden");
+  }
+
+  function closeMergeConfirmModal() {
+    const modal = $("merge-confirm-modal");
+    if (modal) modal.classList.add("hidden");
+  }
+
   async function runMergePreview({ isAuto = false } = {}) {
     if (!state.mergeQueue.count) return;
     if (state.autoMergeInFlight) return;
     state.autoMergeInFlight = true;
     const seqAtStart = state.mergeQueue.incoming_seq || 0;
+    const itemsSnapshot = [...state.mergeQueue.items];
     setLoading(true, isAuto ? `正在自動合併預覽 ${state.mergeQueue.count} 個檔案…` : "正在合併檔案並載入預覽…");
+    let mergedRes = null;
     try {
       const res = await apiPost("/api/merge/execute", {
         filename: $("merge-filename").value.trim() || "FoldPDF_合併結果.pdf",
@@ -975,7 +1024,9 @@
         skip_errors: $("merge-skip-errors").checked,
         preview_only: true,
       });
+      mergedRes = res;
       state.lastAutoMergedSeq = Math.max(state.lastAutoMergedSeq, seqAtStart);
+      state.docFromMerge = true;
       state.selectedUids.clear();
       state.currentUid = null;
       if (res.document) {
@@ -984,7 +1035,7 @@
           setLeftOpen(true);
         }
       }
-      const prefix = isAuto ? `已自動合併 ${state.mergeQueue.count} 個檔案` : "合併完成";
+      const prefix = isAuto ? `已自動合併 ${itemsSnapshot.length} 個檔案` : "合併完成";
       showPreviewBanner(
         `${prefix}（共 ${res.summary.total_pages} 頁，${formatBytes(res.size_bytes)}），可於右側調整順序重合併，或直接編輯、列印與儲存。`,
         "merge",
@@ -1001,6 +1052,8 @@
       // If more files arrived from Windows Explorer while we were merging, coalesce again
       if ((state.mergeQueue.incoming_seq || 0) > state.lastAutoMergedSeq && state.mergeQueue.count > 0) {
         scheduleExternalAutoMerge();
+      } else if (mergedRes) {
+        showMergeConfirmModal(mergedRes, itemsSnapshot);
       }
     }
   }
@@ -1106,6 +1159,7 @@
             scheduleExternalAutoMerge();
           }
         } else if (data.event.kind === "open") {
+          state.docFromMerge = false;
           applyDocState(data.document, { animateOpen: true, switchToReader: true });
           if (Anim) Anim.showFeedback("open", `已開啟 ${data.document.doc_name}`);
         }
@@ -1159,6 +1213,7 @@
     $("btn-close-doc").addEventListener("click", async (ev) => {
       ev.stopPropagation();
       const res = await apiPost("/api/doc/close");
+      state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
       applyDocState(res.document);
@@ -1443,9 +1498,26 @@
       applyMergeQueue(res.merge_queue);
     });
     $("btn-merge-clear").addEventListener("click", async () => {
+      if (state.autoMergeTimer) {
+        clearTimeout(state.autoMergeTimer);
+        state.autoMergeTimer = null;
+      }
       const res = await apiPost("/api/merge/clear");
       applyMergeQueue(res.merge_queue);
       $("merge-result-box").classList.add("hidden");
+      closeMergeConfirmModal();
+
+      if (state.docFromMerge && state.doc.has_document) {
+        const closeRes = await apiPost("/api/doc/close");
+        state.docFromMerge = false;
+        state.selectedUids.clear();
+        state.currentUid = null;
+        applyDocState(closeRes.document);
+        setCenterView("home");
+        toast("已清空合併清單與預覽中的合併檔案。", "success");
+      } else {
+        toast("已清空合併清單。");
+      }
     });
 
     $("btn-merge-run").addEventListener("click", () => runMergePreview({ isAuto: false }));
@@ -1764,8 +1836,27 @@
       if (ev.key === "Enter") $("btn-pw-submit").click();
     });
 
+    // Merge complete confirmation modal
+    $("btn-merge-modal-preview").addEventListener("click", closeMergeConfirmModal);
+    $("btn-merge-modal-print").addEventListener("click", () => {
+      closeMergeConfirmModal();
+      printCurrentDocument();
+    });
+    $("btn-merge-modal-save").addEventListener("click", () => {
+      closeMergeConfirmModal();
+      saveCurrentDocument();
+    });
+    $("merge-confirm-modal").addEventListener("click", (ev) => {
+      if (ev.target.id === "merge-confirm-modal") closeMergeConfirmModal();
+    });
+
     // Keyboard shortcuts
     document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        closeMergeConfirmModal();
+        closePasswordModal();
+        return;
+      }
       if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA") return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
         ev.preventDefault();

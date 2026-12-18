@@ -241,23 +241,27 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 var(--space-3);
-  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  gap: 6px;
   flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
   user-select: none;
 }
 
 .bar-group {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .bar-sep {
   width: 1px;
   height: 18px;
   background: var(--border);
-  margin: 0 5px;
+  margin: 0 3px;
+  flex-shrink: 0;
 }
 
 .page-jump-wrap {
@@ -1155,7 +1159,69 @@ html, body {
 
 .modal-card h3 { margin: 0 0 8px; font-size: 16px; }
 .modal-card input { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 10px 0 16px; background: var(--surface-subtle); color: var(--text); }
-.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
+.modal-card-wide {
+  width: 460px;
+}
+
+.modal-head-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.modal-ok-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--brand-secondary);
+  border: 1.5px solid var(--brand-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.merge-confirm-summary {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.65;
+  margin-bottom: 10px;
+}
+
+.merge-confirm-items {
+  max-height: 160px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  margin-bottom: 16px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.merge-confirm-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.merge-confirm-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .loading-overlay {
   position: fixed;

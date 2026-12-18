@@ -62,7 +62,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.3.4</span>
+        <span class="muted" id="app-version">v0.3.5</span>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -641,6 +641,26 @@
       <div class="modal-actions">
         <button class="btn btn-secondary" id="btn-pw-cancel">取消</button>
         <button class="btn btn-primary" id="btn-pw-submit">確認開啟</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Merge Complete Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="merge-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="merge-confirm-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head-row">
+        <span class="modal-ok-badge" aria-hidden="true">✓</span>
+        <div>
+          <h3 id="merge-confirm-title" style="margin:0;">合併完成，請確認後續操作</h3>
+          <div class="muted" id="merge-confirm-subtitle">—</div>
+        </div>
+      </div>
+      <div class="merge-confirm-summary" id="merge-confirm-summary"></div>
+      <div class="merge-confirm-items" id="merge-confirm-items"></div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" id="btn-merge-modal-preview">繼續預覽與編輯</button>
+        <button class="btn btn-secondary" id="btn-merge-modal-print">直接列印</button>
+        <button class="btn btn-primary" id="btn-merge-modal-save">另存合併 PDF</button>
       </div>
     </div>
   </div>
