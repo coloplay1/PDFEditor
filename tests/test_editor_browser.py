@@ -35,8 +35,9 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             page.set_default_timeout(12000)
             page.goto(url)
             loc = page.locator
-            expect(loc("#right-pane")).to_have_attribute("inert", "")
-            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            expect(loc("#right-pane")).to_have_css("width", "54px")
+            page.click('#tool-rail-list [data-open-drawer="text-edit"]')
+            expect(loc("#right-pane")).to_have_css("width", "54px")
             expect(loc("#editor-floating-bar")).to_be_hidden()
             assert loc("#word-format-bar").evaluate("e => e.offsetHeight < 50 && e.scrollWidth <= e.clientWidth")
             page.click("#font-preview-trigger")
@@ -88,6 +89,7 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             loc("#edit-history button").nth(2).click()
             expect(drafts.first).to_have_css("font-weight", "400")
             page.click("#btn-history")
+            expect(loc("#right-pane")).to_have_css("width", "54px")
             page.select_option("#fmt-font-size", "14")
             page.keyboard.press("Control+z")
             expect(loc("#fmt-font-size")).to_have_value("")
@@ -301,3 +303,53 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
         finally:
             second.stop()
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_default_tool_rail_and_search():
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1309, "height": 853}, color_scheme="dark")
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(url)
+            loc = page.locator
+            pane = loc("#right-pane")
+            cards = loc("#tool-rail-list .rail-item:visible")
+            search = loc("#tool-search-input")
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(pane).to_have_css("width", "54px")
+            expect(cards).to_have_count(15)
+            expect(search).to_be_hidden()
+            assert cards.evaluate_all("items => items.every(b => b.title && b.getAttribute('aria-label') === b.title)")
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.screenshot(path="test-results/home-compact.png")
+            page.click("#btn-right-compact")
+            search.fill("OCR")
+            expect(cards).to_have_count(1)
+            page.click("#btn-right-compact")
+            expect(search).to_be_hidden()
+            expect(cards).to_have_count(15)
+            page.click('#tool-rail-list [data-open-drawer="merge"]')
+            expect(loc("#drawer-merge")).to_be_visible()
+            page.click("#btn-drawer-back")
+            expect(pane).to_have_css("width", "54px")
+            page.click("#btn-toggle-right")
+            expect(pane).to_have_css("width", "0px")
+            expect(pane).to_have_attribute("inert", "")
+            page.click("#btn-toggle-right")
+            expect(pane).to_have_css("width", "54px")
+            page.set_viewport_size({"width": 1366, "height": 720})
+            expect(cards.last).to_be_in_viewport(ratio=1)
+            page.set_viewport_size({"width": 960, "height": 540})
+            cards.last.click()
+            expect(loc("#drawer-settings")).to_be_visible()
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()

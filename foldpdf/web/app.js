@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.7.1",
+    version: "0.7.2",
     hasNativeDialogs: false,
   };
   const Anim = window.FoldAnimations;
@@ -48,8 +48,8 @@
     centerView: "home", // home | tools | reader | organize
     leftOpen: false,    // collapsed by default like Acrobat DC for maximum reading space
     leftTab: "thumbs",
-    rightOpen: false,
-    rightCompact: localStorage.getItem("foldpdf_right_compact") === "1",
+    rightOpen: true,
+    rightCompact: localStorage.getItem("foldpdf_right_compact") !== "0",
     rightRailWidth: Math.max(150, Math.min(360, Number(localStorage.getItem("foldpdf_right_rail_w")) || 212)),
     rightDrawerWidth: Math.max(260, Math.min(560, Number(localStorage.getItem("foldpdf_right_drawer_w")) || 344)),
     activeDrawer: null, // null -> show vertical tool rail; string -> show drawer
@@ -221,6 +221,14 @@
     $("chk-reduced-motion").checked = Anim.isReducedMotion();
   }
 
+  function filterToolRail() {
+    const q = $("tool-search-input").value.trim().toLowerCase();
+    document.querySelectorAll("#tool-rail-list .rail-item").forEach(item => {
+      const hay = (item.textContent + " " + (item.dataset.keywords || "")).toLowerCase();
+      item.classList.toggle("hidden", Boolean(q) && !hay.includes(q));
+    });
+  }
+
   function applyRightPaneWidth() {
     const pane = $("right-pane");
     const resizer = $("right-resizer");
@@ -231,7 +239,17 @@
     $("btn-history").setAttribute("aria-expanded", String(historyOpen));
     $("btn-history").classList.toggle("is-active", historyOpen);
     pane.classList.toggle("drawer-open", Boolean(state.activeDrawer));
-    pane.classList.toggle("compact-rail", state.rightCompact && !state.activeDrawer);
+    const compact = state.rightCompact && !state.activeDrawer;
+    pane.classList.toggle("compact-rail", compact);
+    // An invisible search field must never leave the icon strip filtered.
+    if (compact && $("tool-search-input").value) {
+      $("tool-search-input").value = "";
+      filterToolRail();
+    }
+    const switcher = $("btn-right-compact");
+    switcher.title = compact ? "展開工具名稱與搜尋" : "切換為圖示列";
+    switcher.setAttribute("aria-label", switcher.title);
+    switcher.setAttribute("aria-expanded", String(!compact));
     if (resizer) resizer.classList.toggle("hidden", !state.rightOpen);
 
     if (!state.rightOpen) {
@@ -243,7 +261,11 @@
     } else {
       pane.style.width = `${state.rightRailWidth}px`;
     }
-    $("btn-toggle-right").textContent = state.rightOpen ? "▸" : "◂";
+    const toggle = $("btn-toggle-right");
+    toggle.textContent = state.rightOpen ? "▸" : "◂";
+    toggle.title = state.rightOpen ? "收合右側工具列" : "顯示右側工具列";
+    toggle.setAttribute("aria-label", toggle.title);
+    toggle.setAttribute("aria-expanded", String(state.rightOpen));
   }
 
   function setRightCompact(compact) {
@@ -275,7 +297,7 @@
   function openRightDrawer(drawerName) {
     if (drawerName === "text-edit") {
       if (!state.doc.has_document) return toast("請先開啟 PDF。");
-      if (state.rightOpen) setRightOpen(false);
+      if (state.activeDrawer && state.rightOpen) openRightDrawer(null);
       Editor.setMode("text_edit");
       return;
     }
@@ -1757,7 +1779,7 @@
       openRightDrawer("redact");
     });
     $("btn-history").addEventListener("click", () => {
-      if (state.rightOpen && state.activeDrawer === "history") setRightOpen(false);
+      if (state.rightOpen && state.activeDrawer === "history") openRightDrawer(null);
       else openRightDrawer("history");
     });
     $("btn-toggle-right").addEventListener("click", () => setRightOpen(!state.rightOpen));
@@ -1771,6 +1793,7 @@
       const labelEl = item.querySelector("span:not(.rail-ico):not(.rail-badge)");
       if (labelEl && !item.title) {
         item.title = labelEl.textContent.trim();
+        item.setAttribute("aria-label", item.title);
       }
     });
 
@@ -1789,23 +1812,14 @@
       });
       window.addEventListener("mousemove", (ev) => {
         if (!dragging) return;
-        const pane = $("right-pane");
         const rawW = window.innerWidth - ev.clientX;
         if (state.activeDrawer) {
-          const w = Math.max(260, Math.min(560, Math.round(rawW)));
-          state.rightDrawerWidth = w;
-          pane.style.width = `${w}px`;
-        } else if (rawW < 110) {
-          state.rightCompact = true;
-          pane.classList.add("compact-rail");
-          pane.style.width = "54px";
+          state.rightDrawerWidth = Math.max(260, Math.min(560, Math.round(rawW)));
         } else {
-          const w = Math.max(150, Math.min(360, Math.round(rawW)));
-          state.rightCompact = false;
-          state.rightRailWidth = w;
-          pane.classList.remove("compact-rail");
-          pane.style.width = `${w}px`;
+          state.rightCompact = rawW < 110;
+          if (!state.rightCompact) state.rightRailWidth = Math.max(150, Math.min(360, Math.round(rawW)));
         }
+        applyRightPaneWidth();
       });
       window.addEventListener("mouseup", () => {
         if (!dragging) return;
@@ -1828,13 +1842,7 @@
     });
 
     // Right rail search & drawer triggers
-    $("tool-search-input").addEventListener("input", (ev) => {
-      const q = ev.target.value.trim().toLowerCase();
-      document.querySelectorAll("#tool-rail-list .rail-item").forEach((item) => {
-        const hay = `${item.textContent} ${item.dataset.keywords || ""}`.toLowerCase();
-        item.classList.toggle("hidden", Boolean(q) && !hay.includes(q));
-      });
-    });
+    $("tool-search-input").addEventListener("input", filterToolRail);
 
     document.querySelectorAll("[data-open-drawer]").forEach((btn) => {
       btn.addEventListener("click", () => openRightDrawer(btn.dataset.openDrawer));

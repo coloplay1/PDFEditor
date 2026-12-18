@@ -60,7 +60,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.7.1</span>
+        <span class="muted" id="app-version">v0.7.2</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -380,13 +380,13 @@
 
       <!-- Right Resizable & Collapsible Vertical Tool Rail & Action Drawer -->
       <div class="right-resizer" id="right-resizer" title="左右拖曳調整右側工具列寬度"></div>
-      <button class="edge-toggle right-edge" id="btn-toggle-right" title="展開／收合右側工具面板">▸</button>
-      <aside class="right-pane" id="right-pane">
+      <button class="edge-toggle right-edge" id="btn-toggle-right" aria-controls="right-pane" title="展開／收合右側工具面板">▸</button>
+      <aside class="right-pane compact-rail" id="right-pane" aria-label="文件工具">
         <!-- Mode A: Classic Searchable Vertical Tool List -->
         <div id="right-rail-view" style="display:flex; flex-direction:column; flex:1; min-height:0;">
           <div class="tool-search-wrap">
-            <input type="text" class="tool-search-input" id="tool-search-input" placeholder="搜尋工具…" />
-            <button class="btn btn-ghost btn-icon rail-compact-btn" id="btn-right-compact" title="切換精簡圖示列／完整工具列" aria-label="切換精簡圖示列">⇔</button>
+            <input type="text" class="tool-search-input" id="tool-search-input" aria-label="搜尋工具" placeholder="搜尋工具…" />
+            <button class="btn btn-ghost btn-icon rail-compact-btn" id="btn-right-compact" aria-controls="tool-search-input tool-rail-list" title="切換精簡圖示列／完整工具列" aria-label="切換精簡圖示列">⇔</button>
           </div>
           <div class="tool-rail-list" id="tool-rail-list">
             <button class="rail-item" data-open-drawer="annotate" data-keywords="批註 螢光筆 底線 框選 手繪 塗鴉 便利貼 文字方塊 圖片 印章 公司章 職章 簽名 簽核">
