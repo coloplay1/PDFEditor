@@ -802,7 +802,7 @@ html, body {
 }
 
 .right-pane.compact-rail:not(.drawer-open) {
-  width: 54px !important;
+  width: 54px;
 }
 
 .right-pane.collapsed {
@@ -866,8 +866,14 @@ html, body {
   font-size: 9px;
 }
 
+/* Fit the icon strip on shorter laptop screens, then scroll at smaller heights. */
+@media (max-height: 780px) {
+  .right-pane.compact-rail:not(.drawer-open) .rail-item { padding-block: 5px; }
+}
 .tool-rail-list {
   flex: 1;
+  min-height: 0;
+  scrollbar-width: thin;
   overflow-y: auto;
   padding: 6px;
   display: flex;
@@ -876,6 +882,7 @@ html, body {
 }
 
 .rail-item {
+  flex-shrink: 0;
   width: 100%;
   border: 1px solid transparent;
   background: transparent;
