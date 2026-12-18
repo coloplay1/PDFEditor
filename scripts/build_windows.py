@@ -90,7 +90,7 @@ def main() -> int:
     shutil.copy2(ROOT / "THIRD_PARTY_LICENSES.md", bundle_dir / "THIRD_PARTY_LICENSES.md")
     (bundle_dir / "使用說明.txt").write_text(PORTABLE_README, encoding="utf-8")
 
-    zip_name = f"{APP_NAME}-v{APP_VERSION}-win64-portable.zip"
+    zip_name = f"{APP_NAME}-win64-portable.zip"
     zip_path = dist_dir / zip_name
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for file_path in sorted(bundle_dir.rglob("*")):
@@ -98,7 +98,7 @@ def main() -> int:
                 arc = Path(APP_NAME) / file_path.relative_to(bundle_dir)
                 zf.write(file_path, arcname=str(arc))
 
-    print(f"Created portable package: {zip_path} ({zip_path.stat().st_size / (1024 * 1024):.2f} MB)")
+    print(f"Created portable package ({APP_VERSION}): {zip_path} ({zip_path.stat().st_size / (1024 * 1024):.2f} MB)")
     return 0
 
 

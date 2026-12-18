@@ -75,12 +75,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: FoldPDF-win64-portable
-          path: dist/FoldPDF-*-win64-portable.zip
+          path: dist/FoldPDF-win64-portable.zip
           if-no-files-found: error
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/FoldPDF-*-win64-portable.zip
+          name: FoldPDF ${{ github.ref_name }}（Windows 免安裝綠色版）
+          files: dist/FoldPDF-win64-portable.zip
           generate_release_notes: true
