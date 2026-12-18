@@ -28,10 +28,10 @@ import pypdfium2 as pdfium
 from PIL import Image, ImageDraw
 from reportlab.lib.colors import HexColor
 from reportlab.lib.utils import ImageReader
-from reportlab.pdfbase.pdfmetrics import getFont, stringWidth
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .fonts import get_cjk_font_name, resolve_font_name
+from .fonts import draw_font_runs, font_runs, get_cjk_font_name, resolve_font_name, text_width
 from .pdf_engine import (
     _PDFIUM_LOCK,
     PDFEngineError,
@@ -109,13 +109,15 @@ def _wrap_text_lines(text: str, font_name: str, font_size: float, max_width: flo
             out.append("")
             continue
         cur = ""
+        width = 0.0
         for ch in para:
-            cand = cur + ch
-            if cur and stringWidth(cand, font_name, font_size) > max_w:
+            advance = text_width(ch, font_name, font_size)
+            if cur and width + advance > max_w:
                 out.append(cur)
-                cur = ch
-            else:
-                cur = cand
+                cur = ""
+                width = 0.0
+            cur += ch
+            width += advance
         if cur:
             out.append(cur)
     return out or [""]
@@ -368,7 +370,7 @@ def _draw_styled_text_line(
     """Draw a single text line with optional faux-bold, italic slant, underline, and alignment."""
     if not text:
         return
-    tw = stringWidth(text, font_name, font_size)
+    tw = text_width(text, font_name, font_size)
     al = (align or "left").strip().lower()
     if al == "center":
         draw_x = x + max(0.0, (box_w - tw) * 0.5)
@@ -391,14 +393,15 @@ def _draw_styled_text_line(
             tx, ty = draw_x, y
 
         tobj = c.beginText()
-        tobj.setFont(font_name, font_size)
         if bold:
             c.setLineWidth(max(0.35, font_size * 0.032))
             tobj.setTextRenderMode(2)  # Fill + subtle stroke for crisp CJK/Latin bold
         else:
             tobj.setTextRenderMode(0)
         tobj.setTextOrigin(tx, ty)
-        tobj.textOut(text)
+        for face, part in font_runs(text, font_name):
+            tobj.setFont(face, font_size)
+            tobj.textOut(part)
         c.drawText(tobj)
     finally:
         c.restoreState()
@@ -547,7 +550,7 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             c.setFillAlpha(1.0)
             c.setFillColor(_safe_hex_color("#422006", "#422006"))
             c.setFont(font_name, 8.0)
-            c.drawString(x + 7.0, note_y + note_h - 11.0, "便利貼")
+            draw_font_runs(c, "便利貼", x + 7.0, note_y + note_h - 11.0, font_name, 8.0)
             start_y = note_y + note_h - 19.0 - font_size * 0.85
             note_fg = _safe_hex_color("#1F2937", "#1F2937")
             for idx, ln in enumerate(lines):
@@ -587,12 +590,6 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
         elif kind == "text_edit":
             # Light text editing: opaque background cover rect + rewrite in chosen open-source/OS font
             new_text = str(ann.get("text") or "")
-            if str(req_font_id).startswith("sys_"):
-                glyphs = getattr(getFont(font_name).face, "charToGlyph", None)
-                if glyphs is not None:
-                    missing = next((ch for ch in new_text if not ch.isspace() and not glyphs.get(ord(ch))), None)
-                    if missing:
-                        raise PDFEngineError(f"所選本機字型缺少「{missing}」，請改選支援此文字的字型再套用。")
             bg = _safe_hex_color(ann.get("bg_color"), "#FFFFFF")
             fg = _safe_hex_color(ann.get("color"), "#202124")
             pad_x = pad_y = 0.0 if ann.get("baseline") is not None else 1.5
@@ -607,7 +604,7 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                 font_size = max(6.5, min(float(ann.get("font_size", max(9.0, rect_h * 0.78))), 72.0))
                 lines = new_text.replace("\r\n", "\n").split("\n")
                 if len(lines) == 1:
-                    tw = stringWidth(lines[0], font_name, font_size)
+                    tw = text_width(lines[0], font_name, font_size)
                     # Keep the original point size and baseline. A wider
                     # replacement contracts only horizontally, as in the preview.
                     if tw > rect_w:

@@ -88,6 +88,14 @@ def main() -> int:
             print("ERROR: expected OS system fonts to be discovered", file=sys.stderr)
             return 1
 
+    from fontTools.ttLib import TTFont
+    for font in builtins:
+        req = urllib.request.Request(base + font["web_font_url"], headers={"X-FoldPDF-Token": token})
+        with urllib.request.urlopen(req, timeout=15) as resp, TTFont(io.BytesIO(resp.read())) as face:
+            assert "fvar" not in face and face["OS/2"].usWeightClass == 400, font["id"]
+            assert all(ord(ch) in face.getBestCmap() for ch in "繁體中文"), font["id"]
+    print("Verified four packaged Regular 400 fonts.")
+
     # Open 4-page PDF and concurrently render all pages as PNG
     payload = json.dumps({"filename": "中文測試報告.pdf", "data_base64": _make_pdf_b64(4)}).encode("utf-8")
     req = urllib.request.Request(

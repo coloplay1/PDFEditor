@@ -32,7 +32,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .fonts import get_cjk_font_name, resolve_font_name
+from .fonts import draw_font_runs, get_cjk_font_name, resolve_font_name
 from .office_converter import OFFICE_EXTS, OfficeConversionError, convert_office_to_pdf, is_office_file
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
@@ -666,13 +666,13 @@ def _build_watermark_overlay(
                     c.saveState()
                     c.translate(cx, cy)
                     c.rotate(float(angle))
-                    c.drawCentredString(0, 0, wm_text)
+                    draw_font_runs(c, wm_text, 0, 0, font_name, float(font_size), "center")
                     c.restoreState()
         else:
             c.saveState()
             c.translate(width / 2.0, height / 2.0)
             c.rotate(float(angle))
-            c.drawCentredString(0, 0, wm_text)
+            draw_font_runs(c, wm_text, 0, 0, font_name, float(font_size), "center")
             c.restoreState()
 
     c.showPage()
@@ -830,17 +830,17 @@ def apply_header_footer(
         fr = fmt(footer_right, page_num, total)
 
         if hl:
-            c.drawString(left_x, top_y, hl)
+            draw_font_runs(c, hl, left_x, top_y, font_name, fsize, "left")
         if hc:
-            c.drawCentredString(center_x, top_y, hc)
+            draw_font_runs(c, hc, center_x, top_y, font_name, fsize, "center")
         if hr:
-            c.drawRightString(right_x, top_y, hr)
+            draw_font_runs(c, hr, right_x, top_y, font_name, fsize, "right")
         if fl:
-            c.drawString(left_x, bot_y, fl)
+            draw_font_runs(c, fl, left_x, bot_y, font_name, fsize, "left")
         if fc:
-            c.drawCentredString(center_x, bot_y, fc)
+            draw_font_runs(c, fc, center_x, bot_y, font_name, fsize, "center")
         if fr:
-            c.drawRightString(right_x, bot_y, fr)
+            draw_font_runs(c, fr, right_x, bot_y, font_name, fsize, "right")
 
         c.showPage()
         c.save()

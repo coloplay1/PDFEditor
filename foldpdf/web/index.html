@@ -59,7 +59,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.6.0</span>
+        <span class="muted" id="app-version">v0.6.1</span>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -260,7 +260,8 @@
               <span class="editor-pending-badge hidden" id="editor-pending-badge">待套用：0</span>
             </div>
             <div class="btn-row">
-              <button class="btn btn-secondary btn-xs" id="btn-canvas-undo-draft" disabled>撤回最後一筆</button>
+              <button class="btn btn-secondary btn-xs" id="btn-canvas-undo-draft" disabled>復原草稿</button>
+              <button class="btn btn-secondary btn-xs" id="btn-canvas-redo-draft" disabled>重做草稿</button>
               <button class="btn btn-ghost btn-xs btn-danger-text" id="btn-canvas-clear-draft" disabled>清除暫存</button>
               <button class="btn btn-primary btn-xs" id="btn-canvas-commit" disabled>套用至 PDF 預覽</button>
               <button class="btn btn-ghost btn-xs" id="btn-canvas-exit" title="結束互動編輯模式">✕ 退出模式</button>
@@ -937,6 +938,17 @@
           </div>
         </div>
       </aside>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="pending-save" role="dialog" aria-modal="true" aria-labelledby="pending-title">
+    <div class="modal-card">
+      <h3 id="pending-title">這份文件還有未套用的草稿</h3>
+      <p id="pending-message"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="pending-cancel">返回編輯</button>
+        <button type="button" class="btn btn-primary" id="pending-apply">套用並儲存</button>
+      </div>
     </div>
   </div>
 

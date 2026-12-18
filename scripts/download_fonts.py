@@ -3,7 +3,7 @@
 1. Noto Sans TC (思源黑體) - SIL OFL 1.1
 2. Noto Serif TC (思源宋體) - SIL OFL 1.1
 3. LXGW WenKai TC (霞鶩文楷 — 開源楷體) - SIL OFL 1.1
-4. jf-openhuninn 2.1 (粉圓體) - SIL OFL 1.1 (fallback: Zen Maru Gothic)
+4. jf-openhuninn 2.1 (粉圓體) - SIL OFL 1.1
 """
 
 from __future__ import annotations
@@ -43,7 +43,6 @@ FONT_TARGETS: list[tuple[str, str, list[str]]] = [
         "jf-openhuninn 2.1",
         [
             "https://github.com/justfont/open-huninn-font/releases/download/v2.1/jf-openhuninn-2.1.ttf",
-            "https://github.com/google/fonts/raw/main/ofl/zenmarugothic/ZenMaruGothic-Regular.ttf",
         ],
     ),
 ]
@@ -73,11 +72,37 @@ def _download_file(url: str, target: Path) -> None:
         raise
 
 
+def _prepare_regular(path: Path) -> None:
+    """Freeze variable outlines at Regular; changing just the filename has no effect."""
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib.instancer import instantiateVariableFont
+
+    tmp = path.with_suffix(".regular.tmp")
+    try:
+        with TTFont(path) as font:
+            if "fvar" in font:
+                axes = {a.axisTag: a.defaultValue for a in font["fvar"].axes}
+                axes["wght"] = 400
+                instantiateVariableFont(font, axes, inplace=True, updateFontNames=True)
+                font.save(tmp)
+            elif font["OS/2"].usWeightClass != 400:
+                raise ValueError("Expected a Regular (400) face")
+            else:
+                return
+        with TTFont(tmp) as check:
+            if "fvar" in check or check["OS/2"].usWeightClass != 400:
+                raise ValueError("Static Regular font generation failed")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _verify_reportlab_ttf(font_path: Path, idx: int) -> bool:
     try:
         from reportlab.pdfbase import pdfmetrics
         from reportlab.pdfbase.ttfonts import TTFont
 
+        _prepare_regular(font_path)
         pdfmetrics.registerFont(TTFont(f"_FoldPDF_Verify_{idx}", str(font_path)))
         return True
     except Exception as exc:

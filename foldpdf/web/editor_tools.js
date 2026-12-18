@@ -70,6 +70,83 @@
     sigHasInk: false,
   };
 
+  // Drafts are private to the open tab, even for two copies of the same path.
+  const tabDrafts = new Map();
+  let activeTab = null;
+  let undo = [];
+  let redo = [];
+  let selectionRequest = 0;
+
+  function pending(tab = activeTab) {
+    const data = tab === activeTab ? ed : tabDrafts.get(tab);
+    const edits = data?.drafts.length || 0;
+    const redactions = data?.redactions.length || 0;
+    return { edits, redactions, total: edits + redactions };
+  }
+
+  function activateTab(tab, tabs) {
+    const open = new Set(tabs.map(t => t.tab_id));
+    for (const id of tabDrafts.keys()) if (!open.has(id)) tabDrafts.delete(id);
+    if (tab === activeTab) return;
+    if (activeTab && open.has(activeTab)) {
+      tabDrafts.set(activeTab, {
+        drafts: ed.drafts, redactions: ed.redactions, undo, redo, mode: ed.mode,
+        fmt: ed.fmt, image: ed.pendingImageDataUrl, aspect: ed.pendingImageAspect,
+        label: ed.pendingImageLabel, kind: ed.pendingImageKind,
+      });
+    }
+    const saved = tabDrafts.get(tab);
+    tabDrafts.delete(tab);
+    activeTab = tab;
+    undo = saved?.undo || [];
+    redo = saved?.redo || [];
+    ed.drafts = saved?.drafts || [];
+    ed.redactions = saved?.redactions || [];
+    ed.mode = saved?.mode || null;
+    ed.fmt = saved?.fmt || { ...ed.fmt };
+    ed.pendingImageDataUrl = saved?.image || null;
+    ed.pendingImageAspect = saved?.aspect || 2;
+    ed.pendingImageLabel = saved?.label || "";
+    ed.pendingImageKind = saved?.kind || "stamp";
+    ed.selectedId = null;
+    ed.selectedBlocks.clear();
+    selectionRequest++;
+    closeEditorModals();
+    $("fmt-font-size").value = ed.fmt.font_size;
+    document.querySelectorAll("#ann-tool-grid [data-canvas-tool]").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.canvasTool === ed.mode);
+    });
+  }
+
+  function snapshot() {
+    // Completed strokes and image strings never mutate. Share these large
+    // values while copying mutable geometry, text and styling for each item.
+    return { drafts: ed.drafts.map(d => ({ ...d })), redactions: ed.redactions.map(d => ({ ...d })) };
+  }
+
+  function checkpoint() {
+    undo.push(snapshot());
+    if (undo.length > 50) undo.shift();
+    redo = [];
+  }
+
+  function historyState() {
+    return { canUndo: undo.length > 0, canRedo: redo.length > 0 };
+  }
+
+  function stepHistory(forward = false) {
+    const from = forward ? redo : undo;
+    if (!from.length) return false;
+    (forward ? undo : redo).push(snapshot());
+    Object.assign(ed, from.pop());
+    ed.selectedId = null;
+    ed.selectedBlocks.clear();
+    selectionRequest++;
+    updateFloatingBar();
+    refreshAllPageOverlays();
+    return true;
+  }
+
   function uidShort() {
     return "d_" + Math.random().toString(36).slice(2, 10);
   }
@@ -115,7 +192,9 @@
     const entry = ed.fontsById.get(fontId || ed.fmt.font_id);
     if (!entry) return '"Microsoft JhengHei", "Noto Sans TC", sans-serif';
     ensureWebFontLoaded(entry.id);
-    return `"${entry.css_family}", "Microsoft JhengHei", "Noto Sans TC", sans-serif`;
+    const fallback = ed.fonts.filter(f => f.category === "builtin" && f.id !== entry.id)
+      .map(f => JSON.stringify(f.css_family));
+    return [JSON.stringify(entry.css_family), ...fallback, '"Microsoft JhengHei"', 'sans-serif'].join(", ");
   }
 
   function getFontLabel(fontId) {
@@ -328,6 +407,7 @@
     if (!ed.selectedId || ed.selectedBlocks.size) return;
     const item = ed.drafts.find((d) => d.id === ed.selectedId);
     if (!item || (item.type !== "text_edit" && item.type !== "textbox")) return;
+    checkpoint();
     item.font_id = ed.fmt.font_id;
     if (ed.fmt.font_size) item.font_size = Number(ed.fmt.font_size);
     item.bold = ed.fmt.bold;
@@ -336,6 +416,7 @@
     item.align = ed.fmt.align;
     item.color = ed.fmt.color;
     if (item.type === "text_edit") item.bg_color = ed.fmt.bg_color;
+    updateFloatingBar();
     refreshAllPageOverlays();
   }
 
@@ -502,6 +583,7 @@
       host.toast("請先開啟一份 PDF 文件再使用此工具。", "error");
       return;
     }
+    selectionRequest++;
     ed.mode = mode || null;
     if (ed.mode !== "text_edit") {
       ed.selectedBlocks.clear();
@@ -539,7 +621,7 @@
     const drawing = ed.mode === "ink" || ed.mode === "underline";
     $("brush-settings").classList.toggle("hidden", !drawing);
     $("ann-size").parentElement.classList.toggle("hidden", drawing);
-    const showBar = Boolean(ed.mode) || ed.drafts.length > 0 || ed.redactions.length > 0;
+    const showBar = Boolean(ed.mode) || undo.length > 0 || redo.length > 0 || ed.drafts.length > 0 || ed.redactions.length > 0;
 
     bar.classList.toggle("hidden", !showBar);
     bar.classList.toggle("mode-redact", isRedact);
@@ -563,7 +645,9 @@
     badge.textContent = isRedact ? `待塗黑：${ed.redactions.length} 處` : `待套用：${ed.drafts.length} 項`;
     badge.classList.toggle("hidden", activeItems.length === 0 && !["ink", "underline"].includes(ed.mode));
 
-    $("btn-canvas-undo-draft").disabled = activeItems.length === 0;
+    $("btn-canvas-undo-draft").disabled = !undo.length;
+    $("btn-canvas-redo-draft").disabled = !redo.length;
+    host?.draftsChanged?.();
     $("btn-canvas-clear-draft").disabled = activeItems.length === 0;
     const commitBtn = $("btn-canvas-commit");
     commitBtn.disabled = activeItems.length === 0;
@@ -619,6 +703,7 @@
   }
 
   function removeDraftById(id) {
+    checkpoint();
     ed.drafts = ed.drafts.filter((x) => x.id !== id);
     if (ed.selectedId === id) ed.selectedId = null;
     updateFloatingBar();
@@ -626,6 +711,7 @@
   }
 
   function removeRedactionById(id) {
+    checkpoint();
     ed.redactions = ed.redactions.filter((x) => x.id !== id);
     if (ed.selectedId === id) ed.selectedId = null;
     updateFloatingBar();
@@ -737,7 +823,9 @@
     const entry = getActivePageEntry();
     if (!entry) return;
     const uid = entry.pageInfo.uid;
+    const ticket = ++selectionRequest;
     const blocks = await fetchTextBlocksForUid(uid);
+    if (ticket !== selectionRequest) return;
     if (!blocks || ed.mode !== "text_edit" || getActivePageEntry() !== entry) return;
     clearSelectedBlocks();
     if (!blocks.length) {
@@ -753,6 +841,7 @@
   }
 
   function clearSelectedBlocks() {
+    selectionRequest++;
     ed.selectedBlocks.clear();
     ed.selectedId = null;
     updateSelectedBlockButtons();
@@ -775,6 +864,7 @@
       showBg: true,
       showFontControls: true,
       onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor }) => {
+        checkpoint();
         upsertTextEditForBlock(uid, pageIndex, block, {
           text,
           font_size: fontSize,
@@ -831,6 +921,7 @@
       return;
     }
     ensureWebFontLoaded(ed.fmt.font_id);
+    checkpoint();
     const touchedUids = new Set();
     const count = ed.selectedBlocks.size;
     const overrideSize = ed.fmt.font_size ? Number(ed.fmt.font_size) : null;
@@ -918,6 +1009,7 @@
         el.addEventListener("mousedown", (ev) => ev.stopPropagation());
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
+          selectionRequest++;
           if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
             if (ed.selectedBlocks.has(bKey)) ed.selectedBlocks.delete(bKey);
             else ed.selectedBlocks.set(bKey, { uid, pageIndex, block: b });
@@ -1073,9 +1165,16 @@
       const startY = ev.clientY;
       const origW = item.nw;
       const origH = item.nh;
+      let moved = false;
       const onMove = (mv) => {
         const dx = (mv.clientX - startX) / Math.max(1, rect.width);
         const dy = (mv.clientY - startY) / Math.max(1, rect.height);
+        if (!moved && (dx || dy)) {
+          checkpoint();
+          moved = true;
+          updateFloatingBar();
+        }
+        if (!moved) return;
         item.nw = Math.max(0.025, Math.min(1 - item.nx, origW + dx));
         item.nh = Math.max(0.016, Math.min(1 - item.ny, origH + dy));
         el.style.width = `${item.nw * 100}%`;
@@ -1103,9 +1202,16 @@
       const startY = ev.clientY;
       const origX = item.nx;
       const origY = item.ny;
+      let moved = false;
       const onMove = (mv) => {
         const dx = (mv.clientX - startX) / Math.max(1, rect.width);
         const dy = (mv.clientY - startY) / Math.max(1, rect.height);
+        if (!moved && (dx || dy)) {
+          checkpoint();
+          moved = true;
+          updateFloatingBar();
+        }
+        if (!moved) return;
         item.nx = Math.max(0, Math.min(1 - item.nw, origX + dx));
         item.ny = Math.max(0, Math.min(1 - item.nh, origY + dy));
         el.style.left = `${item.nx * 100}%`;
@@ -1136,6 +1242,7 @@
           showBg: item.type === "text_edit",
           showFontControls: item.type !== "note",
           onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor }) => {
+            checkpoint();
             item.text = text;
             item.font_size = fontSize;
             if (item.type !== "note") {
@@ -1220,7 +1327,10 @@
         }
         if (e.type === "pointerup" && ed.pageElements.get(uid) === entry && ed.mode === mode) {
           move(e);
-          if (!horizontal || item.points[1][0] !== start[0]) ed.drafts.push(item);
+          if (!horizontal || item.points[1][0] !== start[0]) {
+            checkpoint();
+            ed.drafts.push(item);
+          }
           updateFloatingBar();
         }
         renderOverlayForPage(uid);
@@ -1270,6 +1380,7 @@
           opacity: ed.mode === "stamp" ? 0.9 : 1.0,
           summaryLabel: ed.pendingImageLabel,
         };
+        checkpoint();
         ed.drafts.push(newItem);
         ed.selectedId = newItem.id;
         updateFloatingBar();
@@ -1300,6 +1411,7 @@
             if (!text.trim()) return;
             const nw = isNote ? 0.24 : 0.30;
             const nh = isNote ? 0.11 : 0.065;
+            checkpoint();
             ed.drafts.push({
               id: uidShort(),
               type: isNote ? "note" : "textbox",
@@ -1369,6 +1481,7 @@
           }
 
           if (ed.mode === "redact") {
+            checkpoint();
             ed.redactions.push({
               id: uidShort(),
               type: "redact",
@@ -1384,6 +1497,12 @@
             updateFloatingBar();
             renderOverlayForPage(uid);
           } else if (ed.mode === "text_edit") {
+            selectionRequest++;
+            if (!ed.textBlocksByUid.has(uid)) {
+              fetchTextBlocksForUid(uid);
+              host.toast("正在讀取本頁文字，請稍後再框選。");
+              return;
+            }
             const dragRect = { nx, ny, nw, nh };
             const blocks = ed.textBlocksByUid.get(uid) || [];
             const hitBlocks = blocks.filter((b) => rectsOverlap(dragRect, b));
@@ -1414,6 +1533,7 @@
               showBg: true,
               showFontControls: true,
               onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor }) => {
+                checkpoint();
                 ed.drafts.push({
                   id: uidShort(),
                   type: "text_edit",
@@ -1440,6 +1560,7 @@
           } else {
             const col = $("ann-color").value || "#FDE047";
             const sw = Math.max(1.2, Math.min(12, Number($("ann-size").value || 12) * 0.2));
+            checkpoint();
             ed.drafts.push({
               id: uidShort(),
               type: ed.mode,
@@ -1465,7 +1586,8 @@
 
   // --- Commit Annotations / Light Text Edits ---
   async function commitAnnotations() {
-    if (!ed.drafts.length) return;
+    if (!ed.drafts.length) return true;
+    const tab = activeTab;
     host.setLoading(true, `正在套用 ${ed.drafts.length} 項批註／字型編輯至 PDF 預覽…`);
     try {
       const payload = ed.drafts.map((d) => ({
@@ -1493,9 +1615,13 @@
       }));
       const count = payload.length;
       const res = await host.apiPost("/api/tools/annotate", {
+        expected_tab_id: tab,
         annotations: payload,
         preview_only: true,
       });
+      if (tab !== activeTab || !res.document) return false;
+      undo = [];
+      redo = [];
       ed.drafts = [];
       ed.selectedId = null;
       ed.selectedBlocks.clear();
@@ -1505,8 +1631,10 @@
       }
       host.showPreviewBanner(`已套用 ${count} 項批註／字型修改至預覽（不滿意可點「復原」，確認後再列印或另存）。`, "save", "已套用文字／批註預覽");
       updateFloatingBar();
+      return true;
     } catch (err) {
       host.toast(err.message, "error");
+      return false;
     } finally {
       host.setLoading(false);
     }
@@ -1518,6 +1646,7 @@
       host.toast("請先開啟一份 PDF 文件。", "error");
       return;
     }
+    const tab = activeTab;
     const q = ($("redact-search-input").value || "").trim();
     if (!q) {
       host.toast("請輸入要搜尋並塗黑的敏感關鍵字。", "error");
@@ -1526,6 +1655,7 @@
     host.setLoading(true, `正在全文件搜尋「${q}」…`);
     try {
       const res = await host.apiPost("/api/tools/redact_search", { query: q, case_sensitive: false });
+      if (tab !== activeTab) return;
       const matches = res.matches || [];
       if (!matches.length) {
         host.toast(`文件中找不到「${q}」。`, "error");
@@ -1533,6 +1663,7 @@
       }
       const color = $("redact-color").value || "#000000";
       const label = $("redact-label").value.trim();
+      checkpoint();
       matches.forEach((m) => {
         ed.redactions.push({
           id: uidShort(),
@@ -1563,6 +1694,7 @@
 
   async function commitRedactions() {
     if (!ed.redactions.length) return;
+    const tab = activeTab;
     host.setLoading(true, `正在永久塗黑 ${ed.redactions.length} 處敏感資料並清除底層文字…`);
     try {
       const payload = ed.redactions.map((r) => ({
@@ -1576,10 +1708,14 @@
       }));
       const count = payload.length;
       const res = await host.apiPost("/api/tools/redact", {
+        expected_tab_id: tab,
         redactions: payload,
         dpi: 220,
         preview_only: true,
       });
+      if (tab !== activeTab || !res.document) return;
+      undo = [];
+      redo = [];
       ed.redactions = [];
       ed.selectedId = null;
       ed.selectedBlocks.clear();
@@ -2056,14 +2192,10 @@
       }
     });
 
-    $("btn-canvas-undo-draft").addEventListener("click", () => {
-      const isRedact = ed.mode === "redact" || (ed.mode === null && ed.redactions.length > 0 && ed.drafts.length === 0);
-      if (isRedact) ed.redactions.pop();
-      else ed.drafts.pop();
-      updateFloatingBar();
-      refreshAllPageOverlays();
-    });
+    $("btn-canvas-undo-draft").addEventListener("click", () => stepHistory());
+    $("btn-canvas-redo-draft").addEventListener("click", () => stepHistory(true));
     $("btn-canvas-clear-draft").addEventListener("click", () => {
+      checkpoint();
       const isRedact = ed.mode === "redact" || (ed.mode === null && ed.redactions.length > 0 && ed.drafts.length === 0);
       if (isRedact) ed.redactions = [];
       else ed.drafts = [];
@@ -2102,19 +2234,14 @@
     renderSavedSignatures();
   }
 
-  function onDocumentChanged({ clearDrafts = false } = {}) {
+  function onDocumentChanged() {
+    selectionRequest++;
     ed.pageObserver?.disconnect();
     ed.pageElements.clear();
     ed.textBlocksByUid.clear();
     ed.loadingTextUids.clear();
+    ed.selectedBlocks.clear();
     ed.activeFormHighlight = null;
-    if (clearDrafts) {
-      ed.drafts = [];
-      ed.redactions = [];
-      ed.selectedId = null;
-      ed.selectedBlocks.clear();
-      ed.mode = null;
-    }
     updateFloatingBar();
   }
 
@@ -2142,6 +2269,7 @@
       bindControls();
       loadFontCatalog(false);
     },
+    activateTab, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged,
     onDrawerOpened,
