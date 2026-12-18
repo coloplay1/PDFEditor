@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import mimetypes
 import os
 import secrets
@@ -285,8 +286,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         except PasswordRequiredError as exc:
             self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
         except PDFEngineError as exc:
+            logging.warning("GET %s error: %s", path, exc)
             self._send_json({"error": str(exc)}, status=400)
         except Exception as exc:
+            logging.exception("GET %s internal error", path)
             self._send_json({"error": f"伺服器內部錯誤：{exc}"}, status=500)
 
     def do_POST(self) -> None:  # noqa: N802
@@ -509,9 +512,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"merge_queue": queue.clear()}
 
         if path == "/api/merge/execute":
-            file_paths = queue.get_file_paths()
-            if not file_paths:
+            entries = queue.get_file_entries()
+            if not entries:
                 raise PDFEngineError("合併清單目前是空的，請先加入檔案。")
+            file_paths = [p for p, _ in entries]
+            bookmark_titles = [Path(name).stem for _, name in entries]
             default_name = str(body.get("filename") or "FoldPDF_合併結果.pdf")
             if not default_name.lower().endswith(".pdf"):
                 default_name += ".pdf"
@@ -520,6 +525,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 file_paths,
                 out_tmp,
                 add_bookmarks=bool(body.get("add_bookmarks", True)),
+                bookmark_titles=bookmark_titles,
                 image_page_mode=str(body.get("image_page_mode", "a4")),
                 skip_errors=bool(body.get("skip_errors", False)),
             )

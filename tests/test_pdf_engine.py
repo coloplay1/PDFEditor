@@ -180,3 +180,20 @@ def test_pdf_to_images_and_zip(tmp_path: Path):
         names = zf.namelist()
         assert len(names) == 2
         assert all(n.endswith(".jpg") for n in names)
+
+
+def test_concurrent_render_and_chinese_path(tmp_path: Path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    zh_dir = tmp_path / "測試使用者_中文資料夾"
+    zh_dir.mkdir()
+    src = _make_sample_pdf(zh_dir / "LIMS伺服器資安報告.pdf", num_pages=8)
+
+    def _job(idx: int) -> bytes:
+        return render_page_png(src, idx % 8, scale=1.2)
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(_job, range(24)))
+
+    assert len(results) == 24
+    assert all(b.startswith(b"\x89PNG\r\n\x1a\n") for b in results)

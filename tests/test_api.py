@@ -84,9 +84,9 @@ def test_api_auth_and_end_to_end_workflow(tmp_path: Path):
         assert "application/pdf" in dl_type
         assert dl_bytes.startswith(b"%PDF-")
 
-        # Batch merge two uploaded files and verify
-        _req(f"{base}/api/merge/add", token=tok, payload={"filename": "part1.pdf", "data_base64": pdf_b64})
-        _req(f"{base}/api/merge/add", token=tok, payload={"filename": "part2.pdf", "data_base64": pdf_b64})
+        # Batch merge two uploaded files and verify clean bookmark titles + page render
+        _req(f"{base}/api/merge/add", token=tok, payload={"filename": "報告甲.pdf", "data_base64": pdf_b64})
+        _req(f"{base}/api/merge/add", token=tok, payload={"filename": "報告乙.pdf", "data_base64": pdf_b64})
         status, body, _ = _req(
             f"{base}/api/merge/execute",
             token=tok,
@@ -96,5 +96,10 @@ def test_api_auth_and_end_to_end_workflow(tmp_path: Path):
         m_res = json.loads(body)
         assert m_res["summary"]["total_pages"] == 6
         assert m_res["document"]["page_count"] == 6
+        assert [b["title"] for b in m_res["document"]["bookmarks"]] == ["報告甲", "報告乙"]
+        # Verify merged page renders cleanly as PNG
+        merged_uid = m_res["document"]["pages"][3]["uid"]
+        status, png_merged, _ = _req(f"{base}/api/doc/page/{merged_uid}/render?scale=1.0&token={tok}")
+        assert status == 200 and png_merged.startswith(b"\x89PNG\r\n\x1a\n")
     finally:
         server.stop()

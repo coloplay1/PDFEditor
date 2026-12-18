@@ -15,10 +15,13 @@ import math
 import os
 import re
 import tempfile
+import threading
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
+
+_PDFIUM_LOCK = threading.RLock()
 
 import pikepdf
 import pypdf
@@ -201,32 +204,39 @@ def render_page_png(
     extra_rotation: int = 0,
     password: Optional[str] = None,
 ) -> bytes:
-    """Render a PDF page to PNG bytes using PDFium."""
+    """Render a PDF page to PNG bytes using PDFium (thread-safe & Unicode-path-safe)."""
     scale = max(0.2, min(float(scale), 4.0))
-    doc = None
-    try:
-        doc = pdfium.PdfDocument(str(path), password=password or None)
-    except pdfium.PdfiumError as exc:
-        msg = str(exc).lower()
-        if "password" in msg:
-            raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
-        raise PDFEngineError(f"渲染 PDF 失敗：{exc}") from exc
+    p = Path(path)
+    if not p.is_file():
+        raise PDFEngineError(f"找不到要渲染的 PDF 檔案：{p}")
+    pdf_bytes = p.read_bytes()
 
-    try:
-        if page_index < 0 or page_index >= len(doc):
-            raise PDFEngineError(f"頁碼索引超出範圍：{page_index}")
-        page = doc[page_index]
+    with _PDFIUM_LOCK:
+        doc = None
         try:
-            bitmap = page.render(scale=scale, rotation=int(extra_rotation) % 360)
-            pil_img = bitmap.to_pil()
+            doc = pdfium.PdfDocument(pdf_bytes, password=password or None)
+        except pdfium.PdfiumError as exc:
+            msg = str(exc).lower()
+            if "password" in msg:
+                raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
+            raise PDFEngineError(f"渲染 PDF 失敗：{exc}") from exc
+
+        try:
+            if page_index < 0 or page_index >= len(doc):
+                raise PDFEngineError(f"頁碼索引超出範圍：{page_index}")
+            page = doc[page_index]
+            try:
+                bitmap = page.render(scale=scale, rotation=int(extra_rotation) % 360)
+                pil_img = bitmap.to_pil()
+            finally:
+                page.close()
         finally:
-            page.close()
-        buf = io.BytesIO()
-        pil_img.save(buf, format="PNG", optimize=False)
-        return buf.getvalue()
-    finally:
-        if doc is not None:
-            doc.close()
+            if doc is not None:
+                doc.close()
+
+    buf = io.BytesIO()
+    pil_img.save(buf, format="PNG", optimize=False)
+    return buf.getvalue()
 
 
 def render_blank_page_png(width_pt: float = 595.28, height_pt: float = 841.89, scale: float = 1.0) -> bytes:
@@ -319,6 +329,7 @@ def merge_files(
     output_path: str | Path,
     *,
     add_bookmarks: bool = True,
+    bookmark_titles: Optional[Sequence[str]] = None,
     image_page_mode: str = "a4",
     passwords: Optional[dict[str, str]] = None,
     skip_errors: bool = False,
@@ -344,8 +355,13 @@ def merge_files(
             for idx, raw_path in enumerate(file_paths, start=1):
                 src = Path(raw_path)
                 kind = classify_file(src)
+                custom_title = (
+                    bookmark_titles[idx - 1]
+                    if bookmark_titles and (idx - 1) < len(bookmark_titles) and bookmark_titles[idx - 1]
+                    else src.stem
+                )
                 if progress_cb:
-                    progress_cb(idx, total, src.name)
+                    progress_cb(idx, total, custom_title)
 
                 if not src.is_file():
                     err = f"找不到檔案：{src}"
@@ -386,7 +402,7 @@ def merge_files(
                         added = 0
 
                     if added > 0 and add_bookmarks:
-                        bookmarks.append((src.stem, start_page))
+                        bookmarks.append((custom_title, start_page))
                     results.append(MergeItemResult(str(src), src.name, kind, added, "ok"))
                 except (PDFEngineError, OfficeConversionError) as exc:
                     if skip_errors:
@@ -1011,36 +1027,38 @@ def pdf_to_images(
     out_dir.mkdir(parents=True, exist_ok=True)
     created: list[Path] = []
 
-    try:
-        doc = pdfium.PdfDocument(str(input_path), password=password or None)
-    except pdfium.PdfiumError as exc:
-        if "password" in str(exc).lower():
-            raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
-        raise PDFEngineError(f"無法讀取 PDF：{exc}") from exc
+    pdf_bytes = Path(input_path).read_bytes()
+    with _PDFIUM_LOCK:
+        try:
+            doc = pdfium.PdfDocument(pdf_bytes, password=password or None)
+        except pdfium.PdfiumError as exc:
+            if "password" in str(exc).lower():
+                raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
+            raise PDFEngineError(f"無法讀取 PDF：{exc}") from exc
 
-    try:
-        total = len(doc)
-        targets = list(range(total)) if page_indices is None else list(page_indices)
-        if not targets:
-            raise PDFEngineError("沒有要匯出的頁面。")
-        for idx in targets:
-            if idx < 0 or idx >= total:
-                raise PDFEngineError(f"頁碼超出範圍（1–{total}）：{idx + 1}")
-            page = doc[idx]
-            try:
-                bitmap = page.render(scale=scale)
-                pil_img = bitmap.to_pil()
-            finally:
-                page.close()
+        try:
+            total = len(doc)
+            targets = list(range(total)) if page_indices is None else list(page_indices)
+            if not targets:
+                raise PDFEngineError("沒有要匯出的頁面。")
+            for idx in targets:
+                if idx < 0 or idx >= total:
+                    raise PDFEngineError(f"頁碼超出範圍（1–{total}）：{idx + 1}")
+                page = doc[idx]
+                try:
+                    bitmap = page.render(scale=scale)
+                    pil_img = bitmap.to_pil()
+                finally:
+                    page.close()
 
-            out_file = out_dir / f"{base_name}_p{idx + 1:03d}.{fmt}"
-            if fmt == "jpg":
-                pil_img.convert("RGB").save(out_file, format="JPEG", quality=92, optimize=True)
-            else:
-                pil_img.save(out_file, format="PNG")
-            created.append(out_file)
-    finally:
-        doc.close()
+                out_file = out_dir / f"{base_name}_p{idx + 1:03d}.{fmt}"
+                if fmt == "jpg":
+                    pil_img.convert("RGB").save(out_file, format="JPEG", quality=92, optimize=True)
+                else:
+                    pil_img.save(out_file, format="PNG")
+                created.append(out_file)
+        finally:
+            doc.close()
 
     zip_path_str = ""
     if zip_output:

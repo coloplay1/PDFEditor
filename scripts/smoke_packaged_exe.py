@@ -1,0 +1,102 @@
+"""End-to-end smoke test against a running packaged FoldPDF.exe instance.
+
+Verifies:
+1. /api/health returns ok=true
+2. /, /brand/Logo.svg, /favicon.ico serve HTTP 200
+3. Opening a multi-page PDF via /api/doc/open works
+4. Concurrent /api/doc/page/<uid>/render requests all return valid PNG images
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import re
+import sys
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas as rl_canvas
+
+
+def _make_pdf_b64(pages: int = 4) -> str:
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=A4)
+    for i in range(pages):
+        c.setFont("Helvetica", 18)
+        c.drawString(72, 740, f"Packaged Smoke Test Page {i + 1}")
+        c.showPage()
+    c.save()
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def main() -> int:
+    base = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:18945"
+
+    # Wait up to 15s for FoldPDF.exe HTTP server
+    ready = False
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base}/api/health", timeout=2) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if data.get("ok") is True:
+                    ready = True
+                    break
+        except Exception:
+            time.sleep(0.5)
+    if not ready:
+        print("ERROR: FoldPDF.exe /api/health did not become ready in time", file=sys.stderr)
+        return 1
+
+    # Verify HTML & extract session token
+    with urllib.request.urlopen(f"{base}/", timeout=5) as resp:
+        html = resp.read().decode("utf-8")
+    m = re.search(r"window\.__FOLDPDF_BOOTSTRAP__\s*=\s*(\{.*?\});", html)
+    if not m:
+        print("ERROR: bootstrap payload missing from /", file=sys.stderr)
+        return 1
+    token = json.loads(m.group(1))["token"]
+
+    # Verify brand SVG and favicon
+    for asset in ("/brand/Logo.svg", "/favicon.ico", "/brand-tokens.css", "/animations.js"):
+        with urllib.request.urlopen(f"{base}{asset}", timeout=5) as resp:
+            if resp.status != 200 or len(resp.read()) == 0:
+                print(f"ERROR: failed to serve {asset}", file=sys.stderr)
+                return 1
+
+    # Open 4-page PDF and concurrently render all pages as PNG
+    payload = json.dumps({"filename": "中文測試報告.pdf", "data_base64": _make_pdf_b64(4)}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{base}/api/doc/open",
+        data=payload,
+        headers={"Content-Type": "application/json", "X-FoldPDF-Token": token},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        doc = json.loads(resp.read().decode("utf-8"))["document"]
+    uids = [p["uid"] for p in doc["pages"]]
+    assert len(uids) == 4
+
+    def _render(uid: str) -> bytes:
+        url = f"{base}/api/doc/page/{uid}/render?scale=1.25&token={token}"
+        with urllib.request.urlopen(url, timeout=15) as r:
+            assert r.status == 200
+            return r.read()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        pngs = list(pool.map(_render, uids * 2))
+
+    for idx, data in enumerate(pngs):
+        if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) < 500:
+            print(f"ERROR: render {idx} returned invalid PNG ({len(data)} bytes)", file=sys.stderr)
+            return 1
+
+    print(f"Packaged FoldPDF.exe smoke test passed: {len(pngs)} concurrent PNG renders verified.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

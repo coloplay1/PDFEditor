@@ -374,8 +374,25 @@
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const renderScale = Math.min(3.0, Math.max(0.6, state.zoom * 1.25 * dpr));
     const img = $("preview-image");
-    img.src = pageRenderUrl(page.uid, renderScale, page.rotation);
+    const url = pageRenderUrl(page.uid, renderScale, page.rotation);
+    img.dataset.retry = "0";
+    img.onerror = async () => {
+      if (img.dataset.retry === "0") {
+        img.dataset.retry = "1";
+        img.src = `${url}&r=${Date.now()}`;
+        return;
+      }
+      try {
+        const resp = await fetch(url);
+        const txt = await resp.text();
+        toast(`頁面預覽載入失敗 (${resp.status})：${txt.slice(0, 140)}`, "error");
+      } catch {
+        toast("頁面預覽載入失敗，請檢查本機日誌。", "error");
+      }
+    };
+    img.src = url;
     img.style.width = `${Math.round(page.width * state.zoom)}px`;
+    img.style.height = "auto";
     $("page-indicator").textContent = `第 ${page.page_number} / ${state.doc.page_count} 頁`;
     $("btn-prev-page").disabled = page.page_number <= 1;
     $("btn-next-page").disabled = page.page_number >= state.doc.page_count;

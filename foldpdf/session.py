@@ -521,6 +521,10 @@ class MergeQueue:
         with self._lock:
             return [it["path"] for it in self.items]
 
+    def get_file_entries(self) -> list[tuple[str, str]]:
+        with self._lock:
+            return [(it["path"], it["name"]) for it in self.items]
+
     def get_state(self) -> dict[str, Any]:
         with self._lock:
             return {
