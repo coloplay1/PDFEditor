@@ -8,6 +8,7 @@ import mimetypes
 import os
 import secrets
 import shutil
+import sys
 import tempfile
 import threading
 import urllib.parse
@@ -45,6 +46,12 @@ from .shell_integration import (
 
 
 def _get_web_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            cand = Path(meipass) / "foldpdf" / "web"
+            if cand.is_dir():
+                return cand
     return Path(__file__).resolve().parent / "web"
 
 

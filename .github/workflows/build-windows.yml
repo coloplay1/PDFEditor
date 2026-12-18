@@ -41,17 +41,29 @@ jobs:
             $ok = $false
             for ($i = 0; $i -lt 30; $i++) {
               Start-Sleep -Milliseconds 500
+              if ($proc.HasExited) {
+                Write-Host "FoldPDF.exe exited early with code $($proc.ExitCode)"
+                break
+              }
               try {
                 $resp = Invoke-RestMethod -Uri "http://127.0.0.1:18945/api/health" -TimeoutSec 2
                 if ($resp.ok -eq $true) {
-                  Write-Host "Smoke test passed: $($resp | ConvertTo-Json -Compress)"
-                  $ok = $true
-                  break
+                  $html = Invoke-WebRequest -Uri "http://127.0.0.1:18945/" -TimeoutSec 2
+                  if ($html.StatusCode -eq 200 -and $html.Content -match "__FOLDPDF_BOOTSTRAP__") {
+                    Write-Host "Smoke test passed: $($resp | ConvertTo-Json -Compress)"
+                    $ok = $true
+                    break
+                  }
                 }
               } catch {}
             }
             if (-not $ok) {
-              throw "FoldPDF.exe did not pass /api/health smoke test within timeout."
+              $logFile = Join-Path $env:LOCALAPPDATA "FoldPDF\logs\foldpdf.log"
+              if (Test-Path $logFile) {
+                Write-Host "=== foldpdf.log ==="
+                Get-Content $logFile -Tail 60
+              }
+              throw "FoldPDF.exe did not pass /api/health + UI smoke test."
             }
           } finally {
             if ($proc -and -not $proc.HasExited) {

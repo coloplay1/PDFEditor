@@ -27,13 +27,14 @@ def _setup_logging() -> Path:
     log_dir = get_runtime_dir() / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "foldpdf.log"
+    handlers: list[logging.Handler] = [logging.FileHandler(log_file, encoding="utf-8")]
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler(sys.stderr))
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[
-            logging.FileHandler(log_file, encoding="utf-8"),
-            logging.StreamHandler(sys.stderr),
-        ],
+        handlers=handlers,
+        force=True,
     )
     return log_file
 
@@ -200,7 +201,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 app_state.emit_event("merge", {"count": app_state.merge_queue.get_state()["count"]})
 
         if args.serve_only:
-            print(f"FoldPDF server ready: {url}", flush=True)
+            logging.info("FoldPDF server ready: %s", url)
+            if sys.stdout is not None:
+                print(f"FoldPDF server ready: {url}", flush=True)
             try:
                 import time
 
@@ -212,7 +215,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         opened_native = False if args.browser else _launch_desktop_window(url, app_state)
         if not opened_native:
             webbrowser.open(url)
-            print(f"{APP_NAME} 已於瀏覽器啟動：{url}（關閉此視窗或按 Ctrl+C 結束）", flush=True)
+            logging.info("%s started in browser: %s", APP_NAME, url)
+            if sys.stdout is not None:
+                print(f"{APP_NAME} 已於瀏覽器啟動：{url}（關閉此視窗或按 Ctrl+C 結束）", flush=True)
             try:
                 import time
 

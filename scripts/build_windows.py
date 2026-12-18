@@ -35,7 +35,7 @@ def main() -> int:
     shutil.rmtree(dist_dir, ignore_errors=True)
     shutil.rmtree(build_dir, ignore_errors=True)
 
-    entry = ROOT / "foldpdf" / "__main__.py"
+    entry = ROOT / "launcher.py"
     sep = ";" if sys.platform == "win32" else ":"
 
     cmd = [
