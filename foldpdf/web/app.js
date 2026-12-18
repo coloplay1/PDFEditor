@@ -58,6 +58,7 @@
     scrollSyncRaf: null,
     suppressScrollSyncUntil: 0,
     docFromMerge: false,
+    pendingInsertIndex: null,
     mergeSortReverse: false,
     wmImageBase64: "",
     unprotectFile: null,
@@ -392,6 +393,7 @@
           scrollToPageUid(page.uid, { smooth: true });
         }
       });
+      item.addEventListener("contextmenu", (ev) => openPageContextMenu(ev, page.uid));
 
       item.querySelector(".thumb-check").addEventListener("change", (ev) => {
         if (ev.target.checked) state.selectedUids.add(page.uid);
@@ -450,6 +452,7 @@
       card.querySelector(".org-view-btn").addEventListener("click", () => {
         scrollToPageUid(page.uid, { smooth: false });
       });
+      card.addEventListener("contextmenu", (ev) => openPageContextMenu(ev, page.uid));
 
       card.addEventListener("dragstart", (ev) => {
         dragSrcUid = page.uid;
@@ -703,6 +706,7 @@
           setActivePageIndicator(page.uid, { scrollThumb: true });
         }
       });
+      item.addEventListener("contextmenu", (ev) => openPageContextMenu(ev, page.uid));
 
       if (page.uid === state.currentUid) {
         activeWrapEl = wrap;
@@ -1169,9 +1173,11 @@
     }
   }
 
-  async function runRotate(delta) {
+  async function runRotate(delta, explicitUids = null) {
+    const uids = explicitUids && explicitUids.length ? explicitUids : getTargetUids();
+    if (!uids.length) return;
     try {
-      const res = await apiPost("/api/doc/rotate", { uids: getTargetUids(), delta });
+      const res = await apiPost("/api/doc/rotate", { uids, delta });
       applyDocState(res.document);
       showPreviewBanner("已旋轉頁面（可繼續編輯、復原、列印或儲存）。");
     } catch (err) {
@@ -1179,27 +1185,251 @@
     }
   }
 
-  async function runInsertBlank() {
-    const curIdx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
-    const atIdx = curIdx >= 0 ? curIdx + 1 : state.doc.pages.length;
+  async function runInsertBlank(explicitAtIdx = null) {
+    let atIdx = explicitAtIdx;
+    if (atIdx === null || atIdx === undefined) {
+      const curIdx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
+      atIdx = curIdx >= 0 ? curIdx + 1 : state.doc.pages.length;
+    }
     try {
       const res = await apiPost("/api/doc/insert_blank", { at_index: atIdx, preset: "match" });
+      if (res.document && res.document.pages[atIdx]) {
+        state.currentUid = res.document.pages[atIdx].uid;
+      }
       applyDocState(res.document);
-      showPreviewBanner("已插入空白頁（可繼續編輯、復原、列印或儲存）。");
+      showPreviewBanner(`已於第 ${atIdx + 1} 頁位置插入空白頁（可繼續編輯、復原、列印或儲存）。`);
     } catch (err) {
       toast(err.message, "error");
     }
   }
 
-  async function runDeleteSelected() {
+  async function runInsertFileAt(explicitAtIdx = null) {
+    let atIdx = explicitAtIdx;
+    if (atIdx === null || atIdx === undefined) {
+      const curIdx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
+      atIdx = curIdx >= 0 ? curIdx + 1 : state.doc.pages.length;
+    }
+    if (BOOT.hasNativeDialogs) {
+      setLoading(true, "等待選擇要插入的檔案…");
+      try {
+        const res = await apiPost("/api/dialogs/pick_insert_file", { at_index: atIdx });
+        if (res.cancelled) return;
+        if (res.document) {
+          if (res.document.pages[atIdx]) {
+            state.currentUid = res.document.pages[atIdx].uid;
+          }
+          applyDocState(res.document);
+          showPreviewBanner(`已插入 ${res.filename || "檔案"}（可繼續編輯、復原、列印或儲存）。`, "merge", `已插入 ${res.filename || "檔案"}`);
+        }
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      state.pendingInsertIndex = atIdx;
+      $("input-insert-file").value = "";
+      $("input-insert-file").click();
+    }
+  }
+
+  async function runDeleteSelected(explicitUids = null) {
+    const uids = explicitUids && explicitUids.length ? explicitUids : getTargetUids();
+    if (!uids.length) return;
     try {
-      const res = await apiPost("/api/doc/delete", { uids: getTargetUids() });
+      const res = await apiPost("/api/doc/delete", { uids });
       state.selectedUids.clear();
       applyDocState(res.document);
-      showPreviewBanner("已刪除選取頁面（可按「復原」還原）。");
+      showPreviewBanner(`已刪除 ${uids.length} 頁（可按「復原」或 Ctrl+Z 還原）。`);
     } catch (err) {
       toast(err.message, "error");
     }
+  }
+
+  function getPageNumbersSpecForUids(uids) {
+    const set = new Set(uids);
+    return state.doc.pages.filter((p) => set.has(p.uid)).map((p) => p.page_number).join(", ");
+  }
+
+  async function runExtractPagesSaveAs(uids) {
+    const spec = getPageNumbersSpecForUids(uids);
+    if (!spec) return;
+    setLoading(true, `正在擷取第 ${spec} 頁並準備另存…`);
+    try {
+      const res = await apiPost("/api/tools/split_extract", {
+        ranges: spec,
+        preview_only: false,
+        apply_to_session: false,
+        use_dialog: BOOT.hasNativeDialogs,
+      });
+      if (res.cancelled) {
+        toast("已取消另存擷取頁面。");
+        return;
+      }
+      if (res.saved_path) {
+        toast(`已將第 ${spec} 頁另存至：${res.saved_path}`, "success");
+      } else if (res.download_url) {
+        triggerDownload(res.download_url, res.filename);
+        toast(`已下載擷取頁面：${res.filename}`, "success");
+      }
+      if (Anim) Anim.showFeedback("split", `已擷取另存第 ${spec} 頁`);
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function runExtractPagesPreview(uids) {
+    const spec = getPageNumbersSpecForUids(uids);
+    if (!spec) return;
+    setLoading(true, `正在擷取第 ${spec} 頁至預覽…`);
+    try {
+      const res = await apiPost("/api/tools/split_extract", {
+        ranges: spec,
+        preview_only: true,
+      });
+      state.selectedUids.clear();
+      if (res.document) applyDocState(res.document, { animateOpen: true, switchToReader: true });
+      showPreviewBanner(`已擷取第 ${spec} 頁至預覽（可復原、列印或另存）。`, "split", `已擷取第 ${spec} 頁`);
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function runExportPagePng(uid, pageNum) {
+    setLoading(true, `正在匯出第 ${pageNum} 頁高畫質 PNG 圖片…`);
+    try {
+      const res = await apiPost("/api/doc/page/export_image", {
+        uid,
+        dpi: 200,
+        use_dialog: BOOT.hasNativeDialogs,
+      });
+      if (res.cancelled) {
+        toast("已取消匯出圖片。");
+        return;
+      }
+      if (res.saved_path) {
+        toast(`已將第 ${pageNum} 頁另存為圖片：${res.saved_path}`, "success");
+      } else if (res.download_url) {
+        triggerDownload(res.download_url, res.filename);
+        toast(`已下載圖片：${res.filename}`, "success");
+      }
+      if (Anim) Anim.showFeedback("save", `第 ${pageNum} 頁已存成 PNG`);
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function closePageContextMenu() {
+    const menu = $("pdf-context-menu");
+    if (menu) menu.classList.add("hidden");
+  }
+
+  function openPageContextMenu(ev, pageUid) {
+    if (!state.doc.has_document) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+
+    const pageIdx = state.doc.pages.findIndex((p) => p.uid === pageUid);
+    if (pageIdx < 0) return;
+    const page = state.doc.pages[pageIdx];
+
+    if (state.currentUid !== pageUid) {
+      setActivePageIndicator(pageUid, { scrollThumb: false });
+    }
+
+    const useMulti = state.selectedUids.size > 1 && state.selectedUids.has(pageUid);
+    const targetUids = useMulti ? [...state.selectedUids] : [pageUid];
+    const targetCount = targetUids.length;
+    const canDelete = state.doc.page_count - targetCount >= 1;
+    const targetLabel = useMulti ? `已選取 ${targetCount} 頁` : `第 ${page.page_number} 頁`;
+
+    const menu = $("pdf-context-menu");
+    if (!menu) return;
+    menu.innerHTML = "";
+
+    const head = document.createElement("div");
+    head.className = "ctx-menu-head";
+    head.innerHTML = `<span>${escapeHtml(targetLabel)}</span><span>共 ${state.doc.page_count} 頁</span>`;
+    menu.appendChild(head);
+
+    const entries = [
+      {
+        ico: "⊞",
+        label: state.centerView === "organize" ? "返回連續閱讀模式" : "編輯與組織頁面（全景排序）",
+        action: () => setCenterView(state.centerView === "organize" ? "reader" : "organize"),
+      },
+      { ico: "↻", label: `向右旋轉 90°（${targetLabel}）`, action: () => runRotate(90, targetUids) },
+      { ico: "↺", label: `向左旋轉 90°（${targetLabel}）`, action: () => runRotate(270, targetUids) },
+      { sep: true },
+      { ico: "＋", label: `在第 ${page.page_number} 頁前方插入空白頁`, action: () => runInsertBlank(pageIdx) },
+      { ico: "＋", label: `在第 ${page.page_number} 頁後方插入空白頁`, action: () => runInsertBlank(pageIdx + 1) },
+      { ico: "📄", label: `在第 ${page.page_number} 頁後方插入檔案…`, action: () => runInsertFileAt(pageIdx + 1) },
+      { sep: true },
+      {
+        ico: "💾",
+        label: useMulti ? `擷取已選取的 ${targetCount} 頁並另存為 PDF…` : `擷取第 ${page.page_number} 頁並另存為 PDF…`,
+        action: () => runExtractPagesSaveAs(targetUids),
+      },
+      {
+        ico: "✂",
+        label: useMulti ? `擷取已選取的 ${targetCount} 頁至預覽` : `擷取第 ${page.page_number} 頁至預覽`,
+        action: () => runExtractPagesPreview(targetUids),
+      },
+      {
+        ico: "🖼",
+        label: `將第 ${page.page_number} 頁另存為高畫質 PNG…`,
+        action: () => runExportPagePng(page.uid, page.page_number),
+      },
+      { sep: true },
+      { ico: "💧", label: "加入浮水印…", action: () => openRightDrawer("watermark") },
+      { ico: "#", label: "加入頁碼與頁首頁尾…", action: () => openRightDrawer("header-footer") },
+      { ico: "⚡", label: "壓縮最佳化…", action: () => openRightDrawer("compress") },
+      { ico: "🖨", label: "列印目前文件…", action: () => printCurrentDocument() },
+      { sep: true },
+      {
+        ico: "✕",
+        label: useMulti ? `刪除已選取的 ${targetCount} 頁` : `刪除第 ${page.page_number} 頁`,
+        danger: true,
+        disabled: !canDelete,
+        action: () => runDeleteSelected(targetUids),
+      },
+    ];
+
+    entries.forEach((entry) => {
+      if (entry.sep) {
+        const hr = document.createElement("div");
+        hr.className = "ctx-sep";
+        menu.appendChild(hr);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ctx-item" + (entry.danger ? " danger" : "");
+      btn.disabled = Boolean(entry.disabled);
+      btn.innerHTML = `<span class="ctx-ico">${entry.ico}</span><span>${escapeHtml(entry.label)}</span>`;
+      btn.addEventListener("click", (clickEv) => {
+        clickEv.stopPropagation();
+        closePageContextMenu();
+        entry.action();
+      });
+      menu.appendChild(btn);
+    });
+
+    menu.classList.remove("hidden");
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    const mw = menu.offsetWidth;
+    const mh = menu.offsetHeight;
+    const left = Math.max(8, Math.min(ev.clientX, window.innerWidth - mw - 8));
+    const top = Math.max(8, Math.min(ev.clientY, window.innerHeight - mh - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
   }
 
   function bindEvents() {
@@ -1372,6 +1602,7 @@
       renderMainPreview(false, { scrollToCurrent: true });
     });
     window.addEventListener("resize", () => {
+      closePageContextMenu();
       if (state.centerView === "reader" && state.zoomMode !== "custom") {
         renderMainPreview(false, { scrollToCurrent: true });
       }
@@ -1380,8 +1611,8 @@
     // Quick page edits & Organize Grid
     $("btn-rotate-left").addEventListener("click", () => runRotate(270));
     $("btn-rotate-right").addEventListener("click", () => runRotate(90));
-    $("btn-insert-blank").addEventListener("click", runInsertBlank);
-    $("btn-insert-file").addEventListener("click", () => { $("input-insert-file").value = ""; $("input-insert-file").click(); });
+    $("btn-insert-blank").addEventListener("click", () => runInsertBlank());
+    $("btn-insert-file").addEventListener("click", () => runInsertFileAt());
     $("btn-toggle-organize").addEventListener("click", () => {
       setCenterView(state.centerView === "organize" ? "reader" : "organize");
     });
@@ -1398,35 +1629,27 @@
     });
     $("org-rot-l").addEventListener("click", () => runRotate(270));
     $("org-rot-r").addEventListener("click", () => runRotate(90));
-    $("org-insert-blank").addEventListener("click", runInsertBlank);
-    $("org-insert-file").addEventListener("click", () => { $("input-insert-file").value = ""; $("input-insert-file").click(); });
-    $("org-delete").addEventListener("click", runDeleteSelected);
+    $("org-insert-blank").addEventListener("click", () => runInsertBlank());
+    $("org-insert-file").addEventListener("click", () => runInsertFileAt());
+    $("org-delete").addEventListener("click", () => runDeleteSelected());
     $("org-done").addEventListener("click", () => setCenterView("reader"));
-    $("org-extract").addEventListener("click", async () => {
-      const spec = getTargetPageNumbersSpec();
-      if (!spec) return;
-      setLoading(true, "正在抽取選取頁面並載入預覽…");
-      try {
-        const res = await apiPost("/api/tools/split_extract", { ranges: spec, preview_only: true });
-        state.selectedUids.clear();
-        applyDocState(res.document, { animateOpen: true, switchToReader: true });
-        showPreviewBanner(`已抽取第 ${spec} 頁至預覽（可繼續編輯、復原、列印或儲存）。`, "split", `已抽取第 ${spec} 頁`);
-      } catch (err) {
-        toast(err.message, "error");
-      } finally {
-        setLoading(false);
-      }
-    });
+    $("org-extract").addEventListener("click", () => runExtractPagesPreview(getTargetUids()));
 
     $("input-insert-file").addEventListener("change", async (ev) => {
       const f = ev.target.files[0];
       if (!f) return;
       const curIdx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
-      const atIdx = curIdx >= 0 ? curIdx + 1 : state.doc.pages.length;
+      const atIdx = state.pendingInsertIndex !== null
+        ? state.pendingInsertIndex
+        : (curIdx >= 0 ? curIdx + 1 : state.doc.pages.length);
+      state.pendingInsertIndex = null;
       setLoading(true, `正在插入 ${f.name}…`);
       try {
         const b64 = await fileToBase64(f);
         const res = await apiPost("/api/doc/insert", { filename: f.name, data_base64: b64, at_index: atIdx });
+        if (res.document && res.document.pages[atIdx]) {
+          state.currentUid = res.document.pages[atIdx].uid;
+        }
         applyDocState(res.document);
         showPreviewBanner(`已插入 ${f.name}（可繼續編輯、復原、列印或儲存）。`, "merge", `已插入 ${f.name}`);
       } catch (err) {
@@ -1850,9 +2073,14 @@
       if (ev.target.id === "merge-confirm-modal") closeMergeConfirmModal();
     });
 
+    // Dismiss right-click context menu on outside click, scroll, or Escape
+    document.addEventListener("click", closePageContextMenu);
+    document.addEventListener("scroll", closePageContextMenu, true);
+
     // Keyboard shortcuts
     document.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") {
+        closePageContextMenu();
         closeMergeConfirmModal();
         closePasswordModal();
         return;

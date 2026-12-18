@@ -164,8 +164,13 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         win = window_ref.get("win")
         if not win:
             return None
-        if default_filename.lower().endswith(".zip"):
+        lower = default_filename.lower()
+        if lower.endswith(".zip"):
             file_types = ("ZIP 壓縮檔 (*.zip)", "所有檔案 (*.*)")
+        elif lower.endswith(".png"):
+            file_types = ("PNG 圖片 (*.png)", "所有檔案 (*.*)")
+        elif lower.endswith((".jpg", ".jpeg")):
+            file_types = ("JPEG 圖片 (*.jpg)", "所有檔案 (*.*)")
         else:
             file_types = ("PDF 檔案 (*.pdf)", "所有檔案 (*.*)")
         res = win.create_file_dialog(

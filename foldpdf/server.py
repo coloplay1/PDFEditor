@@ -489,6 +489,21 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             q_state = queue.add_paths([f_path], recursive=bool(body.get("recursive", False)))
             return {"cancelled": False, "merge_queue": q_state}
 
+        if path == "/api/dialogs/pick_insert_file":
+            picker = self.app_state.native_dialogs.get("open_pdf")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請直接使用檔案選擇器。")
+            selected = picker()
+            if not selected:
+                return {"cancelled": True}
+            p = selected[0] if isinstance(selected, (list, tuple)) else selected
+            state = session.insert_path(
+                p,
+                at_index=body.get("at_index"),
+                image_page_mode=str(body.get("image_page_mode", "a4")),
+            )
+            return {"cancelled": False, "filename": Path(p).name, "document": state}
+
         # --- Document open & page management ---
         if path == "/api/doc/close":
             return {"document": session.close_document()}
@@ -639,13 +654,43 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 res["document"] = session.get_state()
             return res
 
+        if path == "/api/doc/page/export_image":
+            uid = str(body.get("uid") or "").strip()
+            if not uid:
+                raise PDFEngineError("請指定要匯出的頁面。")
+            st = session.get_state()
+            page_info = next((p for p in st["pages"] if p["uid"] == uid), None)
+            if not page_info:
+                raise PDFEngineError("找不到指定的頁面。")
+            dpi = max(72, min(int(body.get("dpi", 200)), 300))
+            png_bytes = session.render_page(uid, scale=dpi / 72.0)
+            base = Path(session.doc_name or "document").stem
+            default_name = str(body.get("filename") or f"{base}_第{page_info['page_number']}頁.png")
+            if not default_name.lower().endswith(".png"):
+                default_name += ".png"
+            out_tmp = self.app_state.export_dir / f"page_img_{uuid.uuid4().hex[:10]}.png"
+            out_tmp.write_bytes(png_bytes)
+            return self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                mime="image/png",
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+
         # --- File tools (preview-first with undo support) ---
         if path == "/api/tools/split_extract":
             snap = session.materialize_temp_pdf()
             total = session.get_state()["page_count"]
             indices = parse_page_ranges(str(body.get("ranges", "")), total)
             base = Path(session.doc_name or "document").stem
-            default_name = f"{base}_抽取頁面.pdf"
+            raw_fn = str(body.get("filename") or "").strip()
+            if raw_fn:
+                default_name = raw_fn if raw_fn.lower().endswith(".pdf") else f"{raw_fn}.pdf"
+            elif len(indices) == 1:
+                default_name = f"{base}_第{indices[0] + 1}頁.pdf"
+            else:
+                default_name = f"{base}_抽取頁面.pdf"
             out_tmp = self.app_state.export_dir / f"extract_{uuid.uuid4().hex[:10]}.pdf"
             summary = split_pdf_extract(snap, indices, out_tmp)
             preview_only = bool(body.get("preview_only", False))

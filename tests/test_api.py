@@ -158,6 +158,28 @@ def test_api_auth_and_end_to_end_workflow(tmp_path: Path):
         assert cmp_res["summary"]["settings"]["image_dpi"] == 120
         assert cmp_res["document"]["size_bytes"] > 0
 
+        # Single-page PNG export and single-page extract-to-file (used by right-click context menu)
+        page_uid = cmp_res["document"]["pages"][0]["uid"]
+        status, exp_img_body, _ = _req(
+            f"{base}/api/doc/page/export_image",
+            token=tok,
+            payload={"uid": page_uid, "dpi": 150, "use_dialog": False},
+        )
+        assert status == 200
+        exp_img = json.loads(exp_img_body)
+        assert exp_img["filename"].endswith("_第1頁.png")
+        status, exp_png_bytes, exp_png_type = _req(f"{base}{exp_img['download_url']}")
+        assert status == 200 and "image/png" in exp_png_type and exp_png_bytes.startswith(b"\x89PNG")
+
+        ext_save = tmp_path / "single_page_save.pdf"
+        status, ext_body, _ = _req(
+            f"{base}/api/tools/split_extract",
+            token=tok,
+            payload={"ranges": "2", "preview_only": False, "apply_to_session": False, "target_path": str(ext_save)},
+        )
+        assert status == 200 and ext_save.is_file() and ext_save.read_bytes().startswith(b"%PDF-")
+        assert json.loads(ext_body)["filename"].endswith("_第2頁.pdf")
+
         # IPC activate mode without paths succeeds cleanly
         status, act_body, _ = _req(f"{base}/api/ipc/enqueue", token=tok, payload={"mode": "activate", "paths": []})
         assert status == 200 and json.loads(act_body)["mode"] == "activate"

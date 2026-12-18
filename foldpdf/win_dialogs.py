@@ -126,13 +126,19 @@ def save_file_dialog(default_filename: str = "FoldPDF_輸出.pdf") -> Optional[s
     if sys.platform != "win32":
         return None
     clean_name = Path(default_filename or "FoldPDF_輸出.pdf").name
-    is_zip = clean_name.lower().endswith(".zip")
-    filters = (
-        [("ZIP 壓縮檔 (*.zip)", "*.zip"), ("所有檔案 (*.*)", "*.*")]
-        if is_zip
-        else [("PDF 檔案 (*.pdf)", "*.pdf"), ("所有檔案 (*.*)", "*.*")]
-    )
-    def_ext = "zip" if is_zip else "pdf"
+    lower_name = clean_name.lower()
+    if lower_name.endswith(".zip"):
+        filters = [("ZIP 壓縮檔 (*.zip)", "*.zip"), ("所有檔案 (*.*)", "*.*")]
+        def_ext = "zip"
+    elif lower_name.endswith(".png"):
+        filters = [("PNG 圖片 (*.png)", "*.png"), ("所有檔案 (*.*)", "*.*")]
+        def_ext = "png"
+    elif lower_name.endswith((".jpg", ".jpeg")):
+        filters = [("JPEG 圖片 (*.jpg)", "*.jpg"), ("所有檔案 (*.*)", "*.*")]
+        def_ext = "jpg"
+    else:
+        filters = [("PDF 檔案 (*.pdf)", "*.pdf"), ("所有檔案 (*.*)", "*.*")]
+        def_ext = "pdf"
 
     file_buf = ctypes.create_unicode_buffer(clean_name, 4096)
     ofn = OPENFILENAMEW()
