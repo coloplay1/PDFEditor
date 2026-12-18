@@ -74,7 +74,7 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             loc(".doc-tab.active .tab-close").click()
             page.click("#btn-close-tab-save-and-close")
             page.click("#pending-cancel")
-            expect(loc(".doc-tab")).to_have_count(2)
+            expect(loc("#doc-tabs-strip .doc-tab-title")).to_have_text(["A.pdf", "B.pdf"])
             expect(drafts).to_have_count(2)
             page.keyboard.press("Control+s")
             with page.expect_download() as download:
