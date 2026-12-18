@@ -880,6 +880,7 @@ html, body {
   color: var(--text);
 }
 .form-field input:focus, .form-field select:focus { outline: none; border-color: var(--brand-primary); }
+.secret-input { -webkit-text-security: disc; }
 .form-field input[type="color"] { height: 30px; width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; background: var(--surface-subtle); }
 
 .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

@@ -396,6 +396,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         return {
             "cancelled": False,
             "saved_path": saved_to,
+            "download_id": dl_id,
             "download_url": f"/api/download/{dl_id}?token={self.app_state.token}",
             "filename": default_filename,
             "size_bytes": temp_output.stat().st_size,
@@ -439,8 +440,26 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if not selected:
                 return {"cancelled": True}
             p = selected[0] if isinstance(selected, (list, tuple)) else selected
-            state = session.open_path(p)
-            return {"cancelled": False, "document": state}
+            try:
+                state = session.open_path(p)
+                return {"cancelled": False, "document": state}
+            except PasswordRequiredError:
+                return {"cancelled": False, "password_required": True, "path": str(p)}
+
+        if path == "/api/download/save_as":
+            dl_id = str(body.get("download_id") or "").strip()
+            with self.app_state._lock:
+                entry = self.app_state.downloads.get(dl_id)
+            if not entry or not entry[0].is_file():
+                raise PDFEngineError("找不到可儲存的檔案，請重新執行轉換。")
+            file_path, filename, mime = entry
+            return self._save_or_download(
+                file_path,
+                filename,
+                target_path=body.get("target_path"),
+                mime=mime,
+                use_native_save_dialog=bool(body.get("use_dialog", True)),
+            )
 
         if path == "/api/dialogs/pick_merge_files":
             picker = self.app_state.native_dialogs.get("open_merge_files")

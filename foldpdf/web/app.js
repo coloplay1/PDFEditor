@@ -577,11 +577,59 @@
     }
   }
 
+  async function openPathWithPassword(filePath, password = "") {
+    setLoading(true, "正在解鎖並開啟文件…");
+    try {
+      const res = await apiPost("/api/doc/open", { path: filePath, password });
+      state.selectedUids.clear();
+      state.currentUid = null;
+      applyDocState(res.document, { animateOpen: true, switchToReader: true });
+      hidePreviewBanner();
+      if (Anim) Anim.showFeedback("open", `已開啟 ${res.document.doc_name}`);
+    } catch (err) {
+      if (err.code === "PASSWORD_REQUIRED") {
+        setLoading(false);
+        toast("密碼不正確，請重新輸入。", "error");
+        askPassword((pw) => openPathWithPassword(filePath, pw));
+        return;
+      }
+      toast(err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function saveExportById(downloadId, fallbackUrl, fallbackFilename) {
+    if (BOOT.hasNativeDialogs && downloadId) {
+      try {
+        const res = await apiPost("/api/download/save_as", { download_id: downloadId, use_dialog: true });
+        if (res.cancelled) {
+          toast("已取消儲存。");
+          return;
+        }
+        if (res.saved_path) {
+          toast(`已儲存至：${res.saved_path}`, "success");
+          if (Anim) Anim.showFeedback("save", "檔案已儲存完成");
+          return;
+        }
+      } catch (err) {
+        toast(err.message, "error");
+        return;
+      }
+    }
+    triggerDownload(fallbackUrl, fallbackFilename);
+  }
+
   async function openNativeOrBrowserFile() {
     if (BOOT.hasNativeDialogs) {
       try {
         const res = await apiPost("/api/dialogs/pick_open_pdf");
-        if (!res.cancelled && res.document) {
+        if (res.cancelled) return;
+        if (res.password_required && res.path) {
+          askPassword((pw) => openPathWithPassword(res.path, pw));
+          return;
+        }
+        if (res.document) {
           state.selectedUids.clear();
           state.currentUid = null;
           applyDocState(res.document, { animateOpen: true, switchToReader: true });
@@ -1110,8 +1158,10 @@
           preview_only: true,
         });
         if (Anim) Anim.showFeedback("split", `已拆分為 ${res.summary.count} 份 PDF`);
-        $("split-result-box").innerHTML = `<div>已拆分為 <strong>${res.summary.count} 份 PDF</strong>（${formatBytes(res.size_bytes)}）</div><a href="${res.download_url}" download="${escapeHtml(res.filename)}">點此下載 ${escapeHtml(res.filename)}</a>`;
-        $("split-result-box").classList.remove("hidden");
+        const box = $("split-result-box");
+        box.innerHTML = `<div>已拆分為 <strong>${res.summary.count} 份 PDF</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-split-zip">另存 ${escapeHtml(res.filename)}</button>`;
+        box.classList.remove("hidden");
+        $("btn-save-split-zip").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -1206,7 +1256,7 @@
       }
     });
 
-    // PDF to Images drawer (user clicks download when ready)
+    // PDF to Images drawer (native Save As on Windows)
     $("btn-run-to-images").addEventListener("click", async () => {
       setLoading(true, "正在產生高畫質圖片壓縮包…");
       try {
@@ -1217,8 +1267,10 @@
           preview_only: true,
         });
         if (Anim) Anim.showFeedback("save", `已轉出 ${res.summary.count} 張圖片`);
-        $("img-result-box").innerHTML = `<div>已產生 <strong>${res.summary.count} 張圖片</strong>（${formatBytes(res.size_bytes)}）</div><a href="${res.download_url}" download="${escapeHtml(res.filename)}">點此下載 ${escapeHtml(res.filename)}</a>`;
-        $("img-result-box").classList.remove("hidden");
+        const box = $("img-result-box");
+        box.innerHTML = `<div>已產生 <strong>${res.summary.count} 張圖片</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-img-zip">另存 ${escapeHtml(res.filename)}</button>`;
+        box.classList.remove("hidden");
+        $("btn-save-img-zip").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -1226,7 +1278,7 @@
       }
     });
 
-    // Security drawer
+    // Security drawer (native Save As on Windows)
     $("btn-run-protect").addEventListener("click", async () => {
       setLoading(true, "正在建立 AES-256 加密 PDF…");
       try {
@@ -1239,8 +1291,10 @@
           preview_only: true,
         });
         if (Anim) Anim.showFeedback("save", "AES-256 加密檔案已備妥");
-        $("sec-result-box").innerHTML = `<div><strong>AES-256 加密完成</strong>（${formatBytes(res.size_bytes)}）</div><a href="${res.download_url}" download="${escapeHtml(res.filename)}">點此下載加密檔 ${escapeHtml(res.filename)}</a>`;
-        $("sec-result-box").classList.remove("hidden");
+        const box = $("sec-result-box");
+        box.innerHTML = `<div><strong>AES-256 加密完成</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-sec-pdf">另存加密檔 ${escapeHtml(res.filename)}</button>`;
+        box.classList.remove("hidden");
+        $("btn-save-sec-pdf").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
       } catch (err) {
         toast(err.message, "error");
       } finally {

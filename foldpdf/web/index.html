@@ -62,7 +62,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.3.0</span>
+        <span class="muted" id="app-version">v0.3.1</span>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -500,8 +500,8 @@
             <div class="drawer-section" id="drawer-security">
               <div class="sub-card">
                 <h4>AES-256 密碼保護</h4>
-                <div class="form-field"><label for="sec-user-pw">開啟密碼</label><input type="password" id="sec-user-pw" autocomplete="new-password" /></div>
-                <div class="form-field"><label for="sec-owner-pw">權限密碼（選填）</label><input type="password" id="sec-owner-pw" autocomplete="new-password" /></div>
+                <div class="form-field"><label for="sec-user-pw">開啟密碼</label><input type="text" class="secret-input" id="sec-user-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" /></div>
+                <div class="form-field"><label for="sec-owner-pw">權限密碼（選填）</label><input type="text" class="secret-input" id="sec-owner-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" /></div>
                 <label class="check-row"><input type="checkbox" id="sec-allow-print" checked /> 允許列印</label>
                 <label class="check-row"><input type="checkbox" id="sec-allow-copy" checked /> 允許複製文字</label>
                 <label class="check-row"><input type="checkbox" id="sec-allow-modify" /> 允許修改</label>
@@ -513,7 +513,7 @@
                   <button class="btn btn-secondary" id="btn-pick-unprotect-file">選加密 PDF（選填）</button>
                 </div>
                 <div class="muted" id="unprotect-file-label" style="margin-bottom:8px;">使用目前開啟的文件</div>
-                <div class="form-field"><label for="sec-unlock-pw">原檔案密碼</label><input type="password" id="sec-unlock-pw" autocomplete="off" /></div>
+                <div class="form-field"><label for="sec-unlock-pw">原檔案密碼</label><input type="text" class="secret-input" id="sec-unlock-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" /></div>
                 <button class="btn btn-secondary btn-block" id="btn-run-unprotect">解除密碼並載入預覽</button>
               </div>
               <div class="result-box hidden" id="sec-result-box"></div>
@@ -576,7 +576,7 @@
     <div class="modal-card">
       <h3>此 PDF 受密碼保護</h3>
       <p class="muted">請輸入開啟密碼以解鎖文件：</p>
-      <input type="password" id="modal-password-input" placeholder="輸入密碼" />
+      <input type="text" class="secret-input" id="modal-password-input" placeholder="輸入密碼" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
       <div class="modal-actions">
         <button class="btn btn-secondary" id="btn-pw-cancel">取消</button>
         <button class="btn btn-primary" id="btn-pw-submit">確認開啟</button>

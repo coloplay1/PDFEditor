@@ -209,7 +209,9 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         return True
     except Exception:
         logging.exception("WebView2 原生視窗啟動失敗，將嘗試獨立 App 視窗模式。")
-        app_state.native_dialogs = {}
+        from .win_dialogs import build_native_dialogs
+
+        app_state.native_dialogs = build_native_dialogs()
         return False
 
 
@@ -227,6 +229,7 @@ def _launch_frameless_app_fallback(url: str) -> Optional[subprocess.Popen]:
         "--window-size=1320,860",
         "--no-first-run",
         "--no-default-browser-check",
+        "--disable-features=PasswordManagerOnboarding,AutofillServerCommunication",
     ]
     try:
         return subprocess.Popen(cmd)
@@ -294,7 +297,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if try_forward_with_retry(mode or "merge", initial_paths, wait_seconds=3.0):
                 return 0
 
-    app_state = FoldPDFAppState()
+    from .win_dialogs import build_native_dialogs
+
+    app_state = FoldPDFAppState(native_dialogs=build_native_dialogs())
     server = FoldPDFServer(port=args.port, app_state=app_state)
     url = server.start()
     _wait_server_ready(server.port)

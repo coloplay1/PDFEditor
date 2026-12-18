@@ -123,6 +123,19 @@ def test_api_auth_and_end_to_end_workflow(tmp_path: Path):
         status, inline_pdf, inline_type = _req(f"{base}/api/doc/inline.pdf?token={tok}")
         assert status == 200 and "application/pdf" in inline_type and inline_pdf.startswith(b"%PDF-")
 
+        # Verify /api/download/save_as copies exported artifact to target path
+        saved_copy = tmp_path / "saved_via_dialog.pdf"
+        status, save_as_body, _ = _req(
+            f"{base}/api/download/save_as",
+            token=tok,
+            payload={"download_id": wm_prev["download_id"], "target_path": str(saved_copy), "use_dialog": False},
+        )
+        assert status == 200 and saved_copy.is_file() and saved_copy.read_bytes().startswith(b"%PDF-")
+
+        # Verify index.html uses CSS-masked text inputs instead of type="password" (no Edge password manager popup)
+        status, index_html, _ = _req(f"{base}/")
+        assert status == 200 and b'type="password"' not in index_html
+
         # Undo & close document
         status, undo_body, _ = _req(f"{base}/api/doc/undo", token=tok, payload={})
         assert status == 200 and json.loads(undo_body)["document"]["page_count"] == 6

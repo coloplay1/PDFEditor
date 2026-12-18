@@ -144,10 +144,10 @@ def build_svgs() -> None:
     )
     (BRAND_DIR / "Logo-dark.svg").write_text(logo_dark_svg, encoding="utf-8")
 
-    # 4. AppIcon.svg (rounded squircle Dark #0B2239 + centered FoldPDF mark)
+    # 4. AppIcon.svg (rounded white squircle + subtle border + centered FoldPDF mark)
     app_icon_svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FoldPDF App Icon">\n'
-        f'  <rect x="24" y="24" width="464" height="464" rx="104" fill="{C_DARK}"/>\n'
+        f'  <rect x="24" y="24" width="464" height="464" rx="104" fill="{C_WHITE}" stroke="#DCE3EC" stroke-width="10"/>\n'
         f'{_svg_mark_group(64, 58, 3.2)}\n'
         '</svg>\n'
     )
@@ -209,7 +209,7 @@ def build_svgs() -> None:
 
 
 def _render_app_icon(size: int) -> Image.Image:
-    """Render crisp supersampled AppIcon (Dark #0B2239 rounded square + FoldPDF mark)."""
+    """Render crisp supersampled AppIcon (White #FFFFFF rounded square + FoldPDF mark)."""
     ss = 4
     w = size * ss
     img = Image.new("RGBA", (w, w), (0, 0, 0, 0))
@@ -217,7 +217,14 @@ def _render_app_icon(size: int) -> Image.Image:
 
     pad = int(w * (24 / 512))
     radius = int(w * (104 / 512))
-    draw.rounded_rectangle([pad, pad, w - pad, w - pad], radius=radius, fill=_hex_rgba(C_DARK))
+    border_w = max(2, int(w * (10 / 512)))
+    draw.rounded_rectangle(
+        [pad, pad, w - pad, w - pad],
+        radius=radius,
+        fill=_hex_rgba(C_WHITE),
+        outline=_hex_rgba("#CBD5E1"),
+        width=border_w,
+    )
 
     scale = (w / 512.0) * 3.2
     _draw_mark_pil(draw, ox=w * (64 / 512.0), oy=w * (58 / 512.0), scale=scale)

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FoldPDF App Icon">
-  <rect x="24" y="24" width="464" height="464" rx="104" fill="#0B2239"/>
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="#FFFFFF" stroke="#DCE3EC" stroke-width="10"/>
   <g id="foldpdf-mark" transform="translate(64 58) scale(3.2)">
     <polygon points="14,18 60,44 60,104 14,78" fill="#00B8A5"/>
     <polygon points="60,44 106,18 106,78 60,104" fill="#00695F"/>
