@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+from collections import OrderedDict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,6 +33,7 @@ from .editor_ops import (
     search_pdf_text,
 )
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
+from .ipc import get_runtime_dir
 from .office_converter import detect_office_capabilities
 from .pdf_engine import (
     PDFEngineError,
@@ -77,7 +79,30 @@ def _get_brand_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "brand"
 
 
-from collections import OrderedDict
+_THEME_MODES = ("system", "light", "dark")
+
+
+def _read_theme() -> str:
+    """The web view has a new origin on each launch, but the user does not."""
+    try:
+        value = (get_runtime_dir() / "theme.txt").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return "system"
+    return value if value in _THEME_MODES else "system"
+
+
+def _save_theme(mode: str) -> None:
+    if mode not in _THEME_MODES:
+        raise PDFEngineError("不支援的色彩主題。")
+    path = get_runtime_dir() / "theme.txt"
+    # Close the temporary file before replacing it on Windows.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as fp:
+        tmp = Path(fp.name)
+    try:
+        tmp.write_text(mode, encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 class FoldPDFAppState:
@@ -315,6 +340,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     "appName": APP_NAME,
                     "version": APP_VERSION,
                     "tagline": APP_TAGLINE,
+                    "themeMode": _read_theme(),
                     "hasNativeDialogs": bool(self.app_state.native_dialogs),
                 },
                 ensure_ascii=False,
@@ -581,6 +607,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise PDFEngineError("文件已切換，請回到原分頁再操作。")
             session = self.app_state.session
         queue = self.app_state.merge_queue
+
+        if path == "/api/preferences/theme":
+            mode = body.get("mode")
+            try:
+                _save_theme(mode)
+            except OSError as exc:
+                raise PDFEngineError("無法儲存主題，請檢查本機設定資料夾的寫入權限。") from exc
+            return {"mode": mode}
 
         # --- Keep-alive heartbeat & graceful shutdown for standalone app window ---
         if path == "/api/heartbeat":

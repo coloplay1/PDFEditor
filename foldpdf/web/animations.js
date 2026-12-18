@@ -5,7 +5,7 @@
  * - Reduced-motion aware (respects OS prefers-reduced-motion and user setting)
  */
 (() => {
-  const PREF_THEME_KEY = "foldpdf.theme";
+  let themeMode = window.__FOLDPDF_BOOTSTRAP__?.themeMode || "system";
   const PREF_MOTION_KEY = "foldpdf.reducedMotion";
 
   const FEEDBACK_SVGS = {
@@ -41,7 +41,7 @@
   };
 
   function getStoredThemeMode() {
-    return localStorage.getItem(PREF_THEME_KEY) || "system";
+    return themeMode;
   }
 
   function resolveTheme(mode) {
@@ -53,7 +53,7 @@
 
   function applyTheme(mode) {
     const cleanMode = mode === "dark" || mode === "light" ? mode : "system";
-    localStorage.setItem(PREF_THEME_KEY, cleanMode);
+    themeMode = cleanMode;
     const resolved = resolveTheme(cleanMode);
     document.documentElement.setAttribute("data-theme", resolved);
     return { mode: cleanMode, resolved };
@@ -82,6 +82,7 @@
       window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
         if (getStoredThemeMode() === "system") {
           applyTheme("system");
+          window.dispatchEvent(new Event("foldpdf-theme-changed"));
         }
       });
     }
