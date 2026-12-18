@@ -155,6 +155,39 @@ class DocumentSession:
         staged.write_bytes(data)
         return self.open_path(staged, password=password, display_name=Path(filename).stem + ".pdf")
 
+    def replace_with_pdf(self, pdf_path: str | Path, display_name: Optional[str] = None) -> dict[str, Any]:
+        """Replace current pages with a newly processed PDF while preserving Undo history."""
+        p = Path(pdf_path)
+        if not p.is_file():
+            raise PDFEngineError(f"找不到處理後的檔案：{p}")
+        with self._lock:
+            src_id, info = self._register_source_pdf(p)
+            if self.pages:
+                self._push_history()
+            self.pages = [
+                {
+                    "uid": uuid.uuid4().hex[:10],
+                    "source_id": src_id,
+                    "page_index": page_info["index"],
+                    "rotation": 0,
+                    "is_blank": False,
+                    "width": page_info["width"],
+                    "height": page_info["height"],
+                }
+                for page_info in info["pages"]
+            ]
+            if display_name:
+                self.doc_name = display_name
+            if info.get("bookmarks"):
+                self.bookmarks = list(info["bookmarks"])
+            self.dirty = True
+            return self.get_state()
+
+    def close_document(self) -> dict[str, Any]:
+        with self._lock:
+            self._clear_doc_state()
+            return self.get_state()
+
     def insert_path(
         self,
         path: str | Path,

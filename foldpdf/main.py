@@ -235,6 +235,41 @@ def _launch_frameless_app_fallback(url: str) -> Optional[subprocess.Popen]:
         return None
 
 
+def _wait_server_ready(port: int, timeout: float = 5.0) -> None:
+    """Wait until local HTTP server is actively accepting connections before opening window."""
+    import time
+    import urllib.request
+
+    deadline = time.time() + timeout
+    url = f"http://127.0.0.1:{port}/api/health"
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=0.5) as resp:
+                if resp.status == 200:
+                    return
+        except Exception:
+            time.sleep(0.05)
+
+
+def _wait_for_app_window_session(app_proc: subprocess.Popen, app_state: FoldPDFAppState) -> None:
+    """Keep local server alive even when Edge spawns a new profile process on first launch."""
+    import time
+
+    started = time.time()
+    while not app_state.shutdown_event.is_set():
+        time.sleep(0.5)
+        now = time.time()
+        hb = app_state.last_heartbeat
+        # If frontend has sent heartbeats, stay alive until heartbeat goes silent > 12s
+        if hb > 0:
+            if (now - hb) > 12.0 and app_proc.poll() is not None:
+                return
+            continue
+        # Before first heartbeat arrives, allow generous grace period (20s) for first-run profile setup
+        if (now - started) > 20.0 and app_proc.poll() is not None:
+            return
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
 
@@ -262,6 +297,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     app_state = FoldPDFAppState()
     server = FoldPDFServer(port=args.port, app_state=app_state)
     url = server.start()
+    _wait_server_ready(server.port)
 
     try:
         if not args.serve_only and not args.no_ipc:
@@ -297,7 +333,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             app_proc = None if args.browser else _launch_frameless_app_fallback(url)
             if app_proc is not None:
                 logging.info("%s started in standalone Edge/Chrome app window: %s", APP_NAME, url)
-                app_proc.wait()
+                _wait_for_app_window_session(app_proc, app_state)
                 return 0
 
             webbrowser.open(url)
@@ -307,7 +343,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             try:
                 import time
 
-                while True:
+                while not app_state.shutdown_event.is_set():
                     time.sleep(1.0)
             except KeyboardInterrupt:
                 return 0

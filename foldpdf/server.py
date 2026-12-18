@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import uuid
 from http import HTTPStatus
@@ -86,6 +87,8 @@ class FoldPDFAppState:
         self._lock = threading.RLock()
         self.event_seq: int = 0
         self.last_event: dict[str, Any] = {}
+        self.last_heartbeat: float = 0.0
+        self.shutdown_event = threading.Event()
 
     def close(self) -> None:
         self.session.close()
@@ -264,6 +267,61 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self._send_bytes(png, "image/png")
                 return
 
+            if path == "/api/doc/inline.pdf":
+                snap = self.app_state.session.materialize_temp_pdf()
+                self._send_bytes(
+                    snap.read_bytes(),
+                    "application/pdf",
+                    extra_headers={"Content-Disposition": "inline; filename=\"FoldPDF_preview.pdf\""},
+                )
+                return
+
+            if path == "/api/doc/print_view":
+                st = self.app_state.session.get_state()
+                if not st["has_document"]:
+                    self._send_json({"error": "目前沒有可列印的文件"}, status=400)
+                    return
+                tok_q = urllib.parse.quote(self.app_state.token)
+                pages_html = "\n".join(
+                    f'<div class="print-page"><img src="/api/doc/page/{urllib.parse.quote(p["uid"])}/render?scale=2.2&rot={p["rotation"]}&token={tok_q}" alt="Page {p["page_number"]}" /></div>'
+                    for p in st["pages"]
+                )
+                doc_title = (st["doc_name"] or "FoldPDF").replace("<", "&lt;").replace(">", "&gt;")
+                html_doc = f"""<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <title>列印 — {doc_title}</title>
+  <style>
+    @page {{ margin: 0; }}
+    html, body {{ margin: 0; padding: 0; background: #fff; }}
+    .print-page {{ page-break-after: always; break-after: page; display: flex; justify-content: center; align-items: center; width: 100%; }}
+    .print-page:last-child {{ page-break-after: auto; break-after: auto; }}
+    .print-page img {{ max-width: 100%; height: auto; display: block; }}
+  </style>
+</head>
+<body>
+  {pages_html}
+  <script>
+    (function() {{
+      var imgs = Array.prototype.slice.call(document.images);
+      var left = imgs.length;
+      function done() {{
+        left--;
+        if (left <= 0) {{ setTimeout(function() {{ window.focus(); window.print(); }}, 150); }}
+      }}
+      if (left === 0) {{ window.print(); return; }}
+      imgs.forEach(function(img) {{
+        if (img.complete) done();
+        else {{ img.onload = done; img.onerror = done; }}
+      }});
+    }})();
+  </script>
+</body>
+</html>"""
+                self._send_bytes(html_doc.encode("utf-8"), "text/html; charset=utf-8")
+                return
+
             if path.startswith("/api/download/"):
                 dl_id = path.split("/api/download/", 1)[1].strip("/")
                 with self.app_state._lock:
@@ -347,6 +405,15 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         session = self.app_state.session
         queue = self.app_state.merge_queue
 
+        # --- Keep-alive heartbeat & graceful shutdown for standalone app window ---
+        if path == "/api/heartbeat":
+            self.app_state.last_heartbeat = time.time()
+            return {"ok": True}
+
+        if path == "/api/shutdown":
+            self.app_state.shutdown_event.set()
+            return {"ok": True}
+
         # --- IPC from secondary processes ---
         if path == "/api/ipc/enqueue":
             mode = body.get("mode", "merge")
@@ -397,6 +464,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"cancelled": False, "merge_queue": q_state}
 
         # --- Document open & page management ---
+        if path == "/api/doc/close":
+            return {"document": session.close_document()}
+
         if path == "/api/doc/open":
             password = str(body.get("password", ""))
             if body.get("path"):
@@ -529,18 +599,21 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 image_page_mode=str(body.get("image_page_mode", "a4")),
                 skip_errors=bool(body.get("skip_errors", False)),
             )
+            preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 out_tmp,
                 default_name,
-                target_path=body.get("target_path"),
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
-            if body.get("open_after_merge") and not res.get("cancelled"):
+            if (preview_only or body.get("open_after_merge")) and not res.get("cancelled"):
                 res["document"] = session.open_path(out_tmp, display_name=default_name)
+                session.dirty = True
+                res["document"] = session.get_state()
             return res
 
-        # --- File tools (operating on currently open document) ---
+        # --- File tools (preview-first with undo support) ---
         if path == "/api/tools/split_extract":
             snap = session.materialize_temp_pdf()
             total = session.get_state()["page_count"]
@@ -549,13 +622,16 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             default_name = f"{base}_抽取頁面.pdf"
             out_tmp = self.app_state.export_dir / f"extract_{uuid.uuid4().hex[:10]}.pdf"
             summary = split_pdf_extract(snap, indices, out_tmp)
+            preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 out_tmp,
                 default_name,
-                target_path=body.get("target_path"),
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
+            if preview_only or body.get("apply_to_session"):
+                res["document"] = session.replace_with_pdf(out_tmp, display_name=default_name)
             return res
 
         if path == "/api/tools/split_every_n":
@@ -565,12 +641,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             split_dir = self.app_state.export_dir / f"split_{uuid.uuid4().hex[:10]}"
             zip_tmp = self.app_state.export_dir / f"split_{uuid.uuid4().hex[:10]}.zip"
             summary = split_pdf_every_n(snap, every_n, split_dir, base_name=base, zip_output=zip_tmp)
+            preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 zip_tmp,
                 f"{base}_拆分結果.zip",
-                target_path=body.get("target_path"),
+                target_path=None if preview_only else body.get("target_path"),
                 mime="application/zip",
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
             return res
@@ -595,22 +672,23 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 font_size=float(body.get("font_size", 36)),
                 opacity=float(body.get("opacity", 0.22)),
                 angle=float(body.get("angle", 35)),
-                color=str(body.get("color", "#64748b")),
+                color=str(body.get("color", "#00695F")),
                 tiled=bool(body.get("tiled", False)),
                 image_scale=float(body.get("image_scale", 0.35)),
                 page_indices=indices,
             )
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_浮水印.pdf"
+            preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 out_tmp,
                 default_name,
-                target_path=body.get("target_path"),
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
-            if body.get("apply_to_session") and not res.get("cancelled"):
-                res["document"] = session.open_path(out_tmp, display_name=session.doc_name or default_name)
+            if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
+                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
             return res
 
         if path == "/api/tools/header_footer":
@@ -631,20 +709,21 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 start_number=int(body.get("start_number", 1)),
                 font_size=float(body.get("font_size", 10)),
                 margin_pt=float(body.get("margin_pt", 28)),
-                color=str(body.get("color", "#334155")),
+                color=str(body.get("color", "#202124")),
                 page_indices=indices,
             )
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_頁碼.pdf"
+            preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 out_tmp,
                 default_name,
-                target_path=body.get("target_path"),
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
-            if body.get("apply_to_session") and not res.get("cancelled"):
-                res["document"] = session.open_path(out_tmp, display_name=session.doc_name or default_name)
+            if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
+                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
             return res
 
         if path == "/api/tools/compress":
@@ -654,13 +733,16 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             summary = compress_pdf(snap, out_tmp, level=level)
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_壓縮.pdf"
+            preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 out_tmp,
                 default_name,
-                target_path=body.get("target_path"),
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
+            if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
+                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
             return res
 
         if path == "/api/tools/protect":
@@ -677,17 +759,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_加密.pdf"
+            preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 out_tmp,
                 default_name,
-                target_path=body.get("target_path"),
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
             return res
 
         if path == "/api/tools/unprotect":
-            # Can either unprotect an uploaded/selected file directly or export current unlocked session
             pw = str(body.get("password", ""))
             if body.get("data_base64"):
                 src_tmp = self.app_state.export_dir / f"locked_{uuid.uuid4().hex[:10]}.pdf"
@@ -705,13 +787,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 out_tmp = self.app_state.export_dir / f"unlocked_{uuid.uuid4().hex[:10]}.pdf"
                 summary = unprotect_pdf(snap, out_tmp, password="")
             default_name = f"{base}_已解除密碼.pdf"
+            preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 out_tmp,
                 default_name,
-                target_path=body.get("target_path"),
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                target_path=None if preview_only else body.get("target_path"),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
+            if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
+                res["document"] = session.open_path(out_tmp, display_name=default_name)
+                session.dirty = True
+                res["document"] = session.get_state()
             return res
 
         if path == "/api/tools/to_images":
@@ -733,12 +820,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 base_name=base,
                 zip_output=zip_tmp,
             )
+            preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 zip_tmp,
                 f"{base}_圖片匯出.zip",
-                target_path=body.get("target_path"),
+                target_path=None if preview_only else body.get("target_path"),
                 mime="application/zip",
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
             return res

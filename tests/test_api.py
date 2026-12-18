@@ -101,5 +101,32 @@ def test_api_auth_and_end_to_end_workflow(tmp_path: Path):
         merged_uid = m_res["document"]["pages"][3]["uid"]
         status, png_merged, _ = _req(f"{base}/api/doc/page/{merged_uid}/render?scale=1.0&token={tok}")
         assert status == 200 and png_merged.startswith(b"\x89PNG\r\n\x1a\n")
+
+        # Heartbeat updates server timestamp
+        status, hb_body, _ = _req(f"{base}/api/heartbeat", token=tok, payload={})
+        assert status == 200 and json.loads(hb_body)["ok"] is True
+        assert state.last_heartbeat > 0
+
+        # Preview-first watermark keeps undo history
+        status, wm_prev_body, _ = _req(
+            f"{base}/api/tools/watermark",
+            token=tok,
+            payload={"text": "預覽浮水印", "preview_only": True},
+        )
+        assert status == 200
+        wm_prev = json.loads(wm_prev_body)
+        assert wm_prev["document"]["can_undo"] is True
+
+        # Print view & inline PDF endpoints work
+        status, print_html, _ = _req(f"{base}/api/doc/print_view?token={tok}")
+        assert status == 200 and b"window.print()" in print_html
+        status, inline_pdf, inline_type = _req(f"{base}/api/doc/inline.pdf?token={tok}")
+        assert status == 200 and "application/pdf" in inline_type and inline_pdf.startswith(b"%PDF-")
+
+        # Undo & close document
+        status, undo_body, _ = _req(f"{base}/api/doc/undo", token=tok, payload={})
+        assert status == 200 and json.loads(undo_body)["document"]["page_count"] == 6
+        status, close_body, _ = _req(f"{base}/api/doc/close", token=tok, payload={})
+        assert status == 200 and json.loads(close_body)["document"]["has_document"] is False
     finally:
         server.stop()
