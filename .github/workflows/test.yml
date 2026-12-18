@@ -34,4 +34,14 @@ jobs:
       - name: Run pytest suite
         env:
           FOLDPDF_BROWSER_TEST: "1"
+          FOLDPDF_UI_SHOTS: "1"
         run: pytest -v
+
+      - name: Capture editor layout with synthetic PDF
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-screenshots
+          path: test-results/*.png
+          retention-days: 5
+          if-no-files-found: ignore

@@ -16,7 +16,7 @@ let current = "a";
 const api = new Function("document", "hostStub", "return " +
   src.slice(src.indexOf("(function ()"), src.indexOf("  window.FoldPDFEditor =")) + `
   host = hostStub;
-  renderOverlayForPage = updateFloatingBar = updateSelectedBlockButtons = () => {};
+  renderOverlayForPage = syncFontFormatUI = updateFloatingBar = updateSelectedBlockButtons = () => {};
   return {ed, bindBrush, selectAllCurrentPageBlocks, applyFormatToSelectedBlocks,
     fetchTextBlocksForUid, upsertTextEditForBlock};
 })();`)(documentStub, host);

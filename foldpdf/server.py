@@ -773,15 +773,27 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if not default_name.lower().endswith(".pdf"):
                 default_name += ".pdf"
             out_tmp = self.app_state.export_dir / f"save_{uuid.uuid4().hex[:10]}.pdf"
-            session.export_assembled_pdf(out_tmp, mark_clean=False)
+            annotations = body.get("annotations") or []
+            if annotations:
+                snap = session.materialize_temp_pdf()
+                try:
+                    apply_annotations(snap, out_tmp, annotations)
+                finally:
+                    snap.unlink(missing_ok=True)
+            else:
+                session.export_assembled_pdf(out_tmp, mark_clean=False)
             res = self._save_or_download(
                 out_tmp,
                 default_name,
                 target_path=body.get("target_path"),
                 use_native_save_dialog=bool(body.get("use_dialog", False)),
             )
-            if not res.get("cancelled") and res.get("saved_path"):
+            if not res.get("cancelled") and (res.get("saved_path") or res.get("download_url")):
+                if annotations:
+                    session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
                 session.dirty = False
+            elif res.get("cancelled"):
+                out_tmp.unlink(missing_ok=True)
             res["document"] = session.get_state()
             return res
 

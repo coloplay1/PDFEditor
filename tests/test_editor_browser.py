@@ -1,5 +1,6 @@
 """Exercise the shipped HTML, JS and server together on the Linux CI runner."""
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -29,20 +30,29 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome", headless=True)
-            page = browser.new_page(viewport={"width": 1720, "height": 960})
+            page = browser.new_page(viewport={"width": 1285, "height": 845})
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.set_default_timeout(12000)
             page.goto(url)
+            page.on("pageerror", lambda e: print("JS error", e))
             loc = page.locator
-            page.click('.rail-item[data-open-drawer="text-edit"]')
+            expect(loc("#right-pane")).to_have_class("right-pane collapsed")
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            expect(loc("#editor-floating-bar")).to_be_hidden()
+            assert loc("#word-format-bar").evaluate("e => e.offsetHeight < 50 && e.scrollWidth <= e.clientWidth")
             page.click("#font-preview-trigger")
             expect(loc(".font-preview-row").first).to_be_visible()
             page.keyboard.press("Escape")
             loc(".overlay-text-block").first.dblclick()
-            expect(loc("#te-modal-text")).to_have_value("Invoice 1234 page 1")
-            page.fill("#te-modal-text", "Invoice 9999 page 1")
-            page.click("#btn-te-modal-ok")
+            inline = loc(".inline-pdf-text")
+            expect(inline).to_have_value("Invoice 1234 page 1")
+            inline.fill("cancelled")
+            page.keyboard.press("Escape")
+            expect(loc(".source-edit")).to_have_count(0)
+            loc(".overlay-text-block").first.dblclick()
+            inline.fill("Invoice 9999 page 1")
+            page.keyboard.press("Enter")
             drafts = loc(".kind-text_edit")
             expect(drafts).to_have_count(1)
             page.click("#btn-te-select-page")
@@ -57,7 +67,32 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             page.click("#btn-te-select-page")
             expect(loc(".reader-page-item.is-current .overlay-text-block.selected")).to_have_count(2)
             expect(loc(".overlay-text-block.selected")).to_have_count(2)
-            page.click("#btn-te-apply-style")
+            page.click("#font-preview-trigger")
+            loc(".font-preview-row").last.hover()
+            expect(drafts).to_have_count(2)
+            page.keyboard.press("Escape")
+            expect(drafts).to_have_count(1)
+            page.click("#font-preview-trigger")
+            loc(".font-preview-row").first.click()
+            expect(loc("#edit-history button")).to_have_count(3)
+            expect(loc("#status-save")).to_have_text("尚未儲存")
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.screenshot(path="test-results/editor.png")
+            page.click("#btn-fmt-bold")
+            expect(drafts.first).to_have_css("font-weight", "700")
+            page.click("#btn-history")
+            expect(loc("#edit-history")).to_be_visible()
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.wait_for_timeout(350)
+                page.screenshot(path="test-results/history.png")
+            loc("#edit-history button").nth(1).click()
+            expect(drafts).to_have_count(1)
+            loc("#edit-history button").nth(2).click()
+            expect(drafts.first).to_have_css("font-weight", "400")
+            page.click("#btn-history")
+            page.select_option("#fmt-font-size", "14")
+            page.keyboard.press("Control+z")
+            expect(loc("#fmt-font-size")).to_have_value("")
             expect(drafts).to_have_count(2)
             expect(drafts.first).to_contain_text("9999")
             page.keyboard.press("Control+z")
@@ -71,14 +106,18 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             page.keyboard.press("Control+y")
             expect(drafts).to_have_count(2)
             expect(drafts.first).to_contain_text("9999")
+            # Simulate cancelling the native Save As picker, not an apply prompt.
+            page.route("**/api/doc/save", lambda r: r.fulfill(json={"cancelled": True}), times=1)
             loc(".doc-tab.active .tab-close").click()
-            page.click("#btn-close-tab-save-and-close")
-            page.click("#pending-cancel")
+            with page.expect_response("**/api/doc/save"):
+                page.click("#btn-close-tab-save-and-close")
+            expect(loc("#loading-overlay")).to_be_hidden()
             expect(loc("#doc-tabs-strip .doc-tab-title")).to_have_text(["A.pdf", "B.pdf"])
             expect(drafts).to_have_count(2)
-            page.keyboard.press("Control+s")
             with page.expect_download() as download:
-                page.click("#pending-apply")
+                page.keyboard.press("Control+s")
+            expect(loc("#pending-save")).to_be_hidden()
+            expect(loc("#status-save")).to_have_text("已儲存")
             assert download.value.path().read_bytes().startswith(b"%PDF")
             expect(drafts).to_have_count(0)
             expect(loc("#btn-undo")).to_be_enabled()
@@ -86,6 +125,26 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             expect(loc("#btn-redo")).to_be_enabled()
             page.click("#btn-redo")
             expect(loc("#btn-undo")).to_be_enabled()
+            expect(loc(".overlay-text-block").first).to_have_attribute("title", re.compile("9999"))
+            page.click('#edit-rail [data-canvas-tool="arrow"]')
+            expect(loc("#brush-settings")).to_be_visible()
+            expect(loc("#word-format-bar")).to_be_hidden()
+            layer = loc(".page-overlay-layer").first
+            box = layer.bounding_box()
+            x, y = box["x"] + 100, box["y"] + 180
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + 135, y + 50)
+            page.mouse.up()
+            line = layer.locator("polyline")
+            expect(line).to_have_count(1)
+            assert len(line.get_attribute("points").split()) == 5
+            page.click('#edit-rail [data-canvas-tool="eraser"]')
+            box = layer.bounding_box()
+            page.mouse.click(box["x"] + 167, box["y"] + 205)
+            expect(line).to_have_count(0)
+            page.keyboard.press("Control+z")
+            expect(line).to_have_count(1)
             assert not errors
             browser.close()
     finally:

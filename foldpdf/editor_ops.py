@@ -455,18 +455,23 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             c.setLineCap(1)
             c.line(x, y, x + rect_w, y)
 
-        elif kind == "rect":
+        elif kind in ("rect", "ellipse"):
             col = _safe_hex_color(ann.get("color"), "#00695F")
-            sw = max(0.8, min(float(ann.get("stroke_width", 2.0)), 14.0))
+            sw = max(0.8, min(float(ann.get("stroke_width", 2.0)), 18.0))
             fill_op = max(0.0, min(float(ann.get("fill_opacity", 0.0)), 0.6))
             c.setStrokeColor(col)
             c.setLineWidth(sw)
-            if fill_op > 0.01:
+            c.setStrokeAlpha(max(0.15, min(float(ann.get("opacity", 1)), 1.0)))
+            if ann.get("dashed"):
+                c.setDash(4 * sw, 3 * sw)
+            fill = int(fill_op > 0.01)
+            if fill:
                 c.setFillColor(col)
                 c.setFillAlpha(fill_op)
-                c.rect(x, y, rect_w, rect_h, fill=1, stroke=1)
+            if kind == "ellipse":
+                c.ellipse(x, y, x + rect_w, y + rect_h, fill=fill, stroke=1)
             else:
-                c.rect(x, y, rect_w, rect_h, fill=0, stroke=1)
+                c.rect(x, y, rect_w, rect_h, fill=fill, stroke=1)
 
         elif kind == "ink":
             pts = ann.get("points") or []
@@ -479,6 +484,8 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                 c.setLineWidth(sw)
                 c.setLineCap(1)
                 c.setLineJoin(1)
+                if ann.get("dashed"):
+                    c.setDash(4 * sw, 3 * sw)
                 p = c.beginPath()
                 px0 = float(pts[0][0]) * w
                 py0 = h - float(pts[0][1]) * h

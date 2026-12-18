@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.6.1",
+    version: "0.7.0",
     hasNativeDialogs: false,
   };
   const Anim = window.FoldAnimations;
@@ -10,7 +10,7 @@
 
   const DRAWER_TITLES = {
     annotate: "批註與簽核",
-    "text-edit": "輕度改字",
+    history: "歷史紀錄",
     forms: "表單填寫",
     redact: "敏感資料塗黑",
     ocr: "掃描檔離線 OCR",
@@ -48,7 +48,7 @@
     centerView: "home", // home | tools | reader | organize
     leftOpen: false,    // collapsed by default like Acrobat DC for maximum reading space
     leftTab: "thumbs",
-    rightOpen: true,
+    rightOpen: false,
     rightCompact: localStorage.getItem("foldpdf_right_compact") === "1",
     rightRailWidth: Math.max(150, Math.min(360, Number(localStorage.getItem("foldpdf_right_rail_w")) || 212)),
     rightDrawerWidth: Math.max(260, Math.min(560, Number(localStorage.getItem("foldpdf_right_drawer_w")) || 344)),
@@ -127,6 +127,24 @@
   }
 
   async function apiPost(path, payload = {}) {
+    // Operations on the PDF must see what the reader shows. Committing the
+    // overlays replaces page IDs, so remap any page references by position.
+    const needsDocument = /^\/api\/(doc\/(rotate|insert|insert_blank|delete|reorder|page\/export_image)|dialogs\/pick_insert_file|tools\/(?!annotate|redact|unprotect))/.test(path);
+    if (needsDocument && Editor?.pending().total) {
+      if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
+      const tab = state.activeTabId;
+      const pages = state.doc.pages;
+      const loading = !$("loading-overlay").classList.contains("hidden");
+      const message = $("loading-message").textContent;
+      if (!await Editor.commitAnnotations() || state.activeTabId !== tab) throw new Error("編輯尚未寫入，已停止操作。");
+      if (loading) setLoading(true, message);
+      const ids = new Map(pages.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
+      payload = { ...payload, expected_tab_id: tab };
+      if (payload.uid) payload.uid = ids.get(payload.uid);
+      for (const key of ["uids", "ordered_uids"]) {
+        if (payload[key]) payload[key] = payload[key].map(uid => ids.get(uid));
+      }
+    }
     const resp = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-FoldPDF-Token": BOOT.token },
@@ -194,6 +212,10 @@
     const resizer = $("right-resizer");
     if (!pane) return;
     pane.classList.toggle("collapsed", !state.rightOpen);
+    pane.inert = !state.rightOpen;
+    const historyOpen = state.rightOpen && state.activeDrawer === "history";
+    $("btn-history").setAttribute("aria-expanded", String(historyOpen));
+    $("btn-history").classList.toggle("is-active", historyOpen);
     pane.classList.toggle("drawer-open", Boolean(state.activeDrawer));
     pane.classList.toggle("compact-rail", state.rightCompact && !state.activeDrawer);
     if (resizer) resizer.classList.toggle("hidden", !state.rightOpen);
@@ -237,6 +259,12 @@
   }
 
   function openRightDrawer(drawerName) {
+    if (drawerName === "text-edit") {
+      if (!state.doc.has_document) return toast("請先開啟 PDF。");
+      if (state.rightOpen) setRightOpen(false);
+      Editor.setMode("text_edit");
+      return;
+    }
     state.activeDrawer = drawerName;
     state.rightOpen = true;
     $("right-rail-view").classList.toggle("hidden", Boolean(drawerName));
@@ -283,7 +311,7 @@
     const dirtyWarn = $("close-tab-dirty-warn");
     const saveCloseBtn = $("btn-close-tab-save-and-close");
     if (dirtyWarn) {
-      dirtyWarn.textContent = pending ? `有 ${pending} 項未套用的草稿，直接關閉會遺失變更。` : "此文件尚未儲存，直接關閉會遺失變更。";
+      dirtyWarn.textContent = pending ? `有 ${pending} 項未儲存的編輯，直接關閉會遺失變更。` : "此文件尚未儲存，直接關閉會遺失變更。";
       dirtyWarn.classList.toggle("hidden", !tab.dirty && !pending);
     }
     if (saveCloseBtn) saveCloseBtn.classList.toggle("hidden", !tab.dirty && !pending);
@@ -437,6 +465,11 @@
     $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
     $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
     $("banner-btn-undo").disabled = $("btn-undo").disabled;
+    $("btn-history").disabled = !state.doc.has_document;
+    const redactions = Editor?.pending().redactions || 0;
+    $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
+      pending || state.doc.dirty ? "尚未儲存" : "已儲存";
+    $("status-save").classList.toggle("unsaved", !!pending || state.doc.dirty);
     const current = document.querySelector(".doc-tab.active .dirty-dot");
     if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
   }
@@ -689,6 +722,8 @@
     state.currentUid = page.uid;
 
     $("input-page-jump").value = String(page.page_number);
+    $("status-page").textContent = "第 " + page.page_number + " / " + state.doc.page_count + " 頁";
+    $("status-zoom").textContent = Math.round(computeEffectiveZoom(page) * 100) + "%";
     $("btn-prev-page").disabled = page.page_number <= 1;
     $("btn-next-page").disabled = page.page_number >= state.doc.page_count;
 
@@ -942,35 +977,11 @@
   // --- Save & Print Actions (User-initiated only!) ---
   let saving = false;
 
-  function confirmPendingSave({ edits, redactions }) {
+  function warnRedactions(count) {
     const modal = $("pending-save");
-    const cancel = $("pending-cancel");
-    const apply = $("pending-apply");
-    // Permanent redaction must always be reviewed and explicitly committed.
-    apply.classList.toggle("hidden", redactions > 0);
-    $("pending-message").textContent = redactions
-      ? `還有 ${redactions} 處待塗黑。請先返回「敏感資料塗黑」確認範圍並執行永久塗黑，再儲存文件。`
-      : `還有 ${edits} 項文字修改或批註。要將這些草稿套用至 PDF 後儲存嗎？`;
+    $("pending-message").textContent = "還有 " + count + " 處待塗黑。請先確認並執行永久塗黑，或移除待塗黑區域。";
     modal.classList.remove("hidden");
-    cancel.focus();
-    return new Promise(resolve => {
-      const finish = (confirmed) => {
-        modal.classList.add("hidden");
-        cancel.onclick = apply.onclick = modal.onclick = null;
-        document.removeEventListener("keydown", key, true);
-        resolve(confirmed);
-      };
-      const key = (ev) => {
-        if (ev.key === "Escape") {
-          ev.stopPropagation();
-          finish(false);
-        }
-      };
-      document.addEventListener("keydown", key, true);
-      cancel.onclick = () => finish(false);
-      apply.onclick = () => finish(!redactions);
-      modal.onclick = ev => { if (ev.target === modal) finish(false); };
-    });
+    $("pending-cancel").focus();
   }
 
   async function saveCurrentDocument() {
@@ -978,13 +989,14 @@
     saving = true;
     const tabId = state.activeTabId;
     try {
-      const pending = Editor?.pending();
-      if (pending?.total) {
-        if (!await confirmPendingSave(pending) || tabId !== state.activeTabId) return false;
-        if (!await Editor.commitAnnotations() || tabId !== state.activeTabId || Editor.pending().total) return false;
+      const annotations = Editor.annotationPayload();
+      if (Editor.pending().redactions) {
+        warnRedactions(Editor.pending().redactions);
+        return false;
       }
       setLoading(true, "正在組裝並儲存 PDF…");
       const res = await apiPost("/api/doc/save", {
+        annotations,
         expected_tab_id: tabId,
         filename: state.doc.doc_name || "FoldPDF_輸出.pdf",
         use_dialog: BOOT.hasNativeDialogs,
@@ -993,12 +1005,14 @@
         toast("已取消儲存。");
         return false;
       }
+      if (tabId !== state.activeTabId) return false;
       if (res.saved_path) {
         toast(`已儲存至：${res.saved_path}`, "success");
       } else if (res.download_url) {
         triggerDownload(res.download_url, res.filename);
         toast(`已下載：${res.filename}`, "success");
       } else return false;
+      if (annotations.length) Editor.clearEdits();
       if (Anim) Anim.showFeedback("save", "PDF 已儲存完成");
       if (res.document) applyDocState(res.document);
       hidePreviewBanner();
@@ -1012,8 +1026,11 @@
     }
   }
 
-  function printCurrentDocument() {
+  async function printCurrentDocument() {
     if (!state.doc.has_document) return;
+    Editor.finishInline();
+    if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
+    if (!await Editor.commitAnnotations()) return;
     const frame = $("print-frame");
     toast("正在準備高畫質列印預覽…");
     frame.src = `/api/doc/print_view?token=${encodeURIComponent(BOOT.token)}&t=${Date.now()}`;
@@ -1721,6 +1738,14 @@
 
     // Edge collapsible handles & Right pane resize / compact icon mode
     $("btn-toggle-left").addEventListener("click", () => setLeftOpen(!state.leftOpen));
+    $("pending-cancel").addEventListener("click", () => {
+      $("pending-save").classList.add("hidden");
+      openRightDrawer("redact");
+    });
+    $("btn-history").addEventListener("click", () => {
+      if (state.rightOpen && state.activeDrawer === "history") setRightOpen(false);
+      else openRightDrawer("history");
+    });
     $("btn-toggle-right").addEventListener("click", () => setRightOpen(!state.rightOpen));
     const compactBtn = $("btn-right-compact");
     if (compactBtn) {
@@ -2560,6 +2585,7 @@
       if (saving || !$("loading-overlay").classList.contains("hidden")) return;
       if (ev.key !== "Escape" && document.querySelector(".modal-backdrop:not(.hidden)")) return;
       if (ev.key === "Escape") {
+        $("pending-save").classList.add("hidden");
         closePageContextMenu();
         closeMergePrepModal();
         closeMergeConfirmModal();
@@ -2568,10 +2594,13 @@
         if (Editor) Editor.closeEditorModals();
         return;
       }
-      if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA") return;
+      if (ev.target.tagName === "TEXTAREA" || (ev.target.tagName === "INPUT" &&
+          !["color", "range"].includes(ev.target.type) && !ev.target.classList.contains("inline-pdf-text"))) return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
         ev.preventDefault();
-        if (!$("btn-undo").disabled) doUndo();
+        if (ev.shiftKey) {
+          if (!$("btn-redo").disabled) doRedo();
+        } else if (!$("btn-undo").disabled) doUndo();
       } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
         ev.preventDefault();
         if (!$("btn-redo").disabled) doRedo();
