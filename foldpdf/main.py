@@ -119,6 +119,160 @@ def _find_edge_or_chrome_app_exe() -> Optional[str]:
     return shutil.which("msedge") or shutil.which("chrome")
 
 
+def _bring_win32_window_to_front(win: object = None, title_prefix: str = APP_NAME) -> None:
+    """Reliably restore and raise the FoldPDF desktop window above Windows Explorer."""
+    if win is not None:
+        try:
+            win.restore()
+        except Exception:
+            pass
+
+    if sys.platform != "win32":
+        return
+
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    sw_show = 5
+    sw_restore = 9
+    hwnd_topmost = ctypes.c_void_p(-1)
+    hwnd_notopmost = ctypes.c_void_p(-2)
+    swp_nomove = 0x0002
+    swp_nosize = 0x0001
+    swp_showwindow = 0x0040
+    swp_flags = swp_nomove | swp_nosize | swp_showwindow
+
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
+    user32.SetWindowPos.argtypes = [
+        wintypes.HWND,
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+    ]
+    user32.SetWindowPos.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.SetActiveWindow.argtypes = [wintypes.HWND]
+    user32.SetActiveWindow.restype = wintypes.HWND
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+    hwnd = 0
+    # 1. Prefer direct WinForms native handle from pywebview if available
+    if win is not None:
+        native = getattr(win, "native", None)
+        if native is not None:
+            try:
+                hwnd = int(native.Handle.ToInt64())
+            except Exception:
+                try:
+                    hwnd = int(native.Handle)
+                except Exception:
+                    hwnd = 0
+
+    # 2. Otherwise enumerate visible top-level windows for this PID or matching title prefix
+    if not hwnd:
+        my_pid = os.getpid()
+        pid_matches: list[int] = []
+        title_matches: list[int] = []
+        enum_proc_t = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _enum_cb(h: int, _lp: int) -> bool:
+            if not user32.IsWindowVisible(h):
+                return True
+            length = user32.GetWindowTextLengthW(h)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(h, buf, length + 1)
+            title = buf.value or ""
+            proc_id = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(h, ctypes.byref(proc_id))
+            if proc_id.value == my_pid and title_prefix.lower() in title.lower():
+                pid_matches.append(int(h))
+            elif title.lower().startswith(title_prefix.lower()):
+                title_matches.append(int(h))
+            return True
+
+        try:
+            user32.EnumWindows(enum_proc_t(_enum_cb), 0)
+        except Exception:
+            pass
+        if pid_matches:
+            hwnd = pid_matches[0]
+        elif title_matches:
+            hwnd = title_matches[0]
+
+    if hwnd:
+        try:
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, sw_restore)
+            else:
+                user32.ShowWindow(hwnd, sw_show)
+
+            fg_hwnd = user32.GetForegroundWindow()
+            fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+            cur_tid = kernel32.GetCurrentThreadId()
+            target_tid = user32.GetWindowThreadProcessId(hwnd, None)
+            attached_fg = False
+            attached_target = False
+            try:
+                if fg_tid and fg_tid != cur_tid:
+                    attached_fg = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+                if target_tid and target_tid != cur_tid:
+                    attached_target = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
+                user32.SetWindowPos(hwnd, hwnd_topmost, 0, 0, 0, 0, swp_flags)
+                user32.SetWindowPos(hwnd, hwnd_notopmost, 0, 0, 0, 0, swp_flags)
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+                user32.SetActiveWindow(hwnd)
+            finally:
+                if attached_target:
+                    user32.AttachThreadInput(cur_tid, target_tid, False)
+                if attached_fg:
+                    user32.AttachThreadInput(cur_tid, fg_tid, False)
+        except Exception:
+            logging.debug("Win32 視窗喚醒置頂發生非致命錯誤。", exc_info=True)
+
+    # 3. Also nudge WinForms UI thread directly so internal focus/activation syncs cleanly
+    if win is not None:
+        native = getattr(win, "native", None)
+        if native is not None:
+            try:
+                from System import Action  # type: ignore
+
+                def _ui_activate():
+                    try:
+                        if int(native.WindowState) == 1:  # FormWindowState.Minimized
+                            native.WindowState = 0  # FormWindowState.Normal
+                        native.TopMost = True
+                        native.Activate()
+                        native.TopMost = False
+                    except Exception:
+                        pass
+
+                native.BeginInvoke(Action(_ui_activate))
+            except Exception:
+                pass
+
+
 def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
     """Launch a standalone native Windows Edge WebView2 window via pywebview."""
     try:
@@ -183,12 +337,14 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         return res
 
     def activate_window():
+        import threading
+
         win = window_ref.get("win")
-        if win is not None:
-            try:
-                win.restore()
-            except Exception:
-                pass
+        threading.Thread(
+            target=_bring_win32_window_to_front,
+            args=(win, APP_NAME),
+            daemon=True,
+        ).start()
 
     app_state.native_dialogs = {
         "open_pdf": open_pdf_dialog,
@@ -218,6 +374,7 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         from .win_dialogs import build_native_dialogs
 
         app_state.native_dialogs = build_native_dialogs()
+        app_state.on_activate_window = lambda: _bring_win32_window_to_front(None, APP_NAME)
         return False
 
 
@@ -359,6 +516,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not opened_native:
             app_proc = None if args.browser else _launch_frameless_app_fallback(url)
             if app_proc is not None:
+                app_state.on_activate_window = lambda: _bring_win32_window_to_front(None, APP_NAME)
                 logging.info("%s started in standalone Edge/Chrome app window: %s", APP_NAME, url)
                 _wait_for_app_window_session(app_proc, app_state)
                 return 0

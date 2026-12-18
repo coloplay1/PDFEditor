@@ -96,6 +96,23 @@ def clear_instance_info(expected_pid: Optional[int] = None, runtime_dir: Optiona
         pass
 
 
+def _allow_set_foreground_window(target_pid: Optional[int]) -> None:
+    """Grant the existing primary FoldPDF process Windows foreground rights before IPC handoff."""
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.AllowSetForegroundWindow.argtypes = [ctypes.c_uint32]
+        user32.AllowSetForegroundWindow.restype = ctypes.c_bool
+        asfw_any = 0xFFFFFFFF
+        if target_pid and int(target_pid) > 0:
+            if user32.AllowSetForegroundWindow(int(target_pid)):
+                return
+        user32.AllowSetForegroundWindow(asfw_any)
+    except Exception:
+        pass
+
+
 def send_to_running_instance(
     mode: str,
     paths: Sequence[str],
@@ -107,6 +124,9 @@ def send_to_running_instance(
     info = read_instance_info(runtime_dir)
     if not info:
         return False
+
+    # Because this secondary process was just launched by Explorer, grant foreground rights first
+    _allow_set_foreground_window(info.get("pid"))
 
     resolved_paths = [str(Path(p).resolve()) for p in paths if p]
     effective_mode = mode if resolved_paths else "activate"

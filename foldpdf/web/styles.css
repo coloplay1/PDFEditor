@@ -1296,6 +1296,62 @@ html, body {
   white-space: nowrap;
 }
 
+.modal-card-merge {
+  width: min(640px, 94vw);
+}
+
+.prep-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.merge-prep-list {
+  max-height: 250px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  padding: 6px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.merge-prep-list .merge-row {
+  background: var(--surface);
+  cursor: grab;
+}
+
+.merge-prep-list .merge-row:active {
+  cursor: grabbing;
+}
+
+.drag-grip {
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: -1px;
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+  padding: 0 2px;
+}
+
+.prep-settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.modal-actions-split {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .loading-overlay {
   position: fixed;
   inset: 0;

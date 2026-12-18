@@ -512,7 +512,7 @@ class MergeQueue:
                 self.items.append(item)
                 added_items.append(item)
                 existing_paths.add(resolved)
-            if from_external and added_items:
+            if from_external and expanded:
                 self.incoming_seq += 1
                 self.last_incoming_mode = "merge"
             state = self.get_state()

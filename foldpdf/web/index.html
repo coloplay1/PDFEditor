@@ -58,7 +58,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.4.0</span>
+        <span class="muted" id="app-version">v0.4.1</span>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -643,9 +643,59 @@
     </div>
   </div>
 
+  <!-- Merge Preparation & Ordering Modal (shown when files arrive from Explorer or when reordering) -->
+  <div class="modal-backdrop hidden" id="merge-prep-modal" role="dialog" aria-modal="true" aria-labelledby="merge-prep-title">
+    <div class="modal-card modal-card-merge">
+      <div class="modal-head-row">
+        <span class="modal-ok-badge" aria-hidden="true">⇄</span>
+        <div style="min-width:0; flex:1;">
+          <h3 id="merge-prep-title" style="margin:0;">確認合併檔案與順序</h3>
+          <div class="muted" id="merge-prep-subtitle">可拖曳或點擊按鈕調整順序，確認後開始合併，或取消合併。</div>
+        </div>
+      </div>
+
+      <div class="prep-toolbar">
+        <button class="btn btn-secondary btn-xs" id="btn-prep-add-files">＋ 加檔案</button>
+        <button class="btn btn-ghost btn-xs" id="btn-prep-sort-name-asc" title="依檔名由小到大排序">檔名 A→Z</button>
+        <button class="btn btn-ghost btn-xs" id="btn-prep-sort-name-desc" title="依檔名由大到小排序">檔名 Z→A</button>
+        <button class="btn btn-ghost btn-xs" id="btn-prep-sort-time" title="依檔案修改時間排序">時間排序</button>
+        <button class="btn btn-ghost btn-xs" id="btn-prep-reverse" title="反轉目前合併順序">反轉順序</button>
+      </div>
+
+      <div class="merge-prep-list" id="merge-prep-list">
+        <div class="empty-hint">合併清單目前為空</div>
+      </div>
+
+      <div class="prep-settings-grid">
+        <div class="form-field" style="margin-bottom:0;">
+          <label for="prep-merge-filename">合併後文件名稱</label>
+          <input type="text" id="prep-merge-filename" value="FoldPDF_合併結果.pdf" />
+        </div>
+        <div class="form-field" style="margin-bottom:0;">
+          <label for="prep-merge-image-mode">圖片轉頁方式</label>
+          <select id="prep-merge-image-mode">
+            <option value="a4" selected>統一 A4 頁面留白置中</option>
+            <option value="fit">依原圖尺寸建立頁面</option>
+          </select>
+        </div>
+      </div>
+      <label class="check-row" style="margin-top:8px; margin-bottom:14px;">
+        <input type="checkbox" id="prep-merge-bookmarks" checked /> 自動以檔名建立書籤
+      </label>
+
+      <div class="modal-actions modal-actions-split">
+        <button class="btn btn-secondary btn-danger-text" id="btn-prep-cancel">取消合併</button>
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="btn-prep-later">先保留清單</button>
+          <button class="btn btn-primary" id="btn-prep-run">確認合併並預覽</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Merge Complete Confirmation Modal -->
   <div class="modal-backdrop hidden" id="merge-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="merge-confirm-title">
-    <div class="modal-card modal-card-wide">
+    <div class="modal-card modal-card-merge">
       <div class="modal-head-row">
         <span class="modal-ok-badge" aria-hidden="true">✓</span>
         <div>
@@ -655,10 +705,14 @@
       </div>
       <div class="merge-confirm-summary" id="merge-confirm-summary"></div>
       <div class="merge-confirm-items" id="merge-confirm-items"></div>
-      <div class="modal-actions">
-        <button class="btn btn-secondary" id="btn-merge-modal-preview">繼續預覽與編輯</button>
-        <button class="btn btn-secondary" id="btn-merge-modal-print">直接列印</button>
-        <button class="btn btn-primary" id="btn-merge-modal-save">另存合併 PDF</button>
+      <div class="modal-actions modal-actions-split">
+        <button class="btn btn-secondary btn-danger-text" id="btn-merge-modal-cancel">取消此次合併</button>
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="btn-merge-modal-reorder">調整順序重合併</button>
+          <button class="btn btn-secondary" id="btn-merge-modal-preview">繼續預覽與編輯</button>
+          <button class="btn btn-secondary" id="btn-merge-modal-print">直接列印</button>
+          <button class="btn btn-primary" id="btn-merge-modal-save">另存合併 PDF</button>
+        </div>
       </div>
     </div>
   </div>

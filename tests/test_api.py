@@ -260,3 +260,81 @@ def test_api_multitab_extract_switch_and_close():
     finally:
         server.stop()
 
+
+def test_api_ipc_activation_reprompt_and_merge_new_tab(tmp_path: Path):
+    activated_calls: list[int] = []
+    state = FoldPDFAppState()
+    state.on_activate_window = lambda: activated_calls.append(1)
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+    tok = state.token
+
+    f_existing = tmp_path / "already_open.pdf"
+    f_a = tmp_path / "B_second.pdf"
+    f_b = tmp_path / "A_first.pdf"
+    f_existing.write_bytes(_make_pdf_bytes(4))
+    f_a.write_bytes(_make_pdf_bytes(1))
+    f_b.write_bytes(_make_pdf_bytes(2))
+
+    try:
+        # User already has already_open.pdf open
+        status, open_body, _ = _req(
+            f"{base}/api/doc/open",
+            token=tok,
+            payload={"path": str(f_existing), "new_tab": True},
+        )
+        assert status == 200
+        orig_tab_id = json.loads(open_body)["active_tab_id"]
+
+        # Explorer right-click sends two files via IPC merge -> must activate window & bump incoming_seq
+        status, m1_body, _ = _req(
+            f"{base}/api/ipc/enqueue",
+            token=tok,
+            payload={"mode": "merge", "paths": [str(f_a), str(f_b)]},
+        )
+        assert status == 200
+        m1 = json.loads(m1_body)
+        assert len(activated_calls) == 1
+        assert m1["merge_queue"]["count"] == 2
+        seq1 = m1["merge_queue"]["incoming_seq"]
+        assert seq1 >= 1
+
+        # Re-selecting the same file via Explorer still activates window and increments incoming_seq
+        status, m2_body, _ = _req(
+            f"{base}/api/ipc/enqueue",
+            token=tok,
+            payload={"mode": "merge", "paths": [str(f_a)]},
+        )
+        assert status == 200
+        assert len(activated_calls) == 2
+        assert json.loads(m2_body)["merge_queue"]["incoming_seq"] > seq1
+
+        # Sort by name ascending inside prep modal, then merge into a new tab
+        status, sort_body, _ = _req(
+            f"{base}/api/merge/sort",
+            token=tok,
+            payload={"by": "name", "reverse": False},
+        )
+        assert status == 200
+        sorted_names = [it["name"] for it in json.loads(sort_body)["merge_queue"]["items"]]
+        assert sorted_names == ["A_first.pdf", "B_second.pdf"]
+
+        status, exec_body, _ = _req(
+            f"{base}/api/merge/execute",
+            token=tok,
+            payload={"filename": "sorted_merge.pdf", "preview_only": True, "open_in_new_tab": True},
+        )
+        assert status == 200
+        exec_res = json.loads(exec_body)
+        assert exec_res["document"]["page_count"] == 3
+        assert len(exec_res["tabs"]) == 2
+        assert exec_res["active_tab_id"] != orig_tab_id
+
+        # Original already_open.pdf tab must remain untouched with 4 pages
+        status, sw_body, _ = _req(f"{base}/api/tabs/switch", token=tok, payload={"tab_id": orig_tab_id})
+        assert status == 200
+        assert json.loads(sw_body)["document"]["page_count"] == 4
+    finally:
+        server.stop()
+
+

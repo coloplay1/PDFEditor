@@ -533,7 +533,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     self.app_state.on_activate_window()
                 return {"ok": True, "mode": "activate"}
             if mode == "open" and len(paths) == 1 and Path(paths[0]).is_file():
-                state = session.open_path(paths[0])
+                state = self.app_state.open_in_new_tab(paths[0])
                 self.app_state.emit_event("open", {"path": paths[0]})
                 if self.app_state.on_activate_window:
                     self.app_state.on_activate_window()
@@ -777,9 +777,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             res["summary"] = summary
             if (preview_only or body.get("open_after_merge")) and not res.get("cancelled"):
-                res["document"] = session.open_path(out_tmp, display_name=default_name)
-                session.dirty = True
-                res["document"] = session.get_state()
+                if body.get("open_in_new_tab"):
+                    res["document"] = self.app_state.open_in_new_tab(
+                        out_tmp, display_name=default_name, mark_dirty=True
+                    )
+                else:
+                    res["document"] = session.open_path(out_tmp, display_name=default_name)
+                    session.dirty = True
+                    res["document"] = session.get_state()
             return res
 
         if path == "/api/doc/page/export_image":
