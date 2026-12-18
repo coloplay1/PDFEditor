@@ -86,3 +86,25 @@ def test_editor_gestures():
         import pytest
         pytest.skip("Node.js is required for the JS gesture test")
     subprocess.run([node, str(Path(__file__).with_name("editor_gestures.js"))], check=True, timeout=15)
+
+
+def test_ellipse_transparency_and_dashed_line(tmp_path: Path):
+    source, output = tmp_path / "shape.pdf", tmp_path / "styled.pdf"
+    c = Canvas(str(source), pagesize=(400, 600))
+    c.showPage()
+    c.save()
+    apply_annotations(source, output, [
+        dict(type="ellipse", nx=.25, ny=.25, nw=.5, nh=.5,
+             stroke_width=4, opacity=.5, color="#FF0000"),
+        dict(type="ink", points=[[.1, .1], [.9, .1]], stroke_width=4,
+             dashed=True, color="#FF0000"),
+    ])
+    doc = pdfium.PdfDocument(str(output))
+    try:
+        image = doc[0].render(scale=2).to_pil().convert("RGB")
+        assert 100 < image.getpixel((400, 300))[1] < 160
+        assert image.getpixel((200, 300))[1] > 240
+        assert image.getpixel((90, 120))[1] < 60
+        assert image.getpixel((124, 120))[1] > 240
+    finally:
+        doc.close()

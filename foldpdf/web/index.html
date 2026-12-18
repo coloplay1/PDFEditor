@@ -59,7 +59,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.6.1</span>
+        <span class="muted" id="app-version">v0.7.0</span>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -145,6 +145,9 @@
         <button class="btn btn-ghost btn-icon" id="btn-insert-file" disabled title="插入其他 PDF / 圖片 / Office">
           <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
         </button>
+        <button class="btn btn-ghost btn-icon" id="btn-history" title="編輯歷史紀錄" aria-label="歷史紀錄" aria-expanded="false">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></svg>
+        </button>
         <button class="btn btn-ghost" id="btn-toggle-organize" disabled title="多頁網格全景整理模式">組織頁面</button>
         <span class="bar-sep"></span>
         <button class="btn btn-primary" id="btn-primary-cta">下載／儲存 PDF</button>
@@ -153,6 +156,24 @@
 
     <!-- MAIN 3-PANE WORKSPACE -->
     <div class="workspace">
+      <nav id="edit-rail" aria-label="編輯工具">
+        <button type="button" data-canvas-tool="" title="選取"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l15 10-7 1-4 7z"/></svg>選取</button>
+        <button type="button" data-canvas-tool="text_edit" title="改字"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6V4h12v2M9 4v13M6 17h5M13 21l1-4 6-6 3 3-6 6z"/></svg>改字</button>
+        <button type="button" data-canvas-tool="textbox" title="文字框"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM8 9V7h8v2M12 7v10M10 17h4"/></svg>文字框</button>
+        <button type="button" data-canvas-tool="note" title="便利貼"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v11l-5 5H4zM15 20v-5h5M8 9h8M8 12h4"/></svg>便利貼</button>
+        <span class="tool-divider"></span>
+        <button type="button" data-canvas-tool="highlight" title="螢光筆"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l3-3 4 4-3 3H4zM7 13l9-10 5 5-10 9M3 21h17"/></svg>螢光筆</button>
+        <button type="button" data-canvas-tool="ink" title="筆刷"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14L19 3q3-1 2 2L13 17zM10 14c-6 0-3 5-7 6q10 3 10-3"/></svg>筆刷</button>
+        <button type="button" data-canvas-tool="underline" title="底線"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v6a6 6 0 0 0 12 0V4M4 20h16"/></svg>底線</button>
+        <button type="button" data-canvas-tool="line" title="直線"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L20 4"/></svg>直線</button>
+        <button type="button" data-canvas-tool="arrow" title="箭頭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L20 4M10 4h10v10"/></svg>箭頭</button>
+        <button type="button" data-canvas-tool="rect" title="矩形"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z"/></svg>矩形</button>
+        <button type="button" data-canvas-tool="ellipse" title="橢圓"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 8 0 1 0 18 0 9 8 0 1 0-18 0"/></svg>橢圓</button>
+        <button type="button" data-canvas-tool="eraser" title="橡皮擦"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14L14 3l7 7-10 10H9zM8 9l8 8M10 20h11"/></svg>橡皮擦</button>
+        <span class="tool-divider"></span>
+        <button type="button" id="quick-sign" title="簽名"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17Q15-4 12 6T7 16q0 3 8-4-2 8 6 1M3 21h18"/></svg>簽名</button>
+        <button type="button" data-open-drawer="annotate" title="更多"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2m5 0h2m5 0h2"/></svg>更多</button>
+      </nav>
       <!-- Left Collapsible Sidebar (Default Collapsed for Maximum Reading Area) -->
       <aside class="left-pane collapsed" id="left-pane">
         <div class="sidebar-tabs">
@@ -232,7 +253,7 @@
             <p class="muted" style="margin: 0 0 18px;">點選任意工具將於右側展開設定面板，套用後直接在中央畫布預覽結果，滿意後再列印或儲存。</p>
             <div class="quick-grid">
               <button class="quick-card" data-open-drawer="annotate"><strong>批註與辦公簽核</strong><span>螢光筆、底線、框選、手繪塗鴉、便利貼、文字方塊、圖片、公司章與手寫簽名</span></button>
-              <button class="quick-card" data-open-drawer="text-edit"><strong>輕度改字</strong><span>點選原有文字區塊遮蓋並以開源繁中字型改寫（修錯字／改日期／改金額）</span></button>
+              <button class="quick-card" data-open-drawer="text-edit"><strong>編輯文字</strong><span>點選原有文字區塊遮蓋並以開源繁中字型改寫（修錯字／改日期／改金額）</span></button>
               <button class="quick-card" data-open-drawer="forms"><strong>表單填寫</strong><span>自動偵測 PDF 互動表單欄位即時填寫，並支援平面化鎖定</span></button>
               <button class="quick-card" data-open-drawer="redact"><strong>敏感資料塗黑（Redaction）</strong><span>真正永久清除底層文字與影像，支援關鍵字一鍵搜尋標記</span></button>
               <button class="quick-card" data-open-drawer="ocr"><strong>掃描檔離線 OCR</strong><span>全離線繁中／英文文字辨識，將掃描 PDF 轉為可搜尋可複製文件</span></button>
@@ -252,20 +273,15 @@
 
         <!-- Center View 3: Document Preview & Continuous Multi-Page Reader -->
         <section class="stage-view" id="stage-reader">
-          <!-- Interactive Canvas Mode Floating Action Bar -->
           <div class="editor-floating-bar hidden" id="editor-floating-bar">
-            <div class="editor-floating-info">
-              <span class="editor-mode-pill" id="editor-mode-pill">批註模式</span>
-              <span class="editor-mode-hint" id="editor-mode-hint">在頁面上拖曳或點擊即可新增項目</span>
-              <span class="editor-pending-badge hidden" id="editor-pending-badge">待套用：0</span>
-            </div>
-            <div class="btn-row">
-              <button class="btn btn-secondary btn-xs" id="btn-canvas-undo-draft" disabled>復原草稿</button>
-              <button class="btn btn-secondary btn-xs" id="btn-canvas-redo-draft" disabled>重做草稿</button>
-              <button class="btn btn-ghost btn-xs btn-danger-text" id="btn-canvas-clear-draft" disabled>清除暫存</button>
-              <button class="btn btn-primary btn-xs" id="btn-canvas-commit" disabled>套用至 PDF 預覽</button>
-              <button class="btn btn-ghost btn-xs" id="btn-canvas-exit" title="結束互動編輯模式">✕ 退出模式</button>
-            </div>
+            <strong id="editor-mode-pill"></strong>
+            <label class="wf-color-chip" id="draw-color">顏色<input type="color" id="ann-color" value="#FDE047" /></label>
+            <label id="brush-settings">線寬 <input type="number" id="brush-width" min="0.8" max="18" step="0.1" value="2" /> pt</label>
+            <label id="draw-opacity">不透明度 <input type="range" min="15" max="100" id="brush-opacity" value="100" /><output id="opacity-value">100%</output></label>
+            <label id="draw-pattern">線條 <select class="wf-select" id="brush-pattern"><option value="solid">實線</option><option value="dash">虛線</option></select></label>
+            <span id="editor-mode-hint"></span>
+            <button class="btn btn-danger btn-xs" id="btn-canvas-commit">永久塗黑</button>
+            <button class="btn btn-ghost btn-xs" id="btn-canvas-exit">完成</button>
           </div>
 
           <!-- Word-Style Typography & Paragraph Batch Formatting Strip -->
@@ -273,6 +289,7 @@
             <div class="wf-group">
               <button type="button" id="font-preview-trigger" class="wf-select wf-font-select" aria-controls="font-preview-menu" aria-expanded="false">選擇字型</button>
               <div id="font-preview-menu" hidden>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-refresh-sys-fonts">重新掃描本機字型</button>
                 <input id="font-preview-search" type="search" aria-label="搜尋字型" placeholder="搜尋字型名稱" />
                 <div id="font-preview-list"></div>
               </div>
@@ -318,15 +335,20 @@
             </div>
             <span class="wf-sep" id="wf-sel-sep"></span>
             <div class="wf-group" id="wf-sel-group">
-              <button type="button" class="btn btn-secondary btn-xs" id="btn-te-select-page" title="選取目前頁面的所有文字段落 (Ctrl+A)">全選本頁</button>
-              <button type="button" class="btn btn-ghost btn-xs" id="btn-te-clear-sel" disabled>取消選取</button>
-              <button type="button" class="btn btn-secondary btn-xs" id="btn-te-edit-selected" disabled title="修改選取段落的文字內容">修改文字</button>
-              <button type="button" class="btn btn-primary btn-xs" id="btn-te-apply-style" disabled>套用字型至選取段落</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-te-select-page" title="選取目前頁面的所有文字段落 (Ctrl+A)">全選<span>本頁</span></button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-te-clear-sel" title="取消選取" disabled>取消<span>選取</span></button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-te-edit-selected" disabled title="修改選取段落的文字內容">改字</button>
+              <button type="button" class="wf-btn" id="toggle-bounds" title="顯示可編輯區域" aria-pressed="false"><span>顯示</span>框線</button>
             </div>
           </div>
           <div class="reader-scroll" id="reader-scroll">
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
           </div>
+          <footer id="edit-status">
+            <span id="status-page"></span><span id="status-zoom"></span>
+            <span id="status-selection"></span><span id="status-tip"></span>
+            <span id="status-save" role="status"></span>
+          </footer>
         </section>
 
         <!-- Center View 4: Organize Pages Panoramic Grid -->
@@ -369,7 +391,7 @@
             </button>
             <button class="rail-item" data-open-drawer="text-edit" data-keywords="改字 編輯文字 修改 錯字 日期 金額">
               <span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span>
-              <span>輕度改字</span>
+              <span>編輯文字</span>
             </button>
             <button class="rail-item" data-open-drawer="forms" data-keywords="表單 填寫 欄位 勾選 acroform">
               <span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/><polyline points="15 15 16.5 16.5 19 13.5"/></svg></span>
@@ -697,29 +719,6 @@
                   <button class="tool-chip" data-canvas-tool="note">便利貼</button>
                   <button class="tool-chip" id="btn-ann-insert-img">插入圖片…</button>
                 </div>
-                <div class="form-grid-2" style="margin-top:10px;">
-                  <div class="form-field" style="margin-bottom:0;">
-                    <label for="ann-color">顏色</label>
-                    <input type="color" id="ann-color" value="#FDE047" />
-                  </div>
-                  <div class="form-field" style="margin-bottom:0;">
-                    <label for="ann-size">方框線寬／字級</label>
-                    <input type="number" id="ann-size" value="13" min="2" max="48" />
-                  </div>
-                </div>
-                <div class="form-field hidden" id="brush-settings">
-                  <label for="brush-width">筆刷粗細（pt）</label>
-                  <input type="number" id="brush-width" min="0.8" max="18" step="0.1" value="2" />
-                </div>
-                <div class="swatch-row" id="ann-color-swatches">
-                  <button type="button" class="color-swatch" data-swatch="#FDE047" style="background:#FDE047" title="螢光黃"></button>
-                  <button type="button" class="color-swatch" data-swatch="#86EFAC" style="background:#86EFAC" title="螢光綠"></button>
-                  <button type="button" class="color-swatch" data-swatch="#F9A8D4" style="background:#F9A8D4" title="螢光粉"></button>
-                  <button type="button" class="color-swatch" data-swatch="#E11D48" style="background:#E11D48" title="印泥紅"></button>
-                  <button type="button" class="color-swatch" data-swatch="#00695F" style="background:#00695F" title="品牌孔雀綠"></button>
-                  <button type="button" class="color-swatch" data-swatch="#2563EB" style="background:#2563EB" title="簽核藍"></button>
-                  <button type="button" class="color-swatch" data-swatch="#111827" style="background:#111827" title="深黑"></button>
-                </div>
               </div>
 
               <div class="sub-card">
@@ -763,50 +762,11 @@
                 <button class="btn btn-primary btn-block" id="btn-open-sig-modal">開啟手寫簽名板</button>
               </div>
 
-              <div class="sub-card">
-                <h4>待套用批註清單（<span id="ann-draft-count">0</span>）</h4>
-                <div class="draft-items-list" id="ann-draft-list">
-                  <div class="empty-hint">選擇上方工具後，直接在中央 PDF 頁面上操作</div>
-                </div>
-                <button class="btn btn-primary btn-block" id="btn-apply-annotations" disabled>套用所有批註至 PDF 預覽</button>
-              </div>
             </div>
 
-            <!-- Drawer: Light Text Edit -->
-            <div class="drawer-section" id="drawer-text-edit">
-              <div class="sub-card">
-                <h4>類 Word 改字與批次換字型</h4>
-                <p class="muted" style="margin:0 0 10px;">點選段落（按住 <code>Ctrl</code> 或拖曳框選可多選，<code>Ctrl+A</code> 全選本頁）即可一次變更字型／粗斜體／顏色；雙擊段落可修改文字內容。</p>
-                <div class="form-field">
-                  <label for="te-drawer-font">字型（內建 4 套開源繁中＋本機電腦字型）</label>
-                  <select id="te-drawer-font" data-font-picker></select>
-                </div>
-                <div class="form-grid-2">
-                  <div class="form-field">
-                    <label for="te-default-bg">遮罩底色</label>
-                    <input type="color" id="te-default-bg" value="#FFFFFF" />
-                  </div>
-                  <div class="form-field">
-                    <label for="te-default-fg">文字顏色</label>
-                    <input type="color" id="te-default-fg" value="#202124" />
-                  </div>
-                </div>
-                <div class="btn-row" style="margin-bottom:8px;">
-                  <button class="btn btn-primary" style="flex:1;" id="btn-start-text-edit">啟用改字／選段</button>
-                  <button class="btn btn-secondary" id="btn-drawer-select-all-page">全選本頁</button>
-                </div>
-                <div class="btn-row">
-                  <button class="btn btn-secondary" style="flex:1;" id="btn-drawer-apply-batch-font" disabled>套用字型至選取段落</button>
-                  <button class="btn btn-ghost btn-xs" id="btn-refresh-sys-fonts" title="重新掃描 Windows / 本機安裝的字型">重掃字型</button>
-                </div>
-              </div>
-              <div class="sub-card">
-                <h4>待套用文字修改（<span id="te-draft-count">0</span>）</h4>
-                <div class="draft-items-list" id="te-draft-list">
-                  <div class="empty-hint">尚未新增文字修改項目</div>
-                </div>
-                <button class="btn btn-primary btn-block" id="btn-apply-text-edits" disabled>套用改字至 PDF 預覽</button>
-              </div>
+            <div class="drawer-section" id="drawer-history">
+              <div class="history-intro">點選紀錄回到該步驟。最多保留 50 步，寫入 PDF 後可整批復原。</div>
+              <div id="edit-history"></div>
             </div>
 
             <!-- Drawer: Form Filling -->
@@ -943,11 +903,10 @@
 
   <div class="modal-backdrop hidden" id="pending-save" role="dialog" aria-modal="true" aria-labelledby="pending-title">
     <div class="modal-card">
-      <h3 id="pending-title">這份文件還有未套用的草稿</h3>
+      <h3 id="pending-title">尚有待確認的塗黑區域</h3>
       <p id="pending-message"></p>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="pending-cancel">返回編輯</button>
-        <button type="button" class="btn btn-primary" id="pending-apply">套用並儲存</button>
       </div>
     </div>
   </div>

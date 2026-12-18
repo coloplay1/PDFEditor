@@ -31,7 +31,24 @@ jobs:
           node --check foldpdf/web/app.js
           node --check foldpdf/web/editor_tools.js
 
+      - name: Prepare Chinese fonts for the editor and screenshot checks
+        run: |
+          python scripts/download_fonts.py --strict
+          mkdir -p ~/.local/share/fonts
+          cp foldpdf/assets/fonts/NotoSansTC-Regular.ttf ~/.local/share/fonts/
+          fc-cache ~/.local/share/fonts
+
       - name: Run pytest suite
         env:
           FOLDPDF_BROWSER_TEST: "1"
+          FOLDPDF_UI_SHOTS: "1"
         run: pytest -v
+
+      - name: Capture editor layout with synthetic PDF
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-screenshots
+          path: test-results/*.png
+          retention-days: 5
+          if-no-files-found: ignore
