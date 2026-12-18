@@ -54,6 +54,9 @@
     lastAutoMergedSeq: 0,
     autoMergeTimer: null,
     autoMergeInFlight: false,
+    readerObserver: null,
+    scrollSyncRaf: null,
+    suppressScrollSyncUntil: 0,
     mergeSortReverse: false,
     wmImageBase64: "",
     unprotectFile: null,
@@ -168,14 +171,18 @@
     state.leftOpen = Boolean(open);
     $("left-pane").classList.toggle("collapsed", !state.leftOpen);
     $("btn-toggle-left").textContent = state.leftOpen ? "◂" : "▸";
-    if (state.centerView === "reader") setTimeout(() => renderMainPreview(), 220);
+    if (state.centerView === "reader") {
+      setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
+    }
   }
 
   function setRightOpen(open) {
     state.rightOpen = Boolean(open);
     $("right-pane").classList.toggle("collapsed", !state.rightOpen);
     $("btn-toggle-right").textContent = state.rightOpen ? "▸" : "◂";
-    if (state.centerView === "reader") setTimeout(() => renderMainPreview(), 220);
+    if (state.centerView === "reader") {
+      setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
+    }
   }
 
   function openRightDrawer(drawerName) {
@@ -191,7 +198,9 @@
         sec.classList.toggle("active", sec.id === `drawer-${drawerName}`);
       });
     }
-    if (state.centerView === "reader") setTimeout(() => renderMainPreview(), 220);
+    if (state.centerView === "reader") {
+      setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
+    }
   }
 
   function setCenterView(viewName) {
@@ -207,7 +216,7 @@
     $("tab-document").classList.toggle("active", viewName === "reader" || viewName === "organize");
     $("btn-toggle-organize").classList.toggle("is-active", viewName === "organize");
 
-    if (viewName === "reader") renderMainPreview();
+    if (viewName === "reader") renderMainPreview(false, { scrollToCurrent: true });
     if (viewName === "organize") renderOrganizeGrid();
   }
 
@@ -336,8 +345,10 @@
     renderThumbnails();
     renderBookmarks();
     if (hasDoc) {
-      renderMainPreview(animateOpen);
+      renderMainPreview(animateOpen, { scrollToCurrent: true });
       if (state.centerView === "organize") renderOrganizeGrid();
+    } else {
+      renderMainPreview(false);
     }
   }
 
@@ -374,8 +385,11 @@
 
       item.addEventListener("click", (ev) => {
         if (ev.target.classList.contains("thumb-check")) return;
-        state.currentUid = page.uid;
-        applyDocState(state.doc, { switchToReader: state.centerView !== "organize" });
+        if (state.centerView === "organize") {
+          setActivePageIndicator(page.uid);
+        } else {
+          scrollToPageUid(page.uid, { smooth: true });
+        }
       });
 
       item.querySelector(".thumb-check").addEventListener("change", (ev) => {
@@ -433,8 +447,7 @@
         renderThumbnails();
       });
       card.querySelector(".org-view-btn").addEventListener("click", () => {
-        state.currentUid = page.uid;
-        setCenterView("reader");
+        scrollToPageUid(page.uid, { smooth: false });
       });
 
       card.addEventListener("dragstart", (ev) => {
@@ -490,6 +503,7 @@
     bookmarks.forEach((bm) => {
       const btn = document.createElement("button");
       btn.className = "bookmark-item" + (bm.page_number === curNum ? " active" : "");
+      btn.dataset.pageNumber = String(bm.page_number);
       btn.style.paddingLeft = `${8 + Math.min(3, bm.level || 0) * 10}px`;
       btn.innerHTML = `
         <span class="bookmark-title" title="${escapeHtml(bm.title)}">${escapeHtml(bm.title)}</span>
@@ -498,33 +512,42 @@
       btn.addEventListener("click", () => {
         const target = state.doc.pages[bm.page_number - 1];
         if (target) {
-          state.currentUid = target.uid;
-          applyDocState(state.doc, { switchToReader: true });
+          scrollToPageUid(target.uid, { smooth: true });
         }
       });
       list.appendChild(btn);
     });
   }
 
-  function renderMainPreview(animateOpen = false) {
-    const page = state.doc.pages.find((p) => p.uid === state.currentUid);
+  function setActivePageIndicator(uid, { scrollThumb = true } = {}) {
+    const page = state.doc.pages.find((p) => p.uid === uid);
     if (!page) return;
+    state.currentUid = page.uid;
 
-    const effZoom = computeEffectiveZoom(page);
-    state.zoom = effZoom;
-    if (state.zoomMode === "fit-width" || state.zoomMode === "fit-page") {
-      $("zoom-select").value = state.zoomMode;
-    } else {
-      const nearest = [50, 75, 100, 125, 150, 200].reduce((a, b) =>
-        Math.abs(b - Math.round(effZoom * 100)) < Math.abs(a - Math.round(effZoom * 100)) ? b : a
-      );
-      $("zoom-select").value = String(nearest);
-    }
+    $("input-page-jump").value = String(page.page_number);
+    $("btn-prev-page").disabled = page.page_number <= 1;
+    $("btn-next-page").disabled = page.page_number >= state.doc.page_count;
 
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const renderScale = Math.min(3.0, Math.max(0.7, effZoom * 1.25 * dpr));
-    const img = $("preview-image");
-    const url = pageRenderUrl(page.uid, renderScale, page.rotation);
+    document.querySelectorAll("#reader-pages-stack .reader-page-item").forEach((el) => {
+      el.classList.toggle("is-current", el.dataset.uid === page.uid);
+    });
+    document.querySelectorAll("#thumb-list .thumb-item").forEach((el) => {
+      const isAct = el.dataset.uid === page.uid;
+      el.classList.toggle("active", isAct);
+      if (isAct && scrollThumb && state.leftOpen && state.leftTab === "thumbs") {
+        el.scrollIntoView({ block: "nearest" });
+      }
+    });
+    document.querySelectorAll("#bookmark-list .bookmark-item").forEach((el) => {
+      el.classList.toggle("active", Number(el.dataset.pageNumber) === page.page_number);
+    });
+  }
+
+  function loadReaderPageImage(img) {
+    if (!img || img.dataset.loaded === "1") return;
+    const url = img.dataset.src;
+    if (!url) return;
+    img.dataset.loaded = "1";
     img.dataset.retry = "0";
     img.onerror = async () => {
       if (img.dataset.retry === "0") {
@@ -541,15 +564,195 @@
       }
     };
     img.src = url;
-    img.style.width = `${Math.round(page.width * effZoom)}px`;
-    img.style.height = "auto";
+  }
 
-    $("input-page-jump").value = String(page.page_number);
-    $("btn-prev-page").disabled = page.page_number <= 1;
-    $("btn-next-page").disabled = page.page_number >= state.doc.page_count;
+  function scrollToPageUid(uid, { smooth = true } = {}) {
+    if (!state.doc.has_document) return;
+    const targetPage = state.doc.pages.find((p) => p.uid === uid);
+    if (!targetPage) return;
+    state.currentUid = targetPage.uid;
 
-    if (animateOpen && Anim) {
-      Anim.animateSheetUnfold($("preview-canvas-wrap"));
+    const stack = $("reader-pages-stack");
+    const needRebuild = !stack || stack.children.length !== state.doc.pages.length;
+    if (state.centerView !== "reader") {
+      setCenterView("reader");
+      if (!needRebuild) {
+        // setCenterView("reader") already called renderMainPreview; ensure we scroll to target
+      }
+    } else if (needRebuild) {
+      renderMainPreview(false, { scrollToCurrent: false });
+    }
+
+    setActivePageIndicator(targetPage.uid);
+    const items = [...$("reader-pages-stack").querySelectorAll(".reader-page-item")];
+    const targetIdx = items.findIndex((el) => el.dataset.uid === targetPage.uid);
+    if (targetIdx < 0) return;
+
+    // Eagerly load target page and immediate neighbors before scrolling
+    for (let i = Math.max(0, targetIdx - 1); i <= Math.min(items.length - 1, targetIdx + 1); i++) {
+      loadReaderPageImage(items[i].querySelector("img"));
+    }
+
+    state.suppressScrollSyncUntil = Date.now() + (smooth ? 480 : 120);
+    items[targetIdx].scrollIntoView({
+      behavior: smooth ? "smooth" : "auto",
+      block: "start",
+    });
+  }
+
+  function syncActivePageFromScroll() {
+    if (state.centerView !== "reader" || !state.doc.has_document) return;
+    if (Date.now() < state.suppressScrollSyncUntil) return;
+    const container = $("reader-scroll");
+    const items = $("reader-pages-stack").querySelectorAll(".reader-page-item");
+    if (!container || !items.length) return;
+
+    const cRect = container.getBoundingClientRect();
+    const anchorY = cRect.top + cRect.height * 0.35;
+    let bestUid = null;
+    let bestDist = Infinity;
+
+    for (const item of items) {
+      const r = item.getBoundingClientRect();
+      // If anchor line falls directly inside this page, pick it immediately
+      if (r.top <= anchorY && r.bottom >= anchorY) {
+        bestUid = item.dataset.uid;
+        break;
+      }
+      const center = (r.top + r.bottom) / 2;
+      const dist = Math.abs(center - anchorY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestUid = item.dataset.uid;
+      }
+    }
+
+    if (bestUid && bestUid !== state.currentUid) {
+      setActivePageIndicator(bestUid, { scrollThumb: true });
+    }
+  }
+
+  function renderMainPreview(animateOpen = false, { scrollToCurrent = false } = {}) {
+    const stack = $("reader-pages-stack");
+    const container = $("reader-scroll");
+    if (!stack || !container) return;
+
+    if (state.readerObserver) {
+      state.readerObserver.disconnect();
+      state.readerObserver = null;
+    }
+
+    if (!state.doc.has_document || !state.doc.pages.length) {
+      stack.innerHTML = "";
+      return;
+    }
+
+    const activePage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
+    state.currentUid = activePage.uid;
+
+    const refZoom = computeEffectiveZoom(activePage);
+    state.zoom = refZoom;
+    if (state.zoomMode === "fit-width" || state.zoomMode === "fit-page") {
+      $("zoom-select").value = state.zoomMode;
+    } else {
+      const nearest = [50, 75, 100, 125, 150, 200].reduce((a, b) =>
+        Math.abs(b - Math.round(refZoom * 100)) < Math.abs(a - Math.round(refZoom * 100)) ? b : a
+      );
+      $("zoom-select").value = String(nearest);
+    }
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const total = state.doc.page_count;
+    const activeIdx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
+
+    const frag = document.createDocumentFragment();
+    let activeWrapEl = null;
+
+    state.doc.pages.forEach((page, idx) => {
+      const pageZoom = state.zoomMode === "custom" ? state.zoom : computeEffectiveZoom(page);
+      const dispW = Math.max(120, Math.round(page.width * pageZoom));
+      const dispH = Math.max(120, Math.round(page.height * pageZoom));
+      const renderScale = Math.min(3.0, Math.max(0.7, pageZoom * 1.25 * dpr));
+      const url = pageRenderUrl(page.uid, renderScale, page.rotation);
+
+      const item = document.createElement("div");
+      item.className = "reader-page-item" + (page.uid === state.currentUid ? " is-current" : "");
+      item.dataset.uid = page.uid;
+      item.dataset.pageNumber = String(page.page_number);
+
+      const wrap = document.createElement("div");
+      wrap.className = "preview-canvas-wrap";
+      wrap.style.width = `${dispW}px`;
+      wrap.style.height = `${dispH}px`;
+
+      const img = document.createElement("img");
+      img.alt = `第 ${page.page_number} 頁預覽`;
+      img.dataset.src = url;
+      wrap.appendChild(img);
+
+      const cap = document.createElement("div");
+      cap.className = "reader-page-caption";
+      cap.textContent = `第 ${page.page_number} / ${total} 頁`;
+
+      item.appendChild(wrap);
+      item.appendChild(cap);
+
+      item.addEventListener("click", () => {
+        if (state.currentUid !== page.uid) {
+          setActivePageIndicator(page.uid, { scrollThumb: true });
+        }
+      });
+
+      if (page.uid === state.currentUid) {
+        activeWrapEl = wrap;
+      }
+
+      // Eagerly render active page and its immediate neighbors so first paint is instant
+      if (Math.abs(idx - activeIdx) <= 2) {
+        loadReaderPageImage(img);
+      }
+
+      frag.appendChild(item);
+    });
+
+    stack.innerHTML = "";
+    stack.appendChild(frag);
+
+    if ("IntersectionObserver" in window) {
+      state.readerObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              const img = entry.target.querySelector("img");
+              loadReaderPageImage(img);
+              state.readerObserver.unobserve(entry.target);
+            }
+          }
+        },
+        { root: container, rootMargin: "900px 0px", threshold: 0.01 }
+      );
+      stack.querySelectorAll(".reader-page-item").forEach((el) => {
+        const img = el.querySelector("img");
+        if (img && img.dataset.loaded !== "1") {
+          state.readerObserver.observe(el);
+        }
+      });
+    } else {
+      stack.querySelectorAll("img").forEach(loadReaderPageImage);
+    }
+
+    setActivePageIndicator(state.currentUid, { scrollThumb: false });
+
+    if (scrollToCurrent && activeIdx >= 0) {
+      const targetEl = stack.children[activeIdx];
+      if (targetEl) {
+        state.suppressScrollSyncUntil = Date.now() + 180;
+        targetEl.scrollIntoView({ behavior: "auto", block: "start" });
+      }
+    }
+
+    if (animateOpen && activeWrapEl && Anim) {
+      Anim.animateSheetUnfold(activeWrapEl);
     }
   }
 
@@ -1049,13 +1252,12 @@
     $("banner-btn-undo").addEventListener("click", doUndo);
     $("btn-redo").addEventListener("click", doRedo);
 
-    // Page navigation & jump
+    // Page navigation & jump (smooth continuous scrolling)
     const stepPage = (delta) => {
       const idx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
       const next = idx + delta;
       if (next >= 0 && next < state.doc.pages.length) {
-        state.currentUid = state.doc.pages[next].uid;
-        applyDocState(state.doc);
+        scrollToPageUid(state.doc.pages[next].uid, { smooth: true });
       }
     };
     $("btn-prev-page").addEventListener("click", () => stepPage(-1));
@@ -1064,12 +1266,32 @@
       if (ev.key !== "Enter") return;
       const num = parseInt(ev.target.value, 10);
       if (num >= 1 && num <= state.doc.page_count) {
-        state.currentUid = state.doc.pages[num - 1].uid;
-        applyDocState(state.doc, { switchToReader: true });
+        scrollToPageUid(state.doc.pages[num - 1].uid, { smooth: true });
       } else {
-        renderMainPreview();
+        setActivePageIndicator(state.currentUid, { scrollThumb: false });
       }
     });
+
+    // Continuous scroll passive page tracking + Ctrl+Wheel zoom
+    const readerScrollEl = $("reader-scroll");
+    if (readerScrollEl) {
+      readerScrollEl.addEventListener("scroll", () => {
+        if (state.scrollSyncRaf) return;
+        state.scrollSyncRaf = requestAnimationFrame(() => {
+          state.scrollSyncRaf = null;
+          syncActivePageFromScroll();
+        });
+      }, { passive: true });
+
+      readerScrollEl.addEventListener("wheel", (ev) => {
+        if (!ev.ctrlKey || !state.doc.has_document) return;
+        ev.preventDefault();
+        state.zoomMode = "custom";
+        const delta = ev.deltaY < 0 ? 0.12 : -0.12;
+        state.zoom = Math.max(0.45, Math.min(2.2, +(state.zoom + delta).toFixed(2)));
+        renderMainPreview(false, { scrollToCurrent: true });
+      }, { passive: false });
+    }
 
     // Zoom controls
     $("zoom-select").addEventListener("change", (ev) => {
@@ -1080,22 +1302,24 @@
         state.zoomMode = "custom";
         state.zoom = Number(v) / 100;
       }
-      renderMainPreview();
+      renderMainPreview(false, { scrollToCurrent: true });
     });
-    $("btn-fit-page").addEventListener("click", () => { state.zoomMode = "fit-page"; renderMainPreview(); });
-    $("btn-fit-width").addEventListener("click", () => { state.zoomMode = "fit-width"; renderMainPreview(); });
+    $("btn-fit-page").addEventListener("click", () => { state.zoomMode = "fit-page"; renderMainPreview(false, { scrollToCurrent: true }); });
+    $("btn-fit-width").addEventListener("click", () => { state.zoomMode = "fit-width"; renderMainPreview(false, { scrollToCurrent: true }); });
     $("btn-zoom-in").addEventListener("click", () => {
       state.zoomMode = "custom";
       state.zoom = Math.min(2.2, +(state.zoom + 0.15).toFixed(2));
-      renderMainPreview();
+      renderMainPreview(false, { scrollToCurrent: true });
     });
     $("btn-zoom-out").addEventListener("click", () => {
       state.zoomMode = "custom";
       state.zoom = Math.max(0.45, +(state.zoom - 0.15).toFixed(2));
-      renderMainPreview();
+      renderMainPreview(false, { scrollToCurrent: true });
     });
     window.addEventListener("resize", () => {
-      if (state.centerView === "reader" && state.zoomMode !== "custom") renderMainPreview();
+      if (state.centerView === "reader" && state.zoomMode !== "custom") {
+        renderMainPreview(false, { scrollToCurrent: true });
+      }
     });
 
     // Quick page edits & Organize Grid

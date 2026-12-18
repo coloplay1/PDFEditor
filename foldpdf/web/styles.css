@@ -573,14 +573,29 @@ html, body {
   flex-direction: column;
 }
 
-/* Document Reader Canvas */
+/* Document Reader Canvas (Continuous Vertical Multi-Page Scroll) */
 .reader-scroll {
   flex: 1;
   overflow: auto;
-  padding: 20px;
+  padding: 20px 24px 40px;
+  display: block;
+}
+
+.reader-pages-stack {
   display: flex;
-  justify-content: center;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: max-content;
+  min-width: 100%;
+  margin: 0 auto;
+}
+
+.reader-page-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
 }
 
 .preview-canvas-wrap {
@@ -588,7 +603,13 @@ html, body {
   box-shadow: var(--shadow-sheet);
   border-radius: 3px;
   overflow: hidden;
-  margin: auto 0;
+  position: relative;
+  margin: 0;
+  transition: box-shadow 150ms ease;
+}
+
+.reader-page-item.is-current .preview-canvas-wrap {
+  box-shadow: 0 0 0 2px rgba(0, 184, 165, 0.4), var(--shadow-sheet);
 }
 
 .preview-canvas-wrap.sheet-unfold {
@@ -600,7 +621,18 @@ html, body {
   100% { opacity: 1; transform: scaleX(1); }
 }
 
-.preview-canvas-wrap img { display: block; max-width: none; }
+.preview-canvas-wrap img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.reader-page-caption {
+  font-size: 11px;
+  color: var(--muted);
+  user-select: none;
+}
 
 /* Organize Pages Panoramic Grid View */
 .organize-header {

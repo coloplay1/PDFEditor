@@ -62,7 +62,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.3.3</span>
+        <span class="muted" id="app-version">v0.3.4</span>
         <button class="btn btn-ghost btn-icon" id="btn-theme-toggle" title="切換深色／淺色模式" aria-label="切換深色或淺色模式">
           <svg class="ico" id="ico-theme-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           <svg class="ico hidden" id="ico-theme-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
@@ -248,12 +248,10 @@
           </div>
         </section>
 
-        <!-- Center View 3: Document Preview & Reader -->
+        <!-- Center View 3: Document Preview & Continuous Multi-Page Reader -->
         <section class="stage-view" id="stage-reader">
           <div class="reader-scroll" id="reader-scroll">
-            <div class="preview-canvas-wrap" id="preview-canvas-wrap">
-              <img id="preview-image" alt="PDF 頁面預覽" />
-            </div>
+            <div class="reader-pages-stack" id="reader-pages-stack"></div>
           </div>
         </section>
 
