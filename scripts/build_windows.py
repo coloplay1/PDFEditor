@@ -57,7 +57,7 @@ def _build_inno_installer(dist_dir: Path, bundle_dir: Path, icon_path: Path) -> 
     else:
         lang_line = 'Name: "english"; MessagesFile: "compiler:Default.isl"'
 
-    iss_content = f"""[Setup]
+    iss_content = f'''[Setup]
 AppId={{{{7F6A0C4D-9C68-4F6F-A6C2-8F6D51B5E2A1}}}}
 AppName={APP_NAME}
 AppVersion={APP_VERSION}
@@ -113,7 +113,7 @@ Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge\\command
 
 [Run]
 Filename: "{{app}}\\{APP_NAME}.exe"; Description: "安裝完成後立即啟動 {APP_NAME}"; Flags: nowait postinstall skipifsilent
-"""
+'''
 
     iss_path = ROOT / "build" / "foldpdf_generated.iss"
     iss_path.parent.mkdir(parents=True, exist_ok=True)
