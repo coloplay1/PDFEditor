@@ -270,7 +270,12 @@
           <!-- Word-Style Typography & Paragraph Batch Formatting Strip -->
           <div class="word-format-bar hidden" id="word-format-bar" aria-label="類 Word 字型與段落排版工具列">
             <div class="wf-group">
-              <select class="wf-select wf-font-select" id="fmt-font-select" data-font-picker title="選擇開源繁中字型或本機電腦安裝字型"></select>
+              <button type="button" id="font-preview-trigger" class="wf-select wf-font-select" aria-controls="font-preview-menu" aria-expanded="false">選擇字型</button>
+              <div id="font-preview-menu" hidden>
+                <input id="font-preview-search" type="search" aria-label="搜尋字型" placeholder="搜尋字型名稱" />
+                <div id="font-preview-list"></div>
+              </div>
+              <select hidden id="fmt-font-select" data-font-picker title="選擇開源繁中字型或本機電腦安裝字型"></select>
               <select class="wf-select wf-size-select" id="fmt-font-size" title="字級（維持原字級或指定 pt）">
                 <option value="">原字級</option>
                 <option value="8">8 pt</option>
@@ -684,9 +689,9 @@
                 <h4>繪圖與文字批註（直接在頁面上拖曳或點擊）</h4>
                 <div class="tool-chip-grid" id="ann-tool-grid">
                   <button class="tool-chip" data-canvas-tool="highlight">螢光筆</button>
-                  <button class="tool-chip" data-canvas-tool="underline">底線</button>
+                  <button class="tool-chip" data-canvas-tool="underline">水平底線</button>
                   <button class="tool-chip" data-canvas-tool="rect">框選方框</button>
-                  <button class="tool-chip" data-canvas-tool="ink">手繪塗鴉</button>
+                  <button class="tool-chip" data-canvas-tool="ink">自由筆刷</button>
                   <button class="tool-chip" data-canvas-tool="textbox">文字方塊</button>
                   <button class="tool-chip" data-canvas-tool="note">便利貼</button>
                   <button class="tool-chip" id="btn-ann-insert-img">插入圖片…</button>
@@ -697,9 +702,13 @@
                     <input type="color" id="ann-color" value="#FDE047" />
                   </div>
                   <div class="form-field" style="margin-bottom:0;">
-                    <label for="ann-size">線寬／字級</label>
+                    <label for="ann-size">方框線寬／字級</label>
                     <input type="number" id="ann-size" value="13" min="2" max="48" />
                   </div>
+                </div>
+                <div class="form-field hidden" id="brush-settings">
+                  <label for="brush-width">筆刷粗細（pt）</label>
+                  <input type="number" id="brush-width" min="0.8" max="18" step="0.1" value="2" />
                 </div>
                 <div class="swatch-row" id="ann-color-swatches">
                   <button type="button" class="color-swatch" data-swatch="#FDE047" style="background:#FDE047" title="螢光黃"></button>

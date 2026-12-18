@@ -2045,3 +2045,64 @@ html, body {
 }
 
 
+
+/* The editable text box follows the source line, even for a single digit. */
+.overlay-draft-item.kind-text_edit {
+  border: 0;
+  padding: 0;
+  white-space: pre;
+  outline: 1px solid rgba(0, 184, 165, .32);
+}
+.kind-text_edit .line-preview { flex-shrink: 0; line-height: 1; }
+.page-overlay-layer.brushing { touch-action: none; cursor: crosshair; }
+.page-overlay-layer.brushing .overlay-draft-item,
+.page-overlay-layer.brushing .overlay-draft-item * { pointer-events: none; }
+
+#font-preview-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: pointer;
+  font-size: 14px;
+}
+#font-preview-trigger::after { content: "▾"; font: 13px sans-serif; }
+#font-preview-menu:not([hidden]) {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, 95vw);
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+#font-preview-search {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 8px;
+  border-radius: var(--radius-sm);
+}
+#font-preview-list { max-height: 390px; overflow: auto; overscroll-behavior: contain; }
+.font-preview-heading { padding: 9px 6px 4px; color: var(--muted); font-size: 11px; }
+.font-preview-row {
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 6px 9px;
+  font-size: 12px;
+  cursor: pointer;
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+.font-preview-row span:last-child { font-size: 19px; line-height: 1.4; }
+.font-preview-row[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
+.font-preview-row:hover, .font-preview-row:focus-visible { background: var(--surface-hover); }
