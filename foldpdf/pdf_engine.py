@@ -914,6 +914,27 @@ def _dpi_to_max_dim(image_dpi: Optional[int]) -> Optional[int]:
     return max(500, int(round(dpi * 10.6)))
 
 
+def _recompress_smask(smask_obj: Any, target_size: tuple[int, int]) -> bool:
+    """Resize and Flate-compress an image's /SMask stream to match a downsampled parent image."""
+    import zlib
+
+    try:
+        smask_pil = pikepdf.PdfImage(smask_obj).as_pil_image().convert("L")
+        if smask_pil.size != target_size:
+            smask_pil = smask_pil.resize(target_size, Image.Resampling.LANCZOS)
+        flate_bytes = zlib.compress(smask_pil.tobytes(), level=9)
+        smask_obj.write(flate_bytes, filter=pikepdf.Name("/FlateDecode"))
+        smask_obj["/Width"] = smask_pil.width
+        smask_obj["/Height"] = smask_pil.height
+        smask_obj["/BitsPerComponent"] = 8
+        smask_obj["/ColorSpace"] = pikepdf.Name("/DeviceGray")
+        if "/DecodeParms" in smask_obj:
+            del smask_obj["/DecodeParms"]
+        return True
+    except Exception:
+        return False
+
+
 def _recompress_xobject_dict(
     xobjects: Any,
     *,
@@ -923,6 +944,8 @@ def _recompress_xobject_dict(
     seen_objgens: set[tuple[int, int]],
     depth: int = 0,
 ) -> int:
+    import zlib
+
     if depth > 6:
         return 0
     recompressed = 0
@@ -948,13 +971,25 @@ def _recompress_xobject_dict(
             continue
         if subtype != "/Image":
             continue
-        if "/SMask" in obj or "/Mask" in obj:
-            continue  # Keep alpha-masked images intact to avoid visual artifacts
+        if "/Mask" in obj:
+            continue  # Keep stencil/chroma-key masks intact
         objgen = obj.objgen
         if objgen != (0, 0):
             if objgen in seen_objgens:
                 continue
             seen_objgens.add(objgen)
+
+        # Inspect optional /SMask (alpha channel common in Office/Chrome PNG exports)
+        has_smask = "/SMask" in obj
+        smask_opaque = False
+        if has_smask:
+            try:
+                sm_img = pikepdf.PdfImage(obj["/SMask"]).as_pil_image().convert("L")
+                min_a, _ = sm_img.getextrema()
+                smask_opaque = min_a >= 254
+            except Exception:
+                continue  # Unknown/unsupported SMask structure; skip safely
+
         try:
             pdf_img = pikepdf.PdfImage(obj)
             pil_img = pdf_img.as_pil_image()
@@ -973,12 +1008,12 @@ def _recompress_xobject_dict(
             new_img = pil_img
 
         longest = max(orig_w, orig_h)
+        resized = False
         if max_dim is not None and longest > max_dim:
             ratio = max_dim / float(longest)
             new_size = (max(1, int(orig_w * ratio)), max(1, int(orig_h * ratio)))
             new_img = new_img.resize(new_size, Image.Resampling.LANCZOS)
-
-        import zlib
+            resized = True
 
         out_buf = io.BytesIO()
         new_img.save(out_buf, format="JPEG", quality=jpeg_quality, optimize=True)
@@ -998,8 +1033,20 @@ def _recompress_xobject_dict(
                 best_bytes = flate_bytes
                 best_filter = pikepdf.Name("/FlateDecode")
 
-        # Replace when smaller OR when user explicitly requested grayscale conversion
-        if len(best_bytes) < old_raw_len or (grayscale and pil_img.mode != "L"):
+        # Replace when smaller, resized/downsampled, opaque SMask droppable, or grayscale requested
+        should_replace = (
+            len(best_bytes) < old_raw_len
+            or (grayscale and pil_img.mode != "L")
+            or (has_smask and smask_opaque)
+            or (resized and jpeg_quality <= 75)
+        )
+        if should_replace:
+            if has_smask:
+                if smask_opaque:
+                    del obj["/SMask"]
+                elif resized:
+                    if not _recompress_smask(obj["/SMask"], (new_img.width, new_img.height)):
+                        continue
             obj.write(best_bytes, filter=best_filter)
             obj["/Width"] = new_img.width
             obj["/Height"] = new_img.height
@@ -1018,7 +1065,7 @@ def _recompress_pdf_images(
     *,
     grayscale: bool = False,
 ) -> int:
-    """Downsample and recompress raster images embedded inside a PDF (including Form XObjects)."""
+    """Downsample and recompress raster images embedded inside a PDF (including Form XObjects & SMask PNGs)."""
     recompressed = 0
     seen_objgens: set[tuple[int, int]] = set()
     for page in pdf.pages:
@@ -1033,6 +1080,103 @@ def _recompress_pdf_images(
             seen_objgens=seen_objgens,
         )
     return recompressed
+
+
+def _is_numeric_operand(val: Any) -> bool:
+    if isinstance(val, (int, float)):
+        return True
+    try:
+        float(val)
+        return not isinstance(val, (str, bytes, pikepdf.Name, pikepdf.String))
+    except Exception:
+        return False
+
+
+def _convert_stream_colors_to_grayscale(pdf: pikepdf.Pdf, target_obj: Any) -> bool:
+    """Rewrite RGB/CMYK vector color operators (rg/RG/k/K/sc/SC/scn/SCN) in a content stream to DeviceGray."""
+    try:
+        instructions = pikepdf.parse_content_stream(target_obj)
+    except Exception:
+        return False
+
+    new_inst = []
+    changed = False
+    for operands, operator in instructions:
+        op = str(operator)
+        if op in ("rg", "RG") and len(operands) == 3 and all(_is_numeric_operand(x) for x in operands):
+            r, g, b = float(operands[0]), float(operands[1]), float(operands[2])
+            lum = round(max(0.0, min(1.0, 0.299 * r + 0.587 * g + 0.114 * b)), 4)
+            new_inst.append(([lum], pikepdf.Operator("g" if op == "rg" else "G")))
+            changed = True
+        elif op in ("k", "K") and len(operands) == 4 and all(_is_numeric_operand(x) for x in operands):
+            c, m, y, k = (float(x) for x in operands)
+            r = (1.0 - c) * (1.0 - k)
+            g = (1.0 - m) * (1.0 - k)
+            b = (1.0 - y) * (1.0 - k)
+            lum = round(max(0.0, min(1.0, 0.299 * r + 0.587 * g + 0.114 * b)), 4)
+            new_inst.append(([lum], pikepdf.Operator("g" if op == "k" else "G")))
+            changed = True
+        elif op in ("sc", "SC", "scn", "SCN") and len(operands) in (3, 4) and all(_is_numeric_operand(x) for x in operands):
+            is_fill = op in ("sc", "scn")
+            if len(operands) == 3:
+                r, g, b = float(operands[0]), float(operands[1]), float(operands[2])
+            else:
+                c, m, y, k = (float(x) for x in operands)
+                r = (1.0 - c) * (1.0 - k)
+                g = (1.0 - m) * (1.0 - k)
+                b = (1.0 - y) * (1.0 - k)
+            lum = round(max(0.0, min(1.0, 0.299 * r + 0.587 * g + 0.114 * b)), 4)
+            new_inst.append(([lum], pikepdf.Operator("g" if is_fill else "G")))
+            changed = True
+        else:
+            new_inst.append((operands, operator))
+
+    if changed:
+        try:
+            data = pikepdf.unparse_content_stream(new_inst)
+            if isinstance(target_obj, pikepdf.Page):
+                target_obj.Contents = pdf.make_stream(data)
+            else:
+                target_obj.write(data)
+        except Exception:
+            return False
+    return changed
+
+
+def _convert_xobject_forms_to_grayscale(
+    pdf: pikepdf.Pdf,
+    xobjects: Any,
+    seen_objgens: set[tuple[int, int]],
+    depth: int = 0,
+) -> None:
+    if depth > 6:
+        return
+    for key in list(xobjects.keys()):
+        try:
+            obj = xobjects[key]
+        except Exception:
+            continue
+        if not isinstance(obj, pikepdf.Stream) or obj.get("/Subtype") != "/Form":
+            continue
+        objgen = obj.objgen
+        if objgen != (0, 0):
+            if objgen in seen_objgens:
+                continue
+            seen_objgens.add(objgen)
+        _convert_stream_colors_to_grayscale(pdf, obj)
+        sub_res = obj.get("/Resources")
+        if sub_res and "/XObject" in sub_res:
+            _convert_xobject_forms_to_grayscale(pdf, sub_res["/XObject"], seen_objgens, depth + 1)
+
+
+def _convert_pdf_vectors_to_grayscale(pdf: pikepdf.Pdf) -> None:
+    """Convert colored vector text, strokes, fills, and Form XObjects across all pages to grayscale."""
+    seen_forms: set[tuple[int, int]] = set()
+    for page in pdf.pages:
+        _convert_stream_colors_to_grayscale(pdf, page)
+        resources = page.get("/Resources")
+        if resources and "/XObject" in resources:
+            _convert_xobject_forms_to_grayscale(pdf, resources["/XObject"], seen_forms)
 
 
 def _rasterize_pdf_to_compressed(
@@ -1158,6 +1302,8 @@ def compress_pdf(
                 pdf.remove_unreferenced_resources()
             if eff_meta:
                 _strip_pdf_metadata(pdf)
+            if eff_gray:
+                _convert_pdf_vectors_to_grayscale(pdf)
 
             should_touch_images = (max_dim is not None) or eff_gray or (preset_key == "custom" and eff_quality < 92)
             if should_touch_images:
@@ -1190,14 +1336,14 @@ def compress_pdf(
                 grayscale=eff_gray,
                 password=password,
             )
-            # Pick rasterized result when smaller OR when grayscale was requested (ensures full-page grayscale)
-            if tmp_raster.stat().st_size < best_path.stat().st_size or eff_gray:
+            # Pick rasterized result when explicitly requested and smaller or grayscale/extreme
+            if tmp_raster.stat().st_size < best_path.stat().st_size or eff_gray or preset_key == "custom":
                 best_path = tmp_raster
                 images_touched = max(images_touched, raster_pages)
                 mode_used = "rasterized"
 
-        # If not explicitly forcing grayscale and result grew larger than lossless, fall back to lossless
-        if not eff_gray and best_path.stat().st_size > orig_size and preset_key not in ("lossless", "low"):
+        # If not explicitly forcing grayscale/rasterize and result grew larger than lossless, fall back to lossless
+        if not eff_gray and not eff_raster and best_path.stat().st_size > orig_size and preset_key not in ("lossless", "low"):
             tmp_lossless = tmp_dir_p / "lossless.pdf"
             with _open_pikepdf(src_path, password=password) as pdf:
                 if eff_unref:

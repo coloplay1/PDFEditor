@@ -274,3 +274,45 @@ def test_compress_granular_options_grayscale_metadata_and_rasterize(tmp_path: Pa
     assert res_r["compressed_bytes"] < res_r["original_bytes"]
     assert res_r["mode_used"] == "rasterized"
     assert inspect_pdf(out_raster)["page_count"] == 2
+
+
+def test_compress_vector_grayscale_and_smask_png_visual_change(tmp_path: Path):
+    from reportlab.lib.colors import blue, red
+
+    rgba = Image.new("RGBA", (800, 600), (20, 120, 230, 255))
+    dr = ImageDraw.Draw(rgba)
+    dr.rectangle([50, 50, 750, 550], fill=(220, 40, 40, 210))
+    rgba_path = tmp_path / "rgba_logo.png"
+    rgba.save(rgba_path, format="PNG")
+
+    src = tmp_path / "color_office.pdf"
+    c = rl_canvas.Canvas(str(src), pagesize=A4)
+    c.setFillColor(red)
+    c.setFont("Helvetica-Bold", 24)
+    c.drawString(60, 760, "COLOR TITLE")
+    c.setFillColor(blue)
+    c.rect(60, 660, 280, 50, fill=1, stroke=0)
+    c.drawImage(str(rgba_path), 60, 200, width=400, height=300, mask="auto")
+    c.showPage()
+    c.save()
+
+    out_gray = tmp_path / "gray_vector.pdf"
+    res = compress_pdf(
+        src,
+        out_gray,
+        level="custom",
+        image_dpi=120,
+        jpeg_quality=60,
+        grayscale=True,
+        rasterize_pages=False,
+    )
+    assert res["images_recompressed"] == 1
+    png = render_page_png(out_gray, 0, scale=1.0)
+    im = Image.open(io.BytesIO(png)).convert("RGB")
+    raw = im.tobytes()
+    colored = sum(
+        1
+        for i in range(0, len(raw), 3)
+        if max(abs(raw[i] - raw[i + 1]), abs(raw[i + 1] - raw[i + 2]), abs(raw[i] - raw[i + 2])) > 12
+    )
+    assert colored == 0, f"Expected all vector & SMask colors to become grayscale, found {colored} colored pixels"

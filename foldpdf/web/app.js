@@ -322,8 +322,15 @@
       if (state.centerView === "reader" || state.centerView === "organize") {
         setCenterView("home");
       }
-    } else if (switchToReader) {
-      setCenterView("reader");
+    } else if (switchToReader && state.centerView !== "reader") {
+      state.centerView = "reader";
+      ["home", "tools", "reader", "organize"].forEach((v) => {
+        $(`stage-${v}`).classList.toggle("active", v === "reader");
+      });
+      $("tab-home").classList.remove("active");
+      $("tab-tools").classList.remove("active");
+      $("tab-document").classList.add("active");
+      $("btn-toggle-organize").classList.remove("is-active");
     }
 
     renderThumbnails();
@@ -343,7 +350,7 @@
     }
 
     let dragSrcUid = null;
-    state.doc.pages.forEach((page) => {
+    state.doc.pages.forEach((page, idx) => {
       const item = document.createElement("div");
       item.className = "thumb-item" + (page.uid === state.currentUid ? " active" : "");
       item.draggable = true;
@@ -352,9 +359,10 @@
       const checked = state.selectedUids.has(page.uid) ? "checked" : "";
       const rotText = page.rotation ? ` • ${page.rotation}°` : "";
       const blankText = page.is_blank ? "（空白）" : "";
+      const lazyAttr = idx < 10 ? "" : 'loading="lazy"';
       item.innerHTML = `
         <div class="thumb-img-wrap">
-          <img loading="lazy" src="${pageRenderUrl(page.uid, 0.36, page.rotation)}" alt="第 ${page.page_number} 頁" />
+          <img ${lazyAttr} src="${pageRenderUrl(page.uid, 0.36, page.rotation)}" alt="第 ${page.page_number} 頁" />
         </div>
         <div class="thumb-meta">
           <label>
@@ -1381,7 +1389,7 @@
           preview_only: true,
         });
         const s = res.summary;
-        if (res.document) applyDocState(res.document, { switchToReader: true });
+        if (res.document) applyDocState(res.document, { animateOpen: true, switchToReader: true });
         const savedText = s.saved_bytes > 0
           ? `節省 ${s.saved_percent}%（減少 ${formatBytes(s.saved_bytes)}）`
           : "檔案原已相當精簡";
@@ -1391,14 +1399,41 @@
           lossless_fallback: "自動改採無損最佳化（避免體積膨脹）",
         };
         const modeLabel = modeMap[s.mode_used] || "最佳化完成";
-        const msg = `壓縮完成：${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}（${savedText}），請於預覽確認畫質後再儲存。`;
+        const grayTag = s.settings && s.settings.grayscale ? " • 已轉灰階" : "";
+        const hintHtml = (s.images_recompressed === 0 && !(s.settings && (s.settings.grayscale || s.settings.rasterize_pages)))
+          ? '<div class="muted" style="margin-top:4px;">提示：此頁主要為向量文字／線條，無點陣圖片可重壓；如需更小體積或預覽壓縮效果，可勾選「強力全頁重繪壓縮」或改為灰階。</div>'
+          : "";
+        const msg = `壓縮完成：${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}（${savedText}），目前已顯示壓縮後預覽。`;
         showPreviewBanner(msg, "save", s.saved_bytes > 0 ? `節省 ${s.saved_percent}%` : "最佳化完成");
-        $("cmp-result-box").innerHTML = `
-          <div><strong>${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}</strong></div>
+        const box = $("cmp-result-box");
+        box.innerHTML = `
+          <div><strong>目前預覽：壓縮後</strong>（${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}）</div>
           <div>${escapeHtml(savedText)}</div>
-          <div class="muted" style="margin-top:4px;">模式：${escapeHtml(modeLabel)} • 處理影像：${s.images_recompressed} 張</div>
+          <div class="muted" style="margin-top:4px;">模式：${escapeHtml(modeLabel)}${grayTag} • 處理影像：${s.images_recompressed} 張</div>
+          ${hintHtml}
+          <button class="btn btn-secondary btn-block" id="btn-cmp-toggle-orig" style="margin-top:8px;">切換檢視：對照壓縮前原檔</button>
         `;
-        $("cmp-result-box").classList.remove("hidden");
+        box.classList.remove("hidden");
+        let showingOriginal = false;
+        $("btn-cmp-toggle-orig").addEventListener("click", async () => {
+          try {
+            if (!showingOriginal) {
+              const u = await apiPost("/api/doc/undo");
+              applyDocState(u.document, { switchToReader: true });
+              showingOriginal = true;
+              $("btn-cmp-toggle-orig").textContent = "切換檢視：回到壓縮後畫面";
+              showPreviewBanner("目前正在檢視「壓縮前原檔」，可再次點右側按鈕切回壓縮後畫面。");
+            } else {
+              const r = await apiPost("/api/doc/redo");
+              applyDocState(r.document, { switchToReader: true });
+              showingOriginal = false;
+              $("btn-cmp-toggle-orig").textContent = "切換檢視：對照壓縮前原檔";
+              showPreviewBanner(msg);
+            }
+          } catch (e) {
+            toast(e.message, "error");
+          }
+        });
       } catch (err) {
         toast(err.message, "error");
       } finally {
