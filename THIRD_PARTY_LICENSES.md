@@ -13,6 +13,13 @@ FoldPDF 以企業內部安心商用、無版權爭議為設計原則。所有底
 | **Pillow** | 圖片轉 PDF、PDF 轉圖片與影像重採樣壓縮 | MIT-CMU | https://python-pillow.org/ |
 | **ReportLab** | 浮水印、頁碼、頁首頁尾與註解疊加向量繪製 | BSD-3-Clause | https://www.reportlab.com/ |
 
+## Word 文件匯出
+
+| 元件名稱 | 用途 | 授權條款 | 專案網址 |
+| :--- | :--- | :--- | :--- |
+| python-docx | 建立 Word 段落、表格、圖片與分節 | MIT | https://github.com/python-openxml/python-docx |
+| NumPy | 頁面格線與影像處理 | BSD-3-Clause | https://numpy.org/ |
+
 ## Windows 桌面外殼與系統整合
 
 | 元件名稱 | 用途 | 授權條款 | 專案網址 |
@@ -43,3 +50,26 @@ FoldPDF 以企業內部安心商用、無版權爭議為設計原則。所有底
 1. **Office 轉檔機制**：FoldPDF 本身不包含 Microsoft Office 程式碼，僅透過 Windows 標準 COM 介面呼叫使用者電腦上已合法安裝之 Microsoft Office（或免費開源之 LibreOffice）進行本機檔案轉換。
 2. **完全離線運作**：所有 PDF 處理均於本機完成，絕不上傳任何公司文件至外部伺服器。
 3. **字型合規**：Windows 發行包僅內建上述 4 套 SIL OFL 1.1 開源繁體中文字型，絕不重散布 Windows 專有字型；程式執行時可如同 Microsoft Word／LibreOffice 讀取使用者電腦中已合法安裝之系統字型（`C:\Windows\Fonts`）供本機編輯使用。
+
+## python-docx
+
+The MIT License (MIT)
+Copyright (c) 2013 Steve Canny, https://github.com/scanny
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

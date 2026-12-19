@@ -267,6 +267,19 @@ def test_offline_rapidocr_creates_searchable_pdf(tmp_path: Path):
     assert render_page_png(out_ocr, 0, scale=1.0).startswith(b"\x89PNG")
 
 
+def test_offline_rapidocr_to_word(tmp_path):
+    from docx import Document
+    from foldpdf.word_export import export_docx, ExportProgress
+
+    scanned = _make_scanned_image_pdf(tmp_path / "scanned.pdf")
+    progress = ExportProgress()
+    progress.start("ocr", 1)
+    target = tmp_path / "scan.docx"
+    result = export_docx(scanned, target, [0], mode="editable", ocr=True, annotations=[], progress=progress)
+    assert result["ocr_pages"] == [1] and not result["image_pages"]
+    assert "2026" in "".join(p.text for p in Document(target).paragraphs)
+
+
 def _api_req(url: str, token: str, payload: dict | None = None):
     headers = {"X-FoldPDF-Token": token}
     data = None

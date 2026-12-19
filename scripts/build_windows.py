@@ -165,6 +165,8 @@ def main() -> int:
         "--collect-all",
         "pikepdf",
         "--collect-all",
+        "docx",
+        "--collect-all",
         "webview",
         "--collect-all",
         "pythonnet",

@@ -61,7 +61,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.0</span>
+        <span class="muted" id="app-version">v0.9.1</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -911,6 +911,43 @@
     <dl id="info-fields"></dl>
     <form method="dialog" class="modal-actions"><button class="btn btn-primary">關閉</button></form>
   </dialog>
+  <dialog id="word-dialog" class="modal-card" aria-labelledby="word-title">
+    <header>
+      <svg width="32" height="36" viewBox="0 0 32 36" fill="none" aria-hidden="true">
+        <path d="M6 2h13l8 8v24H6z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M19 2v9h8M10 16l3 11 3.5-9 3.5 9 3-11" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      </svg>
+      <div><h3 id="word-title">匯出為 Word</h3><div id="word-filename"></div></div>
+    </header>
+    <div id="word-options">
+      <label for="word-scope">匯出範圍</label>
+      <select id="word-scope">
+        <option value="all">全部頁面</option><option value="current">目前頁面</option>
+        <option value="selected">已選取頁面</option><option value="custom">自訂頁碼</option>
+      </select>
+      <input id="word-range" aria-label="自訂匯出頁碼" placeholder="例如 1-5, 8, 12-20" hidden>
+      <fieldset>
+        <legend>轉換方式</legend>
+        <label class="word-choice">
+          <input type="radio" name="word-mode" id="word-editable" value="editable" checked>
+          <span><strong>可編輯文字與表格</strong><small>將文字與規則格線表格轉成可編輯內容。多欄、圖表與分頁可能改變。</small></span>
+        </label>
+        <label class="word-choice">
+          <input type="radio" name="word-mode" id="word-layout" value="layout">
+          <span><strong>保留原版面</strong><small>每頁轉成一張圖片，適合簽核文件和複雜排版。文字無法直接編輯。</small></span>
+        </label>
+      </fieldset>
+      <label id="word-scan"><input id="word-ocr" type="checkbox" checked> 無文字的頁面使用離線 OCR 辨識</label>
+      <small id="word-hint"></small>
+    </div>
+    <progress id="word-progress" aria-label="匯出進度" hidden></progress>
+    <div id="word-status" role="status"></div>
+    <footer class="modal-actions">
+      <span id="word-count"></span>
+      <button class="btn btn-secondary" id="word-cancel">取消</button>
+      <button class="btn btn-primary" id="word-go">匯出 DOCX</button>
+    </footer>
+  </dialog>
   <dialog id="print-dialog" class="modal-card" aria-labelledby="print-title">
     <header><h3 id="print-title">列印預覽</h3><span id="print-name"></span></header>
     <div class="print-body">
@@ -970,6 +1007,7 @@
     <details>
       <summary>常用操作與快捷鍵</summary>
       <ul>
+        <li>「檔案 → 匯出為 → Word 文件」可匯出可編輯的 DOCX，或把原頁面以圖片保留。無須安裝 Office。</li>
         <li>Alt+F 開啟「檔案」。Ctrl+N 新增空白 PDF，Ctrl+O 開啟文件，Ctrl+D 檢視文件資訊。</li>
         <li>第一次儲存先選擇位置。Ctrl+Shift+S 另存新檔，Ctrl+Alt+S 儲存所有已修改的分頁。</li>
         <li>列印前可選擇頁碼、奇偶頁及紙張。按右上角齒輪展開設定，再按一次返回。</li>

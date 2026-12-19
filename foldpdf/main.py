@@ -319,7 +319,9 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         if not win:
             return None
         lower = default_filename.lower()
-        if lower.endswith(".zip"):
+        if lower.endswith(".docx"):
+            file_types = ("Word 文件 (*.docx)",)
+        elif lower.endswith(".zip"):
             file_types = ("ZIP 壓縮檔 (*.zip)", "所有檔案 (*.*)")
         elif lower.endswith(".png"):
             file_types = ("PNG 圖片 (*.png)", "所有檔案 (*.*)")

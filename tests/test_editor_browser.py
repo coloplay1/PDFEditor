@@ -614,3 +614,74 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_word_dialog_and_download(tmp_path):
+    from docx import Document
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "工作報告.pdf"
+    c = Canvas(str(source))
+    for page_no in range(1, 5):
+        c.drawString(44, 720, f"Report {page_no}")
+        c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1100, "height": 720})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url)
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            def open_word():
+                page.click("#file-button")
+                page.click("#file-export")
+                page.click("#file-word")
+                expect(loc("#word-dialog")).to_be_visible()
+
+            page.click('#tool-rail-list [data-open-drawer="text-edit"]')
+            loc(".overlay-text-block").first.dblclick()
+            loc(".inline-pdf-text").fill("新版 Report")
+            page.keyboard.press("Enter")
+            open_word()
+            expect(loc("#word-filename")).to_have_text(source.name)
+            loc("#word-scope").select_option("custom")
+            loc("#word-range").fill("1-5")
+            expect(loc("#word-go")).to_be_disabled()
+            loc("#word-range").fill("3，1,3")
+            expect(loc("#word-count")).to_have_text("共 2 頁")
+            expect(loc("#word-go")).to_be_in_viewport(ratio=1)
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.screenshot(path="test-results/word.png")
+            with page.expect_download() as exported:
+                page.click("#word-go")
+            assert exported.value.suggested_filename == "工作報告_匯出.docx"
+            doc = Document(exported.value.path())
+            assert [p.text for p in doc.paragraphs if p.text] == ["Report 3", "新版 Report"]
+            expect(loc("#word-status")).to_contain_text("已轉換 2 頁")
+            page.click("#word-cancel")
+            expect(loc(".kind-text_edit")).to_have_count(1)
+            expect(loc("#status-save")).to_have_text("尚未儲存")
+            page.click("#btn-toggle-organize")
+            loc(".org-thumb").nth(1).click()
+            open_word()
+            expect(loc("#word-scope")).to_have_value("selected")
+            page.click("#word-layout")
+            expect(loc("#word-scan")).to_be_hidden()
+            with page.expect_download() as exported:
+                page.click("#word-go")
+            assert len(Document(exported.value.path()).inline_shapes) == 1
+            expect(loc("#word-status")).to_contain_text("圖片頁 1 頁")
+            page.click("#word-cancel")
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
