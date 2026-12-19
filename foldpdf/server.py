@@ -466,7 +466,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     return
                 snap = self.app_state.session.materialize_temp_pdf()
                 try:
-                    blocks = extract_page_text_blocks(snap, idx)
+                    blocks = extract_page_text_blocks(snap, idx, ocr=query.get("ocr") == ["1"])
                     blocks["uid"] = uid
                     self._send_json(blocks)
                 finally:
@@ -848,9 +848,16 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/doc/new":
             app = self.app_state
             with app._lock:
+                names = {s.doc_name.casefold() for s in app.tabs.values() if s.pages}
                 if app.session.pages:
                     app.active_tab_id = "tab_" + uuid.uuid4().hex[:8]
                     app.tabs[app.active_tab_id] = DocumentSession()
+                name = "未命名文件.pdf"
+                number = 1
+                while name in names:
+                    number += 1
+                    name = f"未命名文件 ({number}).pdf"
+                app.session.doc_name = name
                 return {"document": app.session.insert_blank_page(preset="a4")}
 
         if path == "/api/doc/reveal":

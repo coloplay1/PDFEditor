@@ -18,7 +18,8 @@
     stamp: { pill: "蓋章模式", hint: "點擊 PDF 頁面任意位置蓋上印章，放置後可拖曳與調整大小" },
     signature: { pill: "放置簽名", hint: "點擊 PDF 頁面任意位置放上手寫簽名，放置後可拖曳與調整大小" },
     image: { pill: "插入圖片", hint: "點擊 PDF 頁面任意位置放上圖片，放置後可拖曳與調整大小" },
-    text_edit: { pill: "編輯文字", hint: "點選或框選段落 · 雙擊改字 · Ctrl+A 全選本頁" },
+    text_edit: { pill: "編輯文字", hint: "單擊文字直接編輯 · Ctrl 點選或拖曳框選多行" },
+    text_cover: { pill: "區域遮蓋", hint: "拖曳範圍後輸入替代文字，整個範圍會被底色覆蓋。Esc 取消" },
     redact: { pill: "敏感資料塗黑", hint: "拖曳框選要永久塗黑的敏感區域，或於右側輸入關鍵字自動標記" },
   };
 
@@ -61,8 +62,8 @@
     },
     pendingImageDataUrl: null,
     pendingImageAspect: 2.0,
-    pendingImageKind: "stamp",
     pendingImageLabel: "印章",
+    pendingStamp: null,
     textBlocksByUid: new Map(),
     loadingTextUids: new Map(),
     pageObserver: null,
@@ -120,7 +121,8 @@
       tabDrafts.set(activeTab, {
         drafts: ed.drafts, redactions: ed.redactions, undo, redo, historyOffset, mode: ed.mode,
         fmt: ed.fmt, image: ed.pendingImageDataUrl, aspect: ed.pendingImageAspect,
-        label: ed.pendingImageLabel, kind: ed.pendingImageKind,
+        label: ed.pendingImageLabel,
+        stamp: ed.pendingStamp, stampDateMode: $("stamp-date-mode").value, stampDate: $("stamp-date").value,
         drawing: drawingStyle(),
         redactLabel: $("redact-label").value, redactColor: $("redact-color").value,
         redactSearch: $("redact-search-input").value,
@@ -139,7 +141,10 @@
     ed.pendingImageDataUrl = saved?.image || null;
     ed.pendingImageAspect = saved?.aspect || 2;
     ed.pendingImageLabel = saved?.label || "";
-    ed.pendingImageKind = saved?.kind || "stamp";
+    ed.pendingStamp = saved?.stamp || null;
+    $("stamp-date-mode").value = saved?.stampDateMode || "today";
+    $("stamp-date").value = saved?.stampDate || "";
+    $("stamp-date").hidden = $("stamp-date-mode").value !== "custom";
     $("brush-opacity").max = ed.mode === "highlight" ? 85 : 100;
     $("brush-opacity").value = (saved?.drawing.opacity ?? 1) * 100;
     $("brush-width").value = saved?.drawing.stroke_width ?? 2;
@@ -478,17 +483,47 @@
   function updateSelectedBlockButtons() {
     const count = ed.selectedBlocks.size;
     const clearBtn = $("btn-te-clear-sel");
-    const editBtn = $("btn-te-edit-selected");
     clearBtn.disabled = count === 0;
-    editBtn.disabled = count !== 1;
     $("status-selection").textContent = count ? "已選 " + count + " 段" : "";
   }
 
-  // Source paragraphs keep their original size. A style change only touches
-  // the requested property, even in a selection containing mixed styles.
+  // Infer flat paper and ink colors from the displayed PDF, including light
+  // text on dark headers. Ignore photos, gradients and undecoded images.
+  function sampleLineColors(img, block) {
+    if (!img?.naturalWidth || block.bg_color) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.min(512, Math.ceil(block.nw * img.naturalWidth));
+    canvas.height = Math.min(64, Math.ceil(block.nh * img.naturalHeight));
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, block.nx * img.naturalWidth, block.ny * img.naturalHeight,
+      block.nw * img.naturalWidth, block.nh * img.naturalHeight, 0, 0, canvas.width, canvas.height);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const counts = new Map();
+    let paper, most = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const rgb = pixels[i] * 65536 + pixels[i+1] * 256 + pixels[i+2];
+      const count = (counts.get(rgb) || 0) + 1;
+      counts.set(rgb, count);
+      if (count > most) { most = count; paper = rgb; }
+    }
+    if (most < canvas.width * canvas.height * 0.5) return;
+    let ink, contrast = 0;
+    for (const [rgb, count] of counts) {
+      if (count < 2) continue;
+      const distance = Math.abs((rgb >> 16) - (paper >> 16)) +
+        Math.abs((rgb >> 8 & 255) - (paper >> 8 & 255)) + Math.abs((rgb & 255) - (paper & 255));
+      if (distance > contrast) { ink = rgb; contrast = distance; }
+    }
+    if (contrast < 60) return;
+    const hex = rgb => "#" + rgb.toString(16).padStart(6, "0");
+    block.bg_color = hex(paper);
+    block.color = hex(ink);
+  }
+
   function blockStyle(block) {
     return { font_id: ed.fmt.font_id, font_size: block.font_size || 12, bold: false,
-      italic: false, underline: false, align: "left", color: "#202124", bg_color: "#ffffff" };
+      italic: false, underline: false, align: "left", color: block.color || "#202124", bg_color: block.bg_color || "#ffffff" };
   }
 
   function syncSelectionStyle() {
@@ -505,11 +540,36 @@
   }
 
   // --- Stamp Generator (High-DPI Transparent PNG on Offscreen Canvas) ---
-  function generateStampPng(text, color, shape, includeDate) {
+  function localStampDate() {
+    const now = new Date();
+    return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  }
+
+  function stampDate(reportError = true) {
+    const mode = $("stamp-date-mode").value;
+    if (mode === "none") return "";
+    const field = $("stamp-date");
+    if (mode === "custom" && !field.validity.valid) {
+      if (reportError) {
+        host.toast("請選擇有效的印章日期。", "error");
+        field.focus();
+      }
+      return null;
+    }
+    return (mode === "custom" ? field.value : localStampDate()).replaceAll("-", "/");
+  }
+
+  function updateStampHint() {
+    if (ed.mode !== "stamp" || !ed.pendingStamp) return;
+    const date = stampDate(false);
+    $("editor-mode-hint").textContent = date === null ? "請選擇有效的印章日期" :
+      `${ed.pendingImageLabel} · ${date || "不顯示日期"} · 點擊頁面蓋章`;
+  }
+
+  function generateStampPng({ text, color, shape }, dateStr) {
     const label = (text || "已核准").trim();
     const ink = color || "#C81E1E";
-    const today = new Date();
-    const dateStr = `${today.getFullYear()}/${String(today.getMonth() + 1).padStart(2, "0")}/${String(today.getDate()).padStart(2, "0")}`;
+    const includeDate = Boolean(dateStr);
 
     const canvas = document.createElement("canvas");
     if (shape === "round") {
@@ -629,12 +689,12 @@
     }
   }
 
-  function armImagePlacement(kind, dataUrl, aspect, label) {
+  function armImagePlacement(kind, dataUrl, aspect, label, stamp = null) {
     if (!hasDoc()) {
       host.toast("請先開啟一份 PDF 文件。", "error");
       return;
     }
-    ed.pendingImageKind = kind;
+    ed.pendingStamp = stamp;
     ed.pendingImageDataUrl = dataUrl;
     ed.pendingImageAspect = aspect || 2.0;
     ed.pendingImageLabel = label || TYPE_LABELS[kind] || "圖片";
@@ -691,6 +751,7 @@
     bar.classList.toggle("mode-redact", ed.mode === "redact");
     $("editor-mode-pill").textContent = meta?.pill || "";
     $("editor-mode-hint").textContent = drawing ? "" : meta?.hint || "";
+    updateStampHint();
     $("draw-color").classList.toggle("hidden", !drawing && ed.mode !== "note");
     $("brush-settings").classList.toggle("hidden", !stroke);
     $("draw-pattern").classList.toggle("hidden", !stroke);
@@ -698,6 +759,8 @@
     $("opacity-value").value = $("brush-opacity").value + "%";
     $("btn-canvas-commit").classList.toggle("hidden", ed.mode !== "redact");
     $("btn-canvas-commit").disabled = !ed.redactions.length;
+    $("btn-canvas-exit").textContent = ed.mode === "text_cover" ? "取消遮蓋" : "完成";
+    updateTextHint();
     $("word-format-bar").classList.toggle("hidden", !typography);
     for (const id of ["wf-sel-sep", "wf-sel-group", "fmt-bg-chip"]) $(id).classList.toggle("hidden", !text);
     document.querySelectorAll("[data-canvas-tool]").forEach(btn => {
@@ -807,10 +870,20 @@
   }
 
   // --- Text Block Fetching & Batch Paragraph Selection (Word-Style) ---
-  async function fetchTextBlocksForUid(uid) {
-    if (ed.textBlocksByUid.has(uid)) return ed.textBlocksByUid.get(uid);
+  function updateTextHint() {
+    const uid = host.getCurrentUid();
+    const empty = ed.mode === "text_edit" && ed.pageElements.has(uid) && ed.textBlocksByUid.get(uid)?.length === 0;
+    $("text-ocr-hint").hidden = !empty;
+    if (empty) {
+      $("text-ocr-page").textContent = "第 " + (ed.pageElements.get(uid).pageIndex + 1) + " 頁沒有可直接編輯的文字。";
+      $("btn-te-ocr").disabled = ed.loadingTextUids.has(uid);
+    }
+  }
+
+  async function fetchTextBlocksForUid(uid, ocr = false) {
+    if (!ocr && ed.textBlocksByUid.has(uid)) return ed.textBlocksByUid.get(uid);
     if (ed.loadingTextUids.has(uid)) return ed.loadingTextUids.get(uid);
-    const request = host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks`)
+    const request = host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks` + (ocr ? "?ocr=1" : ""))
       .then(res => {
         if (ed.loadingTextUids.get(uid) !== request) return null;
         const blocks = res.blocks || [];
@@ -818,10 +891,15 @@
         renderOverlayForPage(uid);
         return blocks;
       }).catch(() => {
-        if (ed.loadingTextUids.get(uid) === request) host.toast("無法讀取本頁文字，請稍後重試。", "error");
+        if (ed.loadingTextUids.get(uid) === request) {
+          host.toast(ocr ? "離線辨識失敗，請檢查 OCR 是否可用。" : "無法讀取本頁文字，請稍後重試。", "error");
+        }
         return null;
       }).finally(() => {
-        if (ed.loadingTextUids.get(uid) === request) ed.loadingTextUids.delete(uid);
+        if (ed.loadingTextUids.get(uid) === request) {
+          ed.loadingTextUids.delete(uid);
+          updateTextHint();
+        }
       });
     ed.loadingTextUids.set(uid, request);
     return request;
@@ -867,7 +945,7 @@
     if (!blocks || ed.mode !== "text_edit" || getActivePageEntry()?.pageInfo.uid !== uid) return;
     clearSelectedBlocks();
     if (!blocks.length) {
-      host.toast("此頁未偵測到文字層；若為掃描檔，請先執行「掃描檔 OCR」即可偵測段落！", "error");
+      host.toast("此頁沒有可選取的文字，請先使用「辨識本頁文字」。", "error");
       return;
     }
     blocks.forEach((b) => {
@@ -910,7 +988,29 @@
     }
   }
 
-  function openSingleBlockEditor(uid, pageIndex, block) {
+  // Use the rendered font and a proportional position in the source line.
+  // The replacement font may have different advances from the embedded font.
+  function placeCaret(input, clientX) {
+    const rect = input.getBoundingClientRect();
+    const ctx = document.createElement("canvas").getContext("2d");
+    const css = getComputedStyle(input);
+    ctx.font = [css.fontStyle, css.fontWeight, css.fontSize, css.fontFamily].join(" ");
+    const value = input.value;
+    const width = ctx.measureText(value).width;
+    const x = (clientX - rect.left) * width / Math.max(1, rect.width);
+    const ends = [0];
+    for (const ch of value) ends.push(ends.at(-1) + ch.length);
+    let lo = 0, hi = ends.length - 1;
+    const advance = i => ctx.measureText(value.slice(0, ends[i])).width;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (x > (advance(mid) + advance(mid + 1)) / 2) lo = mid + 1;
+      else hi = mid;
+    }
+    input.setSelectionRange(ends[lo], ends[lo]);
+  }
+
+  function openSingleBlockEditor(uid, pageIndex, block, clientX) {
     finishInline();
     const entry = ed.pageElements.get(uid);
     if (!entry) return;
@@ -919,19 +1019,22 @@
     const input = document.createElement("input");
     input.type = "text";
     input.className = "inline-pdf-text";
-    input.setAttribute("aria-label", "編輯段落");
+    input.setAttribute("aria-label", "編輯這行文字");
     input.value = existing?.text ?? block.text;
     applyTypographyCss(input, style, entry.layer.clientHeight / entry.pageInfo.height);
     Object.assign(input.style, {
       left: block.nx * 100 + "%", top: block.ny * 100 + "%",
-      width: Math.min(1 - block.nx, Math.max(block.nw, 0.12)) * 100 + "%",
+      width: Math.min(1 - block.nx, block.nw) * 100 + "%",
       height: block.nh * 100 + "%", color: style.color, background: style.bg_color,
     });
     inlineEdit = { input, recoveryId: uidShort(), original: input.value, uid, pageIndex, block, tab: activeTab };
     input.addEventListener("mousedown", ev => ev.stopPropagation());
     input.addEventListener("blur", () => finishInline());
     input.addEventListener("keydown", ev => {
-      if (ev.isComposing || ev.keyCode === 229) return;
+      if (ev.isComposing || ev.keyCode === 229) {
+        ev.stopPropagation();
+        return;
+      }
       if (ev.key === "Escape" || ev.key === "Enter") {
         ev.preventDefault();
         ev.stopPropagation();
@@ -942,7 +1045,7 @@
     });
     entry.layer.appendChild(input);
     input.focus({ preventScroll: true });
-    input.select();
+    placeCaret(input, clientX);
   }
 
   function upsertTextEditForBlock(uid, pageIndex, block, styleProps) {
@@ -1032,9 +1135,10 @@
     if (!entry || !entry.layer) return;
     const { layer, pageIndex, pageInfo } = entry;
 
-    const isDrawMode = ["highlight", "underline", "rect", "ink", "redact", "text_edit", "line", "arrow", "ellipse", "eraser"].includes(ed.mode);
+    const isDrawMode = ["highlight", "underline", "rect", "ink", "redact", "text_edit", "text_cover", "line", "arrow", "ellipse", "eraser"].includes(ed.mode);
     const isClickMode = ["textbox", "note", "stamp", "signature", "image"].includes(ed.mode);
     layer.classList.toggle("interactive", isDrawMode);
+    layer.classList.toggle("editing-lines", ed.mode === "text_edit");
     layer.classList.toggle("brushing", ["line", "arrow", "ink", "underline", "eraser", "rect", "ellipse", "highlight"].includes(ed.mode));
     layer.classList.toggle("erasing", ed.mode === "eraser");
     layer.classList.toggle("interactive-click", isClickMode);
@@ -1061,7 +1165,7 @@
         const el = document.createElement("div");
         el.className = "overlay-text-block" + (ed.selectedBlocks.has(bKey) ? " selected" : "");
         el.dataset.key = bKey;
-        el.title = "點擊選取 · Ctrl 多選 · 雙擊改字";
+        el.title = "單擊編輯這行文字 · Ctrl 點選多行";
         el.style.left = `${b.nx * 100}%`;
         el.style.top = `${b.ny * 100}%`;
         el.style.width = `${b.nw * 100}%`;
@@ -1070,7 +1174,9 @@
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
           selectionRequest++;
-          if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+          const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+          sampleLineColors(entry.el.querySelector("img"), b);
+          if (additive) {
             if (ed.selectedBlocks.has(bKey)) ed.selectedBlocks.delete(bKey);
             else ed.selectedBlocks.set(bKey, { uid, pageIndex, block: b });
           } else {
@@ -1082,10 +1188,7 @@
           document.querySelectorAll(".overlay-text-block").forEach(node => {
             node.classList.toggle("selected", ed.selectedBlocks.has(node.dataset.key));
           });
-        });
-        el.addEventListener("dblclick", (ev) => {
-          ev.stopPropagation();
-          openSingleBlockEditor(uid, pageIndex, b);
+          if (!additive) openSingleBlockEditor(uid, pageIndex, b, ev.clientX);
         });
         layer.appendChild(el);
       });
@@ -1466,7 +1569,15 @@
       const startNy = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
 
       if (ed.mode === "stamp" || ed.mode === "signature" || ed.mode === "image") {
-        if (!ed.pendingImageDataUrl) {
+        let dataUrl = ed.pendingImageDataUrl, aspect = ed.pendingImageAspect, label = ed.pendingImageLabel;
+        // Resolve the date per placement, even after a date change or midnight.
+        if (ed.mode === "stamp" && ed.pendingStamp) {
+          const date = stampDate();
+          if (date === null) return;
+          ({ dataUrl, aspect } = generateStampPng(ed.pendingStamp, date));
+          if (date) label += " " + date;
+        }
+        if (!dataUrl) {
           host.toast("請先於右側產生印章、繪製簽名或選擇圖片。", "error");
           return;
         }
@@ -1474,7 +1585,7 @@
         ev.stopPropagation();
         const defaultW = ed.mode === "stamp" ? 0.22 : ed.mode === "signature" ? 0.24 : 0.28;
         const pageAspect = (pageInfo.width || 595) / Math.max(1, pageInfo.height || 842);
-        const defaultH = Math.max(0.04, Math.min(0.45, (defaultW * pageAspect) / Math.max(0.2, ed.pendingImageAspect)));
+        const defaultH = Math.max(0.04, Math.min(0.45, (defaultW * pageAspect) / Math.max(0.2, aspect)));
         const nx = Math.max(0, Math.min(1 - defaultW, startNx - defaultW * 0.5));
         const ny = Math.max(0, Math.min(1 - defaultH, startNy - defaultH * 0.5));
         const newItem = {
@@ -1485,9 +1596,9 @@
           ny,
           nw: defaultW,
           nh: defaultH,
-          image_base64: ed.pendingImageDataUrl,
+          image_base64: dataUrl,
           opacity: ed.mode === "stamp" ? 0.9 : 1.0,
-          summaryLabel: ed.pendingImageLabel,
+          summaryLabel: label,
         };
         checkpoint();
         ed.drafts.push(newItem);
@@ -1550,7 +1661,7 @@
         return;
       }
 
-      if (["highlight", "rect", "ellipse", "redact", "text_edit"].includes(ed.mode)) {
+      if (["highlight", "rect", "ellipse", "redact", "text_edit", "text_cover"].includes(ed.mode)) {
         ev.preventDefault();
         ev.stopPropagation();
         const mode = ed.mode;
@@ -1630,11 +1741,17 @@
               syncSelectionStyle();
               return;
             }
+            if (!additive) clearSelectedBlocks();
+            host.toast(blocks.length ? "框選範圍沒有文字。請單擊文字行，或使用「區域遮蓋」。" :
+              "此頁沒有可直接編輯的文字，請先使用「辨識本頁文字」。");
+          } else if (mode === "text_cover") {
+            if (nw < 0.008 || nh < 0.008) return;
+            setMode("text_edit");
             const estFs = ed.fmt.font_size
               ? Number(ed.fmt.font_size)
               : Math.max(8, Math.min(36, Math.round(nh * (pageInfo.height || 842) * 0.72)));
             openTextModal({
-              title: "自訂區域遮蓋改字",
+              title: "區域遮蓋（底色將覆蓋整個選取範圍）",
               text: "",
               fontSize: estFs,
               fontId: ed.fmt.font_id,
@@ -1654,8 +1771,7 @@
                   page_index: pageIndex,
                   nx,
                   ny,
-                  nw: Math.max(0.03, nw),
-                  nh: Math.max(0.016, nh),
+                  nw, nh,
                   text,
                   font_size: fontSize,
                   font_id: fontId,
@@ -2135,10 +2251,17 @@
     }
     $("btn-te-select-page").addEventListener("click", selectAllCurrentPageBlocks);
     $("btn-te-clear-sel").addEventListener("click", clearSelectedBlocks);
-    $("btn-te-edit-selected").addEventListener("click", () => {
-      if (ed.selectedBlocks.size !== 1) return;
-      const first = ed.selectedBlocks.values().next().value;
-      openSingleBlockEditor(first.uid, first.pageIndex, first.block);
+    $("btn-te-ocr").addEventListener("click", async () => {
+      const uid = host.getCurrentUid();
+      if (ed.mode !== "text_edit" || ed.textBlocksByUid.get(uid)?.length !== 0) return;
+      host.setLoading(true, "正在離線辨識本頁文字…");
+      try {
+        const blocks = await fetchTextBlocksForUid(uid, true);
+        if (blocks && ed.mode === "text_edit" && host.getCurrentUid() === uid) {
+          host.toast(blocks.length ? "已辨識 " + blocks.length + " 行。單擊即可修改，請先核對辨識結果。" :
+            "未辨識出文字。需要手動替換時，請使用「區域遮蓋」。");
+        }
+      } finally { host.setLoading(false); }
     });
     $("toggle-bounds").addEventListener("click", ev => {
       const show = $("reader-pages-stack").classList.toggle("show-bounds");
@@ -2168,22 +2291,22 @@
       });
     });
 
-    const triggerImgPick = (kind, label) => {
+    const triggerImgPick = (kind) => {
       if (!hasDoc()) {
         host.toast("請先開啟一份 PDF 文件。", "error");
         return;
       }
-      ed.pendingImageKind = kind;
-      ed.pendingImageLabel = label;
       const inp = $("input-overlay-image");
+      inp.dataset.kind = kind;
       inp.value = "";
       inp.click();
     };
-    $("btn-ann-insert-img").addEventListener("click", () => triggerImgPick("image", "插入圖片"));
-    $("btn-upload-stamp-img").addEventListener("click", () => triggerImgPick("stamp", "自訂印章圖"));
+    $("btn-ann-insert-img").addEventListener("click", () => triggerImgPick("image"));
+    $("btn-upload-stamp-img").addEventListener("click", () => triggerImgPick("stamp"));
     $("input-overlay-image").addEventListener("change", (ev) => {
       const f = ev.target.files[0];
       if (!f) return;
+      const kind = ev.target.dataset.kind || "image";
       const tab = activeTab;
       const reader = new FileReader();
       reader.onload = () => {
@@ -2192,28 +2315,34 @@
         probe.onload = () => {
           if (activeTab !== tab) return;
           const aspect = probe.naturalWidth / Math.max(1, probe.naturalHeight);
-          armImagePlacement(ed.pendingImageKind || "image", dataUrl, aspect, f.name);
+          armImagePlacement(kind, dataUrl, aspect, f.name);
         };
         probe.src = dataUrl;
       };
       reader.readAsDataURL(f);
     });
 
+    $("stamp-date-mode").addEventListener("change", () => {
+      const field = $("stamp-date");
+      field.hidden = $("stamp-date-mode").value !== "custom";
+      if (!field.hidden && !field.value) field.value = localStampDate();
+      updateStampHint();
+    });
+    $("stamp-date").addEventListener("input", updateStampHint);
+    function prepareStamp(text, color, shape) {
+      if (stampDate() === null) return;
+      armImagePlacement("stamp", null, 1, text + "章", { text, color, shape });
+    }
     document.querySelectorAll("[data-quick-stamp]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const [txt, col, shape] = btn.dataset.quickStamp.split("|");
-        const incDate = Boolean($("stamp-include-date").checked);
-        const { dataUrl, aspect } = generateStampPng(txt, col, shape, incDate);
-        armImagePlacement("stamp", dataUrl, aspect, `${txt}章`);
+        prepareStamp(...btn.dataset.quickStamp.split("|"));
       });
     });
     $("btn-place-custom-stamp").addEventListener("click", () => {
-      const txt = ($("stamp-custom-text").value || "已核准").trim();
+      const txt = $("stamp-custom-text").value.trim() || "已核准";
       const col = $("stamp-color").value || "#C81E1E";
       const shape = $("stamp-shape").value || "rect";
-      const incDate = Boolean($("stamp-include-date").checked);
-      const { dataUrl, aspect } = generateStampPng(txt, col, shape, incDate);
-      armImagePlacement("stamp", dataUrl, aspect, `${txt}章`);
+      prepareStamp(txt, col, shape);
     });
 
     $("btn-open-sig-modal").addEventListener("click", () => {
@@ -2252,7 +2381,7 @@
     });
 
     $("btn-canvas-commit").addEventListener("click", commitRedactions);
-    $("btn-canvas-exit").addEventListener("click", () => setMode(null));
+    $("btn-canvas-exit").addEventListener("click", () => setMode(ed.mode === "text_cover" ? "text_edit" : null));
 
     $("btn-te-modal-cancel").addEventListener("click", closeTextModal);
     $("text-edit-modal").addEventListener("click", (ev) => {
@@ -2317,6 +2446,7 @@
   }
 
   function closeEditorModals() {
+    if (ed.mode === "text_cover") setMode("text_edit");
     closeTextModal();
     const sig = $("signature-modal");
     if (sig) sig.classList.add("hidden");
@@ -2330,7 +2460,7 @@
     },
     activateTab, recoverySnapshot, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
-    onDocumentChanged,
+    onDocumentChanged, updateTextHint,
     onDrawerOpened,
     setMode,
     closeEditorModals,

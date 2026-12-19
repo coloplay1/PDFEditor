@@ -9,12 +9,19 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
   const reveal = () => apiPost("/api/doc/reveal", { expected_tab_id: state.activeTabId });
 
   async function newDocument() {
-    const result = await apiPost("/api/doc/new");
-    state.currentUid = null;
-    state.selectedUids.clear();
-    state.docFromMerge = false;
-    hidePreviewBanner();
-    applyDocState(result.document, { switchToReader: true });
+    const button = $("btn-new-tab");
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const result = await apiPost("/api/doc/new");
+      state.currentUid = null;
+      state.selectedUids.clear();
+      state.docFromMerge = false;
+      hidePreviewBanner();
+      applyDocState(result.document, { switchToReader: true });
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function properties() {
@@ -140,6 +147,14 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     menu.querySelector("button").focus();
   }
   trigger.onclick = toggle;
+  const newEntry = entries.find(row => row?.[0] === "new");
+  $("btn-new-tab").onclick = () => run(newEntry);
+  const strip = $("doc-tabs-strip");
+  strip.addEventListener("wheel", ev => {
+    if (!ev.deltaY || ev.deltaX || ev.ctrlKey || strip.scrollWidth <= strip.clientWidth) return;
+    ev.preventDefault();
+    strip.scrollLeft += ev.deltaY * (ev.deltaMode === 1 ? 24 : 1);
+  }, { passive: false });
   trigger.onkeydown = ev => {
     if (ev.key === "ArrowDown") { ev.preventDefault(); toggle(); }
   };
@@ -169,7 +184,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     if (ev.altKey && ev.key.toLowerCase() === "f") { ev.preventDefault(); toggle(); return true; }
     if (!ev.ctrlKey && !ev.metaKey) return false;
     const shortcut = "Ctrl+" + (ev.altKey ? "Alt+" : "") + (ev.shiftKey ? "Shift+" : "") + ev.key.toUpperCase();
-    const entry = entries.find(row => row?.[2] === shortcut);
+    const entry = shortcut === "Ctrl+T" ? newEntry : entries.find(row => row?.[2] === shortcut);
     if (!entry) return false;
     ev.preventDefault();
     if (!ev.repeat) run(entry);
