@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.8.0",
+    version: "0.9.0",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -247,6 +247,10 @@
     if (!pane) return;
     pane.classList.toggle("collapsed", !state.rightOpen);
     pane.inert = !state.rightOpen;
+    const gear = $("btn-open-settings");
+    const settingsOpen = state.rightOpen && state.activeDrawer === "settings";
+    gear.setAttribute("aria-expanded", String(settingsOpen));
+    gear.title = settingsOpen ? "關閉設定，返回先前的工具" : "設定與右鍵整合";
     const historyOpen = state.rightOpen && state.activeDrawer === "history";
     $("btn-history").setAttribute("aria-expanded", String(historyOpen));
     $("btn-history").classList.toggle("is-active", historyOpen);
@@ -308,7 +312,20 @@
     }
   }
 
+  let beforeSettings = null;
+  function toggleSettings() {
+    if (state.activeDrawer === "settings" && state.rightOpen) {
+      const previous = beforeSettings;
+      openRightDrawer(previous?.drawer || null);
+      if (previous && !previous.open) setRightOpen(false);
+    } else {
+      beforeSettings = { open: state.rightOpen, drawer: state.activeDrawer === "settings" ? null : state.activeDrawer };
+      openRightDrawer("settings");
+    }
+  }
+
   function openRightDrawer(drawerName) {
+    if (drawerName !== "settings") beforeSettings = null;
     if (drawerName === "text-edit") {
       if (!state.doc.has_document) return toast("請先開啟 PDF。");
       if (state.activeDrawer && state.rightOpen) openRightDrawer(null);
@@ -578,7 +595,7 @@
     $("btn-insert-blank").disabled = !hasDoc;
     $("btn-insert-file").disabled = !hasDoc;
     $("btn-toggle-organize").disabled = !hasDoc;
-    $("btn-primary-cta").textContent = hasDoc ? "下載／儲存 PDF" : "合併檔案";
+    $("btn-primary-cta").textContent = hasDoc ? "儲存 PDF" : "合併檔案";
 
     $("page-total-label").textContent = String(docState.page_count);
     $("thumb-summary").textContent = String(docState.page_count);
@@ -1124,7 +1141,7 @@
     $("pending-cancel").focus();
   }
 
-  async function saveCurrentDocument() {
+  async function saveCurrentDocument(saveAs = false) {
     if (saving || !state.doc.has_document) return false;
     saving = true;
     const tabId = state.activeTabId;
@@ -1137,6 +1154,7 @@
       setLoading(true, "正在組裝並儲存 PDF…");
       const res = await apiPost("/api/doc/save", {
         annotations,
+        reuse_destination: saveAs !== true,
         expected_tab_id: tabId,
         filename: state.doc.doc_name || "FoldPDF_輸出.pdf",
         use_dialog: BOOT.hasNativeDialogs,
@@ -1170,10 +1188,7 @@
     if (!state.doc.has_document) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
-    if (!await Editor.commitAnnotations()) return;
-    const frame = $("print-frame");
-    toast("正在準備高畫質列印預覽…");
-    frame.src = `/api/doc/print_view?token=${encodeURIComponent(BOOT.token)}&t=${Date.now()}`;
+    files.openPrint();
   }
 
   async function openUploadedFile(file, password = "") {
@@ -1935,7 +1950,10 @@
       if (state.rightOpen && state.activeDrawer === "history") openRightDrawer(null);
       else openRightDrawer("history");
     });
-    $("btn-toggle-right").addEventListener("click", () => setRightOpen(!state.rightOpen));
+    $("btn-toggle-right").addEventListener("click", () => {
+      if (state.activeDrawer === "settings") openRightDrawer(null);
+      setRightOpen(!state.rightOpen);
+    });
     const compactBtn = $("btn-right-compact");
     if (compactBtn) {
       compactBtn.addEventListener("click", () => setRightCompact(!state.rightCompact));
@@ -2008,8 +2026,11 @@
         setCenterView("organize");
       });
     });
-    $("btn-drawer-back").addEventListener("click", () => openRightDrawer(null));
-    $("btn-open-settings").addEventListener("click", () => openRightDrawer("settings"));
+    $("btn-drawer-back").addEventListener("click", () => {
+      if (state.activeDrawer === "settings") toggleSettings();
+      else openRightDrawer(null);
+    });
+    $("btn-open-settings").addEventListener("click", toggleSettings);
 
     const about = $("about-dialog");
     const email = $("about-email");
@@ -2806,14 +2827,20 @@
 
     // Keyboard shortcuts
     document.addEventListener("keydown", (ev) => {
-      if (document.querySelector("dialog[open]") || saving || !$("loading-overlay").classList.contains("hidden")) return;
+      if (ev.defaultPrevented || document.querySelector("dialog[open]") || saving || !$("loading-overlay").classList.contains("hidden")) return;
       if (ev.key !== "Escape" && document.querySelector(".modal-backdrop:not(.hidden)")) return;
+      if (files.handleKey(ev)) return;
       if (ev.key === "F1") {
         ev.preventDefault();
         $("btn-help").click();
         return;
       }
       if (ev.key === "Escape") {
+        if (state.activeDrawer === "settings" && state.rightOpen &&
+            !document.querySelector(".modal-backdrop:not(.hidden)")) {
+          toggleSettings();
+          return;
+        }
         $("pending-save").classList.add("hidden");
         closePageContextMenu();
         closeMergePrepModal();
@@ -2833,12 +2860,6 @@
       } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
         ev.preventDefault();
         if (!$("btn-redo").disabled) doRedo();
-      } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "p") {
-        ev.preventDefault();
-        if (state.doc.has_document) printCurrentDocument();
-      } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {
-        ev.preventDefault();
-        if (state.doc.has_document) saveCurrentDocument();
       } else if (state.centerView === "reader" && state.doc.has_document) {
         if (ev.key === "ArrowLeft" || ev.key === "PageUp") stepPage(-1);
         else if (ev.key === "ArrowRight" || ev.key === "PageDown") stepPage(1);
@@ -2871,6 +2892,11 @@
     state, Editor, prefs, apiPost, toast, openPathWithPassword, applyDocState, filterToolRail,
     saveCurrentDocument, switchDocTab,
     isBusy: () => saving || rotating || !$("loading-overlay").classList.contains("hidden"),
+  });
+  const files = window.createFileMenu({
+    state, BOOT, Editor, apiPost, toast, workspace, applyDocState, openNativeOrBrowserFile,
+    openPathWithPassword, openRightDrawer, requestCloseDocTab, saveCurrentDocument,
+    printCurrentDocument, formatBytes, hidePreviewBanner, setCenterView,
   });
   applyRightPaneWidth();
   syncThemeControls();

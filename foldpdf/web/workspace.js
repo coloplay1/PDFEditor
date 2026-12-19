@@ -214,19 +214,52 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openP
 
   const dirtyTabs = () => state.tabs.filter(t => t.dirty || Editor.pending(t.tab_id).total);
   const dialog = $("exit-dialog");
-  let showing = false;
+  let showing = false, closingTabs = false, bulkSaving = false;
+  let confirmedTabs = [];
+
+  async function saveAll() {
+    if (bulkSaving || isBusy()) return false;
+    Editor.finishInline();
+    const original = state.activeTabId;
+    const changed = dirtyTabs();
+    bulkSaving = true;
+    try {
+      for (const { tab_id: id } of changed) {
+        if (state.activeTabId !== id) await switchDocTab(id);
+        if (state.activeTabId !== id || !await saveCurrentDocument()) return false;
+      }
+      if (state.activeTabId !== original && state.tabs.some(t => t.tab_id === original)) {
+        await switchDocTab(original);
+      }
+      if (!showing) toast(changed.length ? "已儲存 " + changed.length + " 份文件。" : "沒有待儲存的變更。");
+      return true;
+    } finally { bulkSaving = false; }
+  }
   async function finishExit(discard = false) {
     if (!discard && dirtyTabs().length) throw new Error("還有未儲存的文件。");
+    if (confirmedTabs.join() !== state.tabs.map(t => t.tab_id).join()) {
+      throw new Error("分頁已變更，請重新確認。");
+    }
+    if (closingTabs) {
+      const res = await apiPost("/api/tabs/close_all", { tabs: state.tabs, discard });
+      state.selectedUids.clear();
+      state.currentUid = null;
+      applyDocState(res.document);
+      return;
+    }
     await writes;
     exiting = true;
     try { await send("exit", { tabs: state.tabs, discard }); }
     catch (err) { exiting = false; throw err; }
   }
-  async function requestExit() {
-    if (exiting || showing || isBusy()) return;
+  async function requestExit(tabsOnly = false) {
+    if (exiting || showing || bulkSaving || isBusy()) return;
+    closingTabs = tabsOnly;
+    confirmedTabs = state.tabs.map(t => t.tab_id);
+    $("exit-title").textContent = tabsOnly ? "關閉所有分頁前要儲存變更嗎？" : "要在離開 FoldPDF 前儲存變更嗎？";
     showing = true;
     try {
-      await send("exit", { cancel: true });
+      if (!tabsOnly) await send("exit", { cancel: true });
       Editor.finishInline();
       const tabs = dirtyTabs();
       if (!tabs.length) return await finishExit();
@@ -251,10 +284,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openP
   $("exit-save").onclick = async () => {
     dialog.close();
     try {
-      for (const { tab_id: id } of dirtyTabs()) {
-        if (state.activeTabId !== id) await switchDocTab(id);
-        if (state.activeTabId !== id || !await saveCurrentDocument()) return;
-      }
+      if (!await saveAll()) return;
       await finishExit();
     } catch (err) { report(err); }
     finally { showing = false; }
@@ -262,5 +292,5 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openP
   layout();
   recent();
   recoveries();
-  return { recent, savePrefs, requestExit, dirtyTabs, isExiting: () => exiting };
+  return { recent, saveAll, savePrefs, requestExit, dirtyTabs, isExiting: () => exiting };
 };

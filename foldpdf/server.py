@@ -50,6 +50,7 @@ from .pdf_engine import (
     unprotect_pdf,
 )
 from .workspace import Workspace
+from .printing import PrintQueue, print_html
 from .session import DocumentSession, MergeQueue
 from .shell_integration import (
     get_shell_integration_status,
@@ -123,6 +124,7 @@ class FoldPDFAppState:
         self.active_tab_id: str = first_id
         self.merge_queue = MergeQueue()
         self.export_dir = Path(tempfile.mkdtemp(prefix="foldpdf_exports_"))
+        self.prints = PrintQueue(self.export_dir)
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
         self.native_dialogs = native_dialogs or {}
         self.on_activate_window = on_activate_window
@@ -354,6 +356,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     "themeMode": _read_theme(),
                     "preferences": self.app_state.workspace.prefs,
                     "nativeExit": bool(self.app_state.destroy_window),
+                    "canReveal": sys.platform == "win32",
                     "hasNativeDialogs": bool(self.app_state.native_dialogs),
                 },
                 ensure_ascii=False,
@@ -486,50 +489,19 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/api/doc/print_image":
+                png = self.app_state.prints.image(query.get("job", [""])[0],
+                                                  int(query.get("page", ["0"])[0]), "preview" in query)
+                self._send_bytes(png, "image/png")
+                return
+
             if path == "/api/doc/print_view":
-                st = self.app_state.session.get_state()
-                if not st["has_document"]:
-                    self._send_json({"error": "目前沒有可列印的文件"}, status=400)
-                    return
-                tok_q = urllib.parse.quote(self.app_state.token)
-                pages_html = "\n".join(
-                    f'<div class="print-page"><img src="/api/doc/page/{urllib.parse.quote(p["uid"])}/render?scale=2.2&rot={p["rotation"]}&token={tok_q}" alt="Page {p["page_number"]}" /></div>'
-                    for p in st["pages"]
-                )
-                doc_title = (st["doc_name"] or "FoldPDF").replace("<", "&lt;").replace(">", "&gt;")
-                html_doc = f"""<!doctype html>
-<html lang="zh-Hant">
-<head>
-  <meta charset="utf-8" />
-  <title>列印 — {doc_title}</title>
-  <style>
-    @page {{ margin: 0; }}
-    html, body {{ margin: 0; padding: 0; background: #fff; }}
-    .print-page {{ page-break-after: always; break-after: page; display: flex; justify-content: center; align-items: center; width: 100%; }}
-    .print-page:last-child {{ page-break-after: auto; break-after: auto; }}
-    .print-page img {{ max-width: 100%; height: auto; display: block; }}
-  </style>
-</head>
-<body>
-  {pages_html}
-  <script>
-    (function() {{
-      var imgs = Array.prototype.slice.call(document.images);
-      var left = imgs.length;
-      function done() {{
-        left--;
-        if (left <= 0) {{ setTimeout(function() {{ window.focus(); window.print(); }}, 150); }}
-      }}
-      if (left === 0) {{ window.print(); return; }}
-      imgs.forEach(function(img) {{
-        if (img.complete) done();
-        else {{ img.onload = done; img.onerror = done; }}
-      }});
-    }})();
-  </script>
-</body>
-</html>"""
-                self._send_bytes(html_doc.encode("utf-8"), "text/html; charset=utf-8")
+                params = {key: values[0] for key, values in query.items()}
+                if "job" not in params:
+                    session = self.app_state.session
+                    params["job"] = self.app_state.prints.prepare(session, {"revision": session.revision})["id"]
+                doc = print_html(self.app_state.prints, self.app_state.token, params)
+                self._send_bytes(doc.encode("utf-8"), "text/html; charset=utf-8")
                 return
 
             if path.startswith("/api/download/"):
@@ -602,7 +574,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if chosen:
             dst = Path(chosen)
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(temp_output, dst)
+            # A failed copy must not truncate an existing document.
+            with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as fp:
+                tmp = Path(fp.name)
+            try:
+                shutil.copyfile(temp_output, tmp)
+                tmp.replace(dst)
+            finally:
+                tmp.unlink(missing_ok=True)
             saved_to = str(dst)
 
         dl_id = self.app_state.register_download(temp_output, default_filename, mime=mime)
@@ -786,6 +765,41 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"cancelled": False, "filename": Path(p).name, "document": state}
 
         # --- Multi-tab management ---
+        if path == "/api/tabs/close_all":
+            app = self.app_state
+            with app._lock:
+                if body.get("tabs") != app.get_tabs_state():
+                    raise PDFEngineError("分頁已變更，請重新確認。")
+                if not body.get("discard") and any(s.dirty for s in app.tabs.values()):
+                    raise PDFEngineError("尚有文件未儲存。")
+                for tid in list(app.tabs):
+                    app.close_tab(tid)
+                return {"document": app.session.get_state()}
+
+        if path == "/api/doc/new":
+            app = self.app_state
+            with app._lock:
+                if app.session.pages:
+                    app.active_tab_id = "tab_" + uuid.uuid4().hex[:8]
+                    app.tabs[app.active_tab_id] = DocumentSession()
+                return {"document": app.session.insert_blank_page(preset="a4")}
+
+        if path == "/api/doc/reveal":
+            if sys.platform != "win32" or not session.origin_path:
+                raise PDFEngineError("這份文件沒有可開啟的本機位置。")
+            folder = Path(session.origin_path).parent
+            if not folder.is_dir():
+                raise PDFEngineError("找不到原始資料夾。")
+            os.startfile(str(folder))
+            return {"ok": True}
+
+        if path == "/api/doc/print_preview":
+            return self.app_state.prints.prepare(session, body)
+
+        if path == "/api/doc/print_release":
+            self.app_state.prints.release(body.get("job"))
+            return {"ok": True}
+
         if path == "/api/tabs/switch":
             tab_id = str(body.get("tab_id") or "").strip()
             return {"document": self.app_state.switch_tab(tab_id)}
@@ -882,16 +896,22 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     snap.unlink(missing_ok=True)
             else:
                 session.export_assembled_pdf(out_tmp, mark_clean=False)
+            destination = body.get("target_path")
+            if body.get("reuse_destination") and body.get("use_dialog") and not destination:
+                destination = session.saved_destination()
             res = self._save_or_download(
-                out_tmp,
-                default_name,
-                target_path=body.get("target_path"),
+                out_tmp, default_name, target_path=destination,
                 use_native_save_dialog=bool(body.get("use_dialog", False)),
             )
             if not res.get("cancelled") and (res.get("saved_path") or res.get("download_url")):
                 if annotations:
                     session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
                 with self.app_state._lock, session._lock:
+                    if res.get("saved_path"):
+                        dest = Path(res["saved_path"]).resolve()
+                        session.origin_path = str(dest)
+                        session.doc_name = dest.name
+                        session.save_stamp = session.file_stamp(dest) if dest.suffix.lower() == ".pdf" else None
                     session.dirty = False
                     session.revision += 1
                     self.app_state.workspace.delete(session.recovery_id)

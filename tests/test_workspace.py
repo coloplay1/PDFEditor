@@ -194,3 +194,73 @@ def test_native_window_close_handshake(tmp_path: Path):
             assert event.callback()
         finally:
             app.close()
+
+
+def test_file_commands_and_destination_guard(tmp_path: Path):
+    with patch("foldpdf.server.get_runtime_dir", return_value=tmp_path):
+        source = pdf(tmp_path / "source.pdf", 2)
+        original = source.read_bytes()
+        dest, other = tmp_path / "dest.pdf", tmp_path / "other.pdf"
+        answers = iter(["", str(dest), "", str(other)])
+        server = FoldPDFServer()
+        app = server.app_state
+        app.native_dialogs["save_file"] = lambda name: next(answers)
+        server.start()
+        try:
+            post(server, "doc/open", path=str(source))
+            opts = dict(use_dialog=True, reuse_destination=True)
+            assert post(server, "doc/save", **opts)["cancelled"]
+            assert post(server, "doc/save", **opts)["saved_path"] == str(dest)
+            post(server, "doc/insert_blank")
+            assert post(server, "doc/save", **opts)["saved_path"] == str(dest)
+            assert inspect_pdf(dest)["page_count"] == 3
+            dest.write_bytes(b"external change")
+            assert post(server, "doc/save", **opts)["cancelled"]
+            assert dest.read_bytes() == b"external change"
+            assert post(server, "doc/save", use_dialog=True)["saved_path"] == str(other)
+            assert source.read_bytes() == original
+            new = post(server, "doc/new")
+            assert len(new["tabs"]) == 2 and new["document"]["dirty"]
+            assert not new["document"]["can_undo"]
+            for args in (dict(tabs=[], discard=True), dict(tabs=new["tabs"])):
+                try:
+                    post(server, "tabs/close_all", **args)
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 400
+                else:
+                    raise AssertionError("Must confirm outstanding changes and current tabs")
+            closed = post(server, "tabs/close_all", tabs=new["tabs"], discard=True)
+            assert not closed["document"]["has_document"]
+            assert not app.exit_allowed.is_set()
+        finally:
+            server.stop()
+
+
+def test_print_snapshot_isolation(tmp_path: Path):
+    with patch("foldpdf.server.get_runtime_dir", return_value=tmp_path):
+        server = FoldPDFServer()
+        app = server.app_state
+        server.start()
+        try:
+            data = post(server, "doc/open", path=str(pdf(tmp_path / "report.pdf", 4)))
+            doc = data["document"]
+            opts = dict(expected_tab_id=data["active_tab_id"], revision=doc["revision"],
+                        annotations=[dict(type="highlight", page_index=2, nx=.1, ny=.1, nw=.6, nh=.15)])
+            job = post(server, "doc/print_preview", **opts)["id"]
+            plain = post(server, "doc/print_preview", include_marks=False, **opts)["id"]
+            assert app.session.get_state() == doc
+            assert app.prints.image(job, 3, True) != app.prints.image(plain, 3, True)
+            post(server, "doc/new")
+            query = f"?token={app.token}&job={job}"
+            with urllib.request.urlopen(server.url + "api/doc/print_view" + query + "&pages=3,1,3&paper=letter") as r:
+                html = r.read().decode()
+                assert html.count("<img ") == 2 and html.index("第 3 頁") < html.index("第 1 頁")
+                assert "612pt 792pt" in html and "window.print()" in html
+            with urllib.request.urlopen(server.url + "api/doc/print_image" + query + "&page=3&preview=1") as r:
+                assert r.read().startswith(b"\x89PNG")
+            for ident in [plain, job]:
+                path = app.prints.get(ident)[0]
+                post(server, "doc/print_release", job=ident)
+                assert not path.exists()
+        finally:
+            server.stop()
