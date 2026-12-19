@@ -37,7 +37,6 @@
     redact: "永久塗黑",
   };
 
-  const SIG_STORAGE_KEY = "foldpdf_saved_signatures_v1";
 
   let host = null; // Supplied by app.js via init(ctx)
 
@@ -94,7 +93,24 @@
     return { edits, redactions, total: edits + redactions };
   }
 
-  function activateTab(tab, tabs) {
+  function recoverySnapshot(tab) {
+    const data = tab === activeTab ? ed : tabDrafts.get(tab);
+    const drafts = [...(data?.drafts || [])];
+    if (inlineEdit?.tab === tab && inlineEdit.input.value !== inlineEdit.original) {
+      const { uid, pageIndex, block, input } = inlineEdit;
+      const key = uid + "::" + block.id;
+      const i = drafts.findIndex(d => d.sourceBlockKey === key);
+      const old = drafts[i];
+      const item = { id: inlineEdit.recoveryId, sourceBlockKey: key, type: "text_edit", page_index: pageIndex,
+        nx: block.nx, ny: block.ny, nw: block.nw, nh: block.nh, baseline: block.baseline,
+        ...(old || blockStyle(block)), text: input.value };
+      if (old) drafts[i] = item;
+      else drafts.push(item);
+    }
+    return { drafts, redactions: data?.redactions || [] };
+  }
+
+  function activateTab(tab, tabs, restored) {
     const open = new Set(tabs.map(t => t.tab_id));
     for (const id of tabDrafts.keys()) if (!open.has(id)) tabDrafts.delete(id);
     if (tab === activeTab) return;
@@ -116,8 +132,8 @@
     historyOffset = saved?.historyOffset || 0;
     undo = saved?.undo || [];
     redo = saved?.redo || [];
-    ed.drafts = saved?.drafts || [];
-    ed.redactions = saved?.redactions || [];
+    ed.drafts = restored?.drafts || saved?.drafts || [];
+    ed.redactions = restored?.redactions || saved?.redactions || [];
     ed.mode = saved?.mode || null;
     ed.fmt = saved?.fmt || { ...ed.fmt };
     ed.pendingImageDataUrl = saved?.image || null;
@@ -580,56 +596,37 @@
     return { dataUrl: canvas.toDataURL("image/png"), aspect: w / h };
   }
 
-  // --- Saved Signatures (localStorage) ---
-  function loadSavedSignatures() {
+  // Signature images stay in the local user profile, independent of HTTP port.
+  let signatureRequest = 0;
+  async function renderSavedSignatures(action = {}) {
+    const request = ++signatureRequest;
     try {
-      const raw = localStorage.getItem(SIG_STORAGE_KEY);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
+      const { signatures } = await host.apiPost("/api/workspace/signature", action);
+      if (request !== signatureRequest) return;
+      const box = $("saved-sig-list");
+      box.replaceChildren();
+      for (const sig of signatures) {
+        const row = document.createElement("div");
+        row.className = "saved-sig-item";
+        row.innerHTML = `
+          <button class="btn btn-ghost use-sig" title="點選後放置到文件"><img alt="" /><span></span></button>
+          <button class="btn btn-xs btn-ghost rename-sig">改名</button>
+          <button class="btn btn-xs btn-ghost btn-danger-text btn-del-sig">刪除</button>`;
+        row.querySelector("img").src = sig.dataUrl;
+        row.querySelector("span").textContent = sig.name;
+        row.querySelector(".use-sig").onclick = () => armImagePlacement("signature", sig.dataUrl, sig.aspect, sig.name);
+        row.querySelector(".rename-sig").onclick = () => {
+          const name = window.prompt("簽名名稱", sig.name)?.trim();
+          if (name) renderSavedSignatures({ action: "rename", id: sig.id, name });
+        };
+        row.querySelector(".btn-del-sig").onclick = () => {
+          if (window.confirm("從本機刪除「" + sig.name + "」？")) renderSavedSignatures({ action: "delete", id: sig.id });
+        };
+        box.appendChild(row);
+      }
+    } catch (err) {
+      host.toast("無法更新簽名清單，" + err.message, "error");
     }
-  }
-
-  function saveSignatureLocally(dataUrl, aspect) {
-    const list = loadSavedSignatures();
-    list.unshift({ id: uidShort(), dataUrl, aspect: aspect || 2.5 });
-    const trimmed = list.slice(0, 4);
-    try {
-      localStorage.setItem(SIG_STORAGE_KEY, JSON.stringify(trimmed));
-    } catch {
-      // ignore quota
-    }
-    renderSavedSignatures();
-  }
-
-  function renderSavedSignatures() {
-    const box = $("saved-sig-list");
-    if (!box) return;
-    const list = loadSavedSignatures();
-    box.innerHTML = "";
-    if (!list.length) return;
-    list.forEach((sig) => {
-      const row = document.createElement("div");
-      row.className = "saved-sig-item";
-      row.title = "點擊使用此簽名放置到 PDF 頁面";
-      row.innerHTML = `
-        <img src="${sig.dataUrl}" alt="常用簽名" />
-        <span class="muted" style="font-size:11px; margin-left:auto;">點擊蓋用</span>
-        <button type="button" class="btn btn-xs btn-ghost btn-danger-text btn-del-sig" title="刪除簽名">✕</button>
-      `;
-      row.addEventListener("click", (ev) => {
-        if (ev.target.classList.contains("btn-del-sig")) return;
-        armImagePlacement("signature", sig.dataUrl, sig.aspect || 2.4, "手寫簽名");
-      });
-      row.querySelector(".btn-del-sig").addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        const next = loadSavedSignatures().filter((x) => x.id !== sig.id);
-        localStorage.setItem(SIG_STORAGE_KEY, JSON.stringify(next));
-        renderSavedSignatures();
-      });
-      box.appendChild(row);
-    });
   }
 
   function armImagePlacement(kind, dataUrl, aspect, label) {
@@ -930,7 +927,7 @@
       width: Math.min(1 - block.nx, Math.max(block.nw, 0.12)) * 100 + "%",
       height: block.nh * 100 + "%", color: style.color, background: style.bg_color,
     });
-    inlineEdit = { input, original: input.value, uid, pageIndex, block, tab: activeTab };
+    inlineEdit = { input, recoveryId: uidShort(), original: input.value, uid, pageIndex, block, tab: activeTab };
     input.addEventListener("mousedown", ev => ev.stopPropagation());
     input.addEventListener("blur", () => finishInline());
     input.addEventListener("keydown", ev => {
@@ -2063,6 +2060,7 @@
       ed.sigHasInk = false;
     });
 
+    $("btn-open-sig-modal").addEventListener("click", () => { $("chk-sig-save-local").checked = false; });
     $("btn-sig-cancel").addEventListener("click", () => $("signature-modal").classList.add("hidden"));
     $("signature-modal").addEventListener("click", (ev) => {
       if (ev.target.id === "signature-modal") $("signature-modal").classList.add("hidden");
@@ -2098,7 +2096,8 @@
       const dataUrl = out.toDataURL("image/png");
       const aspect = sw / sh;
       if ($("chk-sig-save-local").checked) {
-        saveSignatureLocally(dataUrl, aspect);
+        renderSavedSignatures({ action: "add", dataUrl, aspect });
+        $("chk-sig-save-local").checked = false;
       }
       $("signature-modal").classList.add("hidden");
       armImagePlacement("signature", dataUrl, aspect, "手寫簽名");
@@ -2154,7 +2153,7 @@
 
     // Ctrl+A selects all detected paragraphs on current page when in text_edit mode
     document.addEventListener("keydown", (ev) => {
-      if (ed.mode !== "text_edit" || !$("stage-reader").classList.contains("active")) return;
+      if (document.querySelector("dialog[open]") || ed.mode !== "text_edit" || !$("stage-reader").classList.contains("active")) return;
       if (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA" || ev.target.tagName === "SELECT") return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "a") {
         ev.preventDefault();
@@ -2329,7 +2328,7 @@
       bindControls();
       loadFontCatalog(false);
     },
-    activateTab, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, recoverySnapshot, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged,
     onDrawerOpened,

@@ -1,0 +1,228 @@
+"""Per-user desktop settings and recoverable, editable document checkpoints."""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import re
+import shutil
+import tempfile
+import threading
+import uuid
+from pathlib import Path
+
+from .pdf_engine import PDFEngineError
+
+
+def _read(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _write(path: Path, value):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as fp:
+        tmp = Path(fp.name)
+    try:
+        tmp.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _preferences(data):
+    clean = {}
+    for key in ("compact", "rightOpen", "skipClose", "motion", "recovery", "remember"):
+        if type(data.get(key)) is bool:
+            clean[key] = data[key]
+    for key, low, high in (("railWidth", 150, 360), ("drawerWidth", 260, 560)):
+        if type(data.get(key)) is int:
+            clean[key] = max(low, min(high, data[key]))
+    for key in ("order", "hidden", "favorites"):
+        if isinstance(data.get(key), list):
+            clean[key] = list(dict.fromkeys(x for x in data[key][:40]
+                                            if isinstance(x, str) and re.fullmatch("[a-z-]{1,32}", x)))
+    return clean
+
+
+class Workspace:
+    def __init__(self, root: Path):
+        self.root = root
+        self.lock = threading.RLock()
+        self.backups = root / "recovery"
+        self.settings = root / "workspace.json"
+        data = _read(self.settings, {})
+        self.prefs = _preferences(data if isinstance(data, dict) else {})
+        self.recent = _read(root / "recent.json", [])
+        if not isinstance(self.recent, list):
+            self.recent = []
+        self.signatures = _read(root / "signatures.json", [])
+        if not isinstance(self.signatures, list):
+            self.signatures = []
+        self.active = set()
+
+    def preferences(self, change):
+        with self.lock:
+            prefs = {**self.prefs, **_preferences(change)}
+            _write(self.settings, prefs)
+            self.prefs = prefs
+            if not prefs.get("remember", True):
+                self.update_recent("clear")
+            if change.get("recovery") is False:
+                for ident in list(self.active):
+                    self.delete(ident)
+            return prefs
+
+    def remember(self, path):
+        # A history write failure must never prevent a document from opening.
+        with self.lock:
+            if not self.prefs.get("remember", True):
+                return
+            try:
+                key = os.path.abspath(path)
+                matches = [r for r in self.recent if os.path.normcase(r["path"]) == os.path.normcase(key)]
+                item = matches[0] if matches else {"id": uuid.uuid4().hex, "path": key, "pinned": False}
+                rows = [item] + [r for r in self.recent if r not in matches]
+                pinned = [r for r in rows if r["pinned"]]
+                self._recent(pinned + [r for r in rows if not r["pinned"]][:12])
+            except (OSError, ValueError, KeyError, TypeError):
+                logging.warning("Could not record recent document")
+
+    def _recent(self, rows):
+        _write(self.root / "recent.json", rows)
+        self.recent = rows
+        return rows
+
+    def update_recent(self, action, ident=None):
+        with self.lock:
+            if action == "clear":
+                return self._recent([])
+            rows = [dict(r) for r in self.recent]
+            if action == "remove":
+                return self._recent([r for r in rows if r["id"] != ident])
+            if action == "pin":
+                for r in rows:
+                    if r["id"] == ident:
+                        r["pinned"] = not r["pinned"]
+                return self._recent(sorted(rows, key=lambda row: not row["pinned"]))
+            raise PDFEngineError("未知的清單操作。")
+
+    def signature(self, data):
+        with self.lock:
+            items = list(self.signatures)
+            action = data.get("action")
+            name = str(data.get("name") or "").strip()[:40] or "手寫簽名"
+            if action == "add":
+                url = str(data.get("dataUrl", ""))
+                if len(items) >= 12:
+                    raise PDFEngineError("最多可保留 12 個簽名，請先移除不再使用的簽名。")
+                if not url.startswith("data:image/png;base64,") or len(url) > 2_000_000:
+                    raise PDFEngineError("請使用有效的簽名圖片。")
+                try:
+                    if not base64.b64decode(url.split(",", 1)[1], validate=True).startswith(b"\x89PNG\r\n\x1a\n"):
+                        raise ValueError
+                except ValueError:
+                    raise PDFEngineError("簽名格式錯誤。")
+                items.insert(0, {"id": uuid.uuid4().hex, "dataUrl": url, "name": name,
+                                 "aspect": min(80, max(0.05, float(data.get("aspect", 2.4))))})
+            elif action == "rename":
+                items = [{**s, "name": name} if s["id"] == data.get("id") else s for s in items]
+            elif action == "delete":
+                items = [s for s in items if s["id"] != data.get("id")]
+            else:
+                raise PDFEngineError("未知的簽名操作。")
+            _write(self.root / "signatures.json", items)
+            self.signatures = items
+            return items
+
+    def _folder(self, ident):
+        if not isinstance(ident, str) or not re.fullmatch("[0-9a-f]{32}", ident):
+            raise PDFEngineError("復原項目無效。")
+        return self.backups / ident
+
+    def delete(self, ident):
+        with self.lock:
+            folder = self._folder(ident)
+            if folder.exists():
+                shutil.rmtree(folder)
+            self.active.discard(ident)
+
+    def available(self):
+        with self.lock:
+            rows = []
+            for file in self.backups.glob("*/state.json"):
+                ident = file.parent.name
+                if ident in self.active or not re.fullmatch("[0-9a-f]{32}", ident):
+                    continue
+                data = _read(file, None)
+                if isinstance(data, dict):
+                    rows.append({"id": ident, "name": data.get("name"), "time": file.stat().st_mtime})
+            return sorted(rows, key=lambda r: -r["time"])
+
+    def checkpoint(self, session, body):
+        # Keep only immutable sources in use and a small page plan. Reordering a
+        # long PDF should not reassemble or recopy it on every edit.
+        with self.lock, session._lock:
+            if body.get("revision") != session.revision:
+                return "stale"
+            ident = session.recovery_id
+            drafts = body.get("drafts") or []
+            marks = body.get("redactions") or []
+            if not self.prefs.get("recovery", True) or not session.pages or not (
+                    session.dirty or drafts or marks):
+                self.delete(ident)
+                return "clean"
+            if session.private_source or session.source_passwords:
+                self.delete(ident)
+                return "private"
+            folder = self._folder(ident)
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            used = {p["source_id"] for p in session.pages if not p["is_blank"]}
+            for sid in used:
+                target = folder / (sid + ".pdf")
+                if not target.exists():
+                    source = session.sources[sid]
+                    try:
+                        os.link(source, target)
+                    except OSError:
+                        tmp = target.with_suffix(".tmp")
+                        shutil.copyfile(source, tmp)
+                        tmp.replace(target)
+            _write(folder / "state.json", {
+                "name": session.doc_name, "pages": session.pages, "bookmarks": session.bookmarks,
+                "drafts": drafts, "redactions": marks, "current": body.get("current"),
+            })
+            self.active.add(ident)
+            for file in folder.glob("*.pdf"):
+                if file.stem not in used:
+                    file.unlink()
+            return "saved"
+
+    def restore(self, ident, session):
+        with self.lock, session._lock:
+            folder = self._folder(ident)
+            data = _read(folder / "state.json", None)
+            if ident in self.active or not data or not data.get("pages"):
+                raise PDFEngineError("此草稿無法復原或已開啟。")
+            for page in data["pages"]:
+                sid = page["source_id"]
+                if page["is_blank"] or sid in session.sources:
+                    continue
+                if not re.fullmatch("[a-f0-9]{10}", sid):
+                    raise PDFEngineError("復原來源無效。")
+                source = folder / (sid + ".pdf")
+                if not source.is_file() or source.is_symlink():
+                    raise PDFEngineError("找不到草稿的 PDF 來源。")
+                target = session.work_dir / ("src_" + sid + ".pdf")
+                shutil.copyfile(source, target)
+                session.sources[sid] = target
+            session.pages = data["pages"]
+            session.doc_name = data["name"]
+            session.bookmarks = data["bookmarks"]
+            session.dirty = True
+            session.recovery_id = ident
+            self.active.add(ident)
+            return {key: data.get(key) for key in ("drafts", "redactions", "current")}

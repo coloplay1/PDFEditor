@@ -57,6 +57,9 @@ class DocumentSession:
         self.work_dir = work_dir or Path(tempfile.mkdtemp(prefix="foldpdf_session_"))
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
+        self.revision = 0
+        self.recovery_id = uuid.uuid4().hex
+        self.private_source = False
         self.doc_name: str = ""
         self.origin_path: str = ""
         self.sources: dict[str, Path] = {}
@@ -75,6 +78,8 @@ class DocumentSession:
                 shutil.rmtree(self.work_dir, ignore_errors=True)
 
     def _clear_doc_state(self) -> None:
+        self.revision += 1
+        self.private_source = False
         self.doc_name = ""
         self.origin_path = ""
         self.sources.clear()
@@ -87,6 +92,7 @@ class DocumentSession:
         self._render_cache.clear()
 
     def _push_history(self) -> None:
+        self.revision += 1
         self._undo_stack.append(copy.deepcopy(self.pages))
         if len(self._undo_stack) > self.MAX_HISTORY:
             self._undo_stack.pop(0)
@@ -97,6 +103,7 @@ class DocumentSession:
         local_copy = self.work_dir / f"src_{src_id}.pdf"
         shutil.copy2(pdf_path, local_copy)
         info = inspect_pdf(local_copy, password=password)
+        self.private_source |= bool(info.get("is_encrypted") or password)
         self.sources[src_id] = local_copy
         if password:
             self.source_passwords[src_id] = password
@@ -129,6 +136,7 @@ class DocumentSession:
             info = inspect_pdf(tmp_copy, password=password)
 
             self._clear_doc_state()
+            self.private_source = bool(info.get("is_encrypted") or password)
             self.sources[tmp_id] = tmp_copy
             if password:
                 self.source_passwords[tmp_id] = password
@@ -294,17 +302,14 @@ class DocumentSession:
             delta = int(delta_degrees) % 360
             if delta not in (0, 90, 180, 270):
                 raise PDFEngineError("旋轉角度必須為 90 度的倍數。")
+            if not target.issubset({p["uid"] for p in self.pages}):
+                raise PDFEngineError("找不到指定的頁面。")
             self._push_history()
-            changed = 0
             for page in self.pages:
                 if page["uid"] in target:
                     page["rotation"] = (int(page["rotation"]) + delta) % 360
                     if delta in (90, 270):
                         page["width"], page["height"] = page["height"], page["width"]
-                    changed += 1
-            if changed == 0:
-                self._undo_stack.pop()
-                raise PDFEngineError("找不到指定的頁面。")
             self.dirty = True
             return self.get_state()
 
@@ -328,6 +333,7 @@ class DocumentSession:
             if not self._undo_stack:
                 return self.get_state()
             self._redo_stack.append(copy.deepcopy(self.pages))
+            self.revision += 1
             self.pages = self._undo_stack.pop()
             self.dirty = True
             return self.get_state()
@@ -337,6 +343,7 @@ class DocumentSession:
             if not self._redo_stack:
                 return self.get_state()
             self._undo_stack.append(copy.deepcopy(self.pages))
+            self.revision += 1
             self.pages = self._redo_stack.pop()
             self.dirty = True
             return self.get_state()
@@ -419,6 +426,7 @@ class DocumentSession:
                     except OSError:
                         pass
             return {
+                "revision": self.revision,
                 "has_document": len(self.pages) > 0,
                 "doc_name": self.doc_name,
                 "origin_path": self.origin_path,

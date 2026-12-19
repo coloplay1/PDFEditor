@@ -1,0 +1,266 @@
+/* Local workspace controls. Server-owned data persists across loopback ports. */
+window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openPathWithPassword,
+  applyDocState, filterToolRail, saveCurrentDocument, switchDocTab, isBusy }) {
+  const $ = id => document.getElementById(id);
+  const send = (name, payload) => apiPost("/api/workspace/" + name, payload);
+  const report = err => toast(err.message, "error");
+  let writes = Promise.resolve();
+  function savePrefs(change) {
+    Object.assign(prefs, change);
+    writes = writes.then(() => send("settings", change)).catch(report);
+    return writes;
+  }
+
+  function action(text, title, click) {
+    const button = document.createElement("button");
+    button.className = "btn btn-xs btn-ghost";
+    button.textContent = text;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.onclick = click;
+    return button;
+  }
+
+  // Reuse the original buttons so all existing handlers, labels and badges survive.
+  const tools = new Map(Array.from($("tool-rail-list").querySelectorAll(".rail-item"),
+    btn => [btn.dataset.openDrawer || btn.dataset.action, btn]));
+  const defaults = [...tools.keys()];
+  const ordered = order => [...new Set([...(order || []), ...defaults])].filter(key => tools.has(key));
+  function layout() {
+    const stars = new Set(prefs.favorites);
+    const order = ordered(prefs.order).sort((a, b) => Number(stars.has(b)) - Number(stars.has(a)));
+    for (const key of order) {
+      const item = tools.get(key);
+      item.classList.toggle("favorite", stars.has(key));
+      item.dataset.excluded = String(!!prefs.hidden?.includes(key));
+      $("tool-rail-list").append(item);
+    }
+    filterToolRail();
+  }
+
+  let config;
+  function renderTools(focus) {
+    const box = $("custom-tools-list");
+    box.replaceChildren();
+    const move = (key, index) => {
+      config.order.splice(config.order.indexOf(key), 1);
+      config.order.splice(index, 0, key);
+      renderTools(key);
+    };
+    config.order.forEach((key, index) => {
+      const row = document.createElement("div");
+      row.className = "work-row";
+      row.draggable = true;
+      row.ondragstart = e => e.dataTransfer.setData("application/x-foldpdf-tool", key);
+      row.ondragover = e => e.preventDefault();
+      row.ondrop = e => {
+        e.preventDefault();
+        const source = e.dataTransfer.getData("application/x-foldpdf-tool");
+        if (source !== key && tools.has(source)) move(source, index);
+      };
+      const title = tools.get(key).title;
+      const label = document.createElement("label");
+      const visible = document.createElement("input");
+      visible.type = "checkbox";
+      visible.checked = !config.hidden.has(key);
+      visible.onchange = () => {
+        if (visible.checked) config.hidden.delete(key);
+        else {
+          config.hidden.add(key);
+          config.stars.delete(key);
+        }
+        renderTools();
+      };
+      label.append(visible, title);
+      const star = action(config.stars.has(key) ? "★" : "☆", title + " 加入或移除最愛", () => {
+        if (config.stars.has(key)) config.stars.delete(key);
+        else {
+          config.stars.add(key);
+          config.hidden.delete(key);
+        }
+        renderTools();
+      });
+      star.setAttribute("aria-pressed", String(config.stars.has(key)));
+      const up = action("↑", "上移" + title, () => move(key, index - 1));
+      const down = action("↓", "下移" + title, () => move(key, index + 1));
+      up.disabled = !index;
+      down.disabled = index === defaults.length - 1;
+      row.append("⠿", label, star, up, down);
+      box.append(row);
+      if (key === focus) row.scrollIntoView({ block: "nearest" });
+    });
+    $("tools-save").disabled = config.order.every(k => config.hidden.has(k));
+  }
+
+  $("customize-tools").onclick = () => {
+    config = { order: ordered(prefs.order), hidden: new Set(prefs.hidden), stars: new Set(prefs.favorites) };
+    renderTools();
+    $("tools-dialog").showModal();
+  };
+  $("tools-default").onclick = () => {
+    config = { order: [...defaults], hidden: new Set(), stars: new Set() };
+    renderTools();
+  };
+  $("tools-cancel").onclick = () => $("tools-dialog").close();
+  $("tools-save").onclick = () => {
+    savePrefs({ order: config.order, hidden: [...config.hidden], favorites: [...config.stars] });
+    layout();
+    $("tools-dialog").close();
+  };
+
+  function recentList(rows) {
+    $("recent-section").classList.toggle("hidden", !rows.length || prefs.remember === false);
+    const list = $("recent-list");
+    list.replaceChildren();
+    rows.forEach(({ id, path, pinned }) => {
+      const row = document.createElement("div");
+      row.className = "work-row";
+      const file = action(path.split(/[\\/]/).pop(), path, () => openPathWithPassword(path));
+      file.classList.add("work-file");
+      row.append(file, action(pinned ? "取消釘選" : "釘選", pinned ? "取消釘選" : "釘選",
+        () => recent("pin", id)), action("移除", "從清單移除", () => recent("remove", id)));
+      list.append(row);
+    });
+  }
+
+  async function recent(action, id) {
+    try {
+      const result = await send("recent", action ? { action, id } : {});
+      recentList(result.recent);
+    } catch (err) { report(err); }
+  }
+  $("clear-recent").onclick = () => {
+    if (confirm("清除所有開啟紀錄，包含釘選項目？原始檔案會保留。")) recent("clear");
+  };
+
+  async function recover(id, discard) {
+    if (discard && !confirm("確定永久刪除這份復原草稿？")) return;
+    try {
+      const res = await send("recover", { id, discard });
+      if (!discard) {
+        state.selectedUids.clear();
+        state.currentUid = res.edits.current;
+        applyDocState(res.document, { switchToReader: true, restored: res.edits });
+        toast("草稿已復原，請另存 PDF。", "success");
+      }
+      recoveries();
+    } catch (err) { report(err); }
+  }
+
+  async function recoveries() {
+    try {
+      const { recoveries: rows } = await send("recoveries");
+      $("recover-section").classList.toggle("hidden", !rows.length);
+      $("recover-list").replaceChildren();
+      for (const { id, name, time } of rows) {
+        const row = document.createElement("div");
+        row.className = "work-row";
+        const file = document.createElement("span");
+        file.className = "work-file";
+        file.textContent = name;
+        row.append(file, new Date(time * 1000).toLocaleString("zh-TW"),
+          action("復原", "復原草稿", () => recover(id, false)),
+          action("刪除", "刪除草稿", () => recover(id, true)));
+        $("recover-list").append(row);
+      }
+      if (rows.length && state.centerView !== "home") toast("首頁有可復原的編輯草稿。");
+    } catch (err) { report(err); }
+  }
+
+  // Keep one in-flight snapshot per workspace. Revisions stop a delayed request
+  // from overwriting a saved, reordered or closed document with stale overlays.
+  const sent = new Map();
+  let backingUp = false, backupFailed = false, exiting = false;
+  async function checkpoint() {
+    if (backingUp || exiting || prefs.recovery === false || isBusy()) return;
+    backingUp = true;
+    try {
+      for (const tab of state.tabs) {
+        const id = tab.tab_id;
+        const edits = Editor.recoverySnapshot(id);
+        const dirty = tab.dirty || edits.drafts.length || edits.redactions.length;
+        if (!dirty && !sent.has(id)) continue;
+        const data = { tab_id: id, revision: tab.revision, ...edits };
+        const key = JSON.stringify(data);
+        if (sent.get(id) === key) continue;
+        const res = await send("checkpoint", { ...data, current: id === state.activeTabId ? state.currentUid : null });
+        if (res.status === "stale") continue;
+        if (res.status === "private" && !sent.has(id)) toast("受保護的文件不建立復原草稿，請記得儲存。");
+        if (dirty) sent.set(id, key);
+        else sent.delete(id);
+      }
+      for (const id of sent.keys()) if (!state.tabs.some(t => t.tab_id === id)) sent.delete(id);
+      backupFailed = false;
+    } catch {
+      if (!backupFailed) toast("本機草稿備份失敗，請立即另存 PDF。", "error");
+      backupFailed = true;
+    } finally { backingUp = false; }
+  }
+  setInterval(checkpoint, 1800);
+  for (const [id, key] of [["pref-recent", "remember"], ["pref-recovery", "recovery"]]) {
+    const box = $(id);
+    box.checked = prefs[key] !== false;
+    box.onchange = async () => {
+      if (!box.checked && !confirm(key === "remember" ? "關閉並清除開啟紀錄與釘選？" :
+        "關閉並移除目前分頁的復原備份？意外退出時將無法復原。")) {
+        box.checked = true;
+        return;
+      }
+      await savePrefs({ [key]: box.checked });
+      if (key === "remember") recent();
+      else sent.clear();
+    };
+  }
+
+  const dirtyTabs = () => state.tabs.filter(t => t.dirty || Editor.pending(t.tab_id).total);
+  const dialog = $("exit-dialog");
+  let showing = false;
+  async function finishExit(discard = false) {
+    if (!discard && dirtyTabs().length) throw new Error("還有未儲存的文件。");
+    await writes;
+    exiting = true;
+    try { await send("exit", { tabs: state.tabs, discard }); }
+    catch (err) { exiting = false; throw err; }
+  }
+  async function requestExit() {
+    if (exiting || showing || isBusy()) return;
+    showing = true;
+    try {
+      await send("exit", { cancel: true });
+      Editor.finishInline();
+      const tabs = dirtyTabs();
+      if (!tabs.length) return await finishExit();
+      $("exit-list").replaceChildren(...tabs.map(t => {
+        const li = document.createElement("li");
+        const marks = Editor.pending(t.tab_id).redactions;
+        li.textContent = t.doc_name + (marks ? "（需先確認塗黑）" : "");
+        return li;
+      }));
+      dialog.showModal();
+    } catch (err) { report(err); }
+    finally { if (!dialog.open) showing = false; }
+  }
+  dialog.oncancel = () => { showing = false; };
+  $("exit-cancel").onclick = () => { dialog.close(); showing = false; };
+  $("exit-discard").onclick = async () => {
+    dialog.close();
+    try { await finishExit(true); }
+    catch (err) { report(err); }
+    finally { showing = false; }
+  };
+  $("exit-save").onclick = async () => {
+    dialog.close();
+    try {
+      for (const { tab_id: id } of dirtyTabs()) {
+        if (state.activeTabId !== id) await switchDocTab(id);
+        if (state.activeTabId !== id || !await saveCurrentDocument()) return;
+      }
+      await finishExit();
+    } catch (err) { report(err); }
+    finally { showing = false; }
+  };
+  layout();
+  recent();
+  recoveries();
+  return { recent, savePrefs, requestExit, dirtyTabs, isExiting: () => exiting };
+};

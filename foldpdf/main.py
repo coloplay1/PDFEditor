@@ -363,6 +363,17 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         confirm_close=False,
     )
     window_ref["win"] = win
+
+    # Never wait for JS or a file dialog on the native UI thread. The regular
+    # state poll delivers the request, then JS explicitly approves a second close.
+    def on_closing():
+        if app_state.exit_allowed.is_set() or not app_state.last_heartbeat:
+            return True
+        app_state.close_requested.set()
+        return False
+
+    win.events.closing += on_closing
+    app_state.destroy_window = win.destroy
     try:
         if sys.platform == "win32":
             webview.start(gui="edgechromium", debug=False)
@@ -373,6 +384,7 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         logging.exception("WebView2 原生視窗啟動失敗，將嘗試獨立 App 視窗模式。")
         from .win_dialogs import build_native_dialogs
 
+        app_state.destroy_window = None
         app_state.native_dialogs = build_native_dialogs()
         app_state.on_activate_window = lambda: _bring_win32_window_to_front(None, APP_NAME)
         return False
@@ -487,7 +499,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if initial_paths:
             if mode == "open" and len(initial_paths) == 1 and Path(initial_paths[0]).is_file():
                 try:
-                    app_state.session.open_path(initial_paths[0])
+                    app_state.open_in_new_tab(initial_paths[0])
                 except Exception:
                     logging.exception("開啟初始檔案失敗：%s", initial_paths[0])
             else:
