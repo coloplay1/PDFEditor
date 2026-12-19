@@ -102,6 +102,7 @@
     el.textContent = message;
     stack.appendChild(el);
     setTimeout(() => el.remove(), 3600);
+    return el;
   }
 
   function setLoading(visible, message = "處理中，請稍候…") {
@@ -466,11 +467,15 @@
     }
   }
 
+  // Repeated rotations and undo should not cover the next thumbnail.
+  function pageFeedback(message) {
+    if (state.centerView !== "organize") return toast(message);
+    $("organize-feedback")?.remove();
+    toast(message, "success").id = "organize-feedback";
+  }
+
   function showPreviewBanner(message, feedbackKind = null, feedbackMsg = null) {
-    if (state.centerView === "organize") {
-      toast(message, "success");
-      return;
-    }
+    if (state.centerView === "organize") return pageFeedback(message);
     $("preview-banner-text").textContent = message;
     $("preview-banner").classList.remove("hidden");
     $("banner-btn-undo").disabled = !state.doc.can_undo;
@@ -1638,6 +1643,7 @@
     $("insert-page").value = Math.max(1, index + 1);
     $("insert-side").value = "after";
     updateInsertionHint();
+    $("organize-feedback")?.remove();
     $("insert-dialog").showModal();
     $("insert-page").select();
   }
@@ -2088,7 +2094,7 @@
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
         applyDocState(res.document);
-        toast("已復原上一步變更。");
+        pageFeedback("已復原上一步變更。");
       } catch (err) {
         toast(err.message, "error");
       }
@@ -2101,7 +2107,7 @@
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
         applyDocState(res.document);
-        toast("已重做變更。");
+        pageFeedback("已重做變更。");
       } catch (err) {
         toast(err.message, "error");
       }

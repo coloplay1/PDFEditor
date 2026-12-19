@@ -405,8 +405,10 @@ def test_organize_long_document(tmp_path, monkeypatch):
             expect(cards.nth(147)).to_contain_text("270°")
             page.click("#btn-undo")
             expect(target).not_to_contain_text("270°")
+            assert loc("#toast-stack .toast").count() <= 1
             page.click("#org-insert-blank")
             expect(loc("#insert-page")).to_have_value("148")
+            expect(loc("#organize-feedback")).to_have_count(0)
             page.fill("#insert-page", "175")
             page.click("#insert-ok")
             expect(loc("#insert-dialog")).to_be_visible()

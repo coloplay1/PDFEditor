@@ -61,7 +61,8 @@ def main() -> int:
     token = json.loads(m.group(1))["token"]
 
     # Verify brand SVG, favicon, animations & Phase 2/3 editor script
-    for asset in ("/brand/Logo.svg", "/favicon.ico", "/brand-tokens.css", "/animations.js", "/editor_tools.js"):
+    for asset in ("/brand/Logo.svg", "/favicon.ico", "/brand-tokens.css", "/animations.js", "/editor_tools.js",
+                  "/workspace.js", "/app.js"):
         with urllib.request.urlopen(f"{base}{asset}", timeout=5) as resp:
             if resp.status != 200 or len(resp.read()) == 0:
                 print(f"ERROR: failed to serve {asset}", file=sys.stderr)

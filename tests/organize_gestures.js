@@ -6,7 +6,7 @@ const controls = new Map();
 const document = {
   getElementById(id) {
     if (!controls.has(id)) controls.set(id, {
-      showModal() {}, select() {}, validity: {valid: true},
+      showModal() {}, select() {}, remove() {}, validity: {valid: true},
       get valueAsNumber() { return Number(this.value); },
     });
     return controls.get(id);
