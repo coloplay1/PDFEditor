@@ -50,6 +50,7 @@ from .pdf_engine import (
     unprotect_pdf,
 )
 from .workspace import Workspace
+from . import word_export
 from .printing import PrintQueue, print_html
 from .session import DocumentSession, MergeQueue
 from .shell_integration import (
@@ -125,6 +126,7 @@ class FoldPDFAppState:
         self.merge_queue = MergeQueue()
         self.export_dir = Path(tempfile.mkdtemp(prefix="foldpdf_exports_"))
         self.prints = PrintQueue(self.export_dir)
+        self.word = word_export.ExportProgress()
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
         self.native_dialogs = native_dialogs or {}
         self.on_activate_window = on_activate_window
@@ -555,6 +557,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json({"error": f"處理請求時發生錯誤：{exc}"}, status=500)
 
+    @staticmethod
+    def _copy_output(temp_output: Path, dst: Path) -> None:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        # A failed copy must not truncate an existing document.
+        with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as fp:
+            tmp = Path(fp.name)
+        try:
+            shutil.copyfile(temp_output, tmp)
+            tmp.replace(dst)
+        finally:
+            tmp.unlink(missing_ok=True)
+
     def _save_or_download(
         self,
         temp_output: Path,
@@ -573,15 +587,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
         if chosen:
             dst = Path(chosen)
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            # A failed copy must not truncate an existing document.
-            with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as fp:
-                tmp = Path(fp.name)
-            try:
-                shutil.copyfile(temp_output, tmp)
-                tmp.replace(dst)
-            finally:
-                tmp.unlink(missing_ok=True)
+            self._copy_output(temp_output, dst)
             saved_to = str(dst)
 
         dl_id = self.app_state.register_download(temp_output, default_filename, mime=mime)
@@ -593,6 +599,54 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             "filename": default_filename,
             "size_bytes": temp_output.stat().st_size,
         }
+
+    def _export_word(self, session, body):
+        app = self.app_state
+        with session._lock:
+            if session.revision != body.get("revision"):
+                raise PDFEngineError("文件已變更，請重新開啟 Word 匯出。")
+            indices = parse_page_ranges(str(body.get("pages", "")), len(session.pages))
+            name = (Path(session.doc_name).stem or "FoldPDF") + "_匯出.docx"
+        app.word.start(body.get("job"), len(indices))
+        try:
+            destination = None
+            picker = app.native_dialogs.get("save_file")
+            if body.get("use_dialog") and picker:
+                destination = picker(name)
+                if not destination:
+                    return {"cancelled": True}
+                destination = Path(destination)
+                if destination.suffix.lower() != ".docx":
+                    raise PDFEngineError("請選用 .docx 副檔名，避免覆寫其他格式的檔案。")
+                stamp = session.file_stamp(destination)
+            app.word.update(0)
+            with tempfile.TemporaryDirectory(dir=app.export_dir) as folder:
+                snapshot = Path(folder) / "source.pdf"
+                with session._lock:
+                    if session.revision != body["revision"]:
+                        raise PDFEngineError("文件已變更，請重新開啟 Word 匯出。")
+                    session.export_assembled_pdf(snapshot, mark_clean=False)
+                output = Path(folder) / "export.docx"
+                summary = word_export.export_docx(
+                    snapshot, output, indices, mode=body.get("mode", "editable"),
+                    ocr=body.get("ocr", True), annotations=body.get("annotations") or [],
+                    progress=app.word,
+                )
+                app.word.update(len(indices))
+                if destination and session.file_stamp(destination) != stamp:
+                    raise PDFEngineError("匯出期間目標檔案已變更，請重新選擇位置。")
+                if destination:
+                    self._copy_output(output, destination)
+                    return {"saved_path": str(destination), "summary": summary}
+                download = app.export_dir / f"word_{uuid.uuid4().hex}.docx"
+                output.replace(download)
+                return {**self._save_or_download(download, name, mime=word_export.MIME), "summary": summary}
+        except word_export.Cancelled:
+            return {"cancelled": True}
+        except PermissionError as exc:
+            raise PDFEngineError("無法寫入 Word 文件。請確認檔案已關閉，或選擇其他位置。") from exc
+        finally:
+            app.word.finish()
 
     def _dispatch_post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         with self.app_state._lock:
@@ -792,6 +846,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise PDFEngineError("找不到原始資料夾。")
             os.startfile(str(folder))
             return {"ok": True}
+
+        if path == "/api/doc/word_status":
+            return self.app_state.word.poll(body.get("job"), body.get("cancel", False))
+
+        if path == "/api/doc/word":
+            return self._export_word(session, body)
 
         if path == "/api/doc/print_preview":
             return self.app_state.prints.prepare(session, body)

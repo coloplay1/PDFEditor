@@ -124,6 +124,25 @@ def main() -> int:
             print(f"ERROR: render {idx} returned invalid PNG ({len(data)} bytes)", file=sys.stderr)
             return 1
 
+    # The executable needs python-docx's template and XML data, not just its module.
+    from docx import Document
+    for mode in ("editable", "layout"):
+        payload = json.dumps(dict(job="smoke", revision=doc["revision"], pages="3,1",
+                                  mode=mode, ocr=False)).encode()
+        req = urllib.request.Request(f"{base}/api/doc/word", data=payload,
+                                     headers={"Content-Type": "application/json", "X-FoldPDF-Token": token})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            result = json.load(resp)
+        with urllib.request.urlopen(base + result["download_url"], timeout=15) as resp:
+            word = Document(io.BytesIO(resp.read()))
+        assert len(word.sections) == 2
+        if mode == "editable":
+            assert word.paragraphs[0].text == "Packaged Smoke Test Page 3"
+            assert word.paragraphs[-1].text == "Packaged Smoke Test Page 1"
+        else:
+            assert len(word.inline_shapes) == 2
+    print("Packaged editable and layout DOCX exports verified.")
+
     print(
         f"Packaged FoldPDF.exe smoke test passed: {len(builtins)} bundled OFL fonts, "
         f"{len(systems)} OS system fonts, {len(pngs)} concurrent PNG renders verified."

@@ -1,7 +1,7 @@
 /* Desktop File menu and snapshot-based print preview. */
 window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspace, applyDocState,
   openNativeOrBrowserFile, openPathWithPassword, openRightDrawer, requestCloseDocTab,
-  saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner }) {
+  saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions }) {
   const $ = id => document.getElementById(id);
   const trigger = $("file-button"), menu = $("file-menu"), sub = $("file-sub");
   const hasDoc = () => state.doc.has_document;
@@ -112,6 +112,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
         if (!recent.length) sub.append(item(["empty", "尚無開啟紀錄", "", () => {}, () => false]));
       } catch (err) { dismiss(); toast(err.message, "error"); return; }
     } else {
+      sub.append(item(["word", "Word 文件（.docx）", "", openWord, hasDoc]));
       for (const [drawer, label] of [["to-images", "圖片（PNG／JPG）"], ["ocr", "可搜尋 PDF（OCR）"],
         ["compress", "壓縮 PDF"], ["split", "擷取指定頁面為 PDF"]]) {
         sub.append(item([drawer, label, "", () => openRightDrawer(drawer), hasDoc]));
@@ -186,23 +187,137 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     return "/api/doc/print_" + endpoint + "?" +
       new URLSearchParams({ token: BOOT.token, job: snapshot.id, ...params });
   }
+  function parsePages(value, count) {
+    const numbers = new Set();
+    for (const part of value.trim().replace(/\s*-\s*/g, "-").split(/[,，;\s]+/)) {
+      if (!/^\d+(-\d+)?$/.test(part)) return [];
+      const [a, b = a] = part.split("-").map(Number);
+      if (Math.min(a, b) < 1 || Math.max(a, b) > count) return [];
+      for (let n = a; ; n += a < b ? 1 : -1) {
+        numbers.add(n);
+        if (n === b) break;
+      }
+    }
+    return [...numbers];
+  }
+  const word = $("word-dialog"), wordScope = $("word-scope"), wordRange = $("word-range");
+  const wordGo = $("word-go"), wordCancel = $("word-cancel"), wordStatus = $("word-status");
+  const progress = $("word-progress");
+  let input, job, stopping = false;
+  function wordPages() {
+    if (wordScope.value === "custom") return parsePages(wordRange.value, input.count);
+    if (wordScope.value === "selected") return input.selected;
+    if (wordScope.value === "current") return [input.current];
+    return Array.from({length: input.count}, (_, i) => i + 1);
+  }
+  function refreshWord() {
+    const count = wordPages().length;
+    wordRange.hidden = wordScope.value !== "custom";
+    $("word-scan").hidden = $("word-layout").checked;
+    $("word-hint").textContent = $("word-layout").checked
+      ? "包含目前的文字修改、批註和簽名。全程在本機轉換。"
+      : "保留文字修改。無法辨識或有未儲存圖形批註、簽名的頁面會以圖片保留。原 PDF 的隱藏文字可能被擷取，分享前請核對。";
+    $("word-count").textContent = "共 " + count + " 頁";
+    wordStatus.textContent = count ? "" : "請輸入有效頁碼（1–" + input.count + "）。";
+    wordGo.disabled = !count;
+  }
+  function openWord() {
+    const pending = Editor.pending();
+    if (pending.redactions) return warnRedactions(pending.redactions);
+    const doc = state.doc;
+    input = {
+      tab: state.activeTabId, revision: doc.revision, count: doc.page_count,
+      current: doc.pages.find(p => p.uid === state.currentUid)?.page_number || 1,
+      selected: doc.pages.filter(p => state.selectedUids.has(p.uid)).map(p => p.page_number),
+      annotations: Editor.annotationPayload(),
+    };
+    $("word-filename").textContent = doc.doc_name;
+    wordScope.options[0].textContent = "全部頁面（" + input.count + " 頁）";
+    wordScope.options[1].textContent = "目前頁面（第 " + input.current + " 頁）";
+    wordScope.options[2].textContent = "已選取頁面（" + input.selected.length + " 頁）";
+    wordScope.options[2].disabled = !input.selected.length;
+    wordScope.value = input.selected.length && state.centerView === "organize" ? "selected" : "all";
+    wordRange.value = "";
+    wordGo.hidden = false;
+    wordCancel.textContent = "取消";
+    $("word-options").hidden = false;
+    refreshWord();
+    word.showModal();
+  }
+  word.onclose = () => { input = null; };
+  wordScope.onchange = wordRange.oninput = $("word-layout").onchange = $("word-editable").onchange = refreshWord;
+  async function checkWord(request) {
+    if (job !== request) return;
+    try {
+      const status = await apiPost("/api/doc/word_status", {job, cancel: stopping});
+      if (job !== request) return;
+      if (status.total && !stopping) {
+        progress.value = status.done;
+        wordStatus.textContent = status.done === status.total ? "正在寫入 DOCX…" :
+          "已處理 " + status.done + " / " + status.total + " 頁";
+      }
+    } catch { /* The export request reports any terminal error. */ }
+    if (job === request) setTimeout(() => checkWord(request), 500);
+  }
+  wordCancel.onclick = () => {
+    if (!job) return word.close();
+    stopping = true;
+    wordCancel.disabled = true;
+    wordStatus.textContent = "正在停止，請稍候…";
+    apiPost("/api/doc/word_status", {job, cancel: true}).catch(() => {});
+  };
+  word.oncancel = ev => {
+    if (job) { ev.preventDefault(); wordCancel.click(); }
+  };
+  wordGo.onclick = async () => {
+    const pages = wordPages();
+    if (job || !pages.length) return;
+    job = crypto.randomUUID();
+    stopping = false;
+    wordGo.disabled = true;
+    $("word-options").inert = true;
+    progress.hidden = false;
+    progress.max = pages.length;
+    progress.value = 0;
+    wordStatus.textContent = "正在準備文件…";
+    const request = job;
+    setTimeout(() => checkWord(request), 500);
+    try {
+      const res = await apiPost("/api/doc/word", {
+        job, revision: input.revision, expected_tab_id: input.tab,
+        pages: pages.join(","), mode: $("word-layout").checked ? "layout" : "editable",
+        annotations: input.annotations, ocr: $("word-ocr").checked, use_dialog: BOOT.hasNativeDialogs,
+      });
+      if (res.cancelled) { wordStatus.textContent = "已取消匯出。"; return; }
+      if (res.download_url) triggerDownload(res.download_url, res.filename);
+      const s = res.summary;
+      const details = ["已轉換 " + s.pages + " 頁"];
+      if (s.tables) details.push(s.tables + " 個表格");
+      if (s.ocr_pages.length) details.push("OCR 辨識 " + s.ocr_pages.length + " 頁，請核對文字");
+      if (s.image_pages.length) details.push("圖片頁 " + s.image_pages.length + " 頁" +
+        (s.image_pages.length < s.pages ? "（第 " + s.image_pages.join("、") + " 頁）" : ""));
+      if (s.ocr_failed.length) details.push("OCR 失敗的頁面已改用圖片");
+      $("word-options").hidden = true;
+      wordGo.hidden = true;
+      wordCancel.textContent = "完成";
+      wordStatus.textContent = details.join(" · ") + "\n" +
+        (res.saved_path ? "已儲存至 " + res.saved_path : "已送出下載請求 · " + res.filename);
+    } catch (err) {
+      wordStatus.textContent = err.message;
+    } finally {
+      job = null;
+      progress.hidden = true;
+      $("word-options").inert = false;
+      wordGo.disabled = wordCancel.disabled = false;
+      wordCancel.focus();
+    }
+  };
+
   function printPages() {
     let list = source.pages.map(p => p.page_number);
     if (scope.value === "current") list = [current];
     if (scope.value === "selected") list = selected;
-    if (scope.value === "custom") {
-      const numbers = new Set();
-      for (const part of range.value.trim().replace(/\s*-\s*/g, "-").split(/[,，;\s]+/)) {
-        if (!/^\d+(-\d+)?$/.test(part)) return [];
-        const [a, b = a] = part.split("-").map(Number);
-        if (Math.min(a, b) < 1 || Math.max(a, b) > source.page_count) return [];
-        for (let n = a; ; n += a < b ? 1 : -1) {
-          numbers.add(n);
-          if (n === b) break;
-        }
-      }
-      list = [...numbers];
-    }
+    if (scope.value === "custom") list = parsePages(range.value, source.page_count);
     const filter = $("print-filter").value;
     return list.filter(n => filter === "all" || (n % 2 === 1) === (filter === "odd"));
   }

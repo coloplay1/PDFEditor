@@ -127,7 +127,10 @@ def save_file_dialog(default_filename: str = "FoldPDF_輸出.pdf") -> Optional[s
         return None
     clean_name = Path(default_filename or "FoldPDF_輸出.pdf").name
     lower_name = clean_name.lower()
-    if lower_name.endswith(".zip"):
+    if lower_name.endswith(".docx"):
+        filters = [("Word 文件 (*.docx)", "*.docx")]
+        def_ext = "docx"
+    elif lower_name.endswith(".zip"):
         filters = [("ZIP 壓縮檔 (*.zip)", "*.zip"), ("所有檔案 (*.*)", "*.*")]
         def_ext = "zip"
     elif lower_name.endswith(".png"):

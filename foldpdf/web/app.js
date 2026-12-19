@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.0",
+    version: "0.9.1",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -2891,12 +2891,12 @@
   const workspace = window.createWorkspace({
     state, Editor, prefs, apiPost, toast, openPathWithPassword, applyDocState, filterToolRail,
     saveCurrentDocument, switchDocTab,
-    isBusy: () => saving || rotating || !$("loading-overlay").classList.contains("hidden"),
+    isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({
     state, BOOT, Editor, apiPost, toast, workspace, applyDocState, openNativeOrBrowserFile,
     openPathWithPassword, openRightDrawer, requestCloseDocTab, saveCurrentDocument,
-    printCurrentDocument, formatBytes, hidePreviewBanner, setCenterView,
+    printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions,
   });
   applyRightPaneWidth();
   syncThemeControls();
