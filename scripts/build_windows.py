@@ -178,7 +178,9 @@ def main() -> int:
         "--collect-all",
         "clr_loader",
         "--collect-all",
-        "rapidocr_onnxruntime",
+        "rapidocr",
+        "--collect-all",
+        "omegaconf",
         "--collect-all",
         "onnxruntime",
         "--collect-all",
@@ -232,6 +234,11 @@ def main() -> int:
     shutil.copy2(pdf_file_icon, bundle_dir / "PDF-FileIcon.ico")
     shutil.copy2(ROOT / "LICENSE", bundle_dir / "LICENSE")
     shutil.copy2(ROOT / "THIRD_PARTY_LICENSES.md", bundle_dir / "THIRD_PARTY_LICENSES.md")
+    from importlib.metadata import distribution
+    rapid = distribution("rapidocr")
+    for name in ("LICENSE", "MODEL_LICENSES.md"):
+        notice = next(f for f in rapid.files if str(f).endswith(".dist-info/licenses/" + name))
+        shutil.copy2(notice.locate(), bundle_dir / ("RapidOCR-" + name))
     (bundle_dir / "使用說明.txt").write_text(PORTABLE_README, encoding="utf-8")
 
     zip_name = f"{APP_NAME}-win64-portable.zip"

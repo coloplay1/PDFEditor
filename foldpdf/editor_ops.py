@@ -45,17 +45,32 @@ _OCR_ENGINE: Any = None
 _OCR_AVAILABLE_CACHE: Optional[bool] = None
 
 
-def is_ocr_available() -> bool:
-    """Check whether RapidOCR (ONNX Runtime) is installed and ready."""
-    global _OCR_AVAILABLE_CACHE
-    if _OCR_AVAILABLE_CACHE is not None:
-        return _OCR_AVAILABLE_CACHE
-    try:
-        import rapidocr_onnxruntime  # noqa: F401
+def _ocr_models() -> dict[str, str]:
+    # Explicit local paths avoid RapidOCR's automatic model downloader.
+    import rapidocr
 
-        _OCR_AVAILABLE_CACHE = True
-    except Exception:
-        _OCR_AVAILABLE_CACHE = False
+    root = Path(rapidocr.__file__).parent / "models"
+    models = {
+        "Det.model_path": root / "PP-OCRv6_det_small.onnx",
+        "Rec.model_path": root / "PP-OCRv6_rec_small.onnx",
+        "Cls.model_path": root / "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+    }
+    if not all(path.is_file() for path in models.values()):
+        raise PDFEngineError("缺少離線 OCR 模型，請重新安裝完整版本。")
+    return {key: str(path) for key, path in models.items()}
+
+
+def is_ocr_available() -> bool:
+    global _OCR_AVAILABLE_CACHE
+    if _OCR_AVAILABLE_CACHE is None:
+        try:
+            import onnxruntime  # noqa: F401
+            from rapidocr import RapidOCR  # noqa: F401
+
+            _ocr_models()
+            _OCR_AVAILABLE_CACHE = True
+        except Exception:
+            _OCR_AVAILABLE_CACHE = False
     return _OCR_AVAILABLE_CACHE
 
 
@@ -63,12 +78,20 @@ def _get_ocr_engine() -> Any:
     global _OCR_ENGINE
     with _OCR_LOCK:
         if _OCR_ENGINE is None:
-            try:
-                from rapidocr_onnxruntime import RapidOCR
-            except Exception as exc:
-                raise PDFEngineError("此環境尚未安裝離線 OCR 引擎（rapidocr-onnxruntime）。") from exc
-            _OCR_ENGINE = RapidOCR()
+            from rapidocr import RapidOCR
+
+            _OCR_ENGINE = RapidOCR(params={**_ocr_models(), "Global.log_level": "error"})
         return _OCR_ENGINE
+
+
+def _ocr_lines(image: Image.Image):
+    engine = _get_ocr_engine()
+    # RapidOCR retains use_det and use_cls between calls, including line retries.
+    with _OCR_LOCK:
+        result = engine(image, use_det=True, use_cls=True)
+    if not getattr(result, "txts", None) or result.boxes is None:
+        return []
+    return list(zip(result.boxes.tolist(), result.txts, result.scores))
 
 
 def _safe_hex_color(value: Optional[str], fallback: str = "#202124") -> HexColor:
@@ -233,15 +256,51 @@ def _visual_lines(textpage, page) -> list[dict[str, Any]]:
     ]
 
 
+def recognize_line(pdf_path: str | Path, page_index: int, region: str) -> str:
+    """Re-read one visible line without using or changing the PDF text layer."""
+    try:
+        x, y, w, h = map(float, region.split(","))
+    except ValueError as exc:
+        raise PDFEngineError("文字行範圍無效。") from exc
+    if not (0 <= x < 1 and 0 <= y < 1 and w > 0 and h > 0
+            and x + w <= 1.000001 and y + h <= 1.000001):
+        raise PDFEngineError("文字行範圍無效。")
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(pdf_path))
+        try:
+            page = doc[page_index]
+            try:
+                pw, ph = page.get_size()
+                width, height = pw * w, ph * h
+                # Give recognition a sharp crop, independent of viewer zoom.
+                scale = min(6, 72 / height, 2400 / width, 64000 / max(pw, ph))
+                if min(width, height) * scale < 6 or width > height * 100:
+                    raise PDFEngineError("此行太小或太長，無法單獨辨識。")
+                pad = height * .06
+                crop = tuple(max(0, n - pad) for n in (
+                    x * pw, (1 - y - h) * ph, (1 - x - w) * pw, y * ph))
+                bitmap = page.render(scale=scale, crop=crop)
+                try:
+                    image = bitmap.to_pil().convert("RGB")
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        finally:
+            doc.close()
+    with image:
+        engine = _get_ocr_engine()
+        with _OCR_LOCK:
+            result = engine(image, use_det=False, use_cls=False)
+    if not result.txts or result.scores[0] < .5:
+        return ""
+    return result.txts[0].strip()
+
+
 def ocr_text_blocks(image, height):
     """Read-only OCR for the line editor and Word export. Return page-relative boxes."""
-    import numpy as np
-
-    engine = _get_ocr_engine()
-    with _OCR_LOCK:
-        lines, _ = engine(np.array(image))
     blocks = []
-    for points, text, *_ in lines or []:
+    for points, text, _ in _ocr_lines(image):
         if not text.strip():
             continue
         xs, ys = zip(*points)
@@ -1192,9 +1251,6 @@ def ocr_pdf_to_searchable(
     password: Optional[str] = None,
 ) -> dict[str, Any]:
     """Run 100% offline RapidOCR on scanned PDF pages and inject an invisible searchable text layer."""
-    import numpy as np
-
-    ocr = _get_ocr_engine()
     eff_dpi = max(120, min(int(dpi), 260))
     scale = eff_dpi / 72.0
     font_name = get_cjk_font_name()
@@ -1231,12 +1287,9 @@ def ocr_pdf_to_searchable(
 
         png_bytes = render_page_png(input_path, p_idx, scale=scale, password=password)
         with Image.open(io.BytesIO(png_bytes)) as im:
-            rgb = im.convert("RGB")
-            iw, ih = rgb.size
-            arr = np.array(rgb)
-
-        with _OCR_LOCK:
-            result, _ = ocr(arr)
+            with im.convert("RGB") as rgb:
+                iw, ih = rgb.size
+                result = _ocr_lines(rgb)
 
         lines: list[tuple[list[list[float]], str, float]] = []
         txt_chunks: list[str] = []
@@ -1284,17 +1337,18 @@ def ocr_pdf_to_searchable(
             bh = max(4.0, by_top - by_bot)
 
             font_size = max(5.0, min(72.0, bh * 0.85))
-            tw = stringWidth(text, font_name, font_size)
+            tw = text_width(text, font_name, font_size)
             horiz_scale = 100.0
             if tw > 0.5:
                 horiz_scale = max(35.0, min(220.0, (bw / tw) * 100.0))
 
             tobj = c.beginText()
             tobj.setTextRenderMode(3)  # Invisible searchable/selectable text layer
-            tobj.setFont(font_name, font_size)
             tobj.setHorizScale(horiz_scale)
             tobj.setTextOrigin(bx0, by_bot + bh * 0.14)
-            tobj.textOut(text)
+            for face, part in font_runs(text, font_name):
+                tobj.setFont(face, font_size)
+                tobj.textOut(part)
             c.drawText(tobj)
 
         c.showPage()

@@ -433,3 +433,42 @@ def test_font_catalog_word_style_batch_font_change(tmp_path: Path):
     finally:
         server.stop()
 
+
+
+def test_traditional_ocr_round_trip_without_downloads(tmp_path, monkeypatch):
+    from PIL import ImageFont
+    from docx import Document
+    from foldpdf import editor_ops
+    from foldpdf.word_export import export_docx, ExportProgress
+    from rapidocr.utils.download_file import DownloadFile
+
+    def no_download(*args, **kwargs):
+        raise AssertionError("Offline OCR must use bundled models")
+
+    monkeypatch.setattr(DownloadFile, "run", no_download)
+    monkeypatch.setattr(editor_ops, "_OCR_ENGINE", None)
+    lines = ["帳號與權限管理", "廠商聯絡窗口與聯絡電話", "關聯資料與帳戶清單", "聯繫與稽核紀錄"]
+    font = ImageFont.truetype("foldpdf/assets/fonts/NotoSansTC-Regular.ttf", 36)
+    image = Image.new("RGB", (600, 340), "white")
+    for i, line in enumerate(lines):
+        ImageDraw.Draw(image).text((30, 20 + i * 72), line, fill="#18324a", font=font)
+    src = tmp_path / "tc-scan.pdf"
+    c = rl_canvas.Canvas(str(src), pagesize=(480, 360))
+    c.drawInlineImage(image, 30, 61, 420, 238)
+    c.save()
+    assert not extract_page_text_blocks(src, 0)["blocks"]
+    blocks = extract_page_text_blocks(src, 0, ocr=True)["blocks"]
+    assert [b["text"] for b in blocks] == lines
+    region = ",".join(str(blocks[0][k]) for k in ("nx", "ny", "nw", "nh"))
+    assert editor_ops.recognize_line(src, 0, region) == lines[0]
+    # A line-only call must not turn off page detection for subsequent exports.
+    out = tmp_path / "searchable.pdf"
+    result = ocr_pdf_to_searchable(src, out)
+    assert result["pages"][0]["text"].splitlines() == lines
+    assert [b["text"] for b in extract_page_text_blocks(out, 0)["blocks"]] == lines
+    progress = ExportProgress()
+    progress.start("ocr", 1)
+    docx = tmp_path / "tc.docx"
+    export_docx(src, docx, [0], mode="editable", ocr=True, annotations=[], progress=progress)
+    text = "".join(p.text for p in Document(docx).paragraphs)
+    assert all(line in text for line in lines)

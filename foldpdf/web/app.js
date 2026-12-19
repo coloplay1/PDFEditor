@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.4",
+    version: "0.9.5",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -1561,8 +1561,8 @@
       const ocrInfo = $("info-ocr");
       if (ocrInfo) {
         ocrInfo.textContent = info.ocr_available
-          ? "離線 OCR：RapidOCR（ONNX Runtime）已就緒"
-          : "離線 OCR：尚未安裝 rapidocr-onnxruntime";
+          ? "離線 OCR：RapidOCR（PP-OCRv6）已就緒"
+          : "離線 OCR：缺少 RapidOCR、ONNX Runtime 或本機模型";
       }
       $("info-msoffice").textContent = info.office.ms_office_available
         ? "MS Office：已偵測可用"

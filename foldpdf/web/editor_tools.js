@@ -964,10 +964,59 @@
     refreshAllPageOverlays();
   }
 
+  function clearLineSuggestion() {
+    $("line-ocr-result").hidden = true;
+    $("line-ocr-text").textContent = "";
+    const source = $("line-ocr-source");
+    source.hidden = true;
+    source.width = 0;
+  }
+
+  async function retryLineOcr() {
+    const edit = inlineEdit;
+    if (!edit) return;
+    const button = $("btn-line-ocr");
+    const { uid, block, input } = edit;
+    const before = input.value;
+    const region = [block.nx, block.ny, block.nw, block.nh].join(",");
+    clearLineSuggestion();
+    button.disabled = true;
+    button.textContent = "辨識中…";
+    try {
+      const result = await host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks?line=${region}`);
+      if (inlineEdit !== edit || !input.isConnected || input.value !== before || result.uid !== uid) return;
+      if (!result.text) return host.toast("無法辨識此行，請對照原文手動修正。");
+      if (result.text === before) return host.toast("辨識結果與編輯框文字相同。");
+      // Show the source pixels too, since the input covers the printed line.
+      const img = ed.pageElements.get(uid)?.el.querySelector("img");
+      if (img?.naturalWidth) {
+        const source = $("line-ocr-source");
+        const w = block.nw * img.naturalWidth, h = block.nh * img.naturalHeight;
+        source.width = Math.ceil(w);
+        source.height = Math.ceil(h);
+        source.getContext("2d").drawImage(img, block.nx * img.naturalWidth,
+          block.ny * img.naturalHeight, w, h, 0, 0, w, h);
+        source.hidden = false;
+      }
+      $("line-ocr-text").textContent = result.text;
+      $("line-ocr-result").hidden = false;
+    } catch (err) {
+      if (inlineEdit === edit) host.toast(err.message || "無法重新辨識此行。", "error");
+    } finally {
+      if (inlineEdit === edit) {
+        button.textContent = "重新辨識此行";
+        button.disabled = false;
+      }
+    }
+  }
+
   function finishInline(cancel = false) {
     if (!inlineEdit) return;
     const { input, original, uid, pageIndex, block, tab } = inlineEdit;
     inlineEdit = null;
+    clearLineSuggestion();
+    $("btn-line-ocr").disabled = true;
+    $("btn-line-ocr").textContent = "重新辨識此行";
     input.remove();
     if (cancel || tab !== activeTab || original === input.value) return;
     const old = ed.drafts.find(d => d.sourceBlockKey === uid + "::" + block.id);
@@ -1028,6 +1077,8 @@
       height: block.nh * 100 + "%", color: style.color, background: style.bg_color,
     });
     inlineEdit = { input, recoveryId: uidShort(), original: input.value, uid, pageIndex, block, tab: activeTab };
+    $("btn-line-ocr").disabled = false;
+    input.addEventListener("input", clearLineSuggestion);
     input.addEventListener("mousedown", ev => ev.stopPropagation());
     input.addEventListener("blur", () => finishInline());
     input.addEventListener("keydown", ev => {
@@ -2224,8 +2275,23 @@
   function bindControls() {
     initFontPreview();
     document.addEventListener("pointerdown", ev => {
+      if (inlineEdit && ev.target.closest("#btn-line-ocr, #line-ocr-result")) {
+        // The suggestion belongs to the active input. Do not commit on a pointer click.
+        ev.preventDefault();
+        return;
+      }
       if (inlineEdit && inlineEdit.input !== ev.target) finishInline();
     }, true);
+    $("btn-line-ocr").addEventListener("click", retryLineOcr);
+    $("line-ocr-dismiss").addEventListener("click", clearLineSuggestion);
+    $("line-ocr-apply").addEventListener("click", () => {
+      if (!inlineEdit || $("line-ocr-result").hidden) return;
+      const { input } = inlineEdit;
+      input.value = $("line-ocr-text").textContent;
+      clearLineSuggestion();
+      input.focus({ preventScroll: true });
+      input.select();
+    });
     const format = (key, value, continuing = false) => {
       ed.fmt[key] = value;
       syncFontFormatUI();

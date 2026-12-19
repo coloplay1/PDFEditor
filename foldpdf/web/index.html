@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.4</span>
+        <span class="muted" id="app-version">v0.9.5</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -338,11 +338,19 @@
             </div>
             <span class="wf-sep" id="wf-sel-sep"></span>
             <div class="wf-group" id="wf-sel-group">
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-line-ocr" title="單擊文字後，依原頁面影像重新辨識此行（離線 OCR）" disabled>重新辨識此行</button>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-te-select-page" title="選取目前頁面的所有文字段落 (Ctrl+A)">全選<span>本頁</span></button>
               <button type="button" class="btn btn-ghost btn-xs" id="btn-te-clear-sel" title="取消選取" disabled>取消<span>選取</span></button>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-te-cover" data-canvas-tool="text_cover" title="區域遮蓋：以底色覆蓋框選範圍，再輸入替代文字"><span>區域</span>遮蓋</button>
               <button type="button" class="wf-btn" id="toggle-bounds" title="顯示可編輯區域" aria-pressed="false"><span>顯示</span>框線</button>
             </div>
+          </div>
+          <div id="line-ocr-result" role="status" hidden>
+            <canvas id="line-ocr-source" aria-label="PDF 原始畫面" title="PDF 原始畫面" hidden></canvas>
+            <span>辨識建議</span>
+            <strong id="line-ocr-text"></strong>
+            <button type="button" id="line-ocr-apply" class="btn btn-primary btn-xs">套用到編輯框</button>
+            <button type="button" id="line-ocr-dismiss" class="btn btn-secondary btn-xs">保留原文</button>
           </div>
           <div id="text-ocr-hint" role="status" hidden>
             <span id="text-ocr-page"></span>
@@ -1048,6 +1056,7 @@
         <li>插入空白頁或檔案時，可指定第幾頁之前或之後。多選時預設以最後勾選的頁面為準。</li>
         <li>從設定自訂工具順序與最愛。程式異常結束後，可在首頁復原最後備份的草稿。</li>
         <li>選「改字」後單擊文字行，按 Enter 完成或 Esc 取消。掃描頁可先按「辨識本頁文字」。</li>
+        <li>編輯框與畫面文字不同時，按「重新辨識此行」，核對建議後再按「套用到編輯框」。辨識使用原頁面影像，未儲存的修改不會參與辨識。</li>
         <li>按住 Ctrl 點選多段，或用 Ctrl+A 全選本頁，再選擇字型。</li>
         <li>按 Ctrl+Z 復原、Ctrl+Y 重做、Ctrl+S 儲存、Ctrl+P 列印。</li>
         <li>改字會遮蓋原文，原文仍可能被搜尋或複製。移除機密內容請用「永久塗黑」。</li>

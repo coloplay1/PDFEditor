@@ -30,6 +30,7 @@ from .editor_ops import (
     inspect_form_fields,
     is_ocr_available,
     ocr_pdf_to_searchable,
+    recognize_line,
     search_pdf_text,
 )
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
@@ -466,6 +467,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     return
                 snap = self.app_state.session.materialize_temp_pdf()
                 try:
+                    if "line" in query:
+                        self._send_json({"uid": uid, "text": recognize_line(snap, idx, query["line"][0])})
+                        return
                     blocks = extract_page_text_blocks(snap, idx, ocr=query.get("ocr") == ["1"])
                     blocks["uid"] = uid
                     self._send_json(blocks)

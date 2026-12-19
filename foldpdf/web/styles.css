@@ -2216,7 +2216,9 @@ html, body {
 #edit-history small { color: var(--muted); font-size: 12px; }
 #edit-history .future { opacity: .65; }
 .page-overlay-layer.editing-lines { cursor: default; }
-#text-ocr-hint:not([hidden]) {
+#line-ocr-source { max-width: 100%; max-height: 34px; object-fit: contain; }
+#line-ocr-text { overflow-wrap: anywhere; max-height: 5em; overflow-y: auto; }
+#line-ocr-result:not([hidden]), #text-ocr-hint:not([hidden]) {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
   gap: 8px; padding: 6px 12px; font-size: 13px;
   color: var(--text); background: var(--accent-soft); border-bottom: 1px solid var(--border);
