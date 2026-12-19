@@ -1021,3 +1021,68 @@ def test_stamp_date_options_and_tab_isolation(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_recheck_traditional_chinese_against_visible_line(tmp_path):
+    from PIL import Image, ImageDraw, ImageFont
+    from playwright.sync_api import expect, sync_playwright
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    fonts = Path("foldpdf/assets/fonts")
+    pdfmetrics.registerFont(TTFont("HiddenTC", str(fonts / "LXGWWenKaiTC-Regular.ttf")))
+    font = ImageFont.truetype(str(fonts / "NotoSansTC-Regular.ttf"), 48)
+    shown, hidden = "帳號與聯絡資料", "帐號與絡資料"
+    image = Image.new("RGB", (460, 110), "white")
+    ImageDraw.Draw(image).text((32, 76), shown, anchor="ls", fill="#18324a", font=font)
+    source = tmp_path / "legacy.pdf"
+    c = Canvas(str(source), pagesize=(490, 340))
+    c.drawInlineImage(image, 30, 175, 230, 55)
+    text = c.beginText(46, 192)
+    text.setTextRenderMode(3)
+    text.setFont("HiddenTC", 24)
+    text.setHorizScale(100 * len(shown) / len(hidden))
+    text.textOut(hidden)
+    c.drawText(text)
+    c.save()
+    original = source.read_bytes()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1180, "height": 760})
+            page.goto(server.start())
+            loc = page.locator
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc(".overlay-text-block").click()
+            field = loc(".inline-pdf-text")
+            expect(field).to_have_value(hidden)
+            page.click("#btn-line-ocr")
+            expect(loc("#line-ocr-text")).to_have_text(shown, timeout=60000)
+            expect(loc("#line-ocr-source")).to_be_visible()
+            expect(field).to_have_value(hidden)
+            page.click("#line-ocr-dismiss")
+            expect(field).to_be_focused()
+            expect(field).to_have_value(hidden)
+            page.click("#btn-line-ocr")
+            page.click("#line-ocr-apply")
+            expect(field).to_have_value(shown)
+            page.keyboard.press("Escape")
+            expect(loc(".source-edit")).to_have_count(0)
+            loc(".overlay-text-block").click()
+            expect(field).to_have_value(hidden)
+            page.click("#btn-line-ocr")
+            page.click("#line-ocr-apply")
+            page.keyboard.press("Enter")
+            expect(loc(".source-edit")).to_have_text(shown)
+            with page.expect_download() as download:
+                page.keyboard.press("Control+s")
+            saved = extract_page_text_blocks(download.value.path(), 0)["blocks"]
+            assert any(b["text"] == shown for b in saved)
+            assert source.read_bytes() == original
+            browser.close()
+    finally:
+        server.stop()

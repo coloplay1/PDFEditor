@@ -164,6 +164,30 @@ def main() -> int:
             assert len(word.inline_shapes) == 2
     print("Packaged editable and layout DOCX exports verified.")
 
+    # Exercise lazy model loading and the embedded character dictionary too.
+    from PIL import Image, ImageDraw, ImageFont
+    from pathlib import Path
+    font_path = Path(__file__).resolve().parents[1] / "foldpdf/assets/fonts/NotoSansTC-Regular.ttf"
+    font = ImageFont.truetype(str(font_path), 48)
+    image = Image.new("RGB", (460, 110), "white")
+    expected = "帳號與聯絡資料"
+    ImageDraw.Draw(image).text((32, 76), expected, anchor="ls", fill="#18324a", font=font)
+    scan = io.BytesIO()
+    c = rl_canvas.Canvas(scan, pagesize=(490, 340))
+    c.drawInlineImage(image, 30, 175, 230, 55)
+    c.save()
+    payload = json.dumps({"filename": "scan.pdf", "new_tab": True,
+                          "data_base64": base64.b64encode(scan.getvalue()).decode("ascii")}).encode()
+    req = urllib.request.Request(f"{base}/api/doc/open", data=payload,
+                                 headers={"Content-Type": "application/json", "X-FoldPDF-Token": token})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        uid = json.load(resp)["document"]["pages"][0]["uid"]
+    req = urllib.request.Request(f"{base}/api/doc/page/{uid}/text_blocks?ocr=1",
+                                 headers={"X-FoldPDF-Token": token})
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        assert [block["text"] for block in json.load(resp)["blocks"]] == [expected]
+    print("Packaged Traditional Chinese OCR verified.")
+
     print(
         f"Packaged FoldPDF.exe smoke test passed: {len(builtins)} bundled OFL fonts, "
         f"{len(systems)} OS system fonts, {len(pngs)} concurrent PNG renders verified."
