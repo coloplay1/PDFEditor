@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.2",
+    version: "0.9.3",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -1215,7 +1215,7 @@
   }
 
   async function openPathWithPassword(filePath, password = "") {
-    setLoading(true, "正在解鎖並開啟文件…");
+    setLoading(true, password ? "正在解鎖並開啟文件…" : "正在開啟文件…");
     try {
       const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true });
       state.docFromMerge = false;
@@ -1227,7 +1227,7 @@
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
-        toast("密碼不正確，請重新輸入。", "error");
+        if (password) toast("密碼不正確，請重新輸入。", "error");
         askPassword((pw) => openPathWithPassword(filePath, pw));
         return;
       }
@@ -2040,6 +2040,77 @@
     const environmentHome = environment.parentElement;
     about.addEventListener("close", () => environmentHome.appendChild(environment));
     $("about-version").textContent = "v" + BOOT.version;
+    const check = $("check-update"), get = $("get-update"), cancel = $("cancel-update");
+    const status = $("update-status"), title = $("update-title"), notes = $("update-notes");
+    const progress = $("update-progress");
+    let offer, ready = false;
+    if (BOOT.updatesDisabled) {
+      check.disabled = true;
+      status.textContent = "此電腦已停用線上更新。";
+    }
+    check.onclick = async () => {
+      check.disabled = true;
+      get.hidden = notes.hidden = true;
+      notes.open = ready = false;
+      title.textContent = "版本更新";
+      status.textContent = "正在查詢 GitHub 正式版…";
+      try {
+        offer = await apiPost("/api/update/check");
+        if (!offer.available) {
+          status.textContent = "目前已是最新版本。";
+          return;
+        }
+        title.textContent = "新版 v" + offer.version;
+        notes.querySelector("div").textContent = offer.notes;
+        notes.hidden = !offer.notes;
+        if (offer.mode === "preview") {
+          status.textContent = "請從 Windows 桌面版執行更新。";
+          return;
+        }
+        const kind = offer.mode === "portable" ? "免安裝版 ZIP" : "安裝版";
+        status.textContent = kind + " · " + formatBytes(offer.size) + "。下載並驗證後，由你決定何時重新啟動。";
+        get.textContent = "下載更新";
+        get.hidden = false;
+      } catch (err) { status.textContent = err.message; }
+      finally { check.disabled = false; }
+    };
+    cancel.onclick = async () => {
+      cancel.disabled = true;
+      status.textContent = "正在取消下載…";
+      try { await apiPost("/api/update/cancel"); }
+      catch (err) { status.textContent = err.message; }
+    };
+    get.onclick = async () => {
+      if (ready) {
+        about.close();
+        await workspace.requestExit(false, offer.id);
+        return;
+      }
+      get.hidden = check.disabled = true;
+      cancel.hidden = cancel.disabled = progress.hidden = false;
+      progress.max = offer.size;
+      progress.value = 0;
+      status.textContent = "正在下載更新…";
+      const timer = setInterval(async () => {
+        try {
+          const {received} = await apiPost("/api/update/progress");
+          if (progress.hidden || cancel.disabled) return;
+          progress.value = received;
+          status.textContent = "已下載 " + formatBytes(received) + " / " + formatBytes(offer.size);
+        } catch { /* The download request reports errors. */ }
+      }, 500);
+      try {
+        await apiPost("/api/update/download", {id: offer.id});
+        ready = true;
+        status.textContent = "SHA-256 驗證通過。更新會關閉所有分頁，未儲存的文件會先提示儲存。";
+        get.textContent = "重新啟動並更新";
+      } catch (err) { status.textContent = err.message; }
+      finally {
+        clearInterval(timer);
+        get.hidden = check.disabled = false;
+        cancel.hidden = progress.hidden = true;
+      }
+    };
     $("compose-email").href = "mailto:" + email.textContent + "?subject=" +
       encodeURIComponent("FoldPDF v" + BOOT.version + " 使用回饋");
     $("btn-help").addEventListener("click", () => {
@@ -2286,12 +2357,32 @@
       }
     });
     stage.addEventListener("dragleave", () => stage.classList.remove("drag-active"));
+    // Stamp the event before pywebview serializes it in the bubble phase.
+    // Retain the File only until its native path arrives or we fall back to bytes.
+    stage.addEventListener("drop", (ev) => {
+      if (stage.dataset.nativeDrop && ev.dataTransfer.files.length === 1) {
+        ev.foldpdfDropId = crypto.randomUUID();
+      }
+    }, true);
     stage.addEventListener("drop", (ev) => {
       stage.classList.remove("drag-active");
       if (!ev.dataTransfer.files || !ev.dataTransfer.files.length) return;
       ev.preventDefault();
       if (ev.dataTransfer.files.length > 1) {
         uploadFilesToMergeQueue(ev.dataTransfer.files);
+      } else if (ev.foldpdfDropId) {
+        const file = ev.dataTransfer.files[0], id = ev.foldpdfDropId;
+        const finish = path => {
+          clearTimeout(timeout);
+          window.removeEventListener("foldpdf-drop", receive);
+          if (path) openPathWithPassword(path);
+          else openUploadedFile(file);
+        };
+        const receive = ({ detail }) => {
+          if (detail.id === id) finish(detail.path);
+        };
+        window.addEventListener("foldpdf-drop", receive);
+        const timeout = setTimeout(() => finish(null), 2000);
       } else {
         openUploadedFile(ev.dataTransfer.files[0]);
       }

@@ -204,21 +204,43 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
   const wordGo = $("word-go"), wordCancel = $("word-cancel"), wordStatus = $("word-status");
   const progress = $("word-progress");
   let input, job, stopping = false;
+  const picker = $("word-picker"), pageButtons = $("word-pages");
+  function renderWordPicker() {
+    const fragment = document.createDocumentFragment();
+    for (let n = 1; n <= input.count; n++) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = n;
+      button.setAttribute("aria-label", "第 " + n + " 頁");
+      button.setAttribute("aria-pressed", input.selected.has(n));
+      button.onclick = () => {
+        if (!input.selected.delete(n)) input.selected.add(n);
+        button.setAttribute("aria-pressed", input.selected.has(n));
+        refreshWord();
+      };
+      fragment.append(button);
+    }
+    pageButtons.replaceChildren(fragment);
+  }
   function wordPages() {
     if (wordScope.value === "custom") return parsePages(wordRange.value, input.count);
-    if (wordScope.value === "selected") return input.selected;
+    if (wordScope.value === "selected") return [...input.selected].sort((a, b) => a - b);
     if (wordScope.value === "current") return [input.current];
     return Array.from({length: input.count}, (_, i) => i + 1);
   }
   function refreshWord() {
-    const count = wordPages().length;
+    const choosing = wordScope.value === "selected";
+    const count = choosing ? input.selected.size : wordPages().length;
+    wordScope.options[2].textContent = "已選取頁面（" + input.selected.size + " 頁）";
+    picker.hidden = !choosing;
+    if (choosing && !pageButtons.childElementCount) renderWordPicker();
     wordRange.hidden = wordScope.value !== "custom";
     $("word-scan").hidden = $("word-layout").checked;
     $("word-hint").textContent = $("word-layout").checked
       ? "包含目前的文字修改、批註和簽名。全程在本機轉換。"
       : "保留文字修改。無法辨識或有未儲存圖形批註、簽名的頁面會以圖片保留。原 PDF 的隱藏文字可能被擷取，分享前請核對。";
     $("word-count").textContent = "共 " + count + " 頁";
-    wordStatus.textContent = count ? "" : "請輸入有效頁碼（1–" + input.count + "）。";
+    wordStatus.textContent = count ? "" : choosing ? "請至少選取一頁。" : "請輸入有效頁碼（1–" + input.count + "）。";
     wordGo.disabled = !count;
   }
   function openWord() {
@@ -228,15 +250,13 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     input = {
       tab: state.activeTabId, revision: doc.revision, count: doc.page_count,
       current: doc.pages.find(p => p.uid === state.currentUid)?.page_number || 1,
-      selected: doc.pages.filter(p => state.selectedUids.has(p.uid)).map(p => p.page_number),
+      selected: new Set(doc.pages.filter(p => state.selectedUids.has(p.uid)).map(p => p.page_number)),
       annotations: Editor.annotationPayload(),
     };
     $("word-filename").textContent = doc.doc_name;
     wordScope.options[0].textContent = "全部頁面（" + input.count + " 頁）";
     wordScope.options[1].textContent = "目前頁面（第 " + input.current + " 頁）";
-    wordScope.options[2].textContent = "已選取頁面（" + input.selected.length + " 頁）";
-    wordScope.options[2].disabled = !input.selected.length;
-    wordScope.value = input.selected.length && state.centerView === "organize" ? "selected" : "all";
+    wordScope.value = input.selected.size ? "selected" : "all";
     wordRange.value = "";
     wordGo.hidden = false;
     wordCancel.textContent = "取消";
@@ -244,7 +264,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     refreshWord();
     word.showModal();
   }
-  word.onclose = () => { input = null; };
+  word.onclose = () => { input = null; pageButtons.replaceChildren(); };
   wordScope.onchange = wordRange.oninput = $("word-layout").onchange = $("word-editable").onchange = refreshWord;
   async function checkWord(request) {
     if (job !== request) return;

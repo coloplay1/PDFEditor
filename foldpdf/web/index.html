@@ -61,7 +61,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.2</span>
+        <span class="muted" id="app-version">v0.9.3</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -925,6 +925,10 @@
         <option value="all">全部頁面</option><option value="current">目前頁面</option>
         <option value="selected">已選取頁面</option><option value="custom">自訂頁碼</option>
       </select>
+      <div id="word-picker" hidden>
+        <small id="word-picker-help">點選頁碼可複選，再點一次取消。只影響這次匯出。</small>
+        <div id="word-pages" role="group" aria-labelledby="word-picker-help"></div>
+      </div>
       <input id="word-range" aria-label="自訂匯出頁碼" placeholder="例如 1-5, 8, 12-20" hidden>
       <fieldset>
         <legend>轉換方式</legend>
@@ -992,6 +996,17 @@
       </button>
     </header>
     <p>FoldPDF 是由 <strong>Colo</strong> 規劃、委託 AI 開發的離線 PDF 編輯工具。你可以在電腦上編輯文字、加入批註、整理頁面及合併檔案，無需上傳文件。</p>
+    <section class="update-panel" aria-label="版本更新">
+      <div class="update-row">
+        <strong id="update-title">版本更新</strong>
+        <button type="button" id="check-update" class="btn btn-secondary">檢查更新</button>
+        <button type="button" id="get-update" class="btn btn-primary" hidden>下載更新</button>
+        <button type="button" id="cancel-update" class="btn btn-secondary" hidden>取消下載</button>
+      </div>
+      <div class="muted" id="update-status" role="status">手動檢查時才會連線 GitHub，不會傳送文件或檔名。</div>
+      <progress id="update-progress" aria-label="下載更新" hidden></progress>
+      <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
+    </section>
     <section class="about-contact" aria-labelledby="contact-title">
       <h3 id="contact-title">問題回報與建議</h3>
       <p>使用上遇到問題，或有想增加的功能，歡迎來信給 Colo。</p>
@@ -1077,7 +1092,8 @@
       <p class="muted" id="close-tab-message" style="margin:0 0 12px;">即將關閉文件分頁。</p>
       <div class="close-tab-dirty-warn hidden" id="close-tab-dirty-warn">此文件有尚未儲存的編輯變更，關閉後未儲存的修改將會遺失。</div>
       <label class="check-row" style="margin:12px 0 16px;">
-        <input type="checkbox" id="chk-close-dont-ask" /> 不再提醒（之後關閉 PDF 分頁直接關閉，可於設定重新開啟）
+        <input type="checkbox" id="chk-close-dont-ask" />
+        <span>關閉分頁時，僅在有未儲存的變更時提醒我</span>
       </label>
       <div class="modal-actions modal-actions-split">
         <button class="btn btn-secondary" id="btn-close-tab-cancel">取消</button>

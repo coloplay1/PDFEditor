@@ -653,6 +653,22 @@ def test_word_dialog_and_download(tmp_path):
             page.keyboard.press("Enter")
             open_word()
             expect(loc("#word-filename")).to_have_text(source.name)
+            loc("#word-scope").select_option("selected")
+            expect(loc("#word-go")).to_be_disabled()
+            expect(loc("#word-status")).to_contain_text("至少選取一頁")
+            buttons = loc("#word-pages button")
+            buttons.nth(3).click()
+            buttons.nth(1).click()
+            buttons.first.click()
+            buttons.first.click()
+            expect(loc("#word-count")).to_have_text("共 2 頁")
+            with page.expect_download() as selected:
+                page.click("#word-go")
+            doc = Document(selected.value.path())
+            assert [p.text for p in doc.paragraphs if p.text] == ["Report 2", "Report 4"]
+            page.click("#word-cancel")
+            open_word()
+            expect(loc("#word-scope")).to_have_value("all")
             loc("#word-scope").select_option("custom")
             loc("#word-range").fill("1-5")
             expect(loc("#word-go")).to_be_disabled()
@@ -674,6 +690,7 @@ def test_word_dialog_and_download(tmp_path):
             loc(".org-thumb").nth(1).click()
             open_word()
             expect(loc("#word-scope")).to_have_value("selected")
+            expect(buttons.nth(1)).to_have_attribute("aria-pressed", "true")
             page.click("#word-layout")
             expect(loc("#word-scan")).to_be_hidden()
             with page.expect_download() as exported:
@@ -682,6 +699,69 @@ def test_word_dialog_and_download(tmp_path):
             expect(loc("#word-status")).to_contain_text("圖片頁 1 頁")
             page.click("#word-cancel")
             assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_drop_recent_and_close_layout(tmp_path):
+    from unittest.mock import Mock
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.main import _bind_desktop_drop
+
+    source = tmp_path / ("工作報告-" + "a" * 70 + ".pdf")
+    c = Canvas(str(source))
+    c.drawString(44, 720, "Original")
+    c.save()
+    server = FoldPDFServer()
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 960, "height": 620})
+            page.goto(url)
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            # Supply the path normally attached by WebView2 to the Python callback.
+            win = Mock()
+            win.get_current_url.return_value = url
+            win.run_js.side_effect = lambda script: page.evaluate("() => { " + script + " }")
+            _bind_desktop_drop(win, url)
+            on_drop = win.dom.get_element.return_value.on.call_args.args[1]
+
+            def drop(path):
+                data = page.evaluate("""async name => {
+                    const dt = new DataTransfer();
+                    const file = new File([new Uint8Array(await fetch('/sample.pdf').then(r => r.arrayBuffer()))], name);
+                    dt.items.add(file);
+                    const ev = new DragEvent('drop', {dataTransfer: dt, bubbles: true, cancelable: true});
+                    document.getElementById('center-stage').dispatchEvent(ev);
+                    return {foldpdfDropId: ev.foldpdfDropId, dataTransfer: {files: [{name, size: file.size}]}};
+                }""", source.name)
+                assert data["foldpdfDropId"]
+                data["dataTransfer"]["files"][0]["pywebviewFullPath"] = path
+                with page.expect_response("**/api/doc/open") as opened:
+                    on_drop(data)
+                return opened.value.json()["document"]
+
+            page.route("**/sample.pdf", lambda route: route.fulfill(path=source))
+            assert drop(str(source))["origin_path"] == str(source)
+            loc(".doc-tab.active .tab-close").click()
+            card = loc("#close-tab-confirm-modal .modal-card")
+            expect(card).to_be_visible()
+            assert card.evaluate("e => e.scrollWidth <= e.clientWidth")
+            assert loc("#chk-close-dont-ask").bounding_box()["width"] <= 20
+            assert loc("#close-tab-confirm-modal .check-row").bounding_box()["height"] < 50
+            page.click("#btn-close-tab-confirm")
+            recent = loc("#recent-list .work-file")
+            expect(recent).to_have_text(source.name)
+            recent.click()
+            expect(loc(".doc-tab.active")).to_contain_text(source.name)
+            assert len(server.app_state.workspace.recent) == 1
+            server.app_state.workspace.update_recent("clear")
+            assert not drop(None)["origin_path"]
+            assert not server.app_state.workspace.recent
             browser.close()
     finally:
         server.stop()
