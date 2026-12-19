@@ -1,0 +1,310 @@
+/* Desktop File menu and snapshot-based print preview. */
+window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspace, applyDocState,
+  openNativeOrBrowserFile, openPathWithPassword, openRightDrawer, requestCloseDocTab,
+  saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner }) {
+  const $ = id => document.getElementById(id);
+  const trigger = $("file-button"), menu = $("file-menu"), sub = $("file-sub");
+  const hasDoc = () => state.doc.has_document;
+  const canReveal = () => BOOT.canReveal && !!state.doc.origin_path;
+  const reveal = () => apiPost("/api/doc/reveal", { expected_tab_id: state.activeTabId });
+
+  async function newDocument() {
+    const result = await apiPost("/api/doc/new");
+    state.currentUid = null;
+    state.selectedUids.clear();
+    state.docFromMerge = false;
+    hidePreviewBanner();
+    applyDocState(result.document, { switchToReader: true });
+  }
+
+  function properties() {
+    const doc = state.doc;
+    const page = doc.pages.find(p => p.uid === state.currentUid) || doc.pages[0];
+    const mm = pt => Math.round(pt * 25.4 / 72);
+    const fields = [
+      ["檔案名稱", doc.doc_name], ["檔案位置", doc.origin_path || "尚無本機路徑"],
+      ["頁數", doc.page_count], ["目前頁面", "第 " + page.page_number + " 頁"],
+      ["頁面尺寸", mm(page.width) + " × " + mm(page.height) + " mm"],
+      ["來源大小", "約 " + formatBytes(doc.size_bytes)],
+      ["編輯狀態", doc.dirty || Editor.pending().total ? "尚未儲存" : "已儲存"],
+    ];
+    const list = $("info-fields");
+    list.replaceChildren();
+    for (const [label, value] of fields) {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = label;
+      dd.textContent = value;
+      list.append(dt, dd);
+    }
+    $("doc-info").showModal();
+  }
+
+  // Labels, accelerators, callbacks and enabled conditions share a single source.
+  const entries = [
+    ["new", "新增空白 PDF", "Ctrl+N", newDocument],
+    ["open", "開啟檔案…", "Ctrl+O", openNativeOrBrowserFile],
+    ["recent", "最近開啟", "›"],
+    null,
+    ["save", "儲存", "Ctrl+S", () => saveCurrentDocument(), hasDoc],
+    ["save-as", "另存新檔…", "Ctrl+Shift+S", () => saveCurrentDocument(true), hasDoc],
+    ["save-all", "儲存所有文件", "Ctrl+Alt+S", () => workspace.saveAll(), hasDoc],
+    ["export", "匯出為", "›", null, hasDoc],
+    null,
+    ["print", "列印…", "Ctrl+P", printCurrentDocument, hasDoc],
+    ["info", "文件資訊", "Ctrl+D", properties, hasDoc],
+    ["reveal", "開啟檔案所在位置", "", reveal, canReveal],
+    null,
+    ["close", "關閉目前文件", "Ctrl+W", () => requestCloseDocTab(state.activeTabId), hasDoc],
+    ["close-all", "關閉所有文件", "Ctrl+Shift+W", () => workspace.requestExit(true), hasDoc],
+    ["exit", "結束 FoldPDF", "Alt+F4", () => workspace.requestExit(), () => BOOT.nativeExit],
+  ];
+  let parentItem = null;
+  function hideSub() {
+    sub.hidden = true;
+    parentItem?.setAttribute("aria-expanded", "false");
+    parentItem = null;
+  }
+  function dismiss(restore = false) {
+    hideSub();
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    if (restore) trigger.focus();
+  }
+  function run(entry) {
+    dismiss(true);
+    Editor.finishInline();
+    if (entry[4] && !entry[4]()) return;
+    Promise.resolve(entry[3]()).catch(err => toast(err.message, "error"));
+  }
+  function item(entry) {
+    const [id, title, shortcut, handler, enabled] = entry;
+    const button = document.createElement("button");
+    button.id = "file-" + id;
+    button.setAttribute("role", "menuitem");
+    button.disabled = enabled ? !enabled() : false;
+    const label = document.createElement("span"), key = document.createElement("kbd");
+    label.textContent = title;
+    key.textContent = shortcut;
+    button.append(label, key);
+    if (!handler) {
+      button.setAttribute("aria-haspopup", "menu");
+      button.setAttribute("aria-expanded", "false");
+      button.onclick = () => parentItem === button ? hideSub() : expand(button, id);
+    } else button.onclick = () => run(entry);
+    return button;
+  }
+  async function expand(button, id) {
+    hideSub();
+    parentItem = button;
+    button.setAttribute("aria-expanded", "true");
+    sub.setAttribute("aria-label", button.firstChild.textContent);
+    sub.replaceChildren();
+    if (id === "recent") {
+      try {
+        const { recent } = await apiPost("/api/workspace/recent");
+        if (parentItem !== button) return;
+        for (const row of recent) {
+          const name = row.path.split(/[\\/]/).pop();
+          const link = item([row.id, name, row.pinned ? "已釘選" : "", () => openPathWithPassword(row.path)]);
+          link.title = row.path;
+          sub.append(link);
+        }
+        if (!recent.length) sub.append(item(["empty", "尚無開啟紀錄", "", () => {}, () => false]));
+      } catch (err) { dismiss(); toast(err.message, "error"); return; }
+    } else {
+      for (const [drawer, label] of [["to-images", "圖片（PNG／JPG）"], ["ocr", "可搜尋 PDF（OCR）"],
+        ["compress", "壓縮 PDF"], ["split", "擷取指定頁面為 PDF"]]) {
+        sub.append(item([drawer, label, "", () => openRightDrawer(drawer), hasDoc]));
+      }
+    }
+    const pos = button.getBoundingClientRect();
+    sub.hidden = false;
+    sub.style.left = Math.min(menu.getBoundingClientRect().right + 3, innerWidth - sub.offsetWidth - 6) + "px";
+    sub.style.top = Math.max(6, Math.min(pos.top - 5, innerHeight - sub.offsetHeight - 6)) + "px";
+    sub.querySelector("button:enabled")?.focus();
+  }
+  function toggle() {
+    if (!menu.hidden) return dismiss(true);
+    Editor.finishInline();
+    menu.replaceChildren();
+    for (const entry of entries) {
+      const button = entry ? item(entry) : document.createElement("hr");
+      menu.append(button);
+    }
+    const rect = trigger.getBoundingClientRect();
+    menu.style.left = rect.left + "px";
+    menu.style.top = rect.bottom + "px";
+    menu.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    menu.querySelector("button").focus();
+  }
+  trigger.onclick = toggle;
+  trigger.onkeydown = ev => {
+    if (ev.key === "ArrowDown") { ev.preventDefault(); toggle(); }
+  };
+  document.addEventListener("pointerdown", ev => {
+    if (!menu.hidden && !ev.target.closest("#file-button, .file-popup")) dismiss();
+  });
+  window.addEventListener("resize", () => dismiss());
+  // Keep the clicked submenu open when the pointer crosses another row diagonally.
+  menu.onscroll = hideSub;
+  function handleKey(ev) {
+    if (ev.isComposing) return false;
+    if (!menu.hidden) {
+      const box = sub.contains(ev.target) ? sub : menu;
+      const items = [...box.querySelectorAll("button:enabled")];
+      const i = items.indexOf(ev.target);
+      if (ev.key === "ArrowUp" || ev.key === "ArrowDown") {
+        items[(i + (ev.key === "ArrowUp" ? -1 : 1) + items.length) % items.length]?.focus();
+      } else if (ev.key === "ArrowRight" && ev.target.hasAttribute("aria-haspopup")) ev.target.click();
+      else if (ev.key === "ArrowLeft" || ev.key === "Escape") {
+        if (parentItem) { parentItem.focus(); hideSub(); }
+        else dismiss(true);
+      } else if (ev.key === "Tab") { dismiss(true); return true; }
+      else if (!(ev.ctrlKey || ev.metaKey || ev.altKey)) return true;
+      else dismiss();
+      if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) { ev.preventDefault(); return true; }
+    }
+    if (ev.altKey && ev.key.toLowerCase() === "f") { ev.preventDefault(); toggle(); return true; }
+    if (!ev.ctrlKey && !ev.metaKey) return false;
+    const shortcut = "Ctrl+" + (ev.altKey ? "Alt+" : "") + (ev.shiftKey ? "Shift+" : "") + ev.key.toUpperCase();
+    const entry = entries.find(row => row?.[2] === shortcut);
+    if (!entry) return false;
+    ev.preventDefault();
+    if (!ev.repeat) run(entry);
+    return true;
+  }
+
+  const dialog = $("print-dialog"), frame = $("print-frame"), picture = $("print-picture");
+  const scope = $("print-scope"), range = $("print-range"), marks = $("print-marks");
+  const message = $("print-message"), go = $("print-go");
+  let snapshot, source, selected, current, edits, tab, pages, index, serial = 0, printing = false;
+  function release(job) {
+    if (job) apiPost("/api/doc/print_release", { job: job.id }).catch(() => {});
+  }
+  function url(endpoint, params) {
+    return "/api/doc/print_" + endpoint + "?" +
+      new URLSearchParams({ token: BOOT.token, job: snapshot.id, ...params });
+  }
+  function printPages() {
+    let list = source.pages.map(p => p.page_number);
+    if (scope.value === "current") list = [current];
+    if (scope.value === "selected") list = selected;
+    if (scope.value === "custom") {
+      const numbers = new Set();
+      for (const part of range.value.trim().replace(/\s*-\s*/g, "-").split(/[,，;\s]+/)) {
+        if (!/^\d+(-\d+)?$/.test(part)) return [];
+        const [a, b = a] = part.split("-").map(Number);
+        if (Math.min(a, b) < 1 || Math.max(a, b) > source.page_count) return [];
+        for (let n = a; ; n += a < b ? 1 : -1) {
+          numbers.add(n);
+          if (n === b) break;
+        }
+      }
+      list = [...numbers];
+    }
+    const filter = $("print-filter").value;
+    return list.filter(n => filter === "all" || (n % 2 === 1) === (filter === "odd"));
+  }
+  function showPage(offset = 0) {
+    index = offset;
+    range.hidden = scope.value !== "custom";
+    pages = printPages();
+    $("print-count").textContent = "共 " + pages.length + " 頁";
+    $("print-prev").disabled = !index;
+    $("print-next").disabled = index + 1 >= pages.length;
+    const number = pages[index];
+    $("print-position").textContent = number ? "第 " + number + " 頁　·　" + (index + 1) + " / " + pages.length : "未選取頁面";
+    go.disabled = true;
+    if (!snapshot || !number) {
+      picture.removeAttribute("src");
+      message.textContent = !number ? "請檢查頁碼與奇偶篩選（1–" + source.page_count + "）。" : "準備預覽中…";
+      return;
+    }
+    const {width:w, height:h} = snapshot.pages[number - 1];
+    const paper = $("print-size").value;
+    const ratio = paper === "letter" ? 612 / 792 : 595.28 / 841.89;
+    const aspect = paper === "actual" ? w / h : w > h ? 1 / ratio : ratio;
+    const box = $("print-paper");
+    box.style.aspectRatio = String(aspect);
+    box.style.width = "min(100%, " + box.parentElement.clientHeight * 0.8 * aspect + "px)";
+    message.textContent = "";
+    picture.onload = () => { if (!printing && snapshot && pages.length) go.disabled = false; };
+    picture.onerror = () => { if (picture.hasAttribute("src")) message.textContent = "無法顯示預覽，請重新開啟。"; };
+    picture.src = url("image", { page: number, preview: 1 });
+  }
+  async function prepare() {
+    const request = ++serial;
+    release(snapshot);
+    snapshot = null;
+    showPage();
+    try {
+      const job = await apiPost("/api/doc/print_preview", {
+        expected_tab_id: tab, revision: source.revision, annotations: edits, include_marks: marks.checked,
+      });
+      if (request !== serial) return release(job);
+      snapshot = job;
+      showPage();
+    } catch (err) { if (request === serial) message.textContent = err.message; }
+  }
+  function openPrint() {
+    if (dialog.open) return;
+    tab = state.activeTabId;
+    source = state.doc;
+    edits = Editor.annotationPayload();
+    current = source.pages.find(p => p.uid === state.currentUid)?.page_number || 1;
+    selected = source.pages.filter(p => state.selectedUids.has(p.uid)).map(p => p.page_number);
+    $("print-name").textContent = source.doc_name;
+    scope.options[0].textContent = "全部頁面（" + source.page_count + " 頁）";
+    scope.options[1].textContent = "目前頁面（第 " + current + " 頁）";
+    scope.options[2].textContent = "已選取頁面（" + selected.length + " 頁）";
+    scope.options[2].disabled = !selected.length;
+    scope.value = selected.length && state.centerView === "organize" ? "selected" : "all";
+    $("print-filter").value = "all";
+    range.value = "";
+    marks.checked = true;
+    marks.disabled = !edits.some(item => item.type !== "text_edit");
+    dialog.showModal();
+    prepare();
+  }
+  for (const el of [scope, $("print-filter"), $("print-size")]) el.onchange = () => showPage();
+  range.oninput = () => showPage();
+  marks.onchange = prepare;
+  $("print-prev").onclick = () => showPage(index - 1);
+  $("print-next").onclick = () => showPage(index + 1);
+  $("print-cancel").onclick = () => dialog.close();
+  dialog.addEventListener("keydown", ev => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "p") {
+      ev.preventDefault();
+      if (!ev.repeat) go.click();
+    }
+  });
+  function setPrinting(value) {
+    printing = value;
+    dialog.querySelector(".print-body").inert = value;
+    go.disabled = value;
+  }
+  dialog.onclose = () => {
+    serial++;
+    frame.src = "about:blank";
+    setPrinting(false);
+    release(snapshot);
+    snapshot = source = edits = null;
+    picture.removeAttribute("src");
+  };
+  go.onclick = () => {
+    if (!snapshot || !pages.length || printing) return;
+    setPrinting(true);
+    message.textContent = "正在準備系統列印視窗…";
+    frame.src = url("view", { pages: pages.join(","), paper: $("print-size").value });
+  };
+  window.addEventListener("message", ev => {
+    if (ev.source !== frame.contentWindow || ev.origin !== location.origin || !snapshot || ev.data?.job !== snapshot.id) return;
+    if (ev.data.status === "done") dialog.close();
+    if (ev.data.status === "failed") {
+      setPrinting(false);
+      message.textContent = "部分頁面載入失敗，已停止列印。";
+    }
+  });
+  return { handleKey, openPrint };
+};

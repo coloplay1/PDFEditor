@@ -325,7 +325,7 @@ def test_default_tool_rail_and_search():
             search = loc("#tool-search-input")
             expect(loc("#splash-overlay")).to_be_hidden()
             expect(pane).to_have_css("width", "54px")
-            expect(cards).to_have_count(15)
+            expect(cards).to_have_count(14)
             expect(search).to_be_hidden()
             assert cards.evaluate_all("items => items.every(b => b.title && b.getAttribute('aria-label') === b.title)")
             if os.environ.get("FOLDPDF_UI_SHOTS"):
@@ -335,7 +335,7 @@ def test_default_tool_rail_and_search():
             expect(cards).to_have_count(1)
             page.click("#btn-right-compact")
             expect(search).to_be_hidden()
-            expect(cards).to_have_count(15)
+            expect(cards).to_have_count(14)
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             expect(loc("#drawer-merge")).to_be_visible()
             page.click("#btn-drawer-back")
@@ -349,7 +349,20 @@ def test_default_tool_rail_and_search():
             expect(cards.last).to_be_in_viewport(ratio=1)
             page.set_viewport_size({"width": 960, "height": 540})
             cards.last.click()
+            expect(loc("#drawer-security")).to_be_visible()
+            gear = loc("#btn-open-settings")
+            gear.click()
             expect(loc("#drawer-settings")).to_be_visible()
+            expect(gear).to_have_attribute("aria-expanded", "true")
+            gear.click()
+            expect(loc("#drawer-security")).to_be_visible()
+            expect(gear).to_have_attribute("aria-expanded", "false")
+            page.click("#btn-drawer-back")
+            page.click("#btn-toggle-right")
+            gear.click()
+            expect(loc("#drawer-settings")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(pane).to_have_css("width", "0px")
             assert not errors
             browser.close()
     finally:
@@ -479,7 +492,7 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.goto(second.start())
             loc = page.locator
             expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
-            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(14)
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(13)
             expect(loc("#recent-list")).to_contain_text("test.pdf")
             page.click('#recover-list [aria-label="復原草稿"]')
             expect(loc("#status-save")).to_have_text("尚未儲存")
@@ -502,3 +515,102 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             browser.close()
         finally:
             second.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_file_menu_and_print_preview(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    source = tmp_path / "report.pdf"
+    canvas = Canvas(str(source), pagesize=(400, 600))
+    for n in range(4):
+        canvas.drawString(60, 510, f"Report - page {n+1}")
+        canvas.showPage()
+    canvas.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 960, "height": 540})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.add_init_script("window.print = () => { document.body.dataset.printed = 'yes'; }")
+            page.goto(url)
+            loc = page.locator
+            key = page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc("#btn-top-save")).to_be_enabled()
+            key("Alt+f")
+            expect(loc("#file-new")).to_be_focused()
+            page.click("#file-export")
+            loc("#file-print").hover()
+            loc("#file-split").hover()
+            expect(loc("#file-to-images")).to_be_visible()
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.screenshot(path="test-results/file-menu.png")
+            key("Escape")
+            expect(loc("#file-menu")).to_be_visible()
+            key("Escape")
+            expect(loc("#file-menu")).to_be_hidden()
+            key("Control+d")
+            expect(loc("#info-fields")).to_contain_text("report.pdf")
+            key("Escape")
+            page.click("#btn-toggle-organize")
+            thumbs = loc(".org-thumb")
+            thumbs.nth(1).click()
+            thumbs.nth(3).click(modifiers=["Control"])
+            key("Control+p")
+            expect(loc("#print-scope")).to_have_value("selected")
+            expect(loc("#print-count")).to_have_text("共 2 頁")
+            expect(loc("#print-go")).to_be_enabled()
+            page.click("#print-next")
+            expect(loc("#print-position")).to_contain_text("第 4 頁")
+            loc("#print-scope").select_option("custom")
+            loc("#print-range").fill("1-5")
+            expect(loc("#print-go")).to_be_disabled()
+            loc("#print-range").fill("3, 1-4")
+            loc("#print-filter").select_option("odd")
+            expect(loc("#print-count")).to_have_text("共 2 頁")
+            expect(loc("#print-go")).to_be_enabled()
+            expect(loc("#print-go")).to_be_in_viewport(ratio=1)
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.screenshot(path="test-results/print.png")
+            page.click("#print-go")
+            frame = page.frame_locator("#print-frame")
+            expect(frame.locator("body")).to_have_attribute("data-printed", "yes")
+            assert frame.locator("img").evaluate_all("a => a.map(i => i.alt)") == ["第 3 頁", "第 1 頁"]
+            # Use the browser's print pipeline to check for spurious blank sheets
+            # and incorrect paper dimensions, in addition to the print handoff.
+            from foldpdf.pdf_engine import inspect_pdf
+            sheets = browser.new_page()
+            sheets.add_init_script("window.print = () => {}")
+            sheets.goto(loc("#print-frame").evaluate("f => f.src"))
+            output = tmp_path / "printed.pdf"
+            sheets.pdf(path=output, prefer_css_page_size=True)
+            sheets.close()
+            printed = inspect_pdf(output)
+            assert printed["page_count"] == 2
+            for sheet in printed["pages"]:
+                assert abs(sheet["width"] - 595.28) < 2 and abs(sheet["height"] - 841.89) < 2
+            page.click("#print-cancel")
+            expect(loc("#print-dialog")).to_be_hidden()
+            assert not server.app_state.session.dirty
+            page.click("#file-button")
+            page.click("#file-new")
+            expect(loc("#page-total-label")).to_have_text("1")
+            page.click("#file-button")
+            page.click("#file-close-all")
+            expect(loc("#exit-list")).to_contain_text("未命名")
+            page.click("#exit-cancel")
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(2)
+            page.click("#file-button")
+            page.click("#file-close-all")
+            page.click("#exit-discard")
+            expect(loc("#btn-top-save")).to_be_disabled()
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()

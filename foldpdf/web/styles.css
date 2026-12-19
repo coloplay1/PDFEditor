@@ -2320,3 +2320,94 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   #edit-status { gap: 9px; padding-inline: 8px; }
   #edit-status #status-tip { display: none; }
 }
+
+/* File commands and print preview share the active desktop theme. */
+#file-button { gap: 4px; flex-shrink: 0; }
+#file-button[aria-expanded=true], #btn-open-settings[aria-expanded=true] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.file-popup {
+  position: fixed;
+  z-index: 1500;
+  width: 258px;
+  max-height: calc(100vh - 50px);
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  background: var(--surface);
+}
+#file-sub { width: min(310px, 50vw); }
+.file-popup hr { margin: 4px 7px; border: 0; border-top: 1px solid var(--border); }
+.file-popup button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 31px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 5px 11px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+}
+.file-popup span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-popup kbd { flex-shrink: 0; font: inherit; font-size: 12px; color: var(--muted); }
+.file-popup button:disabled { opacity: .5; cursor: default; }
+.file-popup button:enabled:is(:hover,:focus-visible,[aria-expanded=true]) {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+#doc-info { width: 460px; }
+#info-fields { display: grid; grid-template-columns: auto 1fr; gap: 12px 24px; font-size: 13px; margin: 20px 0; }
+#info-fields dt { color: var(--muted); }
+#info-fields dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+#print-frame { position: fixed; left: -10000px; width: 1px; height: 1px; border: 0; pointer-events: none; }
+#print-dialog { width: 820px; max-height: 95vh; overflow: auto; }
+#print-dialog header, .print-nav { display: flex; align-items: center; gap: 14px; }
+#print-dialog h3 { flex-shrink: 0; margin: 0; }
+#print-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#print-name, .print-controls small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.print-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 255px;
+  gap: 22px;
+  margin: 16px 0;
+  font-size: 13px;
+}
+.print-left {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 38px;
+  justify-items: center;
+  align-items: center;
+  height: clamp(355px, 100vh - 154px, 510px);
+  background: var(--canvas);
+  border-radius: var(--radius-md);
+  padding: 0 12px;
+}
+#print-paper { background: white; box-shadow: var(--shadow-md); overflow: hidden; }
+#print-picture { width: 100%; height: 100%; object-fit: contain; display: block; }
+#print-picture:not([src]) { visibility: hidden; }
+.print-nav button { font-size: 20px; height: 28px; }
+.print-controls { display: flex; flex-direction: column; gap: 7px; }
+.print-controls select, #print-range {
+  margin: 0 0 4px;
+  padding: 7px;
+  color: var(--text);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+#print-marks { width: auto; margin: 0; }
+#print-count { margin-right: auto; font-size: 13px; }
+#print-message { color: var(--accent-text); }
+@media (max-width: 640px) {
+  .print-body { grid-template-columns: 1fr; gap: 12px; }
+  .print-left { height: 260px; }
+}

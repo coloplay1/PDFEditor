@@ -30,6 +30,7 @@ jobs:
           node --check foldpdf/web/animations.js
           node --check foldpdf/web/app.js
           node --check foldpdf/web/workspace.js
+          node --check foldpdf/web/file_menu.js
           node tests/organize_gestures.js
           node tests/workspace_controls.js
           node --check foldpdf/web/editor_tools.js

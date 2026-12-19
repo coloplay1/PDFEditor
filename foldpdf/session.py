@@ -62,6 +62,7 @@ class DocumentSession:
         self.private_source = False
         self.doc_name: str = ""
         self.origin_path: str = ""
+        self.save_stamp = None
         self.sources: dict[str, Path] = {}
         self.source_passwords: dict[str, str] = {}
         self.pages: list[dict[str, Any]] = []
@@ -82,6 +83,7 @@ class DocumentSession:
         self.private_source = False
         self.doc_name = ""
         self.origin_path = ""
+        self.save_stamp = None
         self.sources.clear()
         self.source_passwords.clear()
         self.pages.clear()
@@ -141,7 +143,7 @@ class DocumentSession:
             if password:
                 self.source_passwords[tmp_id] = password
             self.doc_name = display_name or (p.stem + ".pdf")
-            self.origin_path = str(p) if classify_file(p) == "pdf" else ""
+            self.origin_path = str(p.resolve()) if not display_name else ""
             self.bookmarks = list(info.get("bookmarks") or [])
             for page_info in info["pages"]:
                 self.pages.append(
@@ -184,7 +186,9 @@ class DocumentSession:
                 }
                 for page_info in info["pages"]
             ]
-            if display_name:
+            if display_name and display_name != self.doc_name:
+                self.origin_path = ""
+                self.save_stamp = None
                 self.doc_name = display_name
             if info.get("bookmarks"):
                 self.bookmarks = list(info["bookmarks"])
@@ -222,7 +226,10 @@ class DocumentSession:
                 }
                 for page_info in info["pages"]
             ]
-            self._push_history()
+            if self.pages:
+                self._push_history()
+            else:
+                self.revision += 1
             if not self.doc_name:
                 self.doc_name = p.stem + ".pdf"
             pos = len(self.pages) if at_index is None else max(0, min(int(at_index), len(self.pages)))
@@ -259,7 +266,10 @@ class DocumentSession:
                 ref = self.pages[max(0, min(pos - 1, len(self.pages) - 1))]
                 width, height = float(ref["width"]), float(ref["height"])
 
-            self._push_history()
+            if self.pages:
+                self._push_history()
+            else:
+                self.revision += 1
             if not self.doc_name:
                 self.doc_name = "未命名文件.pdf"
             self.pages.insert(
@@ -407,6 +417,20 @@ class DocumentSession:
                 self.origin_path = str(Path(output_path).resolve())
                 self.doc_name = Path(output_path).name
         return result
+
+    @staticmethod
+    def file_stamp(path):
+        try:
+            st = Path(path).stat()
+            return st.st_mtime_ns, st.st_size, st.st_ino
+        except OSError:
+            return None
+
+    def saved_destination(self):
+        # Ctrl+S may only reuse an explicitly confirmed, unchanged PDF destination.
+        if self.save_stamp and self.origin_path and self.file_stamp(self.origin_path) == self.save_stamp:
+            return self.origin_path
+        return None
 
     def materialize_temp_pdf(self) -> Path:
         """Assemble current virtual pages to a temp PDF for downstream tools (watermark/split/compress/etc.)."""
