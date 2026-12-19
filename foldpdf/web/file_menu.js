@@ -89,7 +89,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     if (!handler) {
       button.setAttribute("aria-haspopup", "menu");
       button.setAttribute("aria-expanded", "false");
-      button.onclick = () => expand(button, id);
+      button.onclick = () => parentItem === button ? hideSub() : expand(button, id);
     } else button.onclick = () => run(entry);
     return button;
   }
@@ -129,7 +129,6 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     menu.replaceChildren();
     for (const entry of entries) {
       const button = entry ? item(entry) : document.createElement("hr");
-      button.addEventListener("pointerenter", () => { if (button !== parentItem) hideSub(); });
       menu.append(button);
     }
     const rect = trigger.getBoundingClientRect();
@@ -147,6 +146,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     if (!menu.hidden && !ev.target.closest("#file-button, .file-popup")) dismiss();
   });
   window.addEventListener("resize", () => dismiss());
+  // Keep the clicked submenu open when the pointer crosses another row diagonally.
   menu.onscroll = hideSub;
   function handleKey(ev) {
     if (ev.isComposing) return false;
@@ -273,6 +273,12 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
   $("print-prev").onclick = () => showPage(index - 1);
   $("print-next").onclick = () => showPage(index + 1);
   $("print-cancel").onclick = () => dialog.close();
+  dialog.addEventListener("keydown", ev => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "p") {
+      ev.preventDefault();
+      if (!ev.repeat) go.click();
+    }
+  });
   function setPrinting(value) {
     printing = value;
     dialog.querySelector(".print-body").inert = value;

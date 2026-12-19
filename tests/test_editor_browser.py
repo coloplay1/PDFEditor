@@ -546,6 +546,8 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             key("Alt+f")
             expect(loc("#file-new")).to_be_focused()
             page.click("#file-export")
+            loc("#file-print").hover()
+            loc("#file-split").hover()
             expect(loc("#file-to-images")).to_be_visible()
             if os.environ.get("FOLDPDF_UI_SHOTS"):
                 page.screenshot(path="test-results/file-menu.png")
@@ -580,6 +582,19 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             frame = page.frame_locator("#print-frame")
             expect(frame.locator("body")).to_have_attribute("data-printed", "yes")
             assert frame.locator("img").evaluate_all("a => a.map(i => i.alt)") == ["第 3 頁", "第 1 頁"]
+            # Use the browser's print pipeline to check for spurious blank sheets
+            # and incorrect paper dimensions, in addition to the print handoff.
+            from foldpdf.pdf_engine import inspect_pdf
+            sheets = browser.new_page()
+            sheets.add_init_script("window.print = () => {}")
+            sheets.goto(loc("#print-frame").evaluate("f => f.src"))
+            output = tmp_path / "printed.pdf"
+            sheets.pdf(path=output, prefer_css_page_size=True)
+            sheets.close()
+            printed = inspect_pdf(output)
+            assert printed["page_count"] == 2
+            for sheet in printed["pages"]:
+                assert abs(sheet["width"] - 595.28) < 2 and abs(sheet["height"] - 841.89) < 2
             page.click("#print-cancel")
             expect(loc("#print-dialog")).to_be_hidden()
             assert not server.app_state.session.dirty
