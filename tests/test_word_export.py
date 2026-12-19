@@ -87,7 +87,7 @@ def test_ocr_disabled_or_failed_keeps_page(tmp_path):
     c.drawInlineImage(Image.new("RGB", (40, 40), "blue"), 20, 20, 160, 160)
     c.showPage()
     c.save()
-    with patch.object(word_export, "_get_ocr_engine", side_effect=RuntimeError) as engine:
+    with patch("foldpdf.editor_ops._get_ocr_engine", side_effect=RuntimeError) as engine:
         doc, stats = convert(path, [0])
         assert not engine.called and stats["image_pages"] == [1]
         doc, stats = convert(path, [0], ocr=True)

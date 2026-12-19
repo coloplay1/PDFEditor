@@ -57,11 +57,14 @@
         <button class="doc-tab active" id="tab-home" data-center="home">首頁</button>
         <button class="doc-tab" id="tab-tools" data-center="tools">工具</button>
         <div class="doc-tabs-strip" id="doc-tabs-strip" role="tablist" aria-label="已開啟的 PDF 分頁"></div>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-new-tab" title="新增空白 PDF 分頁（Ctrl+T）" aria-label="新增空白 PDF 分頁" aria-keyshortcuts="Control+t Control+n">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+        </button>
       </div>
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.3</span>
+        <span class="muted" id="app-version">v0.9.4</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -337,9 +340,13 @@
             <div class="wf-group" id="wf-sel-group">
               <button type="button" class="btn btn-secondary btn-xs" id="btn-te-select-page" title="選取目前頁面的所有文字段落 (Ctrl+A)">全選<span>本頁</span></button>
               <button type="button" class="btn btn-ghost btn-xs" id="btn-te-clear-sel" title="取消選取" disabled>取消<span>選取</span></button>
-              <button type="button" class="btn btn-secondary btn-xs" id="btn-te-edit-selected" disabled title="修改選取段落的文字內容">改字</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-te-cover" data-canvas-tool="text_cover" title="區域遮蓋：以底色覆蓋框選範圍，再輸入替代文字"><span>區域</span>遮蓋</button>
               <button type="button" class="wf-btn" id="toggle-bounds" title="顯示可編輯區域" aria-pressed="false"><span>顯示</span>框線</button>
             </div>
+          </div>
+          <div id="text-ocr-hint" role="status" hidden>
+            <span id="text-ocr-page"></span>
+            <button type="button" id="btn-te-ocr" class="btn btn-secondary btn-xs">辨識本頁文字（離線 OCR）</button>
           </div>
           <div class="reader-scroll" id="reader-scroll">
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
@@ -719,7 +726,18 @@
 
               <div class="sub-card">
                 <h4>公司章／職章</h4>
-                <div class="btn-row" style="margin-bottom:8px;">
+                <div class="form-field">
+                  <label for="stamp-date-mode">印章日期</label>
+                  <div class="stamp-date-row">
+                    <select id="stamp-date-mode">
+                      <option value="today">今天</option>
+                      <option value="custom">自訂日期</option>
+                      <option value="none">不顯示日期</option>
+                    </select>
+                    <input type="date" id="stamp-date" aria-label="自訂印章日期" min="0001-01-01" max="9999-12-31" required hidden />
+                  </div>
+                </div>
+                <div class="quick-stamps">
                   <button class="btn btn-secondary btn-xs" data-quick-stamp="核准|#C81E1E|rect">核准</button>
                   <button class="btn btn-secondary btn-xs" data-quick-stamp="機密|#C81E1E|rect">機密</button>
                   <button class="btn btn-secondary btn-xs" data-quick-stamp="已審核|#00695F|rect">已審核</button>
@@ -744,7 +762,6 @@
                     <input type="color" id="stamp-color" value="#C81E1E" />
                   </div>
                 </div>
-                <label class="check-row"><input type="checkbox" id="stamp-include-date" checked /> 自動附帶今日日期</label>
                 <div class="btn-row">
                   <button class="btn btn-primary" style="flex:1;" id="btn-place-custom-stamp">產生印章並蓋在頁面上</button>
                   <button class="btn btn-secondary" id="btn-upload-stamp-img">匯入印章圖…</button>
@@ -1023,13 +1040,14 @@
       <summary>常用操作與快捷鍵</summary>
       <ul>
         <li>「檔案 → 匯出為 → Word 文件」可匯出可編輯的 DOCX，或把原頁面以圖片保留。無須安裝 Office。</li>
-        <li>Alt+F 開啟「檔案」。Ctrl+N 新增空白 PDF，Ctrl+O 開啟文件，Ctrl+D 檢視文件資訊。</li>
+        <li>按分頁列的「＋」、Ctrl+T 或 Ctrl+N 新增空白 PDF。Alt+F 開啟「檔案」，Ctrl+O 開啟文件，Ctrl+D 檢視文件資訊。</li>
+        <li>在「公司章／職章」選擇今天、自訂日期或不顯示日期，再選擇印章並點擊頁面。已蓋好的章會保留原日期。</li>
         <li>第一次儲存先選擇位置。Ctrl+Shift+S 另存新檔，Ctrl+Alt+S 儲存所有已修改的分頁。</li>
         <li>列印前可選擇頁碼、奇偶頁及紙張。按右上角齒輪展開設定，再按一次返回。</li>
         <li>在「組織頁面」點選縮圖或勾選多頁，再按左轉、右轉。輸入頁碼並按 Enter 可直接定位。</li>
         <li>插入空白頁或檔案時，可指定第幾頁之前或之後。多選時預設以最後勾選的頁面為準。</li>
         <li>從設定自訂工具順序與最愛。程式異常結束後，可在首頁復原最後備份的草稿。</li>
-        <li>選「改字」後雙擊文字。按 Enter 完成，按 Esc 取消。</li>
+        <li>選「改字」後單擊文字行，按 Enter 完成或 Esc 取消。掃描頁可先按「辨識本頁文字」。</li>
         <li>按住 Ctrl 點選多段，或用 Ctrl+A 全選本頁，再選擇字型。</li>
         <li>按 Ctrl+Z 復原、Ctrl+Y 重做、Ctrl+S 儲存、Ctrl+P 列印。</li>
         <li>改字會遮蓋原文，原文仍可能被搜尋或複製。移除機密內容請用「永久塗黑」。</li>

@@ -19,7 +19,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
-from .editor_ops import _get_ocr_engine, _OCR_LOCK, _visual_lines, apply_annotations
+from .editor_ops import _visual_lines, apply_annotations, ocr_text_blocks
 from .pdf_engine import _PDFIUM_LOCK, PDFEngineError
 
 MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -90,22 +90,6 @@ def _read_page(pdf, index, editable):
         with closing(page.render(scale=scale)) as bitmap:
             image = bitmap.to_pil().convert("RGB")
     return w, h, blocks, images, image
-
-
-def _ocr(image, height):
-    engine = _get_ocr_engine()
-    with _OCR_LOCK:
-        lines, _ = engine(np.array(image))
-    blocks = []
-    for points, text, *_ in lines or []:
-        if not text.strip():
-            continue
-        xs, ys = zip(*points)
-        nh = (max(ys)-min(ys)) / image.height
-        blocks.append(dict(nx=min(xs)/image.width, ny=min(ys)/image.height,
-                           nw=(max(xs)-min(xs))/image.width, nh=nh,
-                           font_size=nh * height * .85, text=text.strip()))
-    return blocks
 
 
 def _center(block):
@@ -551,7 +535,7 @@ def export_docx(source: Path, target: Path, indices, *, mode, ocr, annotations, 
             is_blank = editable and not blocks and image.convert("L").getextrema()[0] == 255
             if editable and not blocks and ocr and not is_blank:
                 try:
-                    blocks = _ocr(image, h)
+                    blocks = ocr_text_blocks(image, h)
                     if blocks:
                         stats["ocr_pages"].append(idx+1)
                         images = []

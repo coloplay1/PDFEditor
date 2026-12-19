@@ -130,12 +130,14 @@ html, body {
   gap: 2px;
   height: 100%;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
 }
 .doc-tabs-strip::-webkit-scrollbar { display: none; }
+#btn-new-tab { flex: none; margin: 0 2px 2px; border-radius: 50%; width: 28px; height: 28px; }
+#btn-new-tab:hover { color: var(--brand-primary); background: var(--accent-soft); }
 
 .brand-mini {
   display: inline-flex;
@@ -986,6 +988,7 @@ html, body {
 .form-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; min-width: 0; }
 .form-field label { font-size: 12px; font-weight: 600; color: var(--text); }
 .form-field input[type="text"],
+.form-field input[type="date"],
 .form-field input[type="number"],
 .form-field input[type="password"],
 .form-field select {
@@ -1000,6 +1003,10 @@ html, body {
   color: var(--text);
 }
 .form-field input:focus, .form-field select:focus { outline: none; border-color: var(--brand-primary); }
+.stamp-date-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.stamp-date-row select { flex: 1 1 104px; }
+.stamp-date-row input { flex: 2 1 138px; }
+.quick-stamps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
 .secret-input { -webkit-text-security: disc; }
 .form-field input[type="color"] { height: 30px; width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; background: var(--surface); }
 
@@ -2208,6 +2215,12 @@ html, body {
 }
 #edit-history small { color: var(--muted); font-size: 12px; }
 #edit-history .future { opacity: .65; }
+.page-overlay-layer.editing-lines { cursor: default; }
+#text-ocr-hint:not([hidden]) {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  gap: 8px; padding: 6px 12px; font-size: 13px;
+  color: var(--text); background: var(--accent-soft); border-bottom: 1px solid var(--border);
+}
 .overlay-text-block { z-index: 2; border: 1px solid transparent; background: transparent; }
 .show-bounds .overlay-text-block:not(.selected) { border-color: rgba(0, 184, 165, .50); }
 .overlay-text-block:hover { border-color: var(--brand-primary); background: rgba(0, 184, 165, .10); }
@@ -2215,7 +2228,7 @@ html, body {
 .overlay-draft-item.source-edit { outline: none; pointer-events: none; overflow: visible; }
 .overlay-draft-item.kind-redact { z-index: 4; }
 .inline-pdf-text {
-  position: absolute; z-index: 5; min-height: 22px; padding: 0; border: none;
+  position: absolute; z-index: 5; min-width: 0; padding: 0; border: none; user-select: text; cursor: text;
   outline: 2px solid var(--brand-primary); border-radius: 2px;
   caret-color: var(--brand-primary); box-shadow: var(--shadow-sm);
 }

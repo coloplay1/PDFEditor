@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.3",
+    version: "0.9.4",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -421,6 +421,7 @@
       });
       strip.appendChild(el);
     });
+    strip.querySelector(".doc-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   async function switchDocTab(tabId) {
@@ -874,6 +875,7 @@
     const page = state.doc.pages.find((p) => p.uid === uid);
     if (!page) return;
     state.currentUid = page.uid;
+    Editor?.updateTextHint();
 
     $("input-page-jump").value = String(page.page_number);
     $("status-page").textContent = "第 " + page.page_number + " / " + state.doc.page_count + " 頁";
@@ -2942,7 +2944,7 @@
         return;
       }
       if (ev.target.tagName === "TEXTAREA" || (ev.target.tagName === "INPUT" &&
-          !["color", "range"].includes(ev.target.type) && !ev.target.classList.contains("inline-pdf-text"))) return;
+          !["color", "range"].includes(ev.target.type))) return;
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
         ev.preventDefault();
         if (ev.shiftKey) {

@@ -173,7 +173,7 @@ def test_chinese_batch_and_layout(tmp_path: Path):
     c.setFont("DemoTC", 20)
     c.drawString(46, 1623, "編輯 PDF 的常用操作")
     c.setFont("DemoTC", 11)
-    tips = ["雙擊文字，在原來的位置輸入新的內容。", "按住 Ctrl 點選多段，或拖曳框選。", "把滑鼠移到字型名稱上，預覽選取段落的外觀。",
+    tips = ["單擊文字，在原來的位置輸入新的內容。", "按住 Ctrl 點選多段，或拖曳框選。", "把滑鼠移到字型名稱上，預覽選取段落的外觀。",
             "按 Ctrl + Z 復原，或開啟歷史紀錄。", "按 Ctrl + S 儲存目前文件。"]
     for i in range(68):
         y = 1580 - i * 22
@@ -195,7 +195,7 @@ def test_chinese_batch_and_layout(tmp_path: Path):
             page.click("#toggle-bounds")
             expect(blocks.nth(1)).not_to_have_css("border-top-color", "rgba(0, 0, 0, 0)")
             page.click("#toggle-bounds")
-            blocks.nth(1).dblclick()
+            blocks.nth(1).click()
             page.fill(".inline-pdf-text", "編輯 PDF 的五個小技巧")
             blocks.nth(2).click()
             expect(loc(".source-edit")).to_contain_text("五個小技巧")
@@ -204,6 +204,10 @@ def test_chinese_batch_and_layout(tmp_path: Path):
                 page.evaluate("document.fonts.ready")
                 page.mouse.move(20, 30)
                 page.screenshot(path="test-results/chinese.png")
+            expect(loc(".inline-pdf-text")).to_be_focused()
+            page.keyboard.press("Control+a")
+            assert loc(".inline-pdf-text").evaluate("e => e.selectionStart === 0 && e.selectionEnd === e.value.length")
+            page.keyboard.press("Escape")
             page.keyboard.press("Control+a")
             page.click("#font-preview-trigger")
             loc(".font-preview-row").filter(has_text="霞鶩文楷").click()
@@ -762,6 +766,258 @@ def test_drop_recent_and_close_layout(tmp_path):
             server.app_state.workspace.update_recent("clear")
             assert not drop(None)["origin_path"]
             assert not server.app_state.workspace.recent
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_single_click_edit_and_explicit_cover(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "slides.pdf"
+    c = Canvas(str(source), pagesize=(720, 420))
+    c.setFillColorRGB(.1, .2, .3)
+    c.rect(0, 345, 720, 75, stroke=0, fill=1)
+    c.setFillColorRGB(1, 1, 1)
+    c.setFont("Helvetica", 25)
+    c.drawString(40, 373, "Header")
+    c.setFillColorRGB(0, 0, 0)
+    c.drawString(40, 280, "Row two")
+    c.showPage()
+    c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1230, "height": 845})
+            page.set_default_timeout(8000)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(server.start())
+            loc = page.locator
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            layer = loc(".page-overlay-layer").first
+            blocks = layer.locator(".overlay-text-block")
+            expect(blocks).to_have_count(2)
+            page.wait_for_function("document.querySelector('.preview-canvas-wrap img').naturalWidth > 0")
+            line = blocks.first.bounding_box()
+            blocks.first.click()
+            field = loc(".inline-pdf-text")
+            expect(field).to_have_value("Header")
+            expect(field).to_be_focused()
+            assert abs(field.bounding_box()["width"] - line["width"]) < 1
+            expect(field).not_to_have_css("background-color", "rgb(255, 255, 255)")
+            caret = field.evaluate("e => e.selectionStart")
+            assert 0 < caret < len("Header") and caret == field.evaluate("e => e.selectionEnd")
+            page.keyboard.press("ArrowLeft")
+            assert field.evaluate("e => e.selectionStart") == caret - 1
+            page.keyboard.insert_text("123")
+            page.keyboard.press("Escape")
+            expect(layer.locator(".source-edit")).to_have_count(0)
+            page.click("#btn-te-clear-sel")
+            blocks.first.click(modifiers=["Control"])
+            blocks.nth(1).click(modifiers=["Control"])
+            expect(field).to_have_count(0)
+            expect(layer.locator(".overlay-text-block.selected")).to_have_count(2)
+            page.click("#btn-te-clear-sel")
+
+            def drag(x, y, end_x, end_y):
+                box = layer.bounding_box()
+                page.mouse.move(box["x"] + x * box["width"], box["y"] + y * box["height"])
+                page.mouse.down()
+                page.mouse.move(box["x"] + end_x * box["width"], box["y"] + end_y * box["height"], steps=4)
+                page.mouse.up()
+
+            drag(.02, .02, .35, .40)
+            expect(layer.locator(".overlay-text-block.selected")).to_have_count(2)
+            drag(.03, .45, .84, .81)
+            expect(loc("#text-edit-modal")).to_be_hidden()
+            expect(layer.locator(".source-edit")).to_have_count(0)
+            expect(layer.locator(".overlay-text-block.selected")).to_have_count(0)
+            page.click("#btn-te-cover")
+            page.keyboard.press("Escape")
+            expect(blocks).to_have_count(2)
+            page.click("#btn-te-cover")
+            drag(.03, .45, .84, .81)
+            expect(loc("#text-edit-modal")).to_be_visible()
+            page.click("#btn-te-modal-cancel")
+            blocks.nth(1).click()
+            expect(field).to_have_value("Row two")
+            field.fill("123")
+            page.keyboard.press("Enter")
+            expect(layer.locator(".source-edit")).to_have_text("123")
+            assert layer.locator(".source-edit").bounding_box()["height"] < layer.bounding_box()["height"] * .1
+            page.click("#btn-next-page")
+            expect(loc("#text-ocr-hint")).to_be_visible()
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_scanned_line_editor(tmp_path):
+    from PIL import Image, ImageDraw
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    source = tmp_path / "image.pdf"
+    image = Image.new("RGB", (300, 100), "white")
+    ImageDraw.Draw(image).text((24, 34), "FoldPDF OCR 2026", fill="black")
+    c = Canvas(str(source), pagesize=(600, 400))
+    c.drawInlineImage(image.resize((900, 300), Image.Resampling.NEAREST), 40, 140, 510, 170)
+    c.save()
+    assert not extract_page_text_blocks(source, 0)["blocks"]
+    original = source.read_bytes()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page()
+            page.goto(server.start())
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc = page.locator
+            expect(loc("#btn-te-ocr")).to_be_visible()
+            expect(loc(".overlay-text-block")).to_have_count(0)
+            with page.expect_response("**/text_blocks?ocr=1", timeout=90000) as reply:
+                page.click("#btn-te-ocr")
+            result = reply.value.json()["blocks"]
+            index = next(i for i, b in enumerate(result) if "2026" in b["text"])
+            expect(loc("#text-ocr-hint")).to_be_hidden()
+            expect(loc("#status-save")).to_have_text("已儲存")
+            loc(".overlay-text-block").nth(index).click()
+            field = loc(".inline-pdf-text")
+            expect(field).to_have_value(result[index]["text"])
+            field.fill("FoldPDF OCR 2027")
+            page.keyboard.press("Enter")
+            expect(loc(".source-edit")).to_have_text("FoldPDF OCR 2027")
+            with page.expect_download() as download:
+                page.keyboard.press("Control+s")
+            saved = extract_page_text_blocks(download.value.path(), 0)["blocks"]
+            assert any("2027" in b["text"] for b in saved)
+            assert source.read_bytes() == original
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_new_tab_button_and_shortcuts():
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1000, "height": 720})
+            page.goto(server.start())
+            loc = page.locator
+            plus = loc("#btn-new-tab")
+            tabs = loc("#doc-tabs-strip .doc-tab")
+            plus.click()
+            expect(tabs).to_have_count(1)
+            expect(loc("#stage-reader")).to_have_class(re.compile("active"))
+            assert 0 < plus.bounding_box()["x"] - tabs.first.bounding_box()["x"] - tabs.first.bounding_box()["width"] < 10
+            first = server.app_state.session
+            assert len(first.pages) == 1 and first.pages[0]["is_blank"]
+            for i, key in enumerate(["Control+t", "Control+n", None, None, None], start=2):
+                if key:
+                    page.keyboard.press(key)
+                else:
+                    plus.click()
+                expect(tabs).to_have_count(i)
+                expect(loc("#doc-tabs-strip .active .doc-tab-title")).to_have_text(f"未命名文件 ({i}).pdf")
+                expect(tabs.last).to_be_in_viewport(ratio=0.99)
+                expect(plus).to_be_in_viewport(ratio=1)
+            assert len(first.pages) == 1 and first is not server.app_state.session
+            tabs.last.hover()
+            page.mouse.wheel(0, -1200)
+            expect(tabs.first).to_be_in_viewport(ratio=0.99)
+            tabs.first.click()
+            expect(loc("#doc-tabs-strip .active .doc-tab-title")).to_have_text("未命名文件.pdf")
+            assert first is server.app_state.session
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_stamp_date_options_and_tab_isolation(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    import pikepdf
+
+    source = tmp_path / "review.pdf"
+    c = Canvas(str(source), pagesize=(500, 550))
+    c.drawString(60, 510, "Review")
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(timezone_id="Asia/Taipei", viewport={"width": 1200, "height": 840})
+            page.clock.set_fixed_time("2026-12-18T17:00:00Z")
+            # Inspect what is drawn into the actual stamp bitmap, not just the form.
+            page.add_init_script("""
+              window.drawn = [];
+              const fillText = CanvasRenderingContext2D.prototype.fillText;
+              CanvasRenderingContext2D.prototype.fillText = function (...args) {
+                if ([320,480].includes(this.canvas.width)) window.drawn.push(args[0]);
+                return fillText.apply(this, args);
+              };
+            """)
+            page.goto(server.start())
+            loc = page.locator
+            page.click('#tool-rail-list [data-open-drawer="annotate"]')
+            mode, field = loc("#stamp-date-mode"), loc("#stamp-date")
+            expect(mode).to_have_value("today")
+            expect(field).to_be_hidden()
+            page.click('[data-quick-stamp^="核准"]')
+            layer = loc(".page-overlay-layer").first
+            stamps = loc(".kind-stamp img")
+            layer.click(position={"x": 110, "y": 120})
+            expect(stamps).to_have_count(1)
+            assert page.evaluate("drawn.splice(0)") == ["核准", "2026/12/19"]
+            original = stamps.first.get_attribute("src")
+            mode.select_option("custom")
+            field.fill("")
+            layer.click(position={"x": 110, "y": 250})
+            expect(stamps).to_have_count(1)
+            field.fill("2024-02-29")
+            expect(loc("#editor-mode-hint")).to_contain_text("2024/02/29")
+            layer.click(position={"x": 110, "y": 250})
+            expect(stamps).to_have_count(2)
+            assert page.evaluate("drawn.splice(0)") == ["核准", "2024/02/29"]
+            expect(stamps.first).to_have_attribute("src", original)
+            assert stamps.nth(1).get_attribute("src") != original
+
+            page.click("#btn-new-tab")
+            expect(mode).to_have_value("today")
+            expect(field).to_be_hidden()
+            expect(stamps).to_have_count(0)
+            loc("#doc-tabs-strip .doc-tab").first.click()
+            expect(mode).to_have_value("custom")
+            expect(field).to_have_value("2024-02-29")
+            expect(stamps).to_have_count(2)
+            page.fill("#stamp-custom-text", "財務部")
+            page.select_option("#stamp-shape", "round")
+            page.click("#btn-place-custom-stamp")
+            layer.click(position={"x": 340, "y": 120})
+            assert page.evaluate("drawn.splice(0)") == ["財務部", "2024/02/29"]
+            mode.select_option("none")
+            layer.click(position={"x": 340, "y": 320})
+            assert page.evaluate("drawn.splice(0)") == ["財務部"]
+            expect(stamps).to_have_count(4)
+            with page.expect_download() as download:
+                page.keyboard.press("Control+s")
+            with pikepdf.open(download.value.path()) as pdf:
+                assert len(pdf.pages) == 1
+                images = pdf.pages[0].Resources.XObject
+                assert sum(obj.Subtype == pikepdf.Name.Image for _, obj in images.items()) == 4
             browser.close()
     finally:
         server.stop()

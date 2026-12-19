@@ -233,11 +233,35 @@ def _visual_lines(textpage, page) -> list[dict[str, Any]]:
     ]
 
 
+def ocr_text_blocks(image, height):
+    """Read-only OCR for the line editor and Word export. Return page-relative boxes."""
+    import numpy as np
+
+    engine = _get_ocr_engine()
+    with _OCR_LOCK:
+        lines, _ = engine(np.array(image))
+    blocks = []
+    for points, text, *_ in lines or []:
+        if not text.strip():
+            continue
+        xs, ys = zip(*points)
+        left, right = max(0, min(xs)), min(image.width, max(xs))
+        top, bottom = max(0, min(ys)), min(image.height, max(ys))
+        if right <= left or bottom <= top:
+            continue
+        nh = float(bottom - top) / image.height
+        blocks.append(dict(nx=float(left)/image.width, ny=float(top)/image.height,
+                           nw=float(right-left)/image.width, nh=nh,
+                           font_size=nh * height * .85, text=text.strip()))
+    return blocks
+
+
 def extract_page_text_blocks(
     pdf_path: str | Path,
     page_index: int,
     *,
     password: Optional[str] = None,
+    ocr: bool = False,
 ) -> dict[str, Any]:
     """Extract visual text bounding boxes on a page in normalized top-left coords (0..1)."""
     with _PDFIUM_LOCK:
@@ -253,20 +277,30 @@ def extract_page_text_blocks(
                 textpage = page.get_textpage()
                 try:
                     blocks = _visual_lines(textpage, page)
-                    for idx, block in enumerate(blocks):
-                        block["id"] = f"tb_{page_index}_{idx}"
-                    return {
-                        "page_index": page_index,
-                        "width": pw,
-                        "height": ph,
-                        "blocks": blocks,
-                    }
                 finally:
                     textpage.close()
+                image = None
+                if ocr and not blocks:
+                    bitmap = page.render(scale=min(2.5, 3000 / max(pw, ph)))
+                    try:
+                        image = bitmap.to_pil().convert("RGB")
+                    finally:
+                        bitmap.close()
             finally:
                 page.close()
         finally:
             doc.close()
+    # Model loading and recognition must not block other PDFium operations.
+    if image is not None:
+        with image:
+            blocks = ocr_text_blocks(image, ph)
+    for idx, block in enumerate(blocks):
+        if image is None:
+            block["id"] = f"tb_{page_index}_{idx}"
+        else:
+            block["id"] = f"ocr_{page_index}_{idx}"
+            block["baseline"] = block["nh"] * 0.86
+    return {"page_index": page_index, "width": pw, "height": ph, "blocks": blocks}
 
 
 def search_pdf_text(
