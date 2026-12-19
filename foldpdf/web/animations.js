@@ -6,7 +6,7 @@
  */
 (() => {
   let themeMode = window.__FOLDPDF_BOOTSTRAP__?.themeMode || "system";
-  const PREF_MOTION_KEY = "foldpdf.reducedMotion";
+  let motion = window.__FOLDPDF_BOOTSTRAP__?.preferences?.motion;
 
   const FEEDBACK_SVGS = {
     open: `
@@ -60,24 +60,19 @@
   }
 
   function isReducedMotion() {
-    const pref = localStorage.getItem(PREF_MOTION_KEY);
-    if (pref === "true") return true;
-    if (pref === "false") return false;
+    if (typeof motion === "boolean") return motion;
     return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   }
 
   function applyReducedMotion(enabled) {
-    localStorage.setItem(PREF_MOTION_KEY, String(Boolean(enabled)));
+    motion = Boolean(enabled);
     document.documentElement.setAttribute("data-reduced-motion", String(Boolean(enabled)));
   }
 
   function initPreferences() {
     const mode = getStoredThemeMode();
     applyTheme(mode);
-    const storedMotion = localStorage.getItem(PREF_MOTION_KEY);
-    if (storedMotion === "true" || storedMotion === "false") {
-      document.documentElement.setAttribute("data-reduced-motion", storedMotion);
-    }
+    if (typeof motion === "boolean") applyReducedMotion(motion);
     if (window.matchMedia) {
       window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
         if (getStoredThemeMode() === "system") {

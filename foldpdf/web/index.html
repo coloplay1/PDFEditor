@@ -60,7 +60,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.7.2</span>
+        <span class="muted" id="app-version">v0.8.0</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -219,6 +219,10 @@
               </div>
               <button class="btn btn-primary" id="btn-home-merge-now">立即合併並預覽</button>
             </div>
+            <section class="work-list hidden" id="recover-section">
+              <div class="list-heading"><strong>可復原的草稿</strong><span class="muted">復原會開啟新分頁，原始檔案保持不變。</span></div>
+              <div id="recover-list"></div>
+            </section>
             <div class="home-hero">
               <img class="home-logo" src="/brand/Logo.svg" alt="FoldPDF" />
               <h2>歡迎使用 FoldPDF</h2>
@@ -230,23 +234,15 @@
             </div>
 
             <div class="quick-grid">
-              <button class="quick-card" data-open-drawer="merge">
-                <strong>合併檔案</strong>
-                <span>將多個 PDF、JPG/PNG 圖片與 Word／Excel／PPT 混合合併並預覽</span>
-              </button>
-              <button class="quick-card" data-open-drawer="create">
-                <strong>建立 PDF</strong>
-                <span>單張圖片或 Office 文件立即轉為 PDF 並載入預覽</span>
-              </button>
-              <button class="quick-card" data-open-drawer="watermark">
-                <strong>浮水印與頁碼</strong>
-                <span>加入繁中文字／圖片浮水印、頁首頁尾與頁碼，所見即所得</span>
-              </button>
-              <button class="quick-card" data-open-drawer="settings">
-                <strong>Windows 右鍵整合</strong>
-                <span>免管理員權限一鍵啟用檔案總管多選右鍵「在 FoldPDF 中合併檔案...」</span>
-              </button>
+              <button class="quick-card" data-open-drawer="create"><strong>建立 PDF</strong><span>從圖片或 Office 文件建立 PDF</span></button>
+              <button class="quick-card" data-open-drawer="split"><strong>拆分與擷取</strong><span>依頁數拆分，或擷取指定頁面</span></button>
+              <button class="quick-card" data-open-drawer="watermark"><strong>浮水印</strong><span>加入文字或圖片浮水印</span></button>
+              <button class="quick-card" data-open-drawer="header-footer"><strong>頁碼與頁首頁尾</strong><span>設定頁碼格式、位置與頁次範圍</span></button>
             </div>
+            <section id="recent-section" class="work-list hidden">
+              <div class="list-heading"><strong>最近開啟</strong><button class="btn btn-ghost" id="clear-recent">清除紀錄</button></div>
+              <div id="recent-list"></div>
+            </section>
           </div>
         </section>
 
@@ -349,7 +345,7 @@
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
           </div>
           <footer id="edit-status">
-            <span id="status-page"></span><span id="status-zoom"></span>
+            <span id="status-page"></span><span id="status-zoom"></span><span id="status-size"></span><span id="status-bytes" title="使用中來源檔案的合計大小，儲存後可能不同"></span>
             <span id="status-selection"></span><span id="status-tip"></span>
             <span id="status-save" role="status"></span>
           </footer>
@@ -359,8 +355,8 @@
         <section class="stage-view" id="stage-organize">
           <div class="organize-header">
             <div class="btn-row">
-              <strong>組織頁面模式</strong>
-              <span class="muted">拖曳頁面即可調整順序，勾選多頁進行批次操作</span>
+              <strong>組織頁面</strong>
+              <span class="muted" id="org-selection" aria-live="polite"></span>
             </div>
             <div class="btn-row">
               <button class="btn btn-secondary" id="org-select-all">全選</button>
@@ -854,6 +850,13 @@
             <!-- Drawer: Settings & Shell Integration -->
             <div class="drawer-section" id="drawer-settings">
               <div class="sub-card">
+                <h4>工作區</h4>
+                <button class="btn btn-secondary btn-block" id="customize-tools">自訂工具列與我的最愛</button>
+                <label class="check-row"><input type="checkbox" id="pref-recent" /> 記住最近開啟的本機檔案</label>
+                <label class="check-row"><input type="checkbox" id="pref-recovery" /> 自動保留本機復原草稿</label>
+                <p class="muted">復原資料包含來源 PDF 和批註，可能含尚未塗黑的內容。儲存或放棄編輯後移除。加密文件不建立草稿。</p>
+              </div>
+              <div class="sub-card">
                 <h4>外觀、提醒與動態</h4>
                 <div class="form-field">
                   <label for="select-theme-mode">色彩主題</label>
@@ -930,6 +933,9 @@
     <details>
       <summary>常用操作與快捷鍵</summary>
       <ul>
+        <li>在「組織頁面」點選縮圖或勾選多頁，再按左轉、右轉。輸入頁碼並按 Enter 可直接定位。</li>
+        <li>插入空白頁或檔案時，可指定第幾頁之前或之後。多選時預設以最後勾選的頁面為準。</li>
+        <li>從設定自訂工具順序與最愛。程式異常結束後，可在首頁復原最後備份的草稿。</li>
         <li>選「改字」後雙擊文字。按 Enter 完成，按 Esc 取消。</li>
         <li>按住 Ctrl 點選多段，或用 Ctrl+A 全選本頁，再選擇字型。</li>
         <li>按 Ctrl+Z 復原、Ctrl+Y 重做、Ctrl+S 儲存、Ctrl+P 列印。</li>
@@ -938,6 +944,44 @@
     </details>
   </dialog>
 
+  <dialog id="tools-dialog" class="modal-card" aria-labelledby="tools-title">
+    <h3 id="tools-title">自訂右側工具列</h3>
+    <p class="muted">拖曳或按箭頭排序。打星號的工具會置頂，取消勾選可隱藏。</p>
+    <div id="custom-tools-list"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="tools-default">還原預設</button>
+      <button class="btn btn-secondary" id="tools-cancel">取消</button>
+      <button class="btn btn-primary" id="tools-save">完成</button>
+    </div>
+  </dialog>
+  <dialog id="exit-dialog" class="modal-card" aria-labelledby="exit-title">
+    <h3 id="exit-title">要在離開 FoldPDF 前儲存變更嗎？</h3>
+    <ul id="exit-list"></ul>
+    <p class="muted">全部儲存會依序詢問儲存位置。取消任一存檔會停止關閉，放棄則會移除這些文件的復原草稿。</p>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" id="exit-cancel" autofocus>取消</button>
+      <button class="btn btn-secondary btn-danger-text" id="exit-discard">全部放棄</button>
+      <button class="btn btn-primary" id="exit-save">全部儲存</button>
+    </div>
+  </dialog>
+  <dialog id="insert-dialog" aria-labelledby="insert-heading" class="modal-card">
+    <form id="insert-form">
+      <h3 id="insert-heading">插入空白頁</h3>
+      <div class="insert-position">
+        <label for="insert-page">第</label>
+        <input type="number" id="insert-page" min="1" required step="1" aria-label="指定頁次" />
+        <span>頁</span>
+        <select id="insert-side" aria-label="插入位置">
+          <option value="after">之後</option><option value="before">之前</option>
+        </select>
+      </div>
+      <p id="insert-hint" class="muted" aria-live="polite"></p>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button" id="insert-cancel">取消</button>
+        <button class="btn btn-primary" type="submit" id="insert-ok">插入</button>
+      </div>
+    </form>
+  </dialog>
   <div class="modal-backdrop hidden" id="pending-save" role="dialog" aria-modal="true" aria-labelledby="pending-title">
     <div class="modal-card">
       <h3 id="pending-title">尚有待確認的塗黑區域</h3>
@@ -990,7 +1034,7 @@
         <canvas id="signature-canvas" width="560" height="200"></canvas>
       </div>
       <label class="check-row" style="margin:10px 0 14px;">
-        <input type="checkbox" id="chk-sig-save-local" checked /> 儲存此簽名於本機供日後快速重用
+        <input type="checkbox" id="chk-sig-save-local" /> 儲存此簽名於本機供日後快速重用（共用電腦請勿勾選）
       </label>
       <div class="modal-actions modal-actions-split">
         <button class="btn btn-secondary" id="btn-sig-cancel">取消</button>
@@ -1149,6 +1193,7 @@
   <div class="toast-stack" id="toast-stack"></div>
 
   <script src="/editor_tools.js"></script>
+  <script src="/workspace.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -1,5 +1,6 @@
 """Exercise the shipped HTML, JS and server together on the Linux CI runner."""
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -353,3 +354,151 @@ def test_default_tool_rail_and_search():
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_organize_long_document(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    source = tmp_path / "meeting.pdf"
+    c = Canvas(str(source), pagesize=(400, 600))
+    for n in range(174):
+        c.drawString(30, 450, f"Meeting notes {n+1}")
+        c.showPage()
+    c.save()
+    extra = tmp_path / "extra.pdf"
+    c = Canvas(str(extra))
+    c.drawString(40, 600, "Added file")
+    c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1298, "height": 848})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url)
+            loc = page.locator
+            expect(loc("#status-size")).to_have_text("141 × 212 mm")
+            expect(loc("#status-bytes")).to_contain_text("KB")
+            page.click("#btn-toggle-organize")
+            expect(loc("#org-rot-r")).to_be_disabled()
+            cards = loc(".org-card")
+            target = cards.nth(146)
+            target.locator(".org-thumb").click()
+            expect(loc("#input-page-jump")).to_have_value("147")
+            top = loc("#organize-grid").evaluate("e => e.scrollTop")
+            assert top > 0
+            target.evaluate("e => e.setAttribute('data-stable','yes')")
+            for rotation in (90, 180, 270, 0):
+                page.click("#org-rot-r")
+                expect(target.locator("img")).to_have_attribute("src", re.compile(f"rot={rotation}&"))
+                expect(target).to_have_attribute("data-stable", "yes")
+                assert abs(loc("#organize-grid").evaluate("e => e.scrollTop") - top) < 2
+            cards.nth(147).locator(".org-check").check()
+            page.click("#org-rot-l")
+            expect(target).to_contain_text("270°")
+            expect(cards.nth(147)).to_contain_text("270°")
+            page.click("#btn-undo")
+            expect(target).not_to_contain_text("270°")
+            assert loc("#toast-stack .toast").count() <= 1
+            page.click("#org-insert-blank")
+            expect(loc("#insert-page")).to_have_value("148")
+            expect(loc("#organize-feedback")).to_have_count(0)
+            page.fill("#insert-page", "175")
+            page.click("#insert-ok")
+            expect(loc("#insert-dialog")).to_be_visible()
+            page.fill("#insert-page", "147")
+            page.select_option("#insert-side", "before")
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                Path("test-results").mkdir(exist_ok=True)
+                page.screenshot(path="test-results/organize.png")
+            page.click("#insert-ok")
+            expect(cards).to_have_count(175)
+            expect(target).to_be_in_viewport()
+            assert server.app_state.session.pages[146]["is_blank"]
+            page.click("#org-insert-file")
+            expect(loc("#insert-page")).to_have_value("147")
+            with page.expect_file_chooser() as chooser:
+                page.click("#insert-ok")
+            chooser.value.set_files(extra)
+            expect(cards).to_have_count(176)
+            expect(loc("#input-page-jump")).to_have_value("148")
+            expect(cards.nth(147)).to_be_in_viewport()
+            page.fill("#input-page-jump", "3")
+            loc("#input-page-jump").press("Enter")
+            expect(cards.nth(2)).to_be_in_viewport()
+            expect(loc("#stage-organize")).to_be_visible()
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_workspace_restart_and_close(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    source = tmp_path / "test.pdf"
+    c = Canvas(str(source))
+    c.drawString(30, 550, "Invoice 123")
+    c.showPage()
+    c.save()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome")
+        server = FoldPDFServer()
+        server.app_state.open_in_new_tab(source)
+        try:
+            page = browser.new_page()
+            page.set_default_timeout(12000)
+            page.goto(server.start())
+            page.click("#btn-open-settings")
+            page.click("#customize-tools")
+            rows = page.locator("#custom-tools-list .work-row")
+            rows.nth(2).locator("[aria-pressed]").click()
+            rows.nth(3).locator("input").uncheck()
+            with page.expect_response("**/api/workspace/settings"):
+                page.click("#tools-save")
+            page.click("#btn-drawer-back")
+            with page.expect_response("**/api/workspace/checkpoint") as result:
+                page.click("#btn-rotate-right")
+            assert result.value.json()["status"] == "saved"
+            page.close()
+        finally:
+            server.stop()
+        second = FoldPDFServer()
+        closed = []
+        second.app_state.destroy_window = lambda: closed.append(True)
+        try:
+            page = browser.new_page()
+            page.set_default_timeout(12000)
+            page.goto(second.start())
+            loc = page.locator
+            expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(14)
+            expect(loc("#recent-list")).to_contain_text("test.pdf")
+            page.click('#recover-list [aria-label="復原草稿"]')
+            expect(loc("#status-save")).to_have_text("尚未儲存")
+            assert second.app_state.session.pages[0]["rotation"] == 90
+            second.app_state.close_requested.set()
+            expect(loc("#exit-list")).to_contain_text("test.pdf")
+            page.click("#exit-cancel")
+            assert not closed
+            second.app_state.close_requested.set()
+            page.route("**/api/doc/save", lambda r: r.fulfill(json={"cancelled": True}), times=1)
+            with page.expect_response("**/api/doc/save"):
+                page.click("#exit-save")
+            expect(loc("#loading-overlay")).to_be_hidden()
+            assert not closed and second.app_state.session.dirty
+            second.app_state.close_requested.set()
+            page.click("#exit-discard")
+            page.wait_for_function("() => !document.querySelector('#exit-dialog').open")
+            page.wait_for_timeout(500)
+            assert closed and not list((tmp_path / "recovery").iterdir())
+            browser.close()
+        finally:
+            second.stop()

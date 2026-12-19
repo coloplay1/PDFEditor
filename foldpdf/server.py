@@ -49,6 +49,7 @@ from .pdf_engine import (
     split_pdf_extract,
     unprotect_pdf,
 )
+from .workspace import Workspace
 from .session import DocumentSession, MergeQueue
 from .shell_integration import (
     get_shell_integration_status,
@@ -129,6 +130,10 @@ class FoldPDFAppState:
         self.last_event: dict[str, Any] = {}
         self.last_heartbeat: float = 0.0
         self.shutdown_event = threading.Event()
+        self.workspace = Workspace(get_runtime_dir())
+        self.close_requested = threading.Event()
+        self.exit_allowed = threading.Event()
+        self.destroy_window = None
 
     @property
     def session(self) -> DocumentSession:
@@ -149,6 +154,7 @@ class FoldPDFAppState:
                 items.append(
                     {
                         "tab_id": tid,
+                        "revision": st["revision"],
                         "doc_name": st["doc_name"] or "未命名.pdf",
                         "page_count": st["page_count"],
                         "dirty": bool(st["dirty"]),
@@ -169,6 +175,8 @@ class FoldPDFAppState:
             cur = self.session
             if not cur.get_state()["has_document"]:
                 st = cur.open_path(path, password=password, display_name=display_name)
+                if not display_name and not mark_dirty:
+                    self.workspace.remember(path)
                 if mark_dirty:
                     cur.dirty = True
                     st = cur.get_state()
@@ -176,6 +184,8 @@ class FoldPDFAppState:
             new_sess = DocumentSession()
             try:
                 st = new_sess.open_path(path, password=password, display_name=display_name)
+                if not display_name and not mark_dirty:
+                    self.workspace.remember(path)
                 if mark_dirty:
                     new_sess.dirty = True
                     st = new_sess.get_state()
@@ -215,6 +225,7 @@ class FoldPDFAppState:
             target = tab_id or self.active_tab_id
             if target not in self.tabs:
                 return self.session.get_state()
+            self.workspace.delete(self.tabs[target].recovery_id)
             tab_ids = list(self.tabs.keys())
             if len(tab_ids) <= 1:
                 return self.tabs[target].close_document()
@@ -341,6 +352,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     "version": APP_VERSION,
                     "tagline": APP_TAGLINE,
                     "themeMode": _read_theme(),
+                    "preferences": self.app_state.workspace.prefs,
+                    "nativeExit": bool(self.app_state.destroy_window),
                     "hasNativeDialogs": bool(self.app_state.native_dialogs),
                 },
                 ensure_ascii=False,
@@ -414,6 +427,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         "active_tab_id": self.app_state.active_tab_id,
                         "merge_queue": self.app_state.merge_queue.get_state(),
                         "event": self.app_state.last_event,
+                        "close_requested": self.app_state.close_requested.is_set(),
                     }
                 )
                 return
@@ -607,6 +621,58 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise PDFEngineError("文件已切換，請回到原分頁再操作。")
             session = self.app_state.session
         queue = self.app_state.merge_queue
+
+        if path.startswith("/api/workspace/"):
+            app = self.app_state
+            ws = app.workspace
+            if path == "/api/workspace/settings":
+                return {"preferences": ws.preferences(body)}
+            if path == "/api/workspace/signature":
+                return {"signatures": ws.signature(body) if body else ws.signatures}
+            if path == "/api/workspace/recent":
+                return {"recent": ws.update_recent(body.get("action"), body.get("id")) if body else ws.recent}
+            if path == "/api/workspace/recoveries":
+                return {"recoveries": ws.available()}
+            if path == "/api/workspace/checkpoint":
+                with app._lock:
+                    target = app.tabs.get(body.get("tab_id"))
+                    if not target or app.exit_allowed.is_set():
+                        return {"status": "stale"}
+                    return {"status": ws.checkpoint(target, body)}
+            if path == "/api/workspace/recover":
+                ident = body.get("id")
+                with app._lock:
+                    if body.get("discard"):
+                        if ident in ws.active:
+                            raise PDFEngineError("文件已開啟。")
+                        ws.delete(ident)
+                        return {"ok": True}
+                    restored = DocumentSession()
+                    try:
+                        edits = ws.restore(ident, restored)
+                    except Exception:
+                        restored.close()
+                        raise
+                    if not session.pages:
+                        session.close()
+                    else:
+                        app.active_tab_id = f"tab_{uuid.uuid4().hex[:8]}"
+                    app.tabs[app.active_tab_id] = restored
+                    return {"document": restored.get_state(), "edits": edits}
+            if path == "/api/workspace/exit":
+                app.close_requested.clear()
+                if body.get("cancel"):
+                    return {"ok": True}
+                with app._lock:
+                    if not app.destroy_window or body.get("tabs") != app.get_tabs_state():
+                        raise PDFEngineError("文件狀態已變更，請重新確認。")
+                    if not body.get("discard") and any(s.dirty for s in app.tabs.values()):
+                        raise PDFEngineError("還有文件尚未儲存。")
+                    for current in app.tabs.values():
+                        ws.delete(current.recovery_id)
+                    app.exit_allowed.set()
+                    threading.Timer(0.15, app.destroy_window).start()
+                    return {"ok": True}
 
         if path == "/api/preferences/theme":
             mode = body.get("mode")
@@ -825,7 +891,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if not res.get("cancelled") and (res.get("saved_path") or res.get("download_url")):
                 if annotations:
                     session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
-                session.dirty = False
+                with self.app_state._lock, session._lock:
+                    session.dirty = False
+                    session.revision += 1
+                    self.app_state.workspace.delete(session.recovery_id)
+                if res.get("saved_path"):
+                    self.app_state.workspace.remember(res["saved_path"])
             elif res.get("cancelled"):
                 out_tmp.unlink(missing_ok=True)
             res["document"] = session.get_state()
@@ -1137,6 +1208,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
                 res["document"] = session.open_path(out_tmp, display_name=default_name)
+                session.private_source = True
                 session.dirty = True
                 res["document"] = session.get_state()
             return res

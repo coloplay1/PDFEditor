@@ -2,9 +2,10 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.7.2",
+    version: "0.8.0",
     hasNativeDialogs: false,
   };
+  const prefs = BOOT.preferences || {};
   const Anim = window.FoldAnimations;
   const Editor = window.FoldPDFEditor;
 
@@ -48,10 +49,10 @@
     centerView: "home", // home | tools | reader | organize
     leftOpen: false,    // collapsed by default like Acrobat DC for maximum reading space
     leftTab: "thumbs",
-    rightOpen: true,
-    rightCompact: localStorage.getItem("foldpdf_right_compact") !== "0",
-    rightRailWidth: Math.max(150, Math.min(360, Number(localStorage.getItem("foldpdf_right_rail_w")) || 212)),
-    rightDrawerWidth: Math.max(260, Math.min(560, Number(localStorage.getItem("foldpdf_right_drawer_w")) || 344)),
+    rightOpen: prefs.rightOpen !== false,
+    rightCompact: prefs.compact !== false,
+    rightRailWidth: Math.max(150, Math.min(360, prefs.railWidth || 212)),
+    rightDrawerWidth: Math.max(260, Math.min(560, prefs.drawerWidth || 344)),
     activeDrawer: null, // null -> show vertical tool rail; string -> show drawer
     tabs: [],
     activeTabId: null,
@@ -101,6 +102,7 @@
     el.textContent = message;
     stack.appendChild(el);
     setTimeout(() => el.remove(), 3600);
+    return el;
   }
 
   function setLoading(visible, message = "處理中，請稍候…") {
@@ -132,6 +134,9 @@
     const needsDocument = /^\/api\/doc\/(rotate|insert|insert_blank|delete|reorder|page\/export_image)$/.test(path) ||
       path === "/api/dialogs/pick_insert_file" ||
       (path.startsWith("/api/tools/") && !["/api/tools/annotate", "/api/tools/redact", "/api/tools/redact_search"].includes(path));
+    if (needsDocument && state.activeTabId) {
+      payload = { expected_tab_id: state.activeTabId, ...payload };
+    }
     if (needsDocument && Editor?.pending().total) {
       if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
       const tab = state.activeTabId;
@@ -192,7 +197,14 @@
       body: "{}",
     }).catch(() => {});
   }
-  window.addEventListener("beforeunload", () => {
+  window.addEventListener("beforeunload", ev => {
+    if (!BOOT.nativeExit && !workspace.isExiting() &&
+        (workspace.dirtyTabs().length || document.querySelector(".inline-pdf-text"))) {
+      ev.preventDefault();
+      ev.returnValue = true;
+    }
+  });
+  window.addEventListener("pagehide", () => {
     if (navigator.sendBeacon) {
       navigator.sendBeacon(`/api/shutdown?token=${encodeURIComponent(BOOT.token)}`, "{}");
     }
@@ -225,7 +237,7 @@
     const q = $("tool-search-input").value.trim().toLowerCase();
     document.querySelectorAll("#tool-rail-list .rail-item").forEach(item => {
       const hay = (item.textContent + " " + (item.dataset.keywords || "")).toLowerCase();
-      item.classList.toggle("hidden", Boolean(q) && !hay.includes(q));
+      item.classList.toggle("hidden", item.dataset.excluded === "true" || (Boolean(q) && !hay.includes(q)));
     });
   }
 
@@ -270,7 +282,7 @@
 
   function setRightCompact(compact) {
     state.rightCompact = Boolean(compact);
-    localStorage.setItem("foldpdf_right_compact", state.rightCompact ? "1" : "0");
+    workspace.savePrefs({ compact: state.rightCompact });
     applyRightPaneWidth();
     if (state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
@@ -279,6 +291,7 @@
 
   function setLeftOpen(open) {
     state.leftOpen = Boolean(open);
+    if (open) renderThumbnails();
     $("left-pane").classList.toggle("collapsed", !state.leftOpen);
     $("btn-toggle-left").textContent = state.leftOpen ? "◂" : "▸";
     if (state.centerView === "reader") {
@@ -288,6 +301,7 @@
 
   function setRightOpen(open) {
     state.rightOpen = Boolean(open);
+    workspace.savePrefs({ rightOpen: state.rightOpen });
     applyRightPaneWidth();
     if (state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
@@ -322,7 +336,7 @@
   }
 
   function isCloseConfirmDisabled() {
-    return localStorage.getItem("foldpdf_skip_close_confirm") === "1";
+    return !!prefs.skipClose;
   }
 
   function syncCloseConfirmCheckbox() {
@@ -428,6 +442,12 @@
     if ((viewName === "reader" || viewName === "organize") && !state.doc.has_document) {
       viewName = "home";
     }
+    if (viewName === "home") workspace.recent();
+    if (viewName === "organize") {
+      Editor?.finishInline();
+      hidePreviewBanner();
+      state.readerObserver?.disconnect();
+    }
     state.centerView = viewName;
     ["home", "tools", "reader", "organize"].forEach((v) => {
       $(`stage-${v}`).classList.toggle("active", v === viewName);
@@ -437,11 +457,25 @@
     $("btn-toggle-organize").classList.toggle("is-active", viewName === "organize");
     renderDocTabs();
 
-    if (viewName === "reader") renderMainPreview(false, { scrollToCurrent: true });
-    if (viewName === "organize") renderOrganizeGrid();
+    if (viewName === "reader") {
+      renderThumbnails();
+      renderMainPreview(false, { scrollToCurrent: true });
+    }
+    if (viewName === "organize") {
+      renderOrganizeGrid();
+      focusCard(state.currentUid);
+    }
+  }
+
+  // Repeated rotations and undo should not cover the next thumbnail.
+  function pageFeedback(message) {
+    if (state.centerView !== "organize") return toast(message);
+    $("organize-feedback")?.remove();
+    toast(message, "success").id = "organize-feedback";
   }
 
   function showPreviewBanner(message, feedbackKind = null, feedbackMsg = null) {
+    if (state.centerView === "organize") return pageFeedback(message);
     $("preview-banner-text").textContent = message;
     $("preview-banner").classList.remove("hidden");
     $("banner-btn-undo").disabled = !state.doc.can_undo;
@@ -510,12 +544,13 @@
     if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
   }
 
-  function applyDocState(docState, { animateOpen = false, switchToReader = false } = {}) {
+  function applyDocState(docState, { animateOpen = false, switchToReader = false, restored = null } = {}) {
+    const previous = state.doc;
     const prevPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const prevPageNum = prevPage ? prevPage.page_number : 1;
 
     state.doc = docState;
-    Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || []);
+    Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
     const validUids = new Set(docState.pages.map((p) => p.uid));
     state.selectedUids = new Set([...state.selectedUids].filter((u) => validUids.has(u)));
     if (!state.currentUid || !validUids.has(state.currentUid)) {
@@ -528,6 +563,7 @@
     }
 
     const hasDoc = docState.has_document;
+    document.body.classList.toggle("no-document", !hasDoc);
     $("btn-top-save").disabled = !hasDoc;
     $("btn-top-print").disabled = !hasDoc;
     syncEditControls();
@@ -573,13 +609,27 @@
     }
 
     renderDocTabs();
-    renderThumbnails();
     renderBookmarks();
-    if (hasDoc) {
-      renderMainPreview(animateOpen, { scrollToCurrent: true });
-      if (state.centerView === "organize") renderOrganizeGrid();
+    if (hasDoc && state.centerView === "organize") {
+      // Do not repaint the hidden continuous reader or reload unchanged thumbnails.
+      const sameOrder = previous.pages.length === docState.pages.length &&
+        docState.pages.every((p, i) => previous.pages[i].uid === p.uid);
+      if (!sameOrder || state.leftOpen) renderThumbnails();
+      if (!sameOrder || $("organize-grid").children.length !== docState.pages.length) {
+        renderOrganizeGrid();
+      } else {
+        docState.pages.forEach((page, i) => {
+          if (previous.pages[i].rotation !== page.rotation) {
+            const card = $("organize-grid").children[i];
+            card.querySelector("img").src = pageRenderUrl(page.uid, 0.45, page.rotation);
+            card.querySelector(".org-label").textContent = cardLabel(page);
+          }
+        });
+        syncGridSelection();
+      }
     } else {
-      renderMainPreview(false);
+      renderThumbnails();
+      renderMainPreview(animateOpen, { scrollToCurrent: true });
     }
   }
 
@@ -601,7 +651,7 @@
       const checked = state.selectedUids.has(page.uid) ? "checked" : "";
       const rotText = page.rotation ? ` • ${page.rotation}°` : "";
       const blankText = page.is_blank ? "（空白）" : "";
-      const lazyAttr = idx < 10 ? "" : 'loading="lazy"';
+      const lazyAttr = state.leftOpen && idx < 10 ? "" : 'loading="lazy"';
       item.innerHTML = `
         <div class="thumb-img-wrap">
           <img ${lazyAttr} src="${pageRenderUrl(page.uid, 0.36, page.rotation)}" alt="第 ${page.page_number} 頁" />
@@ -615,9 +665,10 @@
       `;
 
       item.addEventListener("click", (ev) => {
-        if (ev.target.classList.contains("thumb-check")) return;
+        if (ev.target.closest("label")) return;
         if (state.centerView === "organize") {
-          setActivePageIndicator(page.uid);
+          selectCard(page.uid);
+          focusCard(page.uid);
         } else {
           scrollToPageUid(page.uid, { smooth: true });
         }
@@ -627,7 +678,10 @@
       item.querySelector(".thumb-check").addEventListener("change", (ev) => {
         if (ev.target.checked) state.selectedUids.add(page.uid);
         else state.selectedUids.delete(page.uid);
-        if (state.centerView === "organize") renderOrganizeGrid();
+        if (state.centerView === "organize") {
+          syncGridSelection(ev.target.checked ? page.uid : lastSelection());
+          focusCard(state.currentUid);
+        }
       });
 
       item.addEventListener("dragstart", (ev) => {
@@ -649,9 +703,50 @@
     });
   }
 
+  function lastSelection() {
+    return Array.from(state.selectedUids).at(-1) || state.currentUid;
+  }
+
+  function cardLabel(page) {
+    return "第 " + page.page_number + " 頁" + (page.rotation ? " · " + page.rotation + "°" : "");
+  }
+
+  function syncGridSelection(uid = state.currentUid) {
+    setActivePageIndicator(uid, { scrollThumb: false });
+    const selected = state.selectedUids;
+    const count = selected.size;
+    $("org-selection").textContent = count ? "已選 " + count + " 頁" : "點選縮圖，勾選多頁或拖曳排序";
+    for (const id of ["org-rot-l", "org-rot-r", "org-extract", "org-clear-select"]) {
+      $(id).disabled = !count;
+    }
+    $("org-delete").disabled = !count || count === state.doc.page_count;
+    for (const card of $("organize-grid").children) {
+      const checked = selected.has(card.dataset.uid);
+      card.classList.toggle("selected", checked);
+      card.classList.toggle("current", card.dataset.uid === uid);
+      card.querySelector("input").checked = checked;
+    }
+    for (const item of $("thumb-list").querySelectorAll(".thumb-item")) {
+      item.querySelector("input").checked = selected.has(item.dataset.uid);
+    }
+  }
+
+  function focusCard(uid) {
+    const i = state.doc.pages.findIndex(page => page.uid === uid);
+    $("organize-grid").children[i]?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
+
+  function selectCard(uid, additive = false) {
+    if (!additive) state.selectedUids.clear();
+    if (additive && state.selectedUids.has(uid)) state.selectedUids.delete(uid);
+    else state.selectedUids.add(uid);
+    syncGridSelection(state.selectedUids.has(uid) ? uid : lastSelection());
+  }
+
   function renderOrganizeGrid() {
     const grid = $("organize-grid");
-    grid.innerHTML = "";
+    const scroll = grid.scrollTop;
+    const fragment = document.createDocumentFragment();
     if (!state.doc.pages.length) return;
 
     let dragSrcUid = null;
@@ -661,13 +756,13 @@
       card.draggable = true;
 
       const checked = state.selectedUids.has(page.uid) ? "checked" : "";
-      const rotTag = page.rotation ? ` (${page.rotation}°)` : "";
+      card.dataset.uid = page.uid;
       card.innerHTML = `
-        <div class="org-thumb">
-          <img loading="lazy" src="${pageRenderUrl(page.uid, 0.45, page.rotation)}" alt="第 ${page.page_number} 頁" />
-        </div>
+        <button class="org-thumb" type="button" title="點選此頁，Ctrl 加選，拖曳排序">
+          <img draggable="false" loading="lazy" src="${pageRenderUrl(page.uid, 0.45, page.rotation)}" alt="第 ${page.page_number} 頁" />
+        </button>
         <div class="org-foot">
-          <label><input type="checkbox" class="org-check" ${checked} /> 第 ${page.page_number} 頁${rotTag}</label>
+          <label><input type="checkbox" class="org-check" ${checked} /> <span class="org-label">${cardLabel(page)}</span></label>
           <button class="btn btn-xs org-view-btn">檢視</button>
         </div>
       `;
@@ -675,8 +770,11 @@
       card.querySelector(".org-check").addEventListener("change", (ev) => {
         if (ev.target.checked) state.selectedUids.add(page.uid);
         else state.selectedUids.delete(page.uid);
-        card.classList.toggle("selected", ev.target.checked);
-        renderThumbnails();
+        syncGridSelection(ev.target.checked ? page.uid : lastSelection());
+      });
+      card.addEventListener("click", (ev) => {
+        if (ev.target.closest("label, .org-view-btn")) return;
+        selectCard(page.uid, ev.ctrlKey || ev.metaKey);
       });
       card.querySelector(".org-view-btn").addEventListener("click", () => {
         scrollToPageUid(page.uid, { smooth: false });
@@ -698,8 +796,11 @@
         await reorderPagesByDrop(srcUid, page.uid);
       });
 
-      grid.appendChild(card);
+      fragment.appendChild(card);
     });
+    grid.replaceChildren(fragment);
+    grid.scrollTop = scroll;
+    syncGridSelection();
   }
 
   async function reorderPagesByDrop(srcUid, targetUid) {
@@ -759,6 +860,9 @@
 
     $("input-page-jump").value = String(page.page_number);
     $("status-page").textContent = "第 " + page.page_number + " / " + state.doc.page_count + " 頁";
+    const mm = length => Math.round(length * 25.4 / 72);
+    $("status-size").textContent = mm(page.width) + " × " + mm(page.height) + " mm";
+    $("status-bytes").textContent = "約 " + formatBytes(state.doc.size_bytes);
     $("status-zoom").textContent = Math.round(computeEffectiveZoom(page) * 100) + "%";
     $("btn-prev-page").disabled = page.page_number <= 1;
     $("btn-next-page").disabled = page.page_number >= state.doc.page_count;
@@ -870,7 +974,7 @@
   function renderMainPreview(animateOpen = false, { scrollToCurrent = false } = {}) {
     const stack = $("reader-pages-stack");
     const container = $("reader-scroll");
-    if (!stack || !container) return;
+    if (!stack || !container || state.centerView === "organize") return;
 
     if (state.readerObserver) {
       state.readerObserver.disconnect();
@@ -1477,6 +1581,7 @@
         return;
       }
 
+      if (data.close_requested) workspace.requestExit();
       if (data.event && data.event.seq && data.event.seq > state.lastEventSeq) {
         state.lastEventSeq = data.event.seq;
         applyMergeQueue(data.merge_queue);
@@ -1500,16 +1605,67 @@
     }
   }
 
-  async function runRotate(delta, explicitUids = null) {
-    const uids = explicitUids && explicitUids.length ? explicitUids : getTargetUids();
+  let rotationQueue = Promise.resolve();
+  let rotating = 0;
+  function runRotate(delta, explicitUids = null) {
+    if (!explicitUids && state.centerView === "organize" && !state.selectedUids.size) return;
+    const uids = explicitUids?.length ? explicitUids : getTargetUids();
     if (!uids.length) return;
-    try {
-      const res = await apiPost("/api/doc/rotate", { uids, delta });
+    const tab = state.activeTabId;
+    const selected = new Set(uids);
+    const indices = state.doc.pages.flatMap((p, i) => selected.has(p.uid) ? [i] : []);
+    // Preserve every click, including a quick double click for 180 degrees.
+    // Never follow the current tab or selection after a request was queued.
+    rotating++;
+    rotationQueue = rotationQueue.then(async () => {
+      if (tab !== state.activeTabId) return;
+      const res = await apiPost("/api/doc/rotate", { uids, delta, expected_tab_id: tab });
+      if (tab !== state.activeTabId) return;
+      if (state.centerView === "organize" && !state.selectedUids.size &&
+          indices.some(i => !selected.has(res.document.pages[i]?.uid))) {
+        // Committing pending text before rotation regenerates the page IDs.
+        state.selectedUids = new Set(indices.map(i => res.document.pages[i].uid));
+      }
       applyDocState(res.document);
-      showPreviewBanner("已旋轉頁面（可繼續編輯、復原、列印或儲存）。");
-    } catch (err) {
-      toast(err.message, "error");
-    }
+      if (rotating === 1) showPreviewBanner("已旋轉 " + uids.length + " 頁，可按 Ctrl+Z 復原。");
+    }).catch(err => toast(err.message, "error")).finally(() => { rotating--; });
+    return rotationQueue;
+  }
+
+  let insertTarget;
+  function chooseInsertion(file) {
+    const anchor = lastSelection();
+    const index = state.doc.pages.findIndex(p => p.uid === anchor);
+    insertTarget = { file, tab: state.activeTabId, doc: state.doc };
+    $("insert-heading").textContent = file ? "插入檔案" : "插入空白頁";
+    $("insert-ok").textContent = file ? "選擇檔案…" : "插入空白頁";
+    $("insert-page").max = state.doc.page_count;
+    $("insert-page").value = Math.max(1, index + 1);
+    $("insert-side").value = "after";
+    updateInsertionHint();
+    $("organize-feedback")?.remove();
+    $("insert-dialog").showModal();
+    $("insert-page").select();
+  }
+
+  function insertionIndex() {
+    return $("insert-page").valueAsNumber - ($("insert-side").value === "before" ? 1 : 0);
+  }
+
+  function updateInsertionHint() {
+    const count = state.doc.page_count;
+    $("insert-hint").textContent = $("insert-page").validity.valid
+      ? `共 ${count} 頁，插入後從第 ${insertionIndex() + 1} 頁開始。`
+      : `請輸入 1 到 ${count} 的整數頁次。`;
+  }
+
+  function showInsertion(doc, at) {
+    const page = doc.pages[at];
+    state.currentUid = page.uid;
+    state.selectedUids.clear();
+    if (state.centerView === "organize") state.selectedUids.add(page.uid);
+    applyDocState(doc);
+    if (state.centerView === "organize") focusCard(page.uid);
   }
 
   async function runInsertBlank(explicitAtIdx = null) {
@@ -1520,10 +1676,7 @@
     }
     try {
       const res = await apiPost("/api/doc/insert_blank", { at_index: atIdx, preset: "match" });
-      if (res.document && res.document.pages[atIdx]) {
-        state.currentUid = res.document.pages[atIdx].uid;
-      }
-      applyDocState(res.document);
+      showInsertion(res.document, atIdx);
       showPreviewBanner(`已於第 ${atIdx + 1} 頁位置插入空白頁（可繼續編輯、復原、列印或儲存）。`);
     } catch (err) {
       toast(err.message, "error");
@@ -1542,10 +1695,7 @@
         const res = await apiPost("/api/dialogs/pick_insert_file", { at_index: atIdx });
         if (res.cancelled) return;
         if (res.document) {
-          if (res.document.pages[atIdx]) {
-            state.currentUid = res.document.pages[atIdx].uid;
-          }
-          applyDocState(res.document);
+          showInsertion(res.document, atIdx);
           showPreviewBanner(`已插入 ${res.filename || "檔案"}（可繼續編輯、復原、列印或儲存）。`, "merge", `已插入 ${res.filename || "檔案"}`);
         }
       } catch (err) {
@@ -1555,6 +1705,7 @@
       }
     } else {
       state.pendingInsertIndex = atIdx;
+      state.insertDoc = state.doc;
       $("input-insert-file").value = "";
       $("input-insert-file").click();
     }
@@ -1671,7 +1822,9 @@
     if (pageIdx < 0) return;
     const page = state.doc.pages[pageIdx];
 
-    if (state.currentUid !== pageUid) {
+    if (state.centerView === "organize" && !state.selectedUids.has(pageUid)) {
+      selectCard(pageUid);
+    } else if (state.currentUid !== pageUid) {
       setActivePageIndicator(pageUid, { scrollThumb: false });
     }
 
@@ -1828,9 +1981,8 @@
         $("right-pane").classList.remove("resizing");
         document.body.style.cursor = "";
         document.body.style.userSelect = "";
-        localStorage.setItem("foldpdf_right_rail_w", String(state.rightRailWidth));
-        localStorage.setItem("foldpdf_right_drawer_w", String(state.rightDrawerWidth));
-        localStorage.setItem("foldpdf_right_compact", state.rightCompact ? "1" : "0");
+        workspace.savePrefs({ railWidth: state.rightRailWidth, drawerWidth: state.rightDrawerWidth,
+          compact: state.rightCompact });
         if (state.centerView === "reader") {
           renderMainPreview(false, { scrollToCurrent: true });
         }
@@ -1905,6 +2057,7 @@
     $("chk-reduced-motion").addEventListener("change", (ev) => {
       if (!Anim) return;
       Anim.applyReducedMotion(ev.target.checked);
+      workspace.savePrefs({ motion: ev.target.checked });
       toast(ev.target.checked ? "已啟用減少動態效果。" : "已恢復標準動態效果。");
     });
     $("btn-replay-splash").addEventListener("click", () => {
@@ -1941,7 +2094,7 @@
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
         applyDocState(res.document);
-        toast("已復原上一步變更。");
+        pageFeedback("已復原上一步變更。");
       } catch (err) {
         toast(err.message, "error");
       }
@@ -1954,7 +2107,7 @@
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
         applyDocState(res.document);
-        toast("已重做變更。");
+        pageFeedback("已重做變更。");
       } catch (err) {
         toast(err.message, "error");
       }
@@ -1964,20 +2117,25 @@
     $("btn-redo").addEventListener("click", doRedo);
 
     // Page navigation & jump (smooth continuous scrolling)
+    const navigate = page => {
+      if (state.centerView !== "organize") return scrollToPageUid(page.uid);
+      selectCard(page.uid);
+      focusCard(page.uid);
+    };
     const stepPage = (delta) => {
       const idx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
       const next = idx + delta;
       if (next >= 0 && next < state.doc.pages.length) {
-        scrollToPageUid(state.doc.pages[next].uid, { smooth: true });
+        navigate(state.doc.pages[next]);
       }
     };
     $("btn-prev-page").addEventListener("click", () => stepPage(-1));
     $("btn-next-page").addEventListener("click", () => stepPage(1));
     $("input-page-jump").addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter") return;
-      const num = parseInt(ev.target.value, 10);
-      if (num >= 1 && num <= state.doc.page_count) {
-        scrollToPageUid(state.doc.pages[num - 1].uid, { smooth: true });
+      const num = Number(ev.target.value);
+      if (Number.isInteger(num) && num >= 1 && num <= state.doc.page_count) {
+        navigate(state.doc.pages[num - 1]);
       } else {
         setActivePageIndicator(state.currentUid, { scrollThumb: false });
       }
@@ -2045,38 +2203,51 @@
 
     $("org-select-all").addEventListener("click", () => {
       state.doc.pages.forEach((p) => state.selectedUids.add(p.uid));
-      renderOrganizeGrid();
-      renderThumbnails();
+      syncGridSelection();
     });
     $("org-clear-select").addEventListener("click", () => {
       state.selectedUids.clear();
-      renderOrganizeGrid();
-      renderThumbnails();
+      syncGridSelection();
     });
     $("org-rot-l").addEventListener("click", () => runRotate(270));
     $("org-rot-r").addEventListener("click", () => runRotate(90));
-    $("org-insert-blank").addEventListener("click", () => runInsertBlank());
-    $("org-insert-file").addEventListener("click", () => runInsertFileAt());
+    $("org-insert-blank").addEventListener("click", () => chooseInsertion(false));
+    $("org-insert-file").addEventListener("click", () => chooseInsertion(true));
+    $("insert-page").addEventListener("input", updateInsertionHint);
+    $("insert-side").addEventListener("change", updateInsertionHint);
+    $("insert-cancel").onclick = () => $("insert-dialog").close();
+    $("insert-form").onsubmit = ev => {
+      ev.preventDefault();
+      const { file, tab, doc } = insertTarget;
+      $("insert-dialog").close();
+      if (tab !== state.activeTabId || doc !== state.doc) return toast("文件已變更，請重選插入位置。", "error");
+      if (file) runInsertFileAt(insertionIndex());
+      else runInsertBlank(insertionIndex());
+    };
+    $("insert-dialog").onclose = () => { insertTarget = null; };
     $("org-delete").addEventListener("click", () => runDeleteSelected());
     $("org-done").addEventListener("click", () => setCenterView("reader"));
     $("org-extract").addEventListener("click", () => runExtractPagesPreview(getTargetUids()));
 
+    $("input-insert-file").addEventListener("cancel", () => {
+      state.pendingInsertIndex = state.insertDoc = null;
+    });
     $("input-insert-file").addEventListener("change", async (ev) => {
       const f = ev.target.files[0];
       if (!f) return;
       const curIdx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
+      if (state.insertDoc !== state.doc) return toast("文件已變更，請重新選擇插入位置。", "error");
+      const tab = state.activeTabId;
       const atIdx = state.pendingInsertIndex !== null
         ? state.pendingInsertIndex
         : (curIdx >= 0 ? curIdx + 1 : state.doc.pages.length);
       state.pendingInsertIndex = null;
+      state.insertDoc = null;
       setLoading(true, `正在插入 ${f.name}…`);
       try {
         const b64 = await fileToBase64(f);
-        const res = await apiPost("/api/doc/insert", { filename: f.name, data_base64: b64, at_index: atIdx });
-        if (res.document && res.document.pages[atIdx]) {
-          state.currentUid = res.document.pages[atIdx].uid;
-        }
-        applyDocState(res.document);
+        const res = await apiPost("/api/doc/insert", { expected_tab_id: tab, filename: f.name, data_base64: b64, at_index: atIdx });
+        showInsertion(res.document, atIdx);
         showPreviewBanner(`已插入 ${f.name}（可繼續編輯、復原、列印或儲存）。`, "merge", `已插入 ${f.name}`);
       } catch (err) {
         toast(err.message, "error");
@@ -2595,7 +2766,7 @@
     const chkConfirmClose = $("chk-confirm-close-tab");
     if (chkConfirmClose) {
       chkConfirmClose.addEventListener("change", (ev) => {
-        localStorage.setItem("foldpdf_skip_close_confirm", ev.target.checked ? "0" : "1");
+        workspace.savePrefs({ skipClose: !ev.target.checked });
         toast(ev.target.checked ? "已開啟關閉 PDF 分頁確認提醒。" : "已關閉 PDF 分頁關閉提醒。");
       });
     }
@@ -2606,7 +2777,7 @@
     const applyDontAskPref = () => {
       const dontAsk = $("chk-close-dont-ask");
       if (dontAsk && dontAsk.checked) {
-        localStorage.setItem("foldpdf_skip_close_confirm", "1");
+        workspace.savePrefs({ skipClose: true });
         syncCloseConfirmCheckbox();
       }
     };
@@ -2635,7 +2806,7 @@
 
     // Keyboard shortcuts
     document.addEventListener("keydown", (ev) => {
-      if (saving || !$("loading-overlay").classList.contains("hidden")) return;
+      if (document.querySelector("dialog[open]") || saving || !$("loading-overlay").classList.contains("hidden")) return;
       if (ev.key !== "Escape" && document.querySelector(".modal-backdrop:not(.hidden)")) return;
       if (ev.key === "F1") {
         ev.preventDefault();
@@ -2696,6 +2867,11 @@
     });
   }
   bindEvents();
+  const workspace = window.createWorkspace({
+    state, Editor, prefs, apiPost, toast, openPathWithPassword, applyDocState, filterToolRail,
+    saveCurrentDocument, switchDocTab,
+    isBusy: () => saving || rotating || !$("loading-overlay").classList.contains("hidden"),
+  });
   applyRightPaneWidth();
   syncThemeControls();
   syncCloseConfirmCheckbox();

@@ -1,0 +1,196 @@
+"""Real PDF, disk and HTTP regressions for the local workspace."""
+import base64
+import json
+import threading
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
+
+from reportlab.pdfgen.canvas import Canvas
+
+from foldpdf.pdf_engine import inspect_pdf, PDFEngineError
+from foldpdf.server import FoldPDFServer, FoldPDFAppState
+from foldpdf.session import DocumentSession
+from foldpdf.workspace import Workspace
+
+
+def pdf(path, count):
+    c = Canvas(str(path), pagesize=(400, 600))
+    for n in range(count):
+        c.drawString(54, 512, f"Original page {n+1}")
+        c.showPage()
+    c.save()
+    return path
+
+
+def test_long_pdf_page_targets(tmp_path: Path):
+    session = DocumentSession()
+    try:
+        doc = session.open_path(pdf(tmp_path / "long.pdf", 174))
+        pages = doc["pages"]
+        page = pages[146]["uid"]
+        for angle in (90, 180, 270, 0):
+            rotated = session.rotate_pages([page])
+            assert rotated["pages"][146]["rotation"] == angle
+            assert rotated["pages"][1]["rotation"] == 0
+        session.undo()
+        try:
+            session.rotate_pages([page, "gone"])
+        except PDFEngineError:
+            pass
+        else:
+            raise AssertionError("Partially stale page selections must not rotate anything")
+        assert session.redo()["pages"] == pages
+        session.rotate_pages([page, pages[147]["uid"]], 270)
+        session.insert_blank_page(at_index=146)
+        out = session.insert_path(pdf(tmp_path / "new.pdf", 2), at_index=148)
+        assert out["pages"][146]["is_blank"]
+        assert out["pages"][147]["uid"] == page
+        assert out["pages"][150]["uid"] == pages[147]["uid"]
+        target = tmp_path / "out.pdf"
+        session.export_assembled_pdf(target)
+        result = inspect_pdf(target)
+        assert result["page_count"] == 177
+        assert [i+1 for i, p in enumerate(result["pages"]) if p["rotation"] == 270] == [148, 151]
+    finally:
+        session.close()
+
+
+def test_local_preferences_and_signatures(tmp_path: Path):
+    ws = Workspace(tmp_path)
+    ws.preferences({"order": ["split", "merge", "split"], "favorites": ["split"], "compact": False,
+                    "hidden": ["ocr"], "skipClose": True, "motion": True, "drawerWidth": 444})
+    ws.remember(tmp_path / "first.pdf")
+    ws.update_recent("pin", ws.recent[0]["id"])
+    for i in range(15):
+        ws.remember(tmp_path / f"{i}.pdf")
+    url = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()
+    sig = ws.signature(dict(action="add", dataUrl=url))[0]
+    ws.signature(dict(action="rename", id=sig["id"], name="簽名"))
+    again = Workspace(tmp_path)
+    assert again.prefs == ws.prefs
+    assert again.prefs["order"] == ["split", "merge"]
+    assert again.recent[0]["pinned"] and len(again.recent) == 13
+    assert again.signatures[0]["name"] == "簽名"
+    again.signature(dict(action="delete", id=sig["id"]))
+    again.preferences({"remember": False})
+    again.remember(tmp_path / "another.pdf")
+    assert not Workspace(tmp_path).recent
+    assert not Workspace(tmp_path).signatures
+
+
+def post(server, route, **body):
+    req = urllib.request.Request(server.url + "api/" + route, json.dumps(body).encode(),
+                                 headers={"X-FoldPDF-Token": server.app_state.token,
+                                          "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=8) as result:
+        return json.load(result)
+
+
+def test_restart_recovery_and_cleanup(tmp_path: Path):
+    with patch("foldpdf.server.get_runtime_dir", return_value=tmp_path):
+        source = pdf(tmp_path / "source.pdf", 3)
+        first = FoldPDFServer()
+        first.start()
+        try:
+            data = post(first, "doc/open", path=str(source), new_tab=True)
+            tab = data["active_tab_id"]
+            uid = data["document"]["pages"][1]["uid"]
+            draft = {"type": "text", "page_index": 1, "text": "編輯中", "id": "one"}
+            prev = data["document"]["revision"]
+            data = post(first, "doc/rotate", uids=[uid], delta=90)
+            assert post(first, "workspace/checkpoint", tab_id=tab, revision=prev)["status"] == "stale"
+            res = post(first, "workspace/checkpoint", tab_id=tab, revision=data["document"]["revision"],
+                       drafts=[draft], redactions=[{"page_index": 2}], current=uid)
+            assert res["status"] == "saved"
+            assert not post(first, "workspace/recoveries")["recoveries"]
+            second = post(first, "doc/open", path=str(source), new_tab=True)
+            post(first, "workspace/checkpoint", tab_id=second["active_tab_id"],
+                 revision=second["document"]["revision"], drafts=[draft])
+            assert len(list((tmp_path / "recovery").glob("*/state.json"))) == 2
+            post(first, "tabs/close", tab_id=second["active_tab_id"])
+        finally:
+            first.stop()
+        source.unlink()
+        new = FoldPDFServer()
+        new.start()
+        try:
+            entries = post(new, "workspace/recoveries")["recoveries"]
+            assert len(entries) == 1
+            result = post(new, "workspace/recover", id=entries[0]["id"])
+            assert result["document"]["pages"][1]["rotation"] == 90
+            assert result["edits"] == {"drafts": [draft], "redactions": [{"page_index": 2}], "current": uid}
+            assert new.app_state.session.render_page(uid, 0.5).startswith(b"\x89PNG")
+            post(new, "doc/save", target_path=str(tmp_path / "restored.pdf"))
+            assert not list((tmp_path / "recovery").iterdir())
+        finally:
+            new.stop()
+
+
+def test_private_and_opt_out(tmp_path: Path):
+    ws = Workspace(tmp_path)
+    session = DocumentSession()
+    try:
+        session.insert_blank_page()
+        body = {"revision": session.revision}
+        assert ws.checkpoint(session, body) == "saved"
+        ws.preferences({"recovery": False})
+        assert not ws.active and not Workspace(tmp_path).available()
+        session.private_source = True
+        ws.preferences({"recovery": True})
+        assert ws.checkpoint(session, body) == "private"
+        assert not Workspace(tmp_path).available()
+    finally:
+        session.close()
+
+
+def test_exit_guard(tmp_path: Path):
+    with patch("foldpdf.server.get_runtime_dir", return_value=tmp_path):
+        state = FoldPDFAppState()
+        destroyed = threading.Event()
+        state.destroy_window = destroyed.set
+        server = FoldPDFServer(app_state=state)
+        server.start()
+        try:
+            state.session.insert_blank_page()
+            state.open_in_new_tab(pdf(tmp_path / "two.pdf", 2))
+            state.close_requested.set()
+            post(server, "workspace/exit", cancel=True)
+            assert not state.close_requested.is_set() and not state.exit_allowed.is_set()
+            tabs = state.get_tabs_state()
+            for values in (dict(tabs=tabs), dict(tabs=tabs[:1], discard=True)):
+                try:
+                    post(server, "workspace/exit", **values)
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 400
+                else:
+                    raise AssertionError("Stale tabs or unsaved changes should prevent exit")
+            assert not destroyed.is_set()
+            post(server, "workspace/exit", tabs=tabs, discard=True)
+            assert destroyed.wait(2) and state.exit_allowed.is_set()
+        finally:
+            server.stop()
+
+
+def test_native_window_close_handshake(tmp_path: Path):
+    from types import SimpleNamespace
+    from foldpdf.main import _launch_desktop_window
+
+    class Closing:
+        def __iadd__(self, callback):
+            self.callback = callback
+            return self
+
+    event = Closing()
+    win = SimpleNamespace(events=SimpleNamespace(closing=event), destroy=lambda: None)
+    webview = SimpleNamespace(create_window=lambda *a, **k: win, start=lambda **k: None)
+    with patch("foldpdf.server.get_runtime_dir", return_value=tmp_path), patch.dict("sys.modules", webview=webview):
+        app = FoldPDFAppState()
+        try:
+            assert _launch_desktop_window("http://127.0.0.1/", app)
+            app.last_heartbeat = 1.0
+            assert not event.callback() and app.close_requested.is_set()
+            app.exit_allowed.set()
+            assert event.callback()
+        finally:
+            app.close()
