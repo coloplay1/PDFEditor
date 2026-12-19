@@ -25,7 +25,7 @@ PORTABLE_README = f"""{APP_NAME} v{APP_VERSION}（Windows 免安裝綠色版）
    - 右鍵「傳送到 → FoldPDF 合併成 PDF」（適合一次多選超過 15 個檔案）
 4. 支援 PDF、圖片（PNG/JPG/BMP/TIFF/WebP）與 Office（Word/Excel/PPT）混合合併。
    （Office 轉檔會自動呼叫電腦上已安裝的 Microsoft Office 或 LibreOffice。）
-5. 所有檔案皆於本機離線處理，絕不上傳任何外部網路。
+5. PDF 皆在本機處理。可在「說明」手動檢查更新，僅在操作更新時連線 GitHub。
    開源授權細節請參閱本資料夾內的 LICENSE 與 THIRD_PARTY_LICENSES.md。
 """
 
@@ -57,6 +57,9 @@ def _build_inno_installer(dist_dir: Path, bundle_dir: Path, icon_path: Path) -> 
     else:
         lang_line = 'Name: "english"; MessagesFile: "compiler:Default.isl"'
 
+    for scope in ("currentuser", "allusers"):
+        (ROOT / "build" / scope).write_text(scope, encoding="ascii")
+
     iss_content = f'''[Setup]
 AppId={{{{7F6A0C4D-9C68-4F6F-A6C2-8F6D51B5E2A1}}}}
 AppName={APP_NAME}
@@ -87,6 +90,8 @@ Name: "contextmenu"; Description: "加入檔案總管右鍵選單（「使用 Fo
 Name: "sendto"; Description: "加入右鍵「傳送到 → FoldPDF 合併成 PDF」（支援一次合併超過 15 個檔案）"; GroupDescription: "捷徑與系統整合："
 
 [Files]
+Source: "{ROOT / 'build' / 'currentuser'}"; DestDir: "{{app}}"; DestName: "FoldPDF.install"; Flags: ignoreversion; Check: not IsAdminInstallMode
+Source: "{ROOT / 'build' / 'allusers'}"; DestDir: "{{app}}"; DestName: "FoldPDF.install"; Flags: ignoreversion; Check: IsAdminInstallMode
 Source: "{bundle_dir}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -212,6 +217,13 @@ def main() -> int:
     bundle_dir = dist_dir / APP_NAME
     if not bundle_dir.is_dir():
         raise RuntimeError(f"Expected bundle directory not found: {bundle_dir}")
+
+    if sys.platform == "win32":
+        # The helper runs from the download directory while the main bundle is closed.
+        subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile",
+                        "--windowed", "--name", "FoldPDFUpdate", "--icon", str(icon_path),
+                        str(ROOT / "scripts" / "update_runner.py")], cwd=ROOT, check=True)
+        shutil.move(dist_dir / "FoldPDFUpdate.exe", bundle_dir / "_internal" / "FoldPDFUpdate.exe")
 
     bundled_ttfs = sorted(bundle_dir.rglob("*.ttf"))
     print(f"Bundled TTF fonts in package ({len(bundled_ttfs)}): {[p.name for p in bundled_ttfs]}")

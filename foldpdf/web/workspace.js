@@ -215,7 +215,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openP
   const dirtyTabs = () => state.tabs.filter(t => t.dirty || Editor.pending(t.tab_id).total);
   const dialog = $("exit-dialog");
   let showing = false, closingTabs = false, bulkSaving = false;
-  let confirmedTabs = [];
+  let confirmedTabs = [], pendingUpdate = null;
 
   async function saveAll() {
     if (bulkSaving || isBusy()) return false;
@@ -249,14 +249,17 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openP
     }
     await writes;
     exiting = true;
-    try { await send("exit", { tabs: state.tabs, discard }); }
+    try { await send("exit", { tabs: state.tabs, discard, update: pendingUpdate }); }
     catch (err) { exiting = false; throw err; }
   }
-  async function requestExit(tabsOnly = false) {
+  async function requestExit(tabsOnly = false, update = null) {
     if (exiting || showing || bulkSaving || isBusy()) return;
+    pendingUpdate = update;
+    $("exit-discard").hidden = !!update;
+    $("exit-save").textContent = update ? "全部儲存並更新" : "全部儲存";
     closingTabs = tabsOnly;
     confirmedTabs = state.tabs.map(t => t.tab_id);
-    $("exit-title").textContent = tabsOnly ? "關閉所有分頁前要儲存變更嗎？" : "要在離開 FoldPDF 前儲存變更嗎？";
+    $("exit-title").textContent = update ? "儲存所有變更後再重新啟動並更新？" : tabsOnly ? "關閉所有分頁前要儲存變更嗎？" : "要在離開 FoldPDF 前儲存變更嗎？";
     showing = true;
     try {
       if (!tabsOnly) await send("exit", { cancel: true });

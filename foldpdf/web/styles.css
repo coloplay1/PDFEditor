@@ -1238,7 +1238,7 @@ html, body {
 }
 
 .modal-card h3 { margin: 0 0 8px; font-size: 16px; }
-.modal-card input { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 10px 0 16px; background: var(--surface-subtle); color: var(--text); }
+.modal-card input:where(:not([type=checkbox], [type=radio])) { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 10px 0 16px; background: var(--surface-subtle); color: var(--text); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
 .modal-card-wide {
@@ -1928,6 +1928,8 @@ html, body {
   touch-action: none;
 }
 
+#close-tab-message { overflow-wrap: anywhere; }
+#chk-close-dont-ask { width: 14px; height: 14px; margin: 2px 0 0; }
 .close-tab-dirty-warn {
   background: rgba(220, 38, 38, 0.1);
   border: 1px solid rgba(220, 38, 38, 0.35);
@@ -2257,6 +2259,14 @@ html, body {
 #about-close { margin-left: auto; }
 #about-version { color: var(--accent-text); background: var(--accent-soft); border-radius: 6px; padding: 1px 7px; font-size: 12px; }
 #about-dialog p { margin: .7em 0; }
+.update-panel { margin-top: 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.update-panel [hidden] { display: none; }
+.update-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#update-title { margin-right: auto; }
+#update-status { margin-top: 5px; font-size: 12px; }
+#update-progress { width: 100%; accent-color: var(--accent-text); }
+#about-dialog #update-notes { margin-top: 8px; }
+#update-notes div { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 145px; overflow: auto; user-select: text; }
 .about-contact { padding: 14px 16px; border-radius: var(--radius-md); background: var(--surface-subtle); margin: 16px 0; }
 #about-dialog .about-contact p:last-child { margin-bottom: 0; }
 .about-actions { flex-wrap: wrap; gap: 7px; }
@@ -2413,6 +2423,7 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 }
 
 /* Word export is a file action, separate from the PDF editing drawers. */
+#exit-discard[hidden] { display: none; }
 #word-dialog { width: 490px; max-height: 94vh; overflow: auto; font-size: 13px; }
 #word-dialog [hidden] { display: none; }
 #word-dialog header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
@@ -2420,6 +2431,34 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 #word-dialog header div { min-width: 0; }
 #word-dialog h3 { margin-bottom: 3px; }
 #word-filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#word-pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(40px, 1fr));
+  gap: 5px;
+  margin-top: 4px;
+  max-height: 102px;
+  overflow-y: auto;
+}
+#word-pages button {
+  min-height: 30px;
+  padding: 2px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+}
+#word-pages button:hover { border-color: var(--accent-text); }
+#word-pages button[aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: currentColor;
+  font-weight: 700;
+  box-shadow: inset 0 -2px currentColor;
+}
+#word-pages button:focus-visible { outline-offset: -3px; }
 #word-options { display: grid; gap: 8px; }
 #word-dialog small, #word-filename { display: block; font-size: 12px; color: var(--muted); line-height: 1.55; }
 #word-dialog fieldset { display: grid; gap: 7px; border: none; padding: 0; margin: 5px 0; min-width: 0; }

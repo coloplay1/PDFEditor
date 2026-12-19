@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import shutil
@@ -273,6 +274,38 @@ def _bring_win32_window_to_front(win: object = None, title_prefix: str = APP_NAM
                 pass
 
 
+def _bind_desktop_drop(win, url: str) -> None:
+    """pywebview attaches the original path only to its Python drop event."""
+    def on_drop(event):
+        request = event.get("foldpdfDropId")
+        files = event.get("dataTransfer", {}).get("files", [])
+        if not request or len(files) != 1:
+            return
+        file = files[0]
+        path = Path(file.get("pywebviewFullPath") or "")
+        try:
+            if not (path.is_absolute() and path.name == file.get("name")
+                    and path.is_file() and path.stat().st_size == file.get("size")):
+                path = None
+        except OSError:
+            path = None
+        detail = json.dumps({"id": request, "path": str(path) if path else None})
+        win.run_js(
+            f"if (location.href === {json.dumps(url)}) "
+            f"window.dispatchEvent(new CustomEvent('foldpdf-drop', {{detail: {detail}}}));"
+        )
+
+    try:
+        if win.get_current_url() != url:
+            return
+        stage = win.dom.get_element("#center-stage")
+        if stage:
+            stage.on("drop", on_drop)
+            win.run_js("document.getElementById('center-stage').dataset.nativeDrop = '1';")
+    except Exception:
+        logging.warning("無法啟用原生拖放路徑，改以檔案內容開啟。", exc_info=True)
+
+
 def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
     """Launch a standalone native Windows Edge WebView2 window via pywebview."""
     try:
@@ -374,6 +407,7 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         app_state.close_requested.set()
         return False
 
+    win.events.loaded += lambda: _bind_desktop_drop(win, url)
     win.events.closing += on_closing
     app_state.destroy_window = win.destroy
     try:

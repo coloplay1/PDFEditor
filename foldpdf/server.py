@@ -34,6 +34,7 @@ from .editor_ops import (
 )
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
+from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
 from .pdf_engine import (
     PDFEngineError,
@@ -135,6 +136,7 @@ class FoldPDFAppState:
         self.last_heartbeat: float = 0.0
         self.shutdown_event = threading.Event()
         self.workspace = Workspace(get_runtime_dir())
+        self.updates = Updates(self.workspace.root)
         self.close_requested = threading.Event()
         self.exit_allowed = threading.Event()
         self.destroy_window = None
@@ -247,6 +249,7 @@ class FoldPDFAppState:
             for sess in list(self.tabs.values()):
                 sess.close()
             self.tabs.clear()
+        self.updates.close()
         self.merge_queue.close()
         shutil.rmtree(self.export_dir, ignore_errors=True)
 
@@ -357,6 +360,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     "tagline": APP_TAGLINE,
                     "themeMode": _read_theme(),
                     "preferences": self.app_state.workspace.prefs,
+                    "updatesDisabled": updates_disabled(),
                     "nativeExit": bool(self.app_state.destroy_window),
                     "canReveal": sys.platform == "win32",
                     "hasNativeDialogs": bool(self.app_state.native_dialogs),
@@ -552,7 +556,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             self._send_json(result)
         except PasswordRequiredError as exc:
             self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
-        except (PDFEngineError, MissingGlyphError) as exc:
+        except (PDFEngineError, MissingGlyphError, UpdateError) as exc:
             self._send_json({"error": str(exc)}, status=400)
         except Exception as exc:
             self._send_json({"error": f"處理請求時發生錯誤：{exc}"}, status=500)
@@ -655,6 +659,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             session = self.app_state.session
         queue = self.app_state.merge_queue
 
+        if path in ("/api/update/check", "/api/update/download", "/api/update/progress", "/api/update/cancel"):
+            return self.app_state.updates.request(path.rsplit("/", 1)[1], body.get("id"),
+                                                  bool(self.app_state.destroy_window))
+
         if path.startswith("/api/workspace/"):
             app = self.app_state
             ws = app.workspace
@@ -701,8 +709,15 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         raise PDFEngineError("文件狀態已變更，請重新確認。")
                     if not body.get("discard") and any(s.dirty for s in app.tabs.values()):
                         raise PDFEngineError("還有文件尚未儲存。")
+                    if body.get("update"):
+                        if body.get("discard") or any(s.dirty for s in app.tabs.values()):
+                            raise PDFEngineError("請先儲存文件再安裝更新。")
+                        app.updates.request("apply", body["update"], True)
                     for current in app.tabs.values():
-                        ws.delete(current.recovery_id)
+                        try:
+                            ws.delete(current.recovery_id)
+                        except OSError:
+                            logging.warning("無法移除復原草稿。")
                     app.exit_allowed.set()
                     threading.Timer(0.15, app.destroy_window).start()
                     return {"ok": True}
