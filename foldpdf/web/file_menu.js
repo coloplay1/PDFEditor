@@ -293,6 +293,8 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
       const s = res.summary;
       const details = ["已轉換 " + s.pages + " 頁"];
       if (s.tables) details.push(s.tables + " 個表格");
+      if (s.merged_cells) details.push(s.merged_cells + " 個合併儲存格");
+      if (s.columns) details.push(s.columns + " 區雙欄文字");
       if (s.ocr_pages.length) details.push("OCR 辨識 " + s.ocr_pages.length + " 頁，請核對文字");
       if (s.image_pages.length) details.push("圖片頁 " + s.image_pages.length + " 頁" +
         (s.image_pages.length < s.pages ? "（第 " + s.image_pages.join("、") + " 頁）" : ""));

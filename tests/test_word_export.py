@@ -172,3 +172,103 @@ def test_inline_image_and_blank_page_textbox(tmp_path):
     assert doc.styles["Normal"].paragraph_format.line_spacing == 1.0
     assert all(p.paragraph_format.line_spacing == 1.0
                for p in doc.paragraphs if p._element.xpath(".//w:drawing"))
+
+
+def test_merged_header_vertical_label_and_second_grid(tmp_path):
+    path = tmp_path / "merged.pdf"
+    c = Canvas(str(path), pagesize=(600, 780))
+    c.setFont(get_cjk_font_name(), 12)
+    for y in (688, 652, 619, 553):
+        c.line(50, y, 550, y)
+    c.line(170, 586, 550, 586)
+    for x in (50, 170, 550):
+        c.line(x, 553, x, 688)
+    c.line(385, 553, 385, 652)
+    for x, y, label in [(60, 665, "單位"), (282, 665, "盤點結果"), (60, 630, "資產類型"),
+                        (180, 630, "設備名稱"), (395, 630, "數量"), (60, 578, "伺服器"),
+                        (180, 597, "VM01"), (395, 597, "5"), (180, 564, "VM02"), (395, 564, "3")]:
+        c.drawString(x, y, label)
+    c.grid([50, 300, 550], [480, 440, 400])
+    c.drawString(60, 455, "清單")
+    c.drawString(310, 414, "日期")
+    c.showPage()
+    c.save()
+    doc, stats = convert(path, [0])
+    assert stats["tables"] == 2 and stats["merged_cells"] == 2
+    table, other = doc.tables
+    assert table.cell(0, 1)._tc is table.cell(0, 2)._tc
+    assert table.cell(2, 0)._tc is table.cell(3, 0)._tc
+    assert [[cell.text for cell in row.cells] for row in table.rows] == [
+        ["單位", "盤點結果", "盤點結果"], ["資產類型", "設備名稱", "數量"],
+        ["伺服器", "VM01", "5"], ["伺服器", "VM02", "3"]]
+    assert table._tbl.xml.count("盤點結果") == table._tbl.xml.count("伺服器") == 1
+    assert other.cell(1, 1).text == "日期"
+    assert word_export._spans([[False], [True]], [[False, True]]) == []  # L-shaped gap
+
+
+def test_two_columns_and_wrapped_paragraphs(tmp_path):
+    path = tmp_path / "columns.pdf"
+    c = Canvas(str(path), pagesize=(600, 780))
+    c.setFont(get_cjk_font_name(), 18)
+    c.drawCentredString(300, 725, "年度稽核作業")
+    c.setFont(get_cjk_font_name(), 11)
+    left = ["第一段文字說明本次資產清查的時間和工作", "範圍。工作由資訊部安排並通知各單位配合", "盤點。", "1. 核對清冊", "2. 更新設備狀態"]
+    right = ["右欄說明辦理完成後的後續事項，請依照", "表單指示填妥資料後送出，完成追蹤。", "3. 填妥清冊", "4. 通知單位", "5. 核對驗收單"]
+    for i in range(5):
+        c.drawString(50, 665-i*17, left[i])
+        c.drawString(330, 659-i*18, right[i])
+    c.drawString(50, 420, "一次性說明")
+    c.drawString(330, 420, "對照項目")
+    c.drawCentredString(300, 32, "第 1 頁")
+    c.showPage()
+    c.save()
+    doc, stats = convert(path, [0])
+    assert stats["columns"] == 1 and stats["tables"] == 0
+    a, b = doc.tables[0].rows[0].cells
+    assert [p.text for p in a.paragraphs] == ["".join(left[:3]), *left[3:]]
+    assert [p.text for p in b.paragraphs] == ["".join(right[:2]), *right[2:]]
+    assert [p.text for p in doc.paragraphs if p.text] == [
+        "年度稽核作業", "一次性說明\t對照項目", "第 1 頁"]
+
+
+def test_single_column_wraps_without_swallowing_lists(tmp_path):
+    path = tmp_path / "single.pdf"
+    c = Canvas(str(path), pagesize=(500, 700))
+    c.setFont(get_cjk_font_name(), 12)
+    text = "這是一份簡單的盤點作業說明文件，請核對設備資料與實際"
+    c.drawString(30, 640, text)
+    c.drawString(30, 622, "數量。")
+    c.setFont("Helvetica", 12)
+    english = "This is an English paragraph about office documents that will"
+    c.drawString(30, 550, english)
+    c.drawString(30, 532, "continue here.")
+    c.drawString(30, 450, english)
+    c.drawString(30, 432, "1. First item")
+    c.showPage()
+    c.save()
+    doc, stats = convert(path, [0])
+    assert stats["columns"] == 0
+    assert [p.text for p in doc.paragraphs] == [text+"數量。", english+" continue here.", english, "1. First item"]
+
+
+def test_shaded_headers_and_thin_rules(tmp_path):
+    path = tmp_path / "shaded.pdf"
+    c = Canvas(str(path), pagesize=(600, 800))
+    for gray in (1, .9, .8, .7, .5):
+        for thickness in (.5, 1, 1.5):
+            c.setFillGray(gray)
+            c.rect(50, 695, 500, 35, fill=1, stroke=0)
+            c.setFillGray(0)
+            c.setLineWidth(thickness)
+            c.grid([50, 190, 380, 550], [730, 695, 660, 625])
+            for i in range(3):
+                for j, x in enumerate([58, 196, 386]):
+                    c.drawString(x, 708-i*35, f"Row {i} item {j}")
+            c.showPage()
+    c.save()
+    doc, stats = convert(path, list(range(15)))
+    assert stats["tables"] == len(doc.tables) == 15
+    for table in doc.tables:
+        assert len(table.rows) == len(table.columns) == 3
+        assert table.cell(0, 1).text == "Row 0 item 1"
+        assert table.cell(2, 2).text == "Row 2 item 2"

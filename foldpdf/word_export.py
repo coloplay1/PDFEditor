@@ -129,45 +129,126 @@ def _runs(row):
     return zip(edges[::2], edges[1::2])
 
 
-def _grids(image):
-    """Locate complete ruled grids in rendered coordinates, including rotated PDFs.
+def _centers(positions, tolerance=3):
+    """Collapse adjacent pixels of one stroke into a single coordinate."""
+    group = []
+    for pos in sorted(positions):
+        if group and pos > group[-1] + tolerance:
+            yield (group[0] + group[-1]) // 2
+            group = []
+        group.append(int(pos))
+    if group:
+        yield (group[0] + group[-1]) // 2
 
-    Require matching horizontal spans and continuous vertical separators. A
-    shaded block or a couple of underlines must not become a table.
-    """
-    ink = np.asarray(image.convert("L")) < 211
-    h, w = ink.shape
+
+def _separators(mask):
+    """Thin strokes crossing at least 92% of a row or column interval."""
+    return [(l+r-1)//2 for l, r in _runs(mask.mean(axis=0) >= .92) if r-l <= 8]
+
+
+def _spans(vertical, horizontal):
+    """Join adjacent cells only when all missing edges form a rectangle."""
+    rows, cols = len(vertical), len(horizontal[0])
+    visited = set()
+    spans = []
+    for i in range(rows):
+        for j in range(cols):
+            if (i, j) in visited:
+                continue
+            pending = [(i, j)]
+            group = set()
+            while pending:
+                r, c = pending.pop()
+                if (r, c) in group:
+                    continue
+                group.add((r, c))
+                if c and not vertical[r][c-1]:
+                    pending.append((r, c-1))
+                if c+1 < cols and not vertical[r][c]:
+                    pending.append((r, c+1))
+                if r and not horizontal[r-1][c]:
+                    pending.append((r-1, c))
+                if r+1 < rows and not horizontal[r][c]:
+                    pending.append((r+1, c))
+            visited.update(group)
+            if len(group) < 2:
+                continue
+            bottom = max(r for r, _ in group)
+            right = max(c for _, c in group)
+            if min(c for _, c in group) < j or len(group) != (bottom-i+1)*(right-j+1):
+                continue
+            if any(any(vertical[r][j:right]) for r in range(i, bottom+1)):
+                continue
+            if any(any(horizontal[r][j:right+1]) for r in range(i, bottom)):
+                continue
+            spans.append((i, j, bottom, right))
+    return spans
+
+
+def _grid_region(ink, left, right, top, bottom):
+    """Reconstruct missing separators from the other rows and columns."""
+    height, width = ink.shape
+    crop = ink[top:bottom+1, left:right]
+    minimum = max(16, crop.shape[1] // 12)
+    partial = []
+    for y in np.flatnonzero(crop.sum(axis=1) >= minimum):
+        if any(r-l >= minimum for l, r in _runs(crop[y])):
+            partial.append(y)
+    ys = list(_centers(partial))
+    if len(ys) < 3 or len(ys) > 400 or min(np.diff(ys)) < 8:
+        return
+    bars = [_separators(crop[a:b+1]) for a, b in zip(ys, ys[1:])]
+    if any(len(line) < 2 or line[0] > 5 or line[-1] < crop.shape[1]-5 for line in bars):
+        return
+    xs = list(_centers(x for line in bars for x in line))
+    if not 3 <= len(xs) <= 64 or min(np.diff(xs)) < 8:
+        return
+    vertical = [[any(abs(x-v) <= 3 for v in line) for x in xs[1:-1]] for line in bars]
+    horizontal = [[crop[max(0, y-2):y+3, a:b].any(axis=0).mean() >= .92
+                   for a, b in zip(xs, xs[1:])] for y in ys[1:-1]]
+    if not all(any(edges) for edges in horizontal):
+        return
+    spans = _spans(vertical, horizontal)
+    yield [(left+x)/width for x in xs], [(top+y)/height for y in ys], spans
+
+
+def _grids(image):
+    """Use both dark and faint rules so a shaded header does not swallow the first row."""
+    gray = np.asarray(image.convert("L"))
+    candidates = [grid for threshold in (128, 211) for grid in _find_grids(gray < threshold)]
+    accepted = []
+    for grid in sorted(candidates, key=lambda g: (g[0][-1]-g[0][0])*(g[1][-1]-g[1][0]), reverse=True):
+        xs, ys, _ = grid
+        if any(min(r, xs[-1]) - max(l, xs[0]) > .005 and min(d, ys[-1]) - max(t, ys[0]) > .005
+               for l, t, r, d in accepted):
+            continue
+        accepted.append((xs[0], ys[0], xs[-1], ys[-1]))
+        yield grid
+
+
+def _find_grids(ink):
+    """Find independent ruled tables, even when several share the same width."""
+    minimum = max(40, ink.shape[1] // 9)
     groups = {}
-    minimum = max(40, w // 9)
     for y in np.flatnonzero(ink.sum(axis=1) >= minimum):
         for x0, x1 in _runs(ink[y]):
             if x1 - x0 < minimum:
                 continue
             key = next(((a, b) for a, b in groups if abs(a-x0) < 4 and abs(b-x1) < 4), (x0, x1))
-            rows = groups.setdefault(key, [])
-            if not rows or y > rows[-1][-1] + 2:
-                rows.append([y])
-            else:
-                rows[-1].append(y)
-
-    for (a, b), rows in groups.items():
-        ys = [int(np.mean(row)) for row in rows if len(row) <= 8]
-        if len(ys) < 3:
-            continue
-        # A second table may have the same width but a different column layout.
-        last, start = [], 0
-        for i in range(len(ys)):
-            xs = []
-            if i+1 < len(ys) and ys[i+1]-ys[i] >= 8:
-                bars = ink[ys[i]:ys[i+1]+1, a:b].mean(axis=0) >= .92
-                xs = [a + (l+r-1)//2 for l, r in _runs(bars) if r-l <= 8]
-                if not 3 <= len(xs) <= 64 or xs[0]-a > 5 or b-xs[-1] > 5:
-                    xs = []
-            if len(xs) == len(last) and all(abs(x-z) <= 3 for x, z in zip(xs, last)):
-                continue
-            if last and i-start >= 2:
-                yield [x/w for x in last], [y/h for y in ys[start:i+1]]
-            last, start = xs, i
+            groups.setdefault(key, []).append(y)
+    for (a, b), positions in groups.items():
+        rows = list(_centers(positions))
+        start = 0
+        for i, y in enumerate(rows):
+            if i+1 < len(rows):
+                band = ink[y:rows[i+1]+1, a:b]
+                if (band[:, :5].any(axis=1).mean() >= .92 and
+                        band[:, -5:].any(axis=1).mean() >= .92):
+                    continue
+            top = rows[start]
+            start = i+1
+            if y-top >= 16:
+                yield from _grid_region(ink, a, b, top, y)
 
 
 def _rows(blocks):
@@ -182,10 +263,115 @@ def _rows(blocks):
     return [sorted(row, key=lambda b: b["nx"]) for row in rows]
 
 
+# Keep lists and headings separate, even when they share the body font.
+_LIST = re.compile(r"^(?:[•●‧▪◆■‣✓★–—]|[-*]\s|[（(]?[0-9一二三四五六七八九十]+[.)）、．]|第.{1,5}[章節條])")
+
+
+def _wraps(a, b, line_width):
+    if b["ny"] - a["ny"] > 1.75 * a["nh"] or abs(a["nx"]-b["nx"]) > .018:
+        return False
+    if abs(a.get("font_size", 11)-b.get("font_size", 11)) > .1 * a.get("font_size", 11):
+        return False
+    if a["nw"] < line_width * .7 or any(x.get("type") == "textbox" for x in (a, b)):
+        return False
+    if a.get("align", "left") != "left" or b.get("align", "left") != "left":
+        return False
+    return not (_LIST.match(b["text"]) or a["text"].rstrip().endswith(tuple("。！？；：.!?;:")))
+
+
+def _paragraphs(rows, line_width):
+    """Group wrapped lines without adding spaces between Chinese characters."""
+    group = []
+    for row in rows:
+        if group and not (len(group[-1]) == len(row) == 1 and _wraps(group[-1][0], row[0], line_width)):
+            yield group
+            group = []
+        group.append(row)
+    if group:
+        yield group
+
+
+def _write_paragraph(p, lines, scale):
+    for i, row in enumerate(lines):
+        if i:
+            before, after = lines[i-1][-1]["text"][-1:], row[0]["text"][:1]
+            if before.isascii() and after.isascii() and before not in ("-", "/", " "):
+                p.add_run(" ")
+        _write_row(p, row, scale)
+
+
+def _column_split(rows):
+    """Find a persistent gutter with substantial, vertically overlapping text on both sides."""
+    if len(rows) < 3:
+        return None
+    blocks = [b for row in rows for b in row]
+    for cut in (.5, .46, .54):
+        left = [b for b in blocks if b["nx"]+b["nw"] <= cut-.01]
+        right = [b for b in blocks if b["nx"] >= cut+.01]
+        if len(left)+len(right) != len(blocks) or min(len(left), len(right)) < 3:
+            continue
+        columns = (_rows(left), _rows(right))
+        if any(len(col) < 3 or max(row[-1]["nx"]+row[-1]["nw"]-row[0]["nx"] for row in col) < .18
+               for col in columns):
+            continue
+        top = max(col[0][0]["ny"] for col in columns)
+        bottom = min(col[-1][0]["ny"] for col in columns)
+        if bottom - top >= max(col[0][0]["nh"] for col in columns):
+            return columns
+    return None
+
+
+def _text_elements(rows):
+    if not rows:
+        return
+    columns = _column_split(rows)
+    if columns:
+        yield rows[0][0]["ny"], "columns", columns
+    else:
+        for lines in _paragraphs(rows, .82):
+            yield lines[0][0]["ny"], "text", lines
+
+
+def _reading_order(items):
+    rows = []
+    for top, kind, item in items:
+        if kind != "text":
+            yield from _text_elements(rows)
+            rows = []
+            yield top, kind, item
+            continue
+        # A heading, footer or full-width line bounds each two-column region.
+        if rows:
+            prev = rows[-1][0]
+            old_size = prev.get("font_size", 11)
+            changed = abs(item[0].get("font_size", 11) - old_size) > old_size * .25
+            across = any(b["nx"] < .45 and b["nx"]+b["nw"] > .55 for b in item)
+            was_across = any(b["nx"] < .45 and b["nx"]+b["nw"] > .55 for b in rows[-1])
+            if (top - prev["ny"] > .058 or changed or
+                    (across and not was_across and _column_split(rows)) or
+                    (was_across and not across and len(item) >= 2)):
+                yield from _text_elements(rows)
+                rows = []
+        rows.append(item)
+    yield from _text_elements(rows)
+
+
+def _write_columns(doc, columns, width, scale):
+    # One borderless row keeps both streams independent and editable. Word
+    # reads the whole first cell before the second, even for staggered lines.
+    table = doc.add_table(rows=1, cols=2)
+    table.autofit = False
+    for cell, rows in zip(table.rows[0].cells, columns):
+        cell.width = Pt(width/2)
+        for i, lines in enumerate(_paragraphs(rows, .4)):
+            p = cell.add_paragraph() if i else cell.paragraphs[0]
+            _write_paragraph(p, lines, scale)
+
+
 def _elements(blocks, images, image):
     """Produce a top-to-bottom stream of tables, illustrations and text rows."""
     items = []
-    for xs, ys in _grids(image):
+    for xs, ys, spans in _grids(image):
         cells, other = defaultdict(list), []
         for b in blocks:
             x, y = _center(b)
@@ -194,7 +380,12 @@ def _elements(blocks, images, image):
             else:
                 other.append(b)
         if len(cells) >= 2:
-            items.append((ys[0], "table", (xs, ys, cells)))
+            for i, j, bottom, right in spans:
+                for r in range(i, bottom+1):
+                    for c in range(j, right+1):
+                        if (r, c) != (i, j):
+                            cells[i, j].extend(cells.pop((r, c), []))
+            items.append((ys[0], "table", (xs, ys, cells, spans)))
             blocks = other
     for rect in dict.fromkeys(images):
         x, y, r, d = rect
@@ -203,7 +394,7 @@ def _elements(blocks, images, image):
         if not any(x < _center(b)[0] < r and y < _center(b)[1] < d for b in blocks):
             items.append((y, "image", rect))
     items.extend((row[0]["ny"], "text", row) for row in _rows(blocks))
-    return sorted(items, key=lambda item: item[0])
+    return _reading_order(sorted(items, key=lambda item: item[0]))
 
 
 def _run(paragraph, block, scale):
@@ -230,7 +421,7 @@ def _write_row(p, row, scale):
 
 
 def _table(doc, grid, width, height, scale):
-    xs, ys, cells = grid
+    xs, ys, cells, spans = grid
     table = doc.add_table(rows=len(ys)-1, cols=len(xs)-1)
     table.style = "Table Grid"
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -238,16 +429,20 @@ def _table(doc, grid, width, height, scale):
     widths = [Pt(width * (r-l)) for l, r in zip(xs, xs[1:])]
     for column, size in zip(table.columns, widths):
         column.width = size
+    matrix = [row.cells for row in table.rows]
     for i, row in enumerate(table.rows):
         row.height = Pt((ys[i+1]-ys[i]) * height)
-        for j, cell in enumerate(row.cells):
+        for j, cell in enumerate(matrix[i]):
             cell.width = widths[j]
             cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-            p = cell.paragraphs[0]
-            for k, line in enumerate(_rows(cells[i, j])):
-                if k:
-                    p.add_run().add_break()
-                _write_row(p, line, scale)
+    for i, j, bottom, right in spans:
+        matrix[i][j].merge(matrix[bottom][right])
+    for (i, j), blocks in cells.items():
+        p = matrix[i][j].paragraphs[0]
+        for k, line in enumerate(_rows(blocks)):
+            if k:
+                p.add_run().add_break()
+            _write_row(p, line, scale)
 
 
 def _picture(doc, image, width, height):
@@ -279,8 +474,7 @@ def _section(doc, w, h, first, picture):
     return w-2*margin, h-2*margin
 
 
-def _editable(doc, blocks, images, image, width, height, scale):
-    tables = 0
+def _editable(doc, blocks, images, image, width, height, scale, stats):
     bottom = .05
     for top, kind, item in _elements(blocks, images, image):
         space = max(0, (top-bottom)*height - 3)
@@ -289,7 +483,14 @@ def _editable(doc, blocks, images, image, width, height, scale):
                 doc.add_paragraph().paragraph_format.line_spacing = Pt(space)
             _table(doc, item, width, height, scale)
             bottom = item[1][-1]
-            tables += 1
+            stats["tables"] += 1
+            stats["merged_cells"] += len(item[3])
+        elif kind == "columns":
+            if space > 4:
+                doc.add_paragraph().paragraph_format.line_spacing = Pt(space)
+            _write_columns(doc, item, width, scale)
+            bottom = max(b["ny"]+b["nh"] for col in item for row in col for b in row)
+            stats["columns"] += 1
         elif kind == "image":
             x, y, r, d = item
             bottom = d
@@ -298,7 +499,9 @@ def _editable(doc, blocks, images, image, width, height, scale):
                 _picture(doc, image.crop(box), width*(r-x), max(5, height*(d-y)))
         else:
             p = doc.add_paragraph()
-            bottom = max(b["ny"]+b["nh"] for b in item)
+            lines = item
+            item = lines[0]
+            bottom = max(b["ny"]+b["nh"] for b in lines[-1])
             p.paragraph_format.space_before = Pt(space)
             left = item[0]["nx"]
             right = item[-1]["nx"] + item[-1]["nw"]
@@ -308,8 +511,7 @@ def _editable(doc, blocks, images, image, width, height, scale):
                 p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
             else:
                 p.paragraph_format.left_indent = Pt(max(0, left-.07)*width)
-            _write_row(p, item, scale)
-    return tables
+            _write_paragraph(p, lines, scale)
 
 
 def export_docx(source: Path, target: Path, indices, *, mode, ocr, annotations, progress):
@@ -324,7 +526,7 @@ def export_docx(source: Path, target: Path, indices, *, mode, ocr, annotations, 
     normal.font.size = Pt(10)
     doc.core_properties.author = "FoldPDF"
     doc.core_properties.comments = ""
-    stats = dict(pages=len(indices), tables=0, ocr_pages=[], image_pages=[], ocr_failed=[])
+    stats = dict(pages=len(indices), tables=0, merged_cells=0, columns=0, ocr_pages=[], image_pages=[], ocr_failed=[])
     edits = defaultdict(list)
     selected = set(indices)
     for item in annotations:
@@ -359,7 +561,7 @@ def export_docx(source: Path, target: Path, indices, *, mode, ocr, annotations, 
             if editable and (blocks or (is_blank and edits[idx])):
                 _apply_text(blocks, edits[idx])
                 width, height = _section(doc, w, h, n == 0, False)
-                stats["tables"] += _editable(doc, blocks, images, image, width, height, width/w)
+                _editable(doc, blocks, images, image, width, height, width/w, stats)
                 if not blocks:
                     doc.add_paragraph()
             else:

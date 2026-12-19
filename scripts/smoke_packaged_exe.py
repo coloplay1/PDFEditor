@@ -28,6 +28,22 @@ def _make_pdf_b64(pages: int = 4) -> str:
     for i in range(pages):
         c.setFont("Helvetica", 18)
         c.drawString(72, 740, f"Packaged Smoke Test Page {i + 1}")
+        if i == 2:
+            # One wide header cell and a smaller, vertically merged label.
+            c.setFont("Helvetica", 11)
+            for y in (700, 660, 620, 540):
+                c.line(72, y, 512, y)
+            c.line(192, 580, 512, 580)
+            for x in (72, 192, 512):
+                c.line(x, 540, x, 700)
+            c.line(358, 540, 358, 660)
+            c.drawString(90, 675, "Group")
+            c.drawString(204, 675, "Inventory")
+            c.drawString(204, 635, "Item")
+            c.drawString(380, 635, "Count")
+            c.drawString(90, 575, "Servers")
+            c.drawString(204, 595, "VM01")
+            c.drawString(204, 554, "VM02")
         c.showPage()
     c.save()
     return base64.b64encode(buf.getvalue()).decode("ascii")
@@ -139,6 +155,11 @@ def main() -> int:
         if mode == "editable":
             assert word.paragraphs[0].text == "Packaged Smoke Test Page 3"
             assert word.paragraphs[-1].text == "Packaged Smoke Test Page 1"
+            assert result["summary"]["merged_cells"] == 2
+            grid = word.tables[0]
+            assert grid.cell(0, 1)._tc is grid.cell(0, 2)._tc
+            assert grid.cell(2, 0)._tc is grid.cell(3, 0)._tc
+            assert grid.cell(3, 1).text == "VM02"
         else:
             assert len(word.inline_shapes) == 2
     print("Packaged editable and layout DOCX exports verified.")
