@@ -320,7 +320,7 @@ def export_docx(source: Path, target: Path, indices, *, mode, ocr, annotations, 
     doc = Document()
     normal = doc.styles["Normal"]
     normal.paragraph_format.space_after = Pt(0)
-    normal.paragraph_format.line_spacing = 1.08
+    normal.paragraph_format.line_spacing = 1.0
     normal.font.size = Pt(10)
     doc.core_properties.author = "FoldPDF"
     doc.core_properties.comments = ""

@@ -155,3 +155,20 @@ def test_word_api_save_download_and_cancel(tmp_path: Path):
         assert original == source.read_bytes() and app.session.get_state() == before
     finally:
         server.stop()
+
+
+def test_inline_image_and_blank_page_textbox(tmp_path):
+    path = tmp_path / "pictures.pdf"
+    c = Canvas(str(path), pagesize=(595, 842))
+    c.drawString(50, 760, "Illustration")
+    c.drawInlineImage(Image.new("RGB", (120, 60), "green"), 50, 520, 240, 120)
+    c.showPage()
+    c.showPage()
+    c.save()
+    note = dict(type="textbox", page_index=1, text="新增文字", nx=.1, ny=.18, nw=.4, nh=.08)
+    doc, stats = convert(path, [0, 1], edits=[note])
+    assert len(doc.inline_shapes) == 1 and not stats["image_pages"]
+    assert [p.text for p in doc.paragraphs if p.text] == ["Illustration", "新增文字"]
+    assert doc.styles["Normal"].paragraph_format.line_spacing == 1.0
+    assert all(p.paragraph_format.line_spacing == 1.0
+               for p in doc.paragraphs if p._element.xpath(".//w:drawing"))
