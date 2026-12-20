@@ -617,3 +617,214 @@ def test_advanced_performance_settings_and_memory_release_api(tmp_path, monkeypa
         assert restarted.session.max_history == 1
     finally:
         restarted.close()
+
+
+def test_bookmark_editing_nested_merge_and_crop_resize_api(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+    from foldpdf.pdf_engine import _write_bookmarks, inspect_pdf, merge_files
+    import pikepdf
+
+    pdf_a = tmp_path / "報告A.pdf"
+    c = Canvas(str(pdf_a), pagesize=(400, 500))
+    c.drawString(40, 440, "Report A Page 1")
+    c.showPage()
+    c.drawString(40, 440, "Report A Page 2")
+    c.save()
+    with pikepdf.open(str(pdf_a), allow_overwriting_input=True) as pa:
+        _write_bookmarks(pa, [{"title": "第一章", "page_number": 1, "level": 0}])
+        pa.save(str(pdf_a))
+
+    pdf_b = tmp_path / "附錄B.pdf"
+    c = Canvas(str(pdf_b), pagesize=(900, 600))
+    c.drawString(40, 520, "Appendix B Landscape")
+    c.save()
+
+    merged = tmp_path / "merged.pdf"
+    merge_files([pdf_a, pdf_b], merged, add_bookmarks=True)
+    merged_info = inspect_pdf(merged)
+    assert [(b["title"], b["page_number"], b["level"]) for b in merged_info["bookmarks"]] == [
+        ("報告A", 1, 0),
+        ("第一章", 1, 1),
+        ("附錄B", 3, 0),
+    ]
+
+    server = FoldPDFServer()
+    app = server.app_state
+    base = server.start().rstrip("/")
+    try:
+        doc = app.open_in_new_tab(merged)
+        assert len(doc["bookmarks"]) == 3
+
+        # Add, rename, indent, move, delete bookmarks via /api/doc/bookmarks.
+        status, body, _ = _req(
+            base + "/api/doc/bookmarks",
+            app.token,
+            {"action": "add", "title": "結語", "page_number": 2, "level": 0},
+        )
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert len(doc["bookmarks"]) == 4
+        new_id = doc["bookmarks"][-1]["id"]
+
+        status, body, _ = _req(
+            base + "/api/doc/bookmarks",
+            app.token,
+            {"action": "rename", "id": new_id, "title": "總結"},
+        )
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["bookmarks"][-1]["title"] == "總結"
+
+        status, body, _ = _req(
+            base + "/api/doc/bookmarks",
+            app.token,
+            {"action": "level", "id": new_id, "delta": 1},
+        )
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["bookmarks"][-1]["level"] == 1
+
+        # Save assembled PDF and verify edited nested bookmarks persist in standard PDF outline.
+        saved = tmp_path / "saved_outline.pdf"
+        app.session.export_assembled_pdf(saved)
+        saved_info = inspect_pdf(saved)
+        assert [(b["title"], b["page_number"], b["level"]) for b in saved_info["bookmarks"]] == [
+            ("報告A", 1, 0),
+            ("第一章", 1, 1),
+            ("附錄B", 3, 0),
+            ("總結", 2, 1),
+        ]
+
+        # Undo restores previous level before indent.
+        status, body, _ = _req(base + "/api/doc/undo", app.token, {})
+        assert status == 200
+        assert json.loads(body)["document"]["bookmarks"][-1]["level"] == 0
+
+        # Normalize all mixed pages to A4 (auto orientation preserves portrait vs landscape) and keeps bookmarks.
+        status, body, _ = _req(
+            base + "/api/tools/crop_resize",
+            app.token,
+            {"mode": "resize", "target_size": "a4", "orientation": "auto", "margin_mm": 0, "preview_only": True},
+        )
+        assert status == 200
+        res = json.loads(body)
+        pages = res["document"]["pages"]
+        assert pages[0]["width"] == pytest.approx(595.28, abs=1.5)
+        assert pages[0]["height"] == pytest.approx(841.89, abs=1.5)
+        assert pages[2]["width"] == pytest.approx(841.89, abs=1.5)
+        assert pages[2]["height"] == pytest.approx(595.28, abs=1.5)
+        assert len(res["document"]["bookmarks"]) == 4
+
+        # Crop page 1 by 10mm top/bottom and 15mm left/right; page 2 remains untouched.
+        status, body, _ = _req(
+            base + "/api/tools/crop_resize",
+            app.token,
+            {
+                "mode": "crop",
+                "top_mm": 10,
+                "bottom_mm": 10,
+                "left_mm": 15,
+                "right_mm": 15,
+                "ranges": "1",
+                "preview_only": True,
+            },
+        )
+        assert status == 200
+        cropped = json.loads(body)["document"]["pages"]
+        assert cropped[0]["width"] == pytest.approx(595.28 - 30 * 72 / 25.4, abs=1.5)
+        assert cropped[0]["height"] == pytest.approx(841.89 - 20 * 72 / 25.4, abs=1.5)
+        assert cropped[1]["width"] == pytest.approx(595.28, abs=1.5)
+
+        # Excessive crop margins return HTTP 400.
+        with pytest.raises(urllib.error.HTTPError) as err:
+            _req(
+                base + "/api/tools/crop_resize",
+                app.token,
+                {"mode": "crop", "top_mm": 200, "bottom_mm": 200, "ranges": "1", "preview_only": True},
+            )
+        assert err.value.code == 400
+    finally:
+        server.stop()
+
+
+def test_compare_pdfs_text_visual_and_report_api(tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+
+    old_pdf = tmp_path / "contract_v1.pdf"
+    c1 = Canvas(str(old_pdf), pagesize=(500, 620))
+    c1.drawString(50, 540, "Contract Total: 1000")
+    c1.drawString(50, 500, "Unchanged Clause")
+    c1.showPage()
+    c1.drawString(50, 540, "Signature Page")
+    c1.save()
+
+    new_pdf = tmp_path / "contract_v2.pdf"
+    c2 = Canvas(str(new_pdf), pagesize=(500, 620))
+    c2.drawString(50, 540, "Contract Total: 2500")
+    c2.drawString(50, 500, "Unchanged Clause")
+    c2.showPage()
+    c2.drawString(50, 540, "Signature Page")
+    # Visual-only stamp addition on page 2 with identical text.
+    c2.setFillColorRGB(0.8, 0.1, 0.1)
+    c2.rect(180, 200, 140, 80, fill=1, stroke=0)
+    c2.showPage()
+    c2.drawString(50, 540, "Added Appendix Page")
+    c2.save()
+
+    server = FoldPDFServer()
+    app = server.app_state
+    base = server.start().rstrip("/")
+    try:
+        app.open_in_new_tab(old_pdf)
+        tab1 = app.active_tab_id
+        app.open_in_new_tab(new_pdf)
+        tab2 = app.active_tab_id
+
+        status, body, _ = _req(
+            base + "/api/compare/run",
+            app.token,
+            {"old_source": f"tab:{tab1}", "new_source": f"tab:{tab2}", "ignore_whitespace": True, "visual_diff": True},
+        )
+        assert status == 200
+        res = json.loads(body)
+        cmp_id = res["compare_id"]
+        assert res["old_pages"] == 2 and res["new_pages"] == 3
+        assert res["summary"]["replaced"] == 1
+        assert res["summary"]["visual_only"] == 1
+        assert res["summary"]["added_pages"] == 1
+        assert res["summary"]["pages_changed"] == 3
+        assert res["pages"][0]["status"] == "changed"
+        assert res["pages"][0]["changes"][0]["old_boxes"]
+        assert res["pages"][0]["changes"][0]["new_boxes"]
+        assert res["pages"][1]["visual_changed"] is True
+        assert res["pages"][1]["changes"][0]["kind"] == "visual"
+        assert res["pages"][2]["status"] == "added"
+
+        # Render comparison pages from both sides.
+        st_old, png_old, _ = _req(base + f"/api/compare/render?id={cmp_id}&side=old&page=0&scale=1.0", app.token)
+        assert st_old == 200 and png_old.startswith(b"\x89PNG")
+        st_new, png_new, _ = _req(base + f"/api/compare/render?id={cmp_id}&side=new&page=2&scale=1.0", app.token)
+        assert st_new == 200 and png_new.startswith(b"\x89PNG")
+
+        # Export HTML report and check contents.
+        st_rep, rep_body, _ = _req(base + "/api/compare/report", app.token, {"use_dialog": False})
+        assert st_rep == 200
+        rep = json.loads(rep_body)
+        assert rep["filename"].endswith(".html")
+        dl_status, dl_bytes, _ = _req(base + rep["download_url"])
+        assert dl_status == 200
+        html_text = dl_bytes.decode("utf-8")
+        assert "FoldPDF 檔案比對差異報告" in html_text
+        assert "1000" in html_text and "2500" in html_text
+
+        # Clear compare state removes temp directory and invalidates render URL.
+        cmp_dir = app.compare_state["dir"]
+        assert cmp_dir.is_dir()
+        st_clr, _, _ = _req(base + "/api/compare/clear", app.token, {})
+        assert st_clr == 200
+        assert not cmp_dir.exists()
+        with pytest.raises(urllib.error.HTTPError) as err:
+            _req(base + f"/api/compare/render?id={cmp_id}&side=old&page=0", app.token)
+        assert err.value.code == 404
+    finally:
+        server.stop()

@@ -329,7 +329,7 @@ def test_default_tool_rail_and_search():
             search = loc("#tool-search-input")
             expect(loc("#splash-overlay")).to_be_hidden()
             expect(pane).to_have_css("width", "54px")
-            expect(cards).to_have_count(13)
+            expect(cards).to_have_count(15)
             expect(search).to_be_hidden()
             assert cards.evaluate_all("items => items.every(b => b.title && b.getAttribute('aria-label') === b.title)")
             if os.environ.get("FOLDPDF_UI_SHOTS"):
@@ -339,7 +339,7 @@ def test_default_tool_rail_and_search():
             expect(cards).to_have_count(1)
             page.click("#btn-right-compact")
             expect(search).to_be_hidden()
-            expect(cards).to_have_count(13)
+            expect(cards).to_have_count(15)
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             expect(loc("#drawer-merge")).to_be_visible()
             page.click("#btn-drawer-back")
@@ -504,7 +504,7 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.goto(second.start())
             loc = page.locator
             expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
-            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(12)
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(14)
             expect(loc("#recent-list")).to_contain_text("test.pdf")
             page.click('#recover-list [aria-label="復原草稿"]')
             expect(loc("#status-save")).to_have_text("尚未儲存")
@@ -2381,6 +2381,169 @@ def test_file_advanced_options_dialog_and_resource_controls(tmp_path, monkeypatc
             expect(loc(".reader-text").first).to_be_attached()
             page.click('#tool-rail-list [data-open-drawer="ocr"]')
             expect(loc("#btn-run-ocr")).to_be_enabled()
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_bookmark_editor_and_crop_resize_drawer(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    source = tmp_path / "mixed-sizes.pdf"
+    c = Canvas(str(source), pagesize=(400, 500))
+    c.drawString(40, 440, "Custom Portrait Page 1")
+    c.showPage()
+    c.setPageSize((700, 420))
+    c.drawString(40, 360, "Custom Landscape Page 2")
+    c.save()
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            # 1. Left bookmark editor: add, inline rename, indent, delete, undo.
+            page.click("#btn-toggle-left")
+            page.click('[data-left-tab="bookmarks"]')
+            expect(loc("#bookmark-toolbar")).to_be_visible()
+            loc("#bm-new-title").fill("封面")
+            with page.expect_response("**/api/doc/bookmarks"):
+                page.click("#btn-bm-add")
+            expect(loc("#bookmark-summary")).to_have_text("1")
+            expect(loc("#bookmark-list .bookmark-item")).to_have_count(1)
+            expect(loc("#bookmark-list .bookmark-item").first).to_contain_text("封面")
+
+            page.click("#btn-next-page")
+            expect(loc("#input-page-jump")).to_have_value("2")
+            loc("#bm-new-title").fill("附錄")
+            with page.expect_response("**/api/doc/bookmarks"):
+                loc("#bm-new-title").press("Enter")
+            expect(loc("#bookmark-summary")).to_have_text("2")
+
+            # Inline rename second bookmark to 附錄A.
+            second_row = loc("#bookmark-list .bm-row").nth(1)
+            second_row.locator('[aria-label="重新命名書籤"]').click()
+            rename_inp = second_row.locator(".bm-rename-input")
+            expect(rename_inp).to_be_visible()
+            rename_inp.fill("附錄A")
+            with page.expect_response("**/api/doc/bookmarks"):
+                rename_inp.press("Enter")
+            expect(loc("#bookmark-list .bookmark-item").nth(1)).to_contain_text("附錄A")
+
+            # Indent second bookmark as child.
+            with page.expect_response("**/api/doc/bookmarks"):
+                loc("#bookmark-list .bm-row").nth(1).locator('[aria-label="增加縮排（設為子書籤）"]').click()
+            assert server.app_state.session.bookmarks[1]["level"] == 1
+
+            # Delete second bookmark and verify Undo restores it.
+            with page.expect_response("**/api/doc/bookmarks"):
+                loc("#bookmark-list .bm-row").nth(1).locator('[aria-label="刪除書籤"]').click()
+            expect(loc("#bookmark-summary")).to_have_text("1")
+            with page.expect_response("**/api/doc/undo"):
+                page.click("#btn-undo")
+            expect(loc("#bookmark-summary")).to_have_text("2")
+
+            # 2. Right drawer: Normalize mixed pages to A4 (auto orientation).
+            page.click('#tool-rail-list [data-open-drawer="crop-resize"]')
+            expect(loc("#drawer-crop-resize")).to_be_visible()
+            with page.expect_response("**/api/tools/crop_resize"):
+                page.click("#btn-run-resize")
+            expect(loc("#cr-result-box")).to_contain_text("A4")
+            # Jump to page 1 -> 210 x 297 mm; page 2 -> 297 x 210 mm.
+            loc("#bookmark-list .bookmark-item").first.click()
+            expect(loc("#status-size")).to_have_text("210 × 297 mm")
+            loc("#bookmark-list .bookmark-item").nth(1).click()
+            expect(loc("#status-size")).to_have_text("297 × 210 mm")
+
+            # 3. Switch to Crop mode, apply 10 mm preset to all pages, check shrunk dimensions & Undo.
+            page.click('input[name="cr-mode"][value="crop"]')
+            expect(loc("#cr-crop-panel")).to_be_visible()
+            page.click('[data-crop-preset="10"]')
+            with page.expect_response("**/api/tools/crop_resize"):
+                page.click("#btn-run-crop")
+            loc("#bookmark-list .bookmark-item").first.click()
+            expect(loc("#status-size")).to_have_text("190 × 277 mm")
+
+            # Undo reverts crop cleanly back to A4.
+            with page.expect_response("**/api/doc/undo"):
+                page.click("#btn-undo")
+            loc("#bookmark-list .bookmark-item").first.click()
+            expect(loc("#status-size")).to_have_text("210 × 297 mm")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    old_pdf = tmp_path / "報價單_v1.pdf"
+    c1 = Canvas(str(old_pdf), pagesize=(500, 620))
+    c1.drawString(50, 540, "Subtotal: 1000")
+    c1.drawString(50, 500, "Delivery: 5 days")
+    c1.save()
+
+    new_pdf = tmp_path / "報價單_v2.pdf"
+    c2 = Canvas(str(new_pdf), pagesize=(500, 620))
+    c2.drawString(50, 540, "Subtotal: 2500")
+    c2.drawString(50, 500, "Delivery: 5 days")
+    c2.showPage()
+    c2.drawString(50, 540, "Extra Terms Page")
+    c2.save()
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(old_pdf)
+    server.app_state.open_in_new_tab(new_pdf)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            # Launch Compare via File -> 比對兩份 PDF…
+            page.click("#file-button")
+            page.click("#file-compare")
+            expect(loc("#drawer-compare")).to_be_visible()
+            # Two open tabs are preselected automatically.
+            expect(loc("#cmp-old-source")).to_have_value(re.compile(r"^tab:"))
+            expect(loc("#cmp-new-source")).to_have_value(re.compile(r"^tab:"))
+
+            with page.expect_response("**/api/compare/run"):
+                page.click("#btn-run-compare")
+            expect(loc("#stage-compare")).to_be_visible()
+            expect(loc("#cmp-summary-card")).to_be_visible()
+            expect(loc("#cmp-diff-list .cmp-diff-item")).to_have_count(2)
+            expect(loc("#cmp-pane-old .diff-box")).to_have_count(1)
+            expect(loc("#cmp-pane-new .diff-box")).to_have_count(1)
+
+            # Jump to next diff -> page 2 (added page placeholder on left pane).
+            page.click("#btn-cmp-next-diff")
+            expect(loc("#cmp-page-indicator")).to_have_text("第 2 / 2 頁")
+            expect(loc("#cmp-scroll-old .compare-empty-page")).to_be_visible()
+
+            # Export HTML report succeeds cleanly.
+            with page.expect_response("**/api/compare/report") as rep:
+                page.click("#btn-cmp-export-report")
+            assert rep.value.ok
+
+            # Exit compare returns to reader stage and clears server compare state.
+            with page.expect_response("**/api/compare/clear"):
+                page.click("#btn-cmp-exit")
+            expect(loc("#stage-reader")).to_be_visible()
+            assert server.app_state.compare_state is None
             browser.close()
     finally:
         server.stop()

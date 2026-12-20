@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-20（台灣）。前一版為 [v0.9.13](RELEASE-0.9.13.md)，本次版本為 [v0.9.14](RELEASE-0.9.14.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-20（台灣）。前一版為 [v0.9.14](RELEASE-0.9.14.md)，本次版本為 [v0.9.15](RELEASE-0.9.15.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.14) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.14 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.14) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.15) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -20,14 +20,15 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v0.9.10](RELEASE-0.9.10.md) 依使用者確認，將改字縮放、格式刷、圖片擷取、閱讀位置和常用章合併發布。後續仍須量測 Windows 效能與空間使用。
 - [v0.9.11](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.11) 已完成發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50619321619)。
 - [v0.9.12](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.12) 已由 [PR #18](https://github.com/coloplay1/PDFEditor/pull/18) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50627797500)。
-- [v0.9.13](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.13) 已由 [PR #19](https://github.com/coloplay1/PDFEditor/pull/19) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50632107420)，使用者實機測試正常。本輪推出 [v0.9.14](RELEASE-0.9.14.md)。
+- [v0.9.13](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.13) 已由 [PR #19](https://github.com/coloplay1/PDFEditor/pull/19) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50632107420)，使用者實機測試正常。
+- [v0.9.14](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.14) 已由 [PR #20](https://github.com/coloplay1/PDFEditor/pull/20) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50636273236)。本輪推出 [v0.9.15](RELEASE-0.9.15.md)。
 
 ## 接下來怎麼做
 
-1. 先查上方 v0.9.14 下載頁與 Windows 建置最後一步，確認兩個檔案均通過回下載驗證；若已成功，不要再次推送同版本。
-2. 在 Windows 10／11 實機驗證 v0.9.14：開啟「檔案 → 進階…」測試停用／啟用離線 OCR、省記憶體預覽、停用縮圖、閱讀文字選取層、歷史上限、跳過啟動畫面與「立即釋放記憶體與快取」，確認設定重啟後持久保留且工作管理員記憶體回落。
-3. 以同一台電腦和相同測試 PDF，比較長文件與多分頁在開檔、連續縮放、切換、OCR、匯出 ZIP、全部關閉、退出各階段的耗時、FoldPDF 與 WebView2 記憶體、暫存目錄與安裝目錄大小，做三輪並保留測試頁數、DPI 與環境資料。
-4. 分開追查安裝檔案、更新下載、工作暫存和復原草稿。若需清理，先確認程式擁有檔案且沒有下載、列印、復原或其他執行中實例使用。不可用目錄前綴批次刪除整個系統暫存或使用者設定。
+1. 先查上方 v0.9.15 下載頁與 Windows 建置最後一步，確認兩個檔案均通過回下載驗證；若已成功，不要再次推送同版本。
+2. 在 Windows 10／11 實機驗證 v0.9.15：測試左側書籤新增／改名／縮排／排序／存檔與合併保留階層書籤、右側「裁切與統一尺寸」（四邊 mm 裁切與統一 A4）、以及「檔案 → 比對兩份 PDF…」文字＋視覺像素比對、同步捲動與 HTML 差異報告匯出，並檢視「工具」頁與首頁卡片圖示。
+3. 下一階段功能開發：**多檔批次處理中心**（一次選取多份 PDF 或整個資料夾，批次加浮水印、頁碼、壓縮、密碼保護、統一紙張尺寸與匯出圖片）。
+4. 以同一台電腦和相同測試 PDF，持續追查長時間使用的記憶體、安裝檔案、更新下載、工作暫存與復原草稿佔用。
 
 ## 程式位置與限制
 
@@ -35,14 +36,26 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | --- | --- |
 | 桌面與工作區 | `foldpdf/main.py`、`ipc.py`、`server.py`、`workspace.py`。Windows 使用者資料位於 `%LOCALAPPDATA%\FoldPDF`，工作副本在系統暫存。 |
 | 閱讀器與分頁 | `foldpdf/web/app.js`、`workspace.js`、`editor_tools.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
+| 書籤與裁切縮放 | `foldpdf/pdf_engine.py`（`_write_bookmarks`、`merge_files`、`crop_pdf_pages`、`normalize_page_sizes`）、`foldpdf/session.py`（`page_uid` 書籤錨定與歷史快照）、`foldpdf/server.py`（`/api/doc/bookmarks`、`/api/tools/crop_resize`）。 |
+| PDF 差異比對 | `foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare`、`#drawer-compare`、`file_menu.js`）。 |
 | 行內改字 | 前端 `openSingleBlockEditor`、`finishInline`、`fitLineRoom` 及後端 `foldpdf/editor_ops.py`。原始 nw、nh 用於遮蓋與重新辨識，line_width、line_height 是調整後的頁面比例。 |
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程（預設 40 步，可在進階調整 40／10／1）及 PNG 快取（預設 80 張／64 MiB，省記憶體模式 20 張／16 MiB），切換時清前一分頁快取；`editor_ops.py` 提供 `unload_ocr_engine()` 釋放 OCR 模型。 |
 | 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。異常退出殘留仍待評估。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
+## v0.9.15 書籤編輯、頁面裁切與統一尺寸、兩份 PDF 並排比對與工具頁圖示
+
+使用者已確認將第一項三組功能（書籤編輯與合併階層保留、頁面裁切與統一紙張尺寸、兩份 PDF 並排離線比對）連同「工具」頁／首頁快捷卡片圖示一併發布為 v0.9.15。
+
+- **書籤目錄編輯與合併保留階層書籤**：`foldpdf/pdf_engine.py` 新增 `_write_bookmarks`、`assemble_document(..., bookmarks=...)`，並升級 `merge_files` 自動將來源 PDF 的多層 Outline 嵌套掛在各檔案書籤之下；`foldpdf/session.py` 以 `page_uid` 錨定書籤，在頁面重排／插入／刪除時自動更新對應頁碼並納入 `_layout()` 與歷史時間軸；`foldpdf/server.py` 新增 `POST /api/doc/bookmarks`；前端 `index.html`、`styles.css`、`app.js` 在左側書籤面板新增工具列與行內改名、上下移、縮排／反縮排（最多 4 層）及刪除。
+- **頁面裁切與統一標準紙張尺寸**：`foldpdf/pdf_engine.py` 新增 `crop_pdf_pages`（考量頁面旋轉角度之視覺四邊 mm 裁切，同步更新 `CropBox` 與 `MediaBox`）與 `normalize_page_sizes`（等比例置中統一為 A4／A3／Letter／A5／Legal，支援 `auto`／`portrait`／`landscape` 與四邊留白），更新 `inspect_pdf` 讀取實際可見 `CropBox`；`foldpdf/server.py` 新增 `POST /api/tools/crop_resize`；前端新增右側工具列 `crop-resize` 與 `#drawer-crop-resize`。
+- **兩份 PDF 並排離線比對差異**：新增 `foldpdf/compare_ops.py` 實作 `compare_pdfs`（文字行比對＋`difflib.SequenceMatcher` 產出紅／綠／琥珀標註框＋Pillow `ImageChops.difference` 視覺像素差異框，相容掃描頁、印章、簽名與增減頁佔位）與 `build_compare_report_html`（繁體中文可列印離線 HTML 差異報告）；`foldpdf/server.py` 新增 `compare_state` 與 `/api/compare/{render,run,report,clear}`、`/api/dialogs/pick_compare_file`；前端新增 `檔案 → 比對兩份 PDF…`、右側工具列 `compare`（同步微調 `@media (max-height: 780px)` 確保 15 個工具在 1366×720 全數完整顯示）、`#stage-compare` 並排同步捲動檢視與 `#drawer-compare` 差異清單。
+- **「工具」頁與首頁快捷卡片圖示**：於 `foldpdf/web/index.html` 與 `styles.css` 為 `#stage-tools` 全部 16 張功能卡與 `#stage-home` 4 張快捷卡補齊對應右側工具列的彩色 `.rail-ico` 線性 SVG 圖示，並將淡灰描述樣式限定於 `.quick-card-desc` 以保留徽章原色。
+- **測試結果**：在僅本機回環的 Linux 環境，以 Chromium、Playwright 與合成 PDF 執行完整驗證：`git diff --check`、`python -W error -m py_compile`、`node --check foldpdf/web/*.js`、`node tests/*.js`、`FOLDPDF_BROWSER_TEST=1 python -m pytest -q` 共 **129 項全數通過**（含新增的 `test_bookmark_editing_nested_merge_and_crop_resize_api`、`test_bookmark_editor_and_crop_resize_drawer`、`test_compare_pdfs_text_visual_and_report_api`、`test_side_by_side_compare_pdf_browser_workflow`，並更新工具列計數至 15 項）。
+
 ## v0.9.14 Office 風格「檔案 → 進階…」效能與資源管理視窗
 
-使用者已同意將所有進階效能項目與 README 下載次數統計徽章合併發布 v0.9.14。
+已由 [PR #20](https://github.com/coloplay1/PDFEditor/pull/20) 合併並正式發布（[v0.9.14 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.14)、[Windows 建置 #50636273236](https://github.com/coloplay1/PDFEditor/actions/runs/50636273236)）。
 
 - **後端效能與記憶體控制**：`foldpdf/editor_ops.py` 新增 `is_ocr_loaded()` 與 `unload_ocr_engine()`；`foldpdf/workspace.py` 擴充並驗證 `ocrEnabled`、`lowMemoryPreview`、`disableThumbnails`、`readerTextLayer`、`historyLimit`（1／10／40）、`skipSplash` 及 `recovery_stats()`；`foldpdf/session.py` 支援動態調整 `MAX_HISTORY`、`MAX_RENDER_CACHE`、`MAX_RENDER_BYTES`（保持實例屬性與既有測試完全相容）並提供 `cache_stats()`；`foldpdf/server.py` 新增 `GET /api/workspace/performance`、`POST /api/workspace/release_memory`，並於停用 OCR 時攔截 `/api/tools/ocr`、`text_blocks?ocr=1` 與 Word 匯出自動 OCR。
 - **Office 風格前端介面與即時連動**：`foldpdf/web/file_menu.js` 新增「進階…」選單項目，`index.html`、`styles.css` 與 `app.js` 實作左分類導覽＋右設定清單＋即時資源統計卡片與一鍵釋放記憶體／還原預設；同步串接 `reader.js`（文字選取層開關）、`editor_tools.js`（動態草稿歷史上限）、`animations.js`（跳過啟動動畫）與 `README.md` Shields.io 下載次數徽章。

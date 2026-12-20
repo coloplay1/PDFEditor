@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.14",
+    version: "0.9.15",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -18,6 +18,8 @@
     create: "建立 PDF",
     merge: "合併檔案",
     split: "拆分與抽取",
+    "crop-resize": "裁切與頁面尺寸",
+    compare: "比對兩份 PDF",
     watermark: "浮水印",
     "header-footer": "頁碼與頁首頁尾",
     compress: "壓縮最佳化",
@@ -434,6 +436,8 @@
     applyRightPaneWidth();
     if (drawerName === "history") {
       renderDocHistory();
+    } else if (drawerName === "compare") {
+      refreshCompareSources();
     }
     if (Editor && drawerName) {
       Editor.onDrawerOpened(drawerName);
@@ -646,13 +650,13 @@
       viewName = "home";
     }
     if (viewName === "home") workspace.recent();
-    if (viewName === "organize") {
+    if (viewName === "organize" || viewName === "compare") {
       Editor?.finishInline();
       hidePreviewBanner();
       state.readerObserver?.disconnect();
     }
     state.centerView = viewName;
-    ["home", "tools", "reader", "organize"].forEach((v) => {
+    ["home", "tools", "reader", "organize", "compare"].forEach((v) => {
       $(`stage-${v}`).classList.toggle("active", v === viewName);
     });
     $("tab-home").classList.toggle("active", viewName === "home");
@@ -697,6 +701,8 @@
       btn.classList.toggle("active", btn.dataset.leftTab === tabName);
     });
     $("thumb-list").classList.toggle("hidden", tabName !== "thumbs");
+    const bmToolbar = $("bookmark-toolbar");
+    if (bmToolbar) bmToolbar.classList.toggle("hidden", tabName !== "bookmarks");
     $("bookmark-list").classList.toggle("hidden", tabName !== "bookmarks");
   }
 
@@ -1111,23 +1117,55 @@
     }
   }
 
+  async function mutateBookmark(payload, successMsg = "") {
+    if (!state.doc.has_document) return;
+    try {
+      const res = await apiPost("/api/doc/bookmarks", payload);
+      applyDocState(res.document);
+      if (successMsg) pageFeedback(successMsg);
+    } catch (err) {
+      toast(err.message || "書籤更新失敗。", "error");
+    }
+  }
+
+  async function addCurrentPageBookmark() {
+    if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。");
+    const input = $("bm-new-title");
+    const curPage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
+    const title = (input?.value || "").trim() || `第 ${curPage.page_number} 頁`;
+    await mutateBookmark(
+      { action: "add", title, page_number: curPage.page_number, page_uid: curPage.uid, level: 0 },
+      `已新增書籤「${title}」`
+    );
+    if (input) input.value = "";
+  }
+
   function renderBookmarks() {
     const list = $("bookmark-list");
     const bookmarks = state.doc.bookmarks || [];
+    const addInput = $("bm-new-title");
+    const addBtn = $("btn-bm-add");
+    if (addInput) addInput.disabled = !state.doc.has_document;
+    if (addBtn) addBtn.disabled = !state.doc.has_document;
     list.innerHTML = "";
     if (!state.doc.has_document) {
       list.innerHTML = '<div class="empty-hint">尚未開啟文件</div>';
       return;
     }
     if (!bookmarks.length) {
-      list.innerHTML = '<div class="empty-hint">此文件無內建書籤</div>';
+      list.innerHTML = '<div class="empty-hint">尚無書籤，可於上方新增目前頁為書籤</div>';
       return;
     }
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const curNum = curPage ? curPage.page_number : -1;
 
-    bookmarks.forEach((bm) => {
+    bookmarks.forEach((bm, idx) => {
+      const row = document.createElement("div");
+      row.className = "bm-row";
+      row.dataset.bookmarkId = bm.id || "";
+
       const btn = document.createElement("button");
+      btn.type = "button";
       btn.className = "bookmark-item" + (bm.page_number === curNum ? " active" : "");
       btn.dataset.pageNumber = String(bm.page_number);
       btn.style.paddingLeft = `${8 + Math.min(3, bm.level || 0) * 10}px`;
@@ -1141,7 +1179,69 @@
           scrollToPageUid(target.uid, { smooth: true });
         }
       });
-      list.appendChild(btn);
+
+      const actions = document.createElement("div");
+      actions.className = "bm-actions";
+
+      const makeAct = (label, titleText, extraClass, onClick, disabled = false) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "bm-act-btn" + (extraClass ? " " + extraClass : "");
+        b.textContent = label;
+        b.title = titleText;
+        b.setAttribute("aria-label", titleText);
+        b.disabled = disabled;
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          onClick();
+        });
+        return b;
+      };
+
+      const startInlineRename = () => {
+        const editRow = document.createElement("div");
+        editRow.className = "bm-rename-row";
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.className = "bm-rename-input";
+        inp.value = bm.title;
+        inp.setAttribute("aria-label", "編輯書籤名稱");
+        const okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-primary btn-xs";
+        okBtn.textContent = "確定";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-ghost btn-xs";
+        cancelBtn.textContent = "取消";
+        const commit = () => {
+          const nextTitle = inp.value.trim();
+          if (!nextTitle) return toast("書籤名稱不能為空白。", "error");
+          mutateBookmark({ action: "rename", id: bm.id, title: nextTitle }, `已重新命名書籤為「${nextTitle}」`);
+        };
+        okBtn.addEventListener("click", commit);
+        cancelBtn.addEventListener("click", () => renderBookmarks());
+        inp.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") { ev.preventDefault(); commit(); }
+          else if (ev.key === "Escape") { ev.preventDefault(); renderBookmarks(); }
+        });
+        editRow.append(inp, okBtn, cancelBtn);
+        row.replaceChildren(editRow);
+        inp.focus();
+        inp.select();
+      };
+
+      actions.append(
+        makeAct("✎", "重新命名書籤", "", startInlineRename),
+        makeAct("↑", "上移書籤", "", () => mutateBookmark({ action: "move", id: bm.id, direction: "up" }), idx === 0),
+        makeAct("↓", "下移書籤", "", () => mutateBookmark({ action: "move", id: bm.id, direction: "down" }), idx === bookmarks.length - 1),
+        makeAct("⇤", "減少縮排", "", () => mutateBookmark({ action: "level", id: bm.id, delta: -1 }), (bm.level || 0) <= 0),
+        makeAct("⇥", "增加縮排（設為子書籤）", "", () => mutateBookmark({ action: "level", id: bm.id, delta: 1 }), (bm.level || 0) >= 3),
+        makeAct("✕", "刪除書籤", "danger", () => mutateBookmark({ action: "delete", id: bm.id }, `已刪除書籤「${bm.title}」`))
+      );
+
+      row.append(btn, actions);
+      list.appendChild(row);
     });
   }
 
@@ -2032,6 +2132,317 @@
     } finally {
       btn.disabled = false;
     }
+  }
+
+  // --- Side-by-Side PDF Comparison ---
+  const compareState = {
+    oldFile: null, // { kind: "path", path, name } | { kind: "blob", file, name }
+    newFile: null,
+    compareId: "",
+    result: null,
+    pageIndex: 0,
+    flatChanges: [],
+    activeChangeId: "",
+    syncingScroll: false,
+  };
+
+  function toggleCompareFileRow(side) {
+    const sel = $(`cmp-${side}-source`);
+    const row = $(`cmp-${side}-file-row`);
+    if (sel && row) row.classList.toggle("hidden", sel.value !== "file");
+  }
+
+  function refreshCompareSources() {
+    const oldSel = $("cmp-old-source");
+    const newSel = $("cmp-new-source");
+    if (!oldSel || !newSel) return;
+    const prevOld = oldSel.value;
+    const prevNew = newSel.value;
+    const openTabs = (state.tabs || []).filter((t) => t.page_count > 0);
+
+    const fill = (sel, fallback) => {
+      sel.replaceChildren();
+      openTabs.forEach((tab) => {
+        const opt = document.createElement("option");
+        opt.value = `tab:${tab.tab_id}`;
+        opt.textContent = `已開啟分頁：${tab.doc_name}（${tab.page_count} 頁）`;
+        sel.appendChild(opt);
+      });
+      const fileOpt = document.createElement("option");
+      fileOpt.value = "file";
+      fileOpt.textContent = "選擇本機 PDF 檔案…";
+      sel.appendChild(fileOpt);
+      const valid = Array.from(sel.options).some((o) => o.value === fallback);
+      sel.value = valid ? fallback : "file";
+    };
+
+    const defaultOld = openTabs.length ? `tab:${openTabs[0].tab_id}` : "file";
+    const defaultNew = openTabs.length >= 2 ? `tab:${openTabs[1].tab_id}` : "file";
+    fill(oldSel, prevOld && prevOld !== "file" ? prevOld : defaultOld);
+    fill(newSel, prevNew && prevNew !== "file" ? prevNew : defaultNew);
+    toggleCompareFileRow("old");
+    toggleCompareFileRow("new");
+  }
+
+  async function pickCompareFile(side) {
+    if (BOOT.hasNativeDialogs) {
+      try {
+        const res = await apiPost("/api/dialogs/pick_compare_file", {});
+        if (res.cancelled) return;
+        compareState[`${side}File`] = { kind: "path", path: res.path, name: res.filename };
+        const badge = $(`cmp-${side}-file-name`);
+        if (badge) badge.textContent = res.filename;
+      } catch (err) {
+        toast(err.message || "選擇檔案失敗。", "error");
+      }
+      return;
+    }
+    const inp = $(`input-cmp-${side}`);
+    if (inp) {
+      inp.value = "";
+      inp.click();
+    }
+  }
+
+  function compareRenderUrl(side, pageIndex) {
+    const scale = state.advanced?.lowMemoryPreview ? 1.1 : 1.45;
+    return `/api/compare/render?id=${encodeURIComponent(compareState.compareId)}&side=${side}&page=${pageIndex}&scale=${scale}&token=${encodeURIComponent(BOOT.token)}`;
+  }
+
+  function renderCompareSidePane(side, pageInfo) {
+    const scrollEl = $(`cmp-scroll-${side}`);
+    const metaEl = $(`cmp-${side}-page-meta`);
+    if (!scrollEl) return;
+    scrollEl.replaceChildren();
+    const pageIdx = side === "old" ? pageInfo.old_page_index : pageInfo.new_page_index;
+    const w = side === "old" ? pageInfo.old_width : pageInfo.new_width;
+    const h = side === "old" ? pageInfo.old_height : pageInfo.new_height;
+
+    if (pageIdx === null || pageIdx === undefined) {
+      if (metaEl) metaEl.textContent = side === "old" ? "舊版無此頁" : "新版已刪除";
+      const empty = document.createElement("div");
+      empty.className = "compare-empty-page";
+      empty.textContent = side === "old"
+        ? `第 ${pageInfo.page_number} 頁於舊版不存在（新版新增頁面）`
+        : `第 ${pageInfo.page_number} 頁已於新版刪除`;
+      scrollEl.appendChild(empty);
+      return;
+    }
+
+    const mmW = Math.round((w || 595) * 25.4 / 72);
+    const mmH = Math.round((h || 842) * 25.4 / 72);
+    if (metaEl) metaEl.textContent = `第 ${pageIdx + 1} 頁 · ${mmW} × ${mmH} mm`;
+
+    const wrap = document.createElement("div");
+    wrap.className = "compare-canvas-wrap";
+    const availW = Math.max(260, scrollEl.clientWidth - 36);
+    const dispW = Math.min(availW, Math.max(280, Math.round((w || 595) * 0.95)));
+    const dispH = Math.max(160, Math.round(dispW * ((h || 842) / (w || 595))));
+    wrap.style.width = `${dispW}px`;
+    wrap.style.height = `${dispH}px`;
+
+    const img = document.createElement("img");
+    img.alt = `${side === "old" ? "舊版" : "新版"}第 ${pageIdx + 1} 頁`;
+    img.src = compareRenderUrl(side, pageIdx);
+    wrap.appendChild(img);
+
+    const overlay = document.createElement("div");
+    overlay.className = "compare-overlay";
+    for (const chg of pageInfo.changes || []) {
+      const boxes = side === "old" ? chg.old_boxes : chg.new_boxes;
+      const cls = chg.kind === "visual"
+        ? "diff-visual"
+        : chg.kind === "delete"
+          ? "diff-delete"
+          : chg.kind === "insert"
+            ? "diff-insert"
+            : "diff-replace";
+      for (const box of boxes || []) {
+        const el = document.createElement("div");
+        el.className = `diff-box ${cls}` + (chg.id === compareState.activeChangeId ? " is-focused" : "");
+        el.dataset.changeId = chg.id;
+        el.style.left = `${Math.max(0, box.nx * 100)}%`;
+        el.style.top = `${Math.max(0, box.ny * 100)}%`;
+        el.style.width = `${Math.max(0.8, box.nw * 100)}%`;
+        el.style.height = `${Math.max(1.2, box.nh * 100)}%`;
+        const tip = chg.kind === "replace"
+          ? `舊：${chg.old_text}\n新：${chg.new_text}`
+          : (chg.old_text || chg.new_text || "差異區塊");
+        el.title = tip;
+        el.addEventListener("click", () => focusCompareChange(chg.id, { scrollDiffList: true }));
+        overlay.appendChild(el);
+      }
+    }
+    wrap.appendChild(overlay);
+    scrollEl.appendChild(wrap);
+  }
+
+  function renderComparePage(pageIndex = compareState.pageIndex) {
+    const res = compareState.result;
+    if (!res || !res.pages?.length) return;
+    const total = res.pages.length;
+    compareState.pageIndex = Math.max(0, Math.min(total - 1, pageIndex));
+    const pageInfo = res.pages[compareState.pageIndex];
+
+    $("cmp-old-label").textContent = res.old_name || "舊版.pdf";
+    $("cmp-new-label").textContent = res.new_name || "新版.pdf";
+    $("cmp-page-indicator").textContent = `第 ${pageInfo.page_number} / ${total} 頁`;
+    $("btn-cmp-prev-page").disabled = compareState.pageIndex <= 0;
+    $("btn-cmp-next-page").disabled = compareState.pageIndex >= total - 1;
+    const hasChanges = compareState.flatChanges.length > 0;
+    $("btn-cmp-prev-diff").disabled = !hasChanges;
+    $("btn-cmp-next-diff").disabled = !hasChanges;
+
+    renderCompareSidePane("old", pageInfo);
+    renderCompareSidePane("new", pageInfo);
+  }
+
+  function focusCompareChange(changeId, { scrollDiffList = false } = {}) {
+    const item = compareState.flatChanges.find((c) => c.id === changeId);
+    if (!item) return;
+    compareState.activeChangeId = changeId;
+    const targetIdx = item.page_number - 1;
+    if (targetIdx !== compareState.pageIndex) {
+      renderComparePage(targetIdx);
+    } else {
+      document.querySelectorAll("#stage-compare .diff-box").forEach((el) => {
+        el.classList.toggle("is-focused", el.dataset.changeId === changeId);
+      });
+    }
+    document.querySelectorAll("#cmp-diff-list .cmp-diff-item").forEach((el) => {
+      const act = el.dataset.changeId === changeId;
+      el.classList.toggle("active", act);
+      if (act && scrollDiffList) el.scrollIntoView({ block: "nearest" });
+    });
+    const focused = document.querySelector(`#stage-compare .diff-box[data-change-id="${changeId}"]`);
+    if (focused) focused.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+
+  function stepCompareDiff(delta) {
+    const list = compareState.flatChanges;
+    if (!list.length) return;
+    const cur = list.findIndex((c) => c.id === compareState.activeChangeId);
+    const nextIdx = cur < 0 ? (delta > 0 ? 0 : list.length - 1) : (cur + delta + list.length) % list.length;
+    focusCompareChange(list[nextIdx].id, { scrollDiffList: true });
+  }
+
+  function renderCompareDiffList() {
+    const res = compareState.result;
+    const card = $("cmp-summary-card");
+    const summaryEl = $("cmp-summary-text");
+    const listEl = $("cmp-diff-list");
+    if (!res || !card || !listEl) return;
+    card.classList.remove("hidden");
+    const s = res.summary || {};
+    const metaText = s.identical
+      ? "兩份 PDF 內容完全一致（0 處差異）"
+      : `共 ${s.total_changes} 處差異（修改 ${s.replaced} · 新增 ${s.inserted} · 刪除 ${s.deleted}${s.visual_only ? ` · 視覺 ${s.visual_only}` : ""}），影響 ${s.pages_changed} / ${res.total_pages} 頁`;
+    if (summaryEl) summaryEl.textContent = metaText;
+    const stageMeta = $("cmp-stage-meta");
+    if (stageMeta) stageMeta.textContent = metaText;
+
+    listEl.replaceChildren();
+    if (!compareState.flatChanges.length) {
+      listEl.innerHTML = '<div class="empty-hint">未偵測到任何文字或版面差異。</div>';
+      return;
+    }
+    const kindLabels = { replace: "修改", insert: "新增", delete: "刪除", visual: "視覺差異" };
+    for (const chg of compareState.flatChanges) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cmp-diff-item" + (chg.id === compareState.activeChangeId ? " active" : "");
+      btn.dataset.changeId = chg.id;
+      const snippet = chg.kind === "replace"
+        ? `舊：${chg.old_text} → 新：${chg.new_text}`
+        : (chg.new_text || chg.old_text || "");
+      btn.innerHTML = `
+        <div class="cmp-diff-head">
+          <span>第 ${chg.page_number} 頁</span>
+          <span class="cmp-tag ${escapeHtml(chg.kind)}">${escapeHtml(kindLabels[chg.kind] || "變更")}</span>
+        </div>
+        <div class="cmp-diff-snippet">${escapeHtml(snippet)}</div>
+      `;
+      btn.addEventListener("click", () => focusCompareChange(chg.id));
+      listEl.appendChild(btn);
+    }
+  }
+
+  async function runComparePdfs() {
+    const oldVal = $("cmp-old-source")?.value || "file";
+    const newVal = $("cmp-new-source")?.value || "file";
+    const payload = {
+      ignore_whitespace: $("cmp-ignore-ws")?.checked !== false,
+      visual_diff: $("cmp-visual-diff")?.checked !== false,
+    };
+
+    const attachSide = async (prefix, selVal) => {
+      if (selVal !== "file") {
+        payload[`${prefix}_source`] = selVal;
+        return;
+      }
+      const picked = compareState[`${prefix}File`];
+      if (!picked) {
+        throw new Error(prefix === "old" ? "請先選擇「舊版 PDF」檔案或分頁。" : "請先選擇「新版 PDF」檔案或分頁。");
+      }
+      if (picked.kind === "path") {
+        payload[`${prefix}_path`] = picked.path;
+      } else {
+        payload[`${prefix}_data_base64`] = await fileToBase64(picked.file);
+        payload[`${prefix}_filename`] = picked.name;
+      }
+    };
+
+    setLoading(true, "正在本機離線比對兩份 PDF 差異…");
+    try {
+      await attachSide("old", oldVal);
+      await attachSide("new", newVal);
+      const res = await apiPost("/api/compare/run", payload);
+      compareState.compareId = res.compare_id;
+      compareState.result = res;
+      compareState.flatChanges = [];
+      for (const pg of res.pages || []) {
+        for (const chg of pg.changes || []) compareState.flatChanges.push(chg);
+      }
+      compareState.activeChangeId = compareState.flatChanges[0]?.id || "";
+      const firstPage = compareState.flatChanges[0] ? compareState.flatChanges[0].page_number - 1 : 0;
+      setCenterView("compare");
+      renderCompareDiffList();
+      renderComparePage(firstPage);
+      toast(
+        res.summary?.identical ? "比對完成：兩份文件內容一致。" : `比對完成：共發現 ${res.summary.total_changes} 處差異。`,
+        "success"
+      );
+    } catch (err) {
+      toast(err.message || "比對 PDF 失敗。", "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function exportCompareReport() {
+    if (!compareState.result) return toast("尚未執行檔案比對。", "error");
+    try {
+      const res = await apiPost("/api/compare/report", { use_dialog: BOOT.hasNativeDialogs });
+      if (res.cancelled) return;
+      if (res.saved_path) {
+        toast(`已儲存比對報告至：${res.saved_path}`, "success");
+      } else if (res.download_url) {
+        triggerDownload(res.download_url, res.filename || "比對報告.html");
+        toast("已產生並下載比對報告（HTML）。", "success");
+      }
+    } catch (err) {
+      toast(err.message || "匯出比對報告失敗。", "error");
+    }
+  }
+
+  async function exitCompareMode() {
+    compareState.compareId = "";
+    compareState.result = null;
+    compareState.flatChanges = [];
+    compareState.activeChangeId = "";
+    $("cmp-summary-card")?.classList.add("hidden");
+    apiPost("/api/compare/clear", {}).catch(() => {});
+    setCenterView(state.doc.has_document ? "reader" : "home");
   }
 
   async function syncServerState(initial = false) {
@@ -3015,6 +3426,164 @@
         setLoading(false);
       }
     });
+
+    // Bookmark editor toolbar
+    $("btn-bm-add")?.addEventListener("click", addCurrentPageBookmark);
+    $("bm-new-title")?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        addCurrentPageBookmark();
+      }
+    });
+
+    // Crop & Normalize Page Sizes drawer (PREVIEW FIRST!)
+    document.querySelectorAll('input[name="cr-mode"]').forEach((r) => {
+      r.addEventListener("change", () => {
+        const mode = document.querySelector('input[name="cr-mode"]:checked')?.value || "resize";
+        $("cr-resize-panel")?.classList.toggle("hidden", mode !== "resize");
+        $("cr-crop-panel")?.classList.toggle("hidden", mode !== "crop");
+      });
+    });
+    $("cr-resize-scope")?.addEventListener("change", (ev) => {
+      $("cr-resize-ranges-wrap")?.classList.toggle("hidden", ev.target.value !== "custom");
+    });
+    $("cr-crop-scope")?.addEventListener("change", (ev) => {
+      $("cr-crop-ranges-wrap")?.classList.toggle("hidden", ev.target.value !== "custom");
+    });
+    document.querySelectorAll("[data-crop-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = btn.dataset.cropPreset || "0";
+        for (const id of ["cr-top-mm", "cr-bottom-mm", "cr-left-mm", "cr-right-mm"]) {
+          const el = $(id);
+          if (el) el.value = val;
+        }
+      });
+    });
+
+    function resolveCropResizeRanges(scopeId, customId) {
+      const scope = $(scopeId)?.value || "all";
+      if (scope === "current") {
+        const cur = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
+        return cur ? String(cur.page_number) : "1";
+      }
+      if (scope === "custom") {
+        const raw = ($(customId)?.value || "").trim();
+        if (!raw) throw new Error("請輸入自訂頁碼範圍（例如 1-3, 5）。");
+        return raw;
+      }
+      return "";
+    }
+
+    $("btn-run-resize")?.addEventListener("click", async () => {
+      if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。", "error");
+      let ranges = "";
+      try {
+        ranges = resolveCropResizeRanges("cr-resize-scope", "cr-resize-ranges");
+      } catch (err) {
+        return toast(err.message, "error");
+      }
+      setLoading(true, "正在等比例統一頁面尺寸…");
+      try {
+        const res = await apiPost("/api/tools/crop_resize", {
+          mode: "resize",
+          target_size: $("cr-target-size").value,
+          orientation: $("cr-orientation").value,
+          margin_mm: Number($("cr-margin-mm").value || 0),
+          ranges,
+          preview_only: true,
+        });
+        if (res.document) applyDocState(res.document, { switchToReader: true });
+        const stats = res.stats || {};
+        const msg = `已將 ${stats.affected_pages || 0} 頁統一調整為 ${stats.target_size || "A4"}（目前顯示預覽，確認後再儲存或隨時復原）。`;
+        const box = $("cr-result-box");
+        if (box) {
+          box.textContent = msg;
+          box.classList.remove("hidden");
+        }
+        showPreviewBanner(msg, "save", `已統一尺寸為 ${stats.target_size || "A4"}`);
+      } catch (err) {
+        toast(err.message || "統一頁面尺寸失敗。", "error");
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    $("btn-run-crop")?.addEventListener("click", async () => {
+      if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。", "error");
+      let ranges = "";
+      try {
+        ranges = resolveCropResizeRanges("cr-crop-scope", "cr-crop-ranges");
+      } catch (err) {
+        return toast(err.message, "error");
+      }
+      setLoading(true, "正在裁切頁面邊距…");
+      try {
+        const res = await apiPost("/api/tools/crop_resize", {
+          mode: "crop",
+          top_mm: Number($("cr-top-mm").value || 0),
+          bottom_mm: Number($("cr-bottom-mm").value || 0),
+          left_mm: Number($("cr-left-mm").value || 0),
+          right_mm: Number($("cr-right-mm").value || 0),
+          ranges,
+          preview_only: true,
+        });
+        if (res.document) applyDocState(res.document, { switchToReader: true });
+        const stats = res.stats || {};
+        const msg = `已裁切 ${stats.affected_pages || 0} 頁邊距（目前顯示預覽，確認後再儲存或隨時復原）。`;
+        const box = $("cr-result-box");
+        if (box) {
+          box.textContent = msg;
+          box.classList.remove("hidden");
+        }
+        showPreviewBanner(msg, "save", "已完成頁面裁切");
+      } catch (err) {
+        toast(err.message || "裁切頁面失敗。", "error");
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    // Compare two PDFs drawer & side-by-side stage
+    $("cmp-old-source")?.addEventListener("change", () => toggleCompareFileRow("old"));
+    $("cmp-new-source")?.addEventListener("change", () => toggleCompareFileRow("new"));
+    $("btn-cmp-pick-old")?.addEventListener("click", () => pickCompareFile("old"));
+    $("btn-cmp-pick-new")?.addEventListener("click", () => pickCompareFile("new"));
+    $("input-cmp-old")?.addEventListener("change", (ev) => {
+      const f = ev.target.files?.[0];
+      if (!f) return;
+      compareState.oldFile = { kind: "blob", file: f, name: f.name };
+      const badge = $("cmp-old-file-name");
+      if (badge) badge.textContent = f.name;
+    });
+    $("input-cmp-new")?.addEventListener("change", (ev) => {
+      const f = ev.target.files?.[0];
+      if (!f) return;
+      compareState.newFile = { kind: "blob", file: f, name: f.name };
+      const badge = $("cmp-new-file-name");
+      if (badge) badge.textContent = f.name;
+    });
+    $("btn-run-compare")?.addEventListener("click", runComparePdfs);
+    $("btn-cmp-prev-page")?.addEventListener("click", () => renderComparePage(compareState.pageIndex - 1));
+    $("btn-cmp-next-page")?.addEventListener("click", () => renderComparePage(compareState.pageIndex + 1));
+    $("btn-cmp-prev-diff")?.addEventListener("click", () => stepCompareDiff(-1));
+    $("btn-cmp-next-diff")?.addEventListener("click", () => stepCompareDiff(1));
+    $("btn-cmp-export-report")?.addEventListener("click", exportCompareReport);
+    $("btn-cmp-stage-export")?.addEventListener("click", exportCompareReport);
+    $("btn-cmp-clear")?.addEventListener("click", exitCompareMode);
+    $("btn-cmp-exit")?.addEventListener("click", exitCompareMode);
+
+    const bindSyncScroll = (srcEl, dstEl) => {
+      if (!srcEl || !dstEl) return;
+      srcEl.addEventListener("scroll", () => {
+        if (!$("chk-cmp-sync-scroll")?.checked || compareState.syncingScroll) return;
+        compareState.syncingScroll = true;
+        dstEl.scrollTop = srcEl.scrollTop;
+        dstEl.scrollLeft = srcEl.scrollLeft;
+        requestAnimationFrame(() => { compareState.syncingScroll = false; });
+      }, { passive: true });
+    };
+    bindSyncScroll($("cmp-scroll-old"), $("cmp-scroll-new"));
+    bindSyncScroll($("cmp-scroll-new"), $("cmp-scroll-old"));
 
     // Watermark drawer (PREVIEW FIRST!)
     document.querySelectorAll('input[name="wm-type"]').forEach((r) => {

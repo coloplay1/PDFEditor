@@ -72,6 +72,7 @@ class DocumentSession:
         self.source_passwords: dict[str, str] = {}
         self.pages: list[dict[str, Any]] = []
         self.bookmarks: list[dict[str, Any]] = []
+        self._bookmarks_modified: bool = False
         self.dirty: bool = False
         self._clean_layout = None
         self._history: list[dict[str, Any]] = []
@@ -157,6 +158,7 @@ class DocumentSession:
         self.source_passwords.clear()
         self.pages.clear()
         self.bookmarks.clear()
+        self._bookmarks_modified = False
         self.dirty = False
         self._clean_layout = None
         self._history.clear()
@@ -164,9 +166,62 @@ class DocumentSession:
         self._history_trimmed = False
         self.release_previews()
 
+    def _anchor_bookmarks(self, raw: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        total = len(self.pages)
+        anchored: list[dict[str, Any]] = []
+        if total <= 0:
+            return anchored
+        for bm in raw:
+            title = str(bm.get("title") or "").strip()
+            if not title:
+                continue
+            try:
+                page_num = max(1, min(total, int(bm.get("page_number", 1))))
+            except (TypeError, ValueError):
+                page_num = 1
+            try:
+                level = max(0, min(3, int(bm.get("level", 0))))
+            except (TypeError, ValueError):
+                level = 0
+            anchored.append(
+                {
+                    "id": str(bm.get("id") or f"bm_{uuid.uuid4().hex[:8]}"),
+                    "title": title[:200],
+                    "page_number": page_num,
+                    "page_uid": self.pages[page_num - 1]["uid"],
+                    "level": level,
+                }
+            )
+        return anchored
+
+    def _sync_bookmarks_to_pages(self) -> None:
+        if not self.bookmarks:
+            return
+        total = len(self.pages)
+        if total <= 0:
+            self.bookmarks.clear()
+            return
+        uid_to_num = {p["uid"]: i + 1 for i, p in enumerate(self.pages)}
+        synced: list[dict[str, Any]] = []
+        for bm in self.bookmarks:
+            p_uid = bm.get("page_uid")
+            if p_uid:
+                if p_uid not in uid_to_num:
+                    continue
+                bm["page_number"] = uid_to_num[p_uid]
+            else:
+                num = max(1, min(total, int(bm.get("page_number", 1))))
+                bm["page_number"] = num
+                bm["page_uid"] = self.pages[num - 1]["uid"]
+            synced.append(bm)
+        self.bookmarks = synced
+
     def _layout(self):
-        # Immutable page IDs distinguish different documents, even at the same page count.
-        return tuple((p["uid"], p["rotation"]) for p in self.pages)
+        # Immutable page IDs + bookmark state distinguish different document states cleanly.
+        return (
+            tuple((p["uid"], p["rotation"]) for p in self.pages),
+            tuple((b["title"], b["page_number"], b["level"]) for b in self.bookmarks),
+        )
 
     def _remember_clean_layout(self):
         if not self.dirty:
@@ -180,6 +235,8 @@ class DocumentSession:
         self._history = [
             {
                 "pages": copy.deepcopy(self.pages),
+                "bookmarks": copy.deepcopy(self.bookmarks),
+                "bookmarks_modified": self._bookmarks_modified,
                 "label": label,
                 "detail": detail or f"共 {len(self.pages)} 頁",
                 "time": self._now_label(),
@@ -200,6 +257,8 @@ class DocumentSession:
         self._history.append(
             {
                 "pages": copy.deepcopy(self.pages),
+                "bookmarks": copy.deepcopy(self.bookmarks),
+                "bookmarks_modified": self._bookmarks_modified,
                 "label": label,
                 "detail": detail,
                 "time": self._now_label(),
@@ -244,7 +303,6 @@ class DocumentSession:
             tmp_id, info = self._register_source_pdf(p, password=password, replace=True)
             self.doc_name = display_name or (p.stem + ".pdf")
             self.origin_path = str(p.resolve()) if not display_name else ""
-            self.bookmarks = list(info.get("bookmarks") or [])
             for page_info in info["pages"]:
                 self.pages.append(
                     {
@@ -257,6 +315,7 @@ class DocumentSession:
                         "height": page_info["height"],
                     }
                 )
+            self.bookmarks = self._anchor_bookmarks(info.get("bookmarks") or [])
             self._init_history("開啟文件", f"共 {len(self.pages)} 頁")
             return self.get_state()
 
@@ -305,7 +364,9 @@ class DocumentSession:
                 self.save_stamp = None
                 self.doc_name = display_name
             if info.get("bookmarks"):
-                self.bookmarks = list(info["bookmarks"])
+                self.bookmarks = self._anchor_bookmarks(info["bookmarks"])
+            elif self.bookmarks:
+                self.bookmarks = self._anchor_bookmarks(self.bookmarks)
             self.dirty = True
             detail = history_detail or f"共 {len(self.pages)} 頁"
             if had_pages:
@@ -355,6 +416,7 @@ class DocumentSession:
                 self.doc_name = p.stem + ".pdf"
             pos = len(self.pages) if at_index is None else max(0, min(int(at_index), len(self.pages)))
             self.pages[pos:pos] = new_entries
+            self._sync_bookmarks_to_pages()
             self.dirty = True
             label = history_label or "插入檔案"
             detail = history_detail or f"第 {pos + 1} 頁 · 新增 {len(new_entries)} 頁"
@@ -434,6 +496,7 @@ class DocumentSession:
                     "height": round(height, 2),
                 },
             )
+            self._sync_bookmarks_to_pages()
             self.dirty = True
             if had_pages:
                 self._commit_history("插入空白頁", f"第 {pos + 1} 頁 · 共 {len(self.pages)} 頁")
@@ -455,6 +518,7 @@ class DocumentSession:
                 return self.get_state()
             self._prepare_history()
             self.pages = new_order
+            self._sync_bookmarks_to_pages()
             self.dirty = True
             self._commit_history("調整頁面順序", f"共 {len(self.pages)} 頁")
             return self.get_state()
@@ -495,6 +559,7 @@ class DocumentSession:
                 raise PDFEngineError("至少需要保留一頁，無法刪除全部頁面。")
             self._prepare_history()
             self.pages = remaining
+            self._sync_bookmarks_to_pages()
             self.dirty = True
             detail = (
                 f"第 {page_nums[0]} 頁 · 剩餘 {len(remaining)} 頁"
@@ -503,6 +568,112 @@ class DocumentSession:
             )
             self._commit_history("刪除頁面", detail)
             return self.get_state()
+
+    def edit_bookmarks(
+        self,
+        action: str,
+        *,
+        bookmark_id: str = "",
+        title: str = "",
+        page_number: Optional[int] = None,
+        page_uid: str = "",
+        level: int = 0,
+        direction: str = "",
+        delta: int = 0,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if not self.pages:
+                raise PDFEngineError("目前沒有開啟任何文件。")
+            act = str(action or "").strip().lower()
+            if act == "add":
+                clean_title = str(title or "").strip()[:200]
+                if not clean_title:
+                    raise PDFEngineError("請輸入書籤名稱。")
+                p_idx = -1
+                if page_uid:
+                    p_idx = next((i for i, p in enumerate(self.pages) if p["uid"] == page_uid), -1)
+                if p_idx < 0:
+                    num = int(page_number) if page_number is not None else 1
+                    p_idx = max(0, min(len(self.pages) - 1, num - 1))
+                lv = max(0, min(3, int(level or 0)))
+                self._prepare_history()
+                self.bookmarks.append(
+                    {
+                        "id": f"bm_{uuid.uuid4().hex[:8]}",
+                        "title": clean_title,
+                        "page_number": p_idx + 1,
+                        "page_uid": self.pages[p_idx]["uid"],
+                        "level": lv,
+                    }
+                )
+                self._bookmarks_modified = True
+                self.dirty = True
+                self._commit_history("新增書籤", f"「{clean_title}」· 第 {p_idx + 1} 頁")
+                return self.get_state()
+
+            if act == "clear":
+                if not self.bookmarks:
+                    return self.get_state()
+                count = len(self.bookmarks)
+                self._prepare_history()
+                self.bookmarks.clear()
+                self._bookmarks_modified = True
+                self.dirty = True
+                self._commit_history("清除全部書籤", f"移除 {count} 個書籤")
+                return self.get_state()
+
+            idx = next((i for i, b in enumerate(self.bookmarks) if b["id"] == bookmark_id), -1)
+            if idx < 0:
+                raise PDFEngineError("找不到指定的書籤項目。")
+
+            if act == "rename":
+                clean_title = str(title or "").strip()[:200]
+                if not clean_title:
+                    raise PDFEngineError("書籤名稱不能為空白。")
+                if self.bookmarks[idx]["title"] == clean_title:
+                    return self.get_state()
+                self._prepare_history()
+                self.bookmarks[idx]["title"] = clean_title
+                self._bookmarks_modified = True
+                self.dirty = True
+                self._commit_history("重新命名書籤", f"「{clean_title}」")
+                return self.get_state()
+
+            if act == "delete":
+                removed = self.bookmarks[idx]["title"]
+                self._prepare_history()
+                self.bookmarks.pop(idx)
+                self._bookmarks_modified = True
+                self.dirty = True
+                self._commit_history("刪除書籤", f"「{removed}」")
+                return self.get_state()
+
+            if act == "move":
+                step = -1 if direction == "up" else 1 if direction == "down" else 0
+                new_idx = idx + step
+                if step == 0 or new_idx < 0 or new_idx >= len(self.bookmarks):
+                    return self.get_state()
+                self._prepare_history()
+                item = self.bookmarks.pop(idx)
+                self.bookmarks.insert(new_idx, item)
+                self._bookmarks_modified = True
+                self.dirty = True
+                self._commit_history("調整書籤順序", f"「{item['title']}」")
+                return self.get_state()
+
+            if act == "level":
+                cur_lv = int(self.bookmarks[idx].get("level", 0))
+                next_lv = max(0, min(3, cur_lv + int(delta)))
+                if next_lv == cur_lv:
+                    return self.get_state()
+                self._prepare_history()
+                self.bookmarks[idx]["level"] = next_lv
+                self._bookmarks_modified = True
+                self.dirty = True
+                self._commit_history("調整書籤層級", f"「{self.bookmarks[idx]['title']}」· 第 {next_lv + 1} 層")
+                return self.get_state()
+
+            raise PDFEngineError(f"不支援的書籤操作：{action}")
 
     def jump_history(self, index: int) -> dict[str, Any]:
         with self._lock:
@@ -516,7 +687,11 @@ class DocumentSession:
             self._remember_clean_layout()
             self._history_index = target
             self.revision += 1
-            self.pages = copy.deepcopy(self._history[target]["pages"])
+            entry = self._history[target]
+            self.pages = copy.deepcopy(entry["pages"])
+            if "bookmarks" in entry:
+                self.bookmarks = copy.deepcopy(entry["bookmarks"])
+                self._bookmarks_modified = bool(entry.get("bookmarks_modified", False))
             self.dirty = self._layout() != self._clean_layout
             return self.get_state()
 
@@ -583,16 +758,20 @@ class DocumentSession:
             sources_copy = dict(self.sources)
             plan_copy = copy.deepcopy(self.pages)
             pw_copy = dict(self.source_passwords)
+            bookmarks_copy = copy.deepcopy(self.bookmarks) if (self._bookmarks_modified or self.bookmarks) else None
 
         result = assemble_document(
             sources_copy,
             plan_copy,
             output_path,
             source_passwords=pw_copy,
+            bookmarks=bookmarks_copy,
         )
         if mark_clean:
             with self._lock:
                 self.dirty = False
+                self._bookmarks_modified = False
+                self._clean_layout = self._layout()
                 self.untitled = False
                 self.origin_path = str(Path(output_path).resolve())
                 self.doc_name = Path(output_path).name
