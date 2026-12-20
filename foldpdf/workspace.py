@@ -36,9 +36,14 @@ def _write(path: Path, value):
 
 def _preferences(data):
     clean = {}
-    for key in ("compact", "rightOpen", "skipClose", "motion", "recovery", "remember"):
+    for key in (
+        "compact", "rightOpen", "skipClose", "motion", "recovery", "remember",
+        "ocrEnabled", "lowMemoryPreview", "disableThumbnails", "readerTextLayer", "skipSplash",
+    ):
         if type(data.get(key)) is bool:
             clean[key] = data[key]
+    if type(data.get("historyLimit")) is int and data["historyLimit"] in (1, 10, 40):
+        clean["historyLimit"] = data["historyLimit"]
     for key, low, high in (("railWidth", 150, 360), ("drawerWidth", 260, 560)):
         if type(data.get(key)) is int:
             clean[key] = max(low, min(high, data[key]))
@@ -109,6 +114,20 @@ class Workspace:
                 for ident in list(self.active):
                     self.delete(ident)
             return prefs
+
+    def recovery_stats(self) -> dict[str, int]:
+        with self.lock:
+            files = 0
+            total_bytes = 0
+            if self.backups.is_dir():
+                for entry in self.backups.iterdir():
+                    if entry.is_file():
+                        files += 1
+                        try:
+                            total_bytes += entry.stat().st_size
+                        except OSError:
+                            pass
+            return {"files": files, "bytes": total_bytes}
 
     def remember(self, path):
         # A history write failure must never prevent a document from opening.

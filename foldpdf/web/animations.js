@@ -7,6 +7,7 @@
 (() => {
   let themeMode = window.__FOLDPDF_BOOTSTRAP__?.themeMode || "system";
   let motion = window.__FOLDPDF_BOOTSTRAP__?.preferences?.motion;
+  let skipSplash = Boolean(window.__FOLDPDF_BOOTSTRAP__?.preferences?.skipSplash);
 
   const FEEDBACK_SVGS = {
     open: `
@@ -86,31 +87,48 @@
   let splashDismissed = false;
   const splashStartAt = performance.now();
 
+  function isSkipSplash() {
+    return Boolean(skipSplash);
+  }
+
+  function applySkipSplash(enabled) {
+    skipSplash = Boolean(enabled);
+  }
+
   function dismissSplashWhenReady(readyPromise) {
     const overlay = document.getElementById("splash-overlay");
     if (!overlay) return;
 
-    const finish = () => {
+    const finish = (instant = false) => {
       if (splashDismissed) return;
       splashDismissed = true;
       overlay.classList.add("fade-out");
+      if (instant || skipSplash) {
+        overlay.classList.add("hidden");
+        return;
+      }
       setTimeout(() => overlay.classList.add("hidden"), isReducedMotion() ? 20 : 200);
     };
 
+    if (skipSplash) {
+      finish(true);
+      return;
+    }
+
     // Never block user interaction: clicking dismisses immediately
-    overlay.addEventListener("click", finish, { once: true });
+    overlay.addEventListener("click", () => finish(false), { once: true });
 
     Promise.resolve(readyPromise)
       .catch(() => {})
       .finally(() => {
-        if (isReducedMotion()) {
-          finish();
+        if (isReducedMotion() || skipSplash) {
+          finish(skipSplash);
           return;
         }
         // Keep total splash within 800-1200ms without adding unnecessary delay if init took longer
         const elapsed = performance.now() - splashStartAt;
         const remaining = Math.max(0, Math.min(920 - elapsed, 920));
-        setTimeout(finish, remaining);
+        setTimeout(() => finish(false), remaining);
       });
   }
 
@@ -162,6 +180,8 @@
     resolveTheme,
     isReducedMotion,
     applyReducedMotion,
+    isSkipSplash,
+    applySkipSplash,
     dismissSplashWhenReady,
     replaySplashPreview,
     showFeedback,

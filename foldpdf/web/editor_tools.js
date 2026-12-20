@@ -258,10 +258,24 @@
     return { drafts: ed.drafts.map(d => ({ ...d })), redactions: ed.redactions.map(d => ({ ...d })) };
   }
 
+  let maxDraftHistory = 50;
+
+  function setHistoryLimit(limit) {
+    const n = Number(limit);
+    maxDraftHistory = n === 1 ? 1 : n === 10 ? 10 : 50;
+    let trimmed = false;
+    while (undo.length > maxDraftHistory) {
+      undo.shift();
+      historyOffset++;
+      trimmed = true;
+    }
+    if (trimmed) renderHistory();
+  }
+
   function checkpoint(label = TYPE_LABELS[ed.mode] || "修改批註", detail = "") {
     const time = new Date().toTimeString().slice(0, 8);
     undo.push({ before: snapshot(), label, detail, time });
-    if (undo.length > 50) {
+    while (undo.length > maxDraftHistory) {
       undo.shift();
       historyOffset++;
     }
@@ -2930,7 +2944,7 @@
       bindControls();
       loadFontCatalog(false);
     },
-    editedLines, replaceLines,
+    editedLines, replaceLines, setHistoryLimit,
     activateTab, recoverySnapshot, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,

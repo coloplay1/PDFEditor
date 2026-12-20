@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.13",
+    version: "0.9.14",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -45,6 +45,17 @@
     },
   };
 
+  const ADVANCED_DEFAULTS = {
+    ocrEnabled: true,
+    lowMemoryPreview: false,
+    disableThumbnails: false,
+    readerTextLayer: true,
+    historyLimit: 40,
+    recovery: true,
+    motion: false,
+    skipSplash: false,
+  };
+
   const state = {
     centerView: "home", // home | tools | reader | organize
     leftOpen: false,    // collapsed by default like Acrobat DC for maximum reading space
@@ -54,6 +65,16 @@
     rightRailWidth: Math.max(150, Math.min(360, prefs.railWidth || 212)),
     rightDrawerWidth: Math.max(260, Math.min(560, prefs.drawerWidth || 344)),
     activeDrawer: null, // null -> show vertical tool rail; string -> show drawer
+    advanced: {
+      ocrEnabled: prefs.ocrEnabled !== false,
+      lowMemoryPreview: Boolean(prefs.lowMemoryPreview),
+      disableThumbnails: Boolean(prefs.disableThumbnails),
+      readerTextLayer: prefs.readerTextLayer !== false,
+      historyLimit: [1, 10, 40].includes(prefs.historyLimit) ? prefs.historyLimit : 40,
+      recovery: prefs.recovery !== false,
+      motion: typeof prefs.motion === "boolean" ? prefs.motion : Boolean(Anim?.isReducedMotion?.()),
+      skipSplash: Boolean(prefs.skipSplash),
+    },
     tabs: [],
     activeTabId: null,
     pendingCloseTabId: null,
@@ -906,9 +927,17 @@
       return;
     }
 
+    const disableThumbs = Boolean(state.advanced?.disableThumbnails);
+    if (disableThumbs) {
+      const banner = document.createElement("div");
+      banner.className = "thumb-disabled-banner";
+      banner.textContent = "已在「檔案 → 進階」停用縮圖預覽，改以輕量頁碼清單顯示以節省記憶體。";
+      list.appendChild(banner);
+    }
+
     state.doc.pages.forEach((page, idx) => {
       const item = document.createElement("div");
-      item.className = "thumb-item" + (page.uid === state.currentUid ? " active" : "");
+      item.className = "thumb-item" + (disableThumbs ? " thumb-compact" : "") + (page.uid === state.currentUid ? " active" : "");
       item.draggable = true;
       item.title = "拖曳排序或拖至其他分頁複製";
       item.dataset.uid = page.uid;
@@ -917,10 +946,13 @@
       const rotText = page.rotation ? ` • ${page.rotation}°` : "";
       const blankText = page.is_blank ? "（空白）" : "";
       const lazyAttr = state.leftOpen && idx < 10 ? "" : 'loading="lazy"';
-      item.innerHTML = `
-        <div class="thumb-img-wrap">
+      const thumbImgHtml = disableThumbs
+        ? ""
+        : `<div class="thumb-img-wrap">
           <img draggable="false" ${lazyAttr} src="${pageRenderUrl(page.uid, 0.36, page.rotation)}" alt="第 ${page.page_number} 頁" />
-        </div>
+        </div>`;
+      item.innerHTML = `
+        ${thumbImgHtml}
         <div class="thumb-meta">
           <label>
             <input type="checkbox" class="thumb-check" ${checked} />
@@ -1264,7 +1296,8 @@
       $("zoom-select").value = String(nearest);
     }
 
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const lowMem = Boolean(state.advanced?.lowMemoryPreview);
+    const dpr = lowMem ? 1 : Math.min(2, window.devicePixelRatio || 1);
     const total = state.doc.page_count;
     const activeIdx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
 
@@ -1275,7 +1308,9 @@
       const pageZoom = state.zoomMode === "custom" ? state.zoom : computeEffectiveZoom(page);
       const dispW = Math.max(120, Math.round(page.width * pageZoom));
       const dispH = Math.max(120, Math.round(page.height * pageZoom));
-      const renderScale = Math.min(3.0, Math.max(0.7, pageZoom * 1.25 * dpr));
+      const renderScale = lowMem
+        ? Math.min(1.75, Math.max(0.7, pageZoom))
+        : Math.min(3.0, Math.max(0.7, pageZoom * 1.25 * dpr));
       const url = pageRenderUrl(page.uid, renderScale, page.rotation);
 
       const item = document.createElement("div");
@@ -1342,7 +1377,7 @@
             }
           }
         },
-        { root: container, rootMargin: "900px 0px", threshold: 0 }
+        { root: container, rootMargin: lowMem ? "350px 0px" : "900px 0px", threshold: 0 }
       );
       for (const item of stack.children) state.readerObserver.observe(item);
     } else {
@@ -1808,9 +1843,13 @@
       $("info-font").textContent = `繁中字型：${info.font_info || "預設"}`;
       const ocrInfo = $("info-ocr");
       if (ocrInfo) {
-        ocrInfo.textContent = info.ocr_available
-          ? "離線 OCR：RapidOCR（PP-OCRv6）已就緒"
-          : "離線 OCR：缺少 RapidOCR、ONNX Runtime 或本機模型";
+        if (!state.advanced.ocrEnabled) {
+          ocrInfo.textContent = "離線 OCR：已在「檔案 → 進階」中停用";
+        } else {
+          ocrInfo.textContent = info.ocr_available
+            ? "離線 OCR：RapidOCR（PP-OCRv6）已就緒"
+            : "離線 OCR：缺少 RapidOCR、ONNX Runtime 或本機模型";
+        }
       }
       $("info-msoffice").textContent = info.office.ms_office_available
         ? "MS Office：已偵測可用"
@@ -1828,6 +1867,170 @@
       });
     } catch (err) {
       toast(err.message, "error");
+    }
+  }
+
+  // --- Office-Style File -> Advanced Options ---
+  function syncOcrUiState() {
+    const enabled = state.advanced.ocrEnabled !== false;
+    const runBtn = $("btn-run-ocr");
+    if (runBtn) {
+      runBtn.disabled = !enabled;
+      runBtn.textContent = enabled ? "開始離線 OCR 辨識" : "離線 OCR 已在「檔案 → 進階」中停用";
+    }
+    const ocrInfo = $("info-ocr");
+    if (ocrInfo && !enabled) {
+      ocrInfo.textContent = "離線 OCR：已在「檔案 → 進階」中停用";
+    }
+  }
+
+  function applyAdvancedRuntime({ prev = null } = {}) {
+    const adv = state.advanced;
+    if (Anim) {
+      Anim.applyReducedMotion(adv.motion);
+      Anim.applySkipSplash(adv.skipSplash);
+    }
+    const motionChk = $("chk-reduced-motion");
+    if (motionChk) motionChk.checked = Boolean(adv.motion);
+    const recChk = $("pref-recovery");
+    if (recChk) recChk.checked = Boolean(adv.recovery);
+    if (Editor?.setHistoryLimit) Editor.setHistoryLimit(adv.historyLimit);
+    if (reader?.setTextLayerEnabled) reader.setTextLayerEnabled(adv.readerTextLayer);
+    syncOcrUiState();
+
+    if (prev) {
+      if (prev.disableThumbnails !== adv.disableThumbnails) {
+        if (adv.disableThumbnails && state.leftOpen) setLeftOpen(false);
+        if (state.doc.has_document) renderThumbnails();
+      }
+      if (prev.lowMemoryPreview !== adv.lowMemoryPreview && state.doc.has_document && state.centerView === "reader") {
+        renderMainPreview(false, { scrollToCurrent: true });
+      }
+      if (prev.ocrEnabled !== adv.ocrEnabled) {
+        refreshSystemInfo();
+      }
+    }
+  }
+
+  function renderAdvancedStats(perf) {
+    if (!perf) return;
+    const cacheEl = $("adv-stat-cache");
+    const ocrEl = $("adv-stat-ocr");
+    const recEl = $("adv-stat-recovery");
+    if (cacheEl) {
+      const lim = perf.limits || {};
+      const maxMb = lim.max_render_bytes ? Math.round(lim.max_render_bytes / (1024 * 1024)) : 64;
+      cacheEl.textContent = `${perf.cache_items || 0} 張 · ${formatBytes(perf.cache_bytes || 0)}（上限 ${maxMb} MB）`;
+    }
+    if (ocrEl) {
+      if (!perf.ocr_enabled) ocrEl.textContent = "已停用（未載入）";
+      else if (perf.ocr_loaded) ocrEl.textContent = "已載入記憶體";
+      else if (perf.ocr_available) ocrEl.textContent = "待命（尚未載入）";
+      else ocrEl.textContent = "未安裝模型";
+    }
+    if (recEl) {
+      recEl.textContent = `${perf.recovery_files || 0} 份 · ${formatBytes(perf.recovery_bytes || 0)}`;
+    }
+  }
+
+  async function refreshAdvancedStats() {
+    try {
+      const perf = await apiGet("/api/workspace/performance");
+      renderAdvancedStats(perf);
+    } catch {
+      /* Dialog stays usable even if stats call fails. */
+    }
+  }
+
+  function syncAdvancedForm(values = state.advanced) {
+    $("adv-ocr-enabled").checked = values.ocrEnabled !== false;
+    $("adv-low-mem").checked = Boolean(values.lowMemoryPreview);
+    $("adv-disable-thumbs").checked = Boolean(values.disableThumbnails);
+    $("adv-reader-text").checked = values.readerTextLayer !== false;
+    $("adv-history-limit").value = String([1, 10, 40].includes(Number(values.historyLimit)) ? values.historyLimit : 40);
+    $("adv-recovery").checked = values.recovery !== false;
+    $("adv-reduced-motion").checked = Boolean(values.motion);
+    $("adv-skip-splash").checked = Boolean(values.skipSplash);
+  }
+
+  function readAdvancedForm() {
+    const limit = parseInt($("adv-history-limit").value, 10);
+    return {
+      ocrEnabled: $("adv-ocr-enabled").checked,
+      lowMemoryPreview: $("adv-low-mem").checked,
+      disableThumbnails: $("adv-disable-thumbs").checked,
+      readerTextLayer: $("adv-reader-text").checked,
+      historyLimit: [1, 10, 40].includes(limit) ? limit : 40,
+      recovery: $("adv-recovery").checked,
+      motion: $("adv-reduced-motion").checked,
+      skipSplash: $("adv-skip-splash").checked,
+    };
+  }
+
+  function openAdvancedDialog() {
+    const dlg = $("advanced-dialog");
+    if (!dlg) return;
+    // Pull live state of shared checkboxes from right settings drawer in case changed there.
+    const recChk = $("pref-recovery");
+    if (recChk) state.advanced.recovery = recChk.checked;
+    if (Anim) state.advanced.motion = Anim.isReducedMotion();
+    syncAdvancedForm(state.advanced);
+    const releaseStatus = $("adv-release-status");
+    if (releaseStatus) releaseStatus.textContent = "";
+    document.querySelectorAll(".adv-nav-item").forEach((b, i) => b.classList.toggle("active", i === 0));
+    const body = $("adv-body");
+    if (body) body.scrollTop = 0;
+    if (!dlg.open) dlg.showModal();
+    refreshAdvancedStats();
+  }
+
+  async function saveAdvancedFromDialog() {
+    const prev = { ...state.advanced };
+    const next = readAdvancedForm();
+    const saveBtn = $("adv-save");
+    saveBtn.disabled = true;
+    try {
+      const res = await apiPost("/api/workspace/settings", next);
+      Object.assign(prefs, res.preferences || next);
+      state.advanced = { ...next };
+      applyAdvancedRuntime({ prev });
+      if (res.performance) renderAdvancedStats(res.performance);
+      if (prev.historyLimit !== next.historyLimit && state.doc.has_document) {
+        const fresh = await apiGet("/api/state");
+        if (fresh?.document?.has_document) {
+          state.doc.history = fresh.document.history;
+          state.doc.history_index = fresh.document.history_index;
+          state.doc.can_undo = fresh.document.can_undo;
+          state.doc.can_redo = fresh.document.can_redo;
+          syncEditControls();
+          renderDocHistory();
+        }
+      }
+      $("advanced-dialog").close();
+      toast("已儲存進階效能與資源設定。", "success");
+    } catch (err) {
+      toast(err.message || "無法儲存進階設定。", "error");
+    } finally {
+      saveBtn.disabled = false;
+    }
+  }
+
+  async function releaseMemoryNow() {
+    const btn = $("adv-release-mem");
+    const statusEl = $("adv-release-status");
+    btn.disabled = true;
+    try {
+      const res = await apiPost("/api/workspace/release_memory", {});
+      renderAdvancedStats(res.performance);
+      const parts = [`已清空預覽快取（${formatBytes(res.freed_cache_bytes || 0)}）`];
+      if (res.unloaded_ocr) parts.push("已卸載 OCR 模型");
+      const msg = parts.join("、") + "。";
+      if (statusEl) statusEl.textContent = msg;
+      toast(msg, "success");
+    } catch (err) {
+      toast(err.message || "釋放記憶體失敗。", "error");
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -2438,12 +2641,28 @@
     });
     $("chk-reduced-motion").addEventListener("change", (ev) => {
       if (!Anim) return;
+      state.advanced.motion = ev.target.checked;
       Anim.applyReducedMotion(ev.target.checked);
       workspace.savePrefs({ motion: ev.target.checked });
       toast(ev.target.checked ? "已啟用減少動態效果。" : "已恢復標準動態效果。");
     });
     $("btn-replay-splash").addEventListener("click", () => {
       if (Anim) Anim.replaySplashPreview();
+    });
+    $("btn-open-advanced")?.addEventListener("click", openAdvancedDialog);
+    $("adv-cancel")?.addEventListener("click", () => $("advanced-dialog").close());
+    $("adv-save")?.addEventListener("click", saveAdvancedFromDialog);
+    $("adv-reset")?.addEventListener("click", () => {
+      syncAdvancedForm(ADVANCED_DEFAULTS);
+      toast("已還原為預設選項，按「確定」後套用。");
+    });
+    $("adv-release-mem")?.addEventListener("click", releaseMemoryNow);
+    document.querySelectorAll(".adv-nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".adv-nav-item").forEach((b) => b.classList.toggle("active", b === btn));
+        const target = $(btn.dataset.advTarget);
+        if (target) target.scrollIntoView({ behavior: state.advanced.motion ? "auto" : "smooth", block: "start" });
+      });
     });
 
     // Open / Save / Print
@@ -3296,11 +3515,12 @@
   });
   const files = window.createFileMenu({
     state, BOOT, Editor, apiPost, toast, workspace, applyDocState, openNativeOrBrowserFile,
-    openRecent, openRightDrawer, requestCloseDocTab, saveCurrentDocument,
+    openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
     printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions,
     reopenTab, canReopen: () => closedTabs.length > 0,
   });
   applyRightPaneWidth();
+  applyAdvancedRuntime();
   syncThemeControls();
   syncCloseConfirmCheckbox();
   sendHeartbeat();

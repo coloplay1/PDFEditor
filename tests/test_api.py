@@ -528,3 +528,92 @@ def test_document_history_timeline_and_jump_api():
         assert err.value.code == 400
     finally:
         server.stop()
+
+
+def test_advanced_performance_settings_and_memory_release_api(tmp_path, monkeypatch):
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    server = FoldPDFServer()
+    app = server.app_state
+    base = server.start().rstrip("/")
+    try:
+        doc = app.open_bytes_in_new_tab(_make_pdf_bytes(3), "perf-demo.pdf")
+        uid1 = doc["pages"][0]["uid"]
+
+        # Render one page to populate the preview cache.
+        status, png, _ = _req(base + f"/api/doc/page/{uid1}/render?scale=1.0", app.token)
+        assert status == 200 and png.startswith(b"\x89PNG")
+
+        status, body, _ = _req(base + "/api/workspace/performance", app.token)
+        assert status == 200
+        perf = json.loads(body)
+        assert perf["cache_items"] >= 1 and perf["cache_bytes"] > 0
+        assert perf["ocr_enabled"] is True
+        assert perf["limits"]["max_history"] == 40
+        assert perf["limits"]["max_render_cache"] == 80
+
+        # Build 3 document history steps (4 total entries).
+        _req(base + "/api/doc/rotate", app.token, {"uids": [uid1], "delta": 90})
+        _req(base + "/api/doc/insert_blank", app.token, {"at_index": 1})
+        _req(base + "/api/doc/rotate", app.token, {"uids": [uid1], "delta": 90})
+        assert len(app.session.get_state()["history"]) == 4
+
+        # Apply strict low-resource settings via /api/workspace/settings.
+        status, body, _ = _req(
+            base + "/api/workspace/settings",
+            app.token,
+            {
+                "ocrEnabled": False,
+                "lowMemoryPreview": True,
+                "disableThumbnails": True,
+                "readerTextLayer": False,
+                "historyLimit": 1,
+                "skipSplash": True,
+                "motion": True,
+                "recovery": False,
+            },
+        )
+        assert status == 200
+        res = json.loads(body)
+        assert res["preferences"]["ocrEnabled"] is False
+        assert res["preferences"]["lowMemoryPreview"] is True
+        assert res["preferences"]["historyLimit"] == 1
+        assert res["performance"]["ocr_enabled"] is False
+        assert res["performance"]["limits"]["max_history"] == 1
+        assert res["performance"]["limits"]["max_render_cache"] == 20
+        assert res["performance"]["limits"]["max_render_bytes"] == 16 * 1024 * 1024
+
+        # Existing session history is trimmed immediately to 1 step (+ current = 2 rows).
+        trimmed = app.session.get_state()["history"]
+        assert len(trimmed) == 2
+        assert trimmed[0]["label"] == "最早保留的狀態"
+
+        # OCR tool and page OCR requests are blocked with a clear Traditional Chinese error.
+        with pytest.raises(urllib.error.HTTPError) as ocr_err:
+            _req(base + "/api/tools/ocr", app.token, {"preview_only": True})
+        assert ocr_err.value.code == 400
+        assert "檔案 → 進階" in ocr_err.value.read().decode("utf-8")
+
+        with pytest.raises(urllib.error.HTTPError) as tb_err:
+            _req(base + f"/api/doc/page/{uid1}/text_blocks?ocr=1", app.token)
+        assert tb_err.value.code == 400
+        assert "檔案 → 進階" in tb_err.value.read().decode("utf-8")
+
+        # Release memory clears preview cache across open tabs.
+        status, body, _ = _req(base + "/api/workspace/release_memory", app.token, {})
+        assert status == 200
+        released = json.loads(body)
+        assert released["freed_cache_bytes"] > 0
+        assert released["performance"]["cache_items"] == 0
+        assert released["performance"]["cache_bytes"] == 0
+    finally:
+        server.stop()
+
+    # Verify settings persist cleanly across restart into a new FoldPDFAppState.
+    restarted = FoldPDFAppState()
+    try:
+        assert restarted.is_ocr_enabled() is False
+        assert restarted.session_limits()["max_history"] == 1
+        assert restarted.session_limits()["max_render_cache"] == 20
+        assert restarted.session.max_history == 1
+    finally:
+        restarted.close()

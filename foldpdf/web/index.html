@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.13</span>
+        <span class="muted" id="app-version">v0.9.14</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -923,6 +923,7 @@
                 <label class="check-row"><input type="checkbox" id="chk-confirm-close-tab" /> 關閉未變更的分頁時也顯示提醒</label>
                 <label class="check-row"><input type="checkbox" id="chk-reduced-motion" /> 減少動態效果</label>
                 <button class="btn btn-secondary btn-block" id="btn-replay-splash">重播品牌啟動畫面</button>
+                <button class="btn btn-secondary btn-block" id="btn-open-advanced" style="margin-top:6px;">進階效能與資源設定…</button>
               </div>
 
               <div class="sub-card">
@@ -968,6 +969,124 @@
     <h3 id="info-title">文件資訊</h3>
     <dl id="info-fields"></dl>
     <form method="dialog" class="modal-actions"><button class="btn btn-primary">關閉</button></form>
+  </dialog>
+  <dialog id="advanced-dialog" class="modal-card advanced-modal" aria-labelledby="advanced-title">
+    <header class="adv-header">
+      <div>
+        <h3 id="advanced-title">進階選項</h3>
+        <p class="muted">管理效能、記憶體、OCR 引擎、閱讀負載與磁碟暫存，設定會自動儲存在本機。</p>
+      </div>
+    </header>
+    <div class="adv-layout">
+      <nav class="adv-nav" aria-label="進階設定分類">
+        <button type="button" class="adv-nav-item active" data-adv-target="adv-sec-perf">效能與算圖</button>
+        <button type="button" class="adv-nav-item" data-adv-target="adv-sec-reading">閱讀與歷史</button>
+        <button type="button" class="adv-nav-item" data-adv-target="adv-sec-visual">磁碟與視覺</button>
+        <button type="button" class="adv-nav-item" data-adv-target="adv-sec-maint">即時維護</button>
+      </nav>
+      <div class="adv-body" id="adv-body">
+        <section class="adv-section" id="adv-sec-perf">
+          <h4>效能與記憶體（高資源功能）</h4>
+          <label class="adv-option">
+            <input type="checkbox" id="adv-ocr-enabled" checked />
+            <span>
+              <strong>啟用離線 OCR 辨識引擎（RapidOCR）</strong>
+              <small>掃描檔辨識與單行重新辨識需要載入約 150～300 MB 模型；停用會立即卸載模型以釋放記憶體。</small>
+            </span>
+          </label>
+          <label class="adv-option">
+            <input type="checkbox" id="adv-low-mem" />
+            <span>
+              <strong>省記憶體預覽模式</strong>
+              <small>將每個分頁的頁面影像快取上限由 80 張／64 MiB 降為 20 張／16 MiB，停用高 DPI 倍頻算圖並縮小預載範圍。</small>
+            </span>
+          </label>
+          <label class="adv-option">
+            <input type="checkbox" id="adv-disable-thumbs" />
+            <span>
+              <strong>停用左側縮圖預覽</strong>
+              <small>左側頁籤改以輕量頁碼清單顯示，不載入縮圖圖片，開啟上百頁長文件時可大幅減少算圖與記憶體負擔。</small>
+            </span>
+          </label>
+        </section>
+
+        <section class="adv-section" id="adv-sec-reading">
+          <h4>閱讀與編輯負載</h4>
+          <label class="adv-option">
+            <input type="checkbox" id="adv-reader-text" checked />
+            <span>
+              <strong>啟用閱讀模式文字選取層</strong>
+              <small>允許在閱讀畫面直接拖選複製文字；關閉可減少捲動大型或複雜圖面時的 CPU 與記憶體消耗（搜尋與改字仍可使用）。</small>
+            </span>
+          </label>
+          <div class="adv-select-row">
+            <div>
+              <label for="adv-history-limit"><strong>編輯歷史紀錄步數上限</strong></label>
+              <small>控制每個分頁保留的復原／歷史時間軸步數，調低可進一步減少長文件結構快照佔用。</small>
+            </div>
+            <select id="adv-history-limit">
+              <option value="40">標準（40 步）</option>
+              <option value="10">精簡（10 步）</option>
+              <option value="1">最低（僅保留上一步）</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="adv-section" id="adv-sec-visual">
+          <h4>磁碟暫存與視覺特效</h4>
+          <label class="adv-option">
+            <input type="checkbox" id="adv-recovery" checked />
+            <span>
+              <strong>自動保留本機復原草稿</strong>
+              <small>編輯時自動於本機保留復原快照以防意外中斷；關閉後不會寫入磁碟草稿（同步右側設定）。</small>
+            </span>
+          </label>
+          <label class="adv-option">
+            <input type="checkbox" id="adv-reduced-motion" />
+            <span>
+              <strong>減少動畫效果</strong>
+              <small>停用介面轉場與操作微動畫，適合遠端桌面（RDP）或較舊規格電腦。</small>
+            </span>
+          </label>
+          <label class="adv-option">
+            <input type="checkbox" id="adv-skip-splash" />
+            <span>
+              <strong>跳過啟動展開動畫</strong>
+              <small>開啟 FoldPDF 時直接顯示工作視窗，不等待品牌啟動展開畫面。</small>
+            </span>
+          </label>
+        </section>
+
+        <section class="adv-section" id="adv-sec-maint">
+          <h4>即時資源狀態與維護</h4>
+          <div class="adv-stats-grid">
+            <div class="adv-stat-box">
+              <span class="muted">頁面預覽快取</span>
+              <strong id="adv-stat-cache">檢查中…</strong>
+            </div>
+            <div class="adv-stat-box">
+              <span class="muted">離線 OCR 引擎</span>
+              <strong id="adv-stat-ocr">檢查中…</strong>
+            </div>
+            <div class="adv-stat-box">
+              <span class="muted">本機復原草稿</span>
+              <strong id="adv-stat-recovery">檢查中…</strong>
+            </div>
+          </div>
+          <div class="adv-maint-actions">
+            <button type="button" class="btn btn-secondary" id="adv-release-mem">立即釋放記憶體與快取</button>
+            <span class="muted" id="adv-release-status"></span>
+          </div>
+        </section>
+      </div>
+    </div>
+    <footer class="adv-footer">
+      <button type="button" class="btn btn-ghost" id="adv-reset">還原預設值</button>
+      <div class="adv-footer-right">
+        <button type="button" class="btn btn-secondary" id="adv-cancel">取消</button>
+        <button type="button" class="btn btn-primary" id="adv-save">確定</button>
+      </div>
+    </footer>
   </dialog>
   <dialog id="word-dialog" class="modal-card" aria-labelledby="word-title">
     <header>

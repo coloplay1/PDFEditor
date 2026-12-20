@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import json
 import logging
 import mimetypes
@@ -31,10 +32,12 @@ from .editor_ops import (
     fill_form_fields,
     inspect_form_fields,
     is_ocr_available,
+    is_ocr_loaded,
     ocr_pdf_to_searchable,
     recognize_line,
     reader_text,
     search_pdf_text,
+    unload_ocr_engine,
 )
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
@@ -120,6 +123,9 @@ class FoldPDFAppState:
     DOWNLOAD_LIMIT = 30
     DOWNLOAD_IDLE_SECONDS = 24 * 60 * 60
 
+    LOW_MEM_CACHE_ITEMS = 20
+    LOW_MEM_CACHE_BYTES = 16 * 1024 * 1024
+
     def __init__(
         self,
         *,
@@ -129,8 +135,10 @@ class FoldPDFAppState:
     ) -> None:
         self.token = token or secrets.token_urlsafe(24)
         self._lock = threading.RLock()
+        self.workspace = Workspace(get_runtime_dir())
+        self.updates = Updates(self.workspace.root)
         first_id = f"tab_{uuid.uuid4().hex[:8]}"
-        self.tabs: OrderedDict[str, DocumentSession] = OrderedDict([(first_id, DocumentSession())])
+        self.tabs: OrderedDict[str, DocumentSession] = OrderedDict([(first_id, self.new_session())])
         self.active_tab_id: str = first_id
         self.merge_queue = MergeQueue()
         self.export_dir = Path(tempfile.mkdtemp(prefix="foldpdf_exports_"))
@@ -145,18 +153,85 @@ class FoldPDFAppState:
         self.last_event: dict[str, Any] = {}
         self.last_heartbeat: float = 0.0
         self.shutdown_event = threading.Event()
-        self.workspace = Workspace(get_runtime_dir())
-        self.updates = Updates(self.workspace.root)
         self.close_requested = threading.Event()
         self.exit_allowed = threading.Event()
         self.destroy_window = None
+
+    def is_ocr_enabled(self) -> bool:
+        return self.workspace.prefs.get("ocrEnabled", True) is not False
+
+    def session_limits(self) -> dict[str, int]:
+        prefs = self.workspace.prefs
+        low_mem = bool(prefs.get("lowMemoryPreview", False))
+        history_limit = prefs.get("historyLimit", DocumentSession.MAX_HISTORY)
+        if history_limit not in (1, 10, 40):
+            history_limit = DocumentSession.MAX_HISTORY
+        return {
+            "max_history": history_limit,
+            "max_render_cache": self.LOW_MEM_CACHE_ITEMS if low_mem else DocumentSession.MAX_RENDER_CACHE,
+            "max_render_bytes": self.LOW_MEM_CACHE_BYTES if low_mem else DocumentSession.MAX_RENDER_BYTES,
+        }
+
+    def new_session(self) -> DocumentSession:
+        sess = DocumentSession()
+        sess.apply_limits(**self.session_limits())
+        return sess
+
+    def apply_performance_prefs(self) -> dict[str, Any]:
+        limits = self.session_limits()
+        with self._lock:
+            sessions = list(self.tabs.values())
+        for sess in sessions:
+            sess.apply_limits(**limits)
+        if not self.is_ocr_enabled():
+            unload_ocr_engine()
+        return self.performance_stats()
+
+    def performance_stats(self) -> dict[str, Any]:
+        with self._lock:
+            sessions = list(self.tabs.values())
+        cache_items = 0
+        cache_bytes = 0
+        open_tabs = 0
+        for sess in sessions:
+            stats = sess.cache_stats()
+            cache_items += stats["items"]
+            cache_bytes += stats["bytes"]
+            if sess.tab_summary()["page_count"]:
+                open_tabs += 1
+        rec = self.workspace.recovery_stats()
+        return {
+            "cache_items": cache_items,
+            "cache_bytes": cache_bytes,
+            "open_tabs": open_tabs,
+            "ocr_available": is_ocr_available(),
+            "ocr_enabled": self.is_ocr_enabled(),
+            "ocr_loaded": is_ocr_loaded(),
+            "recovery_files": rec["files"],
+            "recovery_bytes": rec["bytes"],
+            "limits": self.session_limits(),
+        }
+
+    def release_memory(self) -> dict[str, Any]:
+        with self._lock:
+            sessions = list(self.tabs.values())
+        before_bytes = sum(sess.cache_stats()["bytes"] for sess in sessions)
+        for sess in sessions:
+            sess.release_previews()
+        unloaded_ocr = unload_ocr_engine()
+        gc.collect()
+        return {
+            "freed_cache_bytes": before_bytes,
+            "unloaded_ocr": unloaded_ocr,
+            "performance": self.performance_stats(),
+        }
 
     @property
     def session(self) -> DocumentSession:
         with self._lock:
             if self.active_tab_id not in self.tabs:
                 tid = f"tab_{uuid.uuid4().hex[:8]}"
-                self.tabs[tid] = DocumentSession()
+                self.tabs[tid] = self.new_session()
                 self.active_tab_id = tid
             return self.tabs[self.active_tab_id]
 
@@ -206,7 +281,7 @@ class FoldPDFAppState:
                     cur.dirty = True
                     st = cur.get_state()
                 return st
-            new_sess = DocumentSession()
+            new_sess = self.new_session()
             try:
                 st = new_sess.open_path(path, password=password, display_name=display_name)
                 if not display_name and not mark_dirty:
@@ -229,7 +304,7 @@ class FoldPDFAppState:
             cur = self.session
             if not cur.tab_summary()["page_count"]:
                 return cur.open_bytes(data, filename, password=password)
-            new_sess = DocumentSession()
+            new_sess = self.new_session()
             try:
                 st = new_sess.open_bytes(data, filename, password=password)
             except Exception:
@@ -479,8 +554,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         "shell_integration": get_shell_integration_status(),
                         "has_native_dialogs": bool(self.app_state.native_dialogs),
                         "ocr_available": is_ocr_available(),
+                        "ocr_enabled": self.app_state.is_ocr_enabled(),
+                        "ocr_loaded": is_ocr_loaded(),
                     }
                 )
+                return
+
+            if path == "/api/workspace/performance":
+                self._send_json(self.app_state.performance_stats())
                 return
 
             if path == "/api/fonts":
@@ -558,6 +639,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 idx = next((i for i, p in enumerate(st["pages"]) if p["uid"] == uid), -1)
                 if idx < 0:
                     self._send_json({"error": "找不到指定的頁面"}, status=404)
+                    return
+                use_ocr = "line" in query or query.get("ocr") == ["1"]
+                if use_ocr and not self.app_state.is_ocr_enabled():
+                    self._send_json(
+                        {"error": "已在「檔案 → 進階」中停用離線 OCR 引擎，請先重新啟用後再使用。"},
+                        status=400,
+                    )
                     return
                 snap = self.app_state.session.materialize_temp_pdf()
                 try:
@@ -736,7 +824,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 output = Path(folder) / "export.docx"
                 summary = word_export.export_docx(
                     snapshot, output, indices, mode=body.get("mode", "editable"),
-                    ocr=body.get("ocr", True), annotations=body.get("annotations") or [],
+                    ocr=bool(body.get("ocr", True)) and app.is_ocr_enabled(),
+                    annotations=body.get("annotations") or [],
                     progress=app.word,
                 )
                 app.word.update(len(indices))
@@ -770,7 +859,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             app = self.app_state
             ws = app.workspace
             if path == "/api/workspace/settings":
-                return {"preferences": ws.preferences(body)}
+                prefs = ws.preferences(body)
+                perf = app.apply_performance_prefs()
+                return {"preferences": prefs, "performance": perf}
+            if path == "/api/workspace/release_memory":
+                return app.release_memory()
             if path == "/api/workspace/stamps":
                 return {"stamps": ws.stamps(body)}
             if path == "/api/workspace/signature":
@@ -804,7 +897,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                             raise PDFEngineError("文件已開啟。")
                         ws.delete(ident)
                         return {"ok": True}
-                    restored = DocumentSession()
+                    restored = app.new_session()
                     try:
                         edits = ws.restore(ident, restored)
                     except Exception:
@@ -969,7 +1062,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 names = {s.doc_name.casefold() for s in app.tabs.values() if s.pages}
                 if app.session.pages:
                     app._activate_tab("tab_" + uuid.uuid4().hex[:8])
-                    app.tabs[app.active_tab_id] = DocumentSession()
+                    app.tabs[app.active_tab_id] = app.new_session()
                 name = "未命名文件.pdf"
                 number = 1
                 while name in names:
@@ -1350,6 +1443,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
     def _file_tool(self, path: str, body: dict[str, Any], session: DocumentSession, scratch: Path) -> dict[str, Any]:
         snap = scratch / "input.pdf"
         if path == "/api/tools/ocr":
+            if not self.app_state.is_ocr_enabled():
+                raise PDFEngineError("已在「檔案 → 進階」中停用離線 OCR 引擎，請先重新啟用後再使用。")
             with session._lock:
                 source_revision = session.revision
                 source_path = session.origin_path or session.ocr_source_path
