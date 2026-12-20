@@ -1,12 +1,13 @@
 """Build all FoldPDF brand vector (SVG), high-DPI PNG, and multi-size Windows ICO assets.
 
-Single source of truth for geometry and colors (loaded from brand/tokens.json).
+The document icon uses size-specific SVG masters in brand/. Rebuilding these
+assets requires Inkscape on PATH. The Windows build uses the checked-in ICO.
 Generates:
 - brand/Logo.svg
 - brand/Logo-light.svg
 - brand/Logo-dark.svg
 - brand/AppIcon.svg, brand/AppIcon.png, brand/AppIcon.ico (16..256px)
-- brand/PDF-FileIcon.svg, brand/PDF-FileIcon.png, brand/PDF-FileIcon.ico (16..256px)
+- brand/PDF-FileIcon.png, brand/PDF-FileIcon.ico (16..256px)
 - brand/favicon.ico (16..256px)
 - brand/SplashScreen.svg
 - brand/GitHub-Banner.svg, brand/GitHub-Banner.png
@@ -15,6 +16,8 @@ Generates:
 from __future__ import annotations
 
 import json
+import subprocess
+from io import BytesIO
 from pathlib import Path
 from typing import Iterable
 
@@ -153,24 +156,7 @@ def build_svgs() -> None:
     )
     (BRAND_DIR / "AppIcon.svg").write_text(app_icon_svg, encoding="utf-8")
 
-    # 5. PDF-FileIcon.svg (white folded-corner sheet + FoldPDF mark + PDF label)
-    pdf_file_svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FoldPDF File Icon">\n'
-        '  <defs>\n'
-        '    <filter id="docShadow" x="-10%" y="-10%" width="120%" height="120%">\n'
-        '      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0B2239" flood-opacity="0.14"/>\n'
-        '    </filter>\n'
-        '  </defs>\n'
-        f'  <path d="M96 36 H336 L432 132 V456 C432 470 420 482 406 482 H122 C108 482 96 470 96 456 Z" fill="{C_WHITE}" stroke="#DCE3EC" stroke-width="4" filter="url(#docShadow)"/>\n'
-        '  <path d="M336 36 V110 C336 122 346 132 358 132 H432 Z" fill="#E3E9F0"/>\n'
-        f'{_svg_mark_group(136, 124, 2.0)}\n'
-        f'  <text x="256" y="428" text-anchor="middle" font-family="\'Segoe UI Variable Display\', \'Segoe UI\', sans-serif" '
-        f'font-size="96" font-weight="800" letter-spacing="2" fill="{C_SECONDARY}">PDF</text>\n'
-        '</svg>\n'
-    )
-    (BRAND_DIR / "PDF-FileIcon.svg").write_text(pdf_file_svg, encoding="utf-8")
-
-    # 6. SplashScreen.svg (clean white Fluent splash card with brand progress bar)
+    # 5. SplashScreen.svg (clean white Fluent splash card with brand progress bar)
     splash_svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 340" width="640" height="340" role="img" aria-label="FoldPDF Splash Screen">\n'
         f'  <rect x="8" y="8" width="624" height="324" rx="16" fill="{C_WHITE}" stroke="#DCE3EC" stroke-width="2"/>\n'
@@ -184,7 +170,7 @@ def build_svgs() -> None:
     )
     (BRAND_DIR / "SplashScreen.svg").write_text(splash_svg, encoding="utf-8")
 
-    # 7. GitHub-Banner.svg (1280x420 dark navy + faceted mint/peacock folds on right)
+    # 6. GitHub-Banner.svg (1280x420 dark navy + faceted mint/peacock folds on right)
     banner_svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-label="FoldPDF GitHub Banner">\n'
         '  <defs>\n'
@@ -231,58 +217,21 @@ def _render_app_icon(size: int) -> Image.Image:
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def _render_pdf_file_icon(size: int) -> Image.Image:
-    """Render crisp supersampled PDF-FileIcon (rounded white folded sheet + FoldPDF mark + PDF text)."""
-    ss = 4
-    w = size * ss
-    img = Image.new("RGBA", (w, w), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
+def _document_png(size: int) -> bytes:
+    """Use the hand-aligned 16/24 px masters for Explorer's compact views."""
+    source = BRAND_DIR / (f"PDF-FileIcon-{size}.svg" if size in (16, 24) else "PDF-FileIcon.svg")
+    return subprocess.run(
+        ["inkscape", str(source), "--export-type=png", f"--export-width={size}", "--export-filename=-"],
+        check=True, stdout=subprocess.PIPE,
+    ).stdout
 
-    s = w / 512.0
-    left, top, right, bottom = 92 * s, 32 * s, 428 * s, 480 * s
-    fold = 96 * s
-    r = int(28 * s)
 
-    # Rounded white document base
-    sheet = Image.new("RGBA", (w, w), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sheet)
-    sd.rounded_rectangle(
-        [left, top, right, bottom],
-        radius=r,
-        fill=_hex_rgba(C_WHITE),
-        outline=_hex_rgba("#CBD5E1"),
-        width=max(2, int(4 * s)),
-    )
-    # Cut out the top-right triangle cleanly along the exact fold diagonal
-    mask = Image.new("L", (w, w), 255)
-    md = ImageDraw.Draw(mask)
-    md.polygon([(right - fold, 0), (w, 0), (w, top + fold), (right, top + fold), (right - fold, top)], fill=0)
-    sheet.putalpha(Image.composite(sheet.getchannel("A"), Image.new("L", (w, w), 0), mask))
-    img.alpha_composite(sheet)
+def build_document_icon() -> None:
+    def frame(size: int) -> Image.Image:
+        return Image.open(BytesIO(_document_png(size)))
 
-    draw = ImageDraw.Draw(img)
-    # Crisp folded corner flap with subtle inner bevel
-    flap_poly = [
-        (right - fold, top),
-        (right, top + fold),
-        (right - fold, top + fold),
-    ]
-    draw.polygon(flap_poly, fill=_hex_rgba("#DCE4EE"))
-    draw.line([(right - fold, top), (right, top + fold)], fill=_hex_rgba("#CBD5E1"), width=max(2, int(3 * s)))
-
-    # FoldPDF mark centered in upper-middle area
-    _draw_mark_pil(draw, ox=140 * s, oy=116 * s, scale=1.96 * s)
-
-    # Bold peacock-green 'PDF' text (skip tiny unreadable text at 16px, keep clean mark)
-    if size >= 24:
-        font = _load_bold_font(max(12, int(92 * s)))
-        bbox = draw.textbbox((0, 0), "PDF", font=font)
-        tw = bbox[2] - bbox[0]
-        tx = (left + right - tw) / 2.0 - bbox[0]
-        ty = 344 * s - bbox[1]
-        draw.text((tx, ty), "PDF", fill=_hex_rgba(C_SECONDARY), font=font)
-
-    return img.resize((size, size), Image.Resampling.LANCZOS)
+    _save_multi_size_ico(frame, BRAND_DIR / "PDF-FileIcon.ico")
+    (BRAND_DIR / "PDF-FileIcon.png").write_bytes(_document_png(512))
 
 
 def _render_favicon_icon(size: int) -> Image.Image:
@@ -336,9 +285,7 @@ def build_rasters_and_icos() -> None:
     _render_app_icon(512).save(BRAND_DIR / "AppIcon.png", format="PNG")
     _save_multi_size_ico(_render_app_icon, BRAND_DIR / "AppIcon.ico")
 
-    # PDF-FileIcon.png (512px) & PDF-FileIcon.ico (16..256px)
-    _render_pdf_file_icon(512).save(BRAND_DIR / "PDF-FileIcon.png", format="PNG")
-    _save_multi_size_ico(_render_pdf_file_icon, BRAND_DIR / "PDF-FileIcon.ico")
+    build_document_icon()
 
     # favicon.ico (16..256px)
     _save_multi_size_ico(_render_favicon_icon, BRAND_DIR / "favicon.ico")

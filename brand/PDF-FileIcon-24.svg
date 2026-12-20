@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="FoldPDF PDF document">
+  <path fill="#B7C4D2" d="M3 3Q3 0 6 0H15L21 6V21Q21 24 18 24H6Q3 24 3 21Z"/>
+  <path fill="#FFFFFF" d="M4 3Q4 1 6 1H15L20 6V21Q20 23 18 23H6Q4 23 4 21Z"/>
+  <path fill="#DCE4EE" d="M15 1L20 6H15Z"/>
+  <path fill="#00B8A5" d="M8 4L12 6.3V12L8 9.7Z"/>
+  <path fill="#00695F" d="M12 6.3L16 4V9.7L12 12Z"/>
+  <path fill="#FFFFFF" d="M9 6L11.4 7.3V8.2L9.9 7.4V8.1L11 8.7V9.6L9.9 9V10.2L9 9.7Z"/>
+  <rect x="2" y="13" width="20" height="9" rx="2" fill="#CF102A"/>
+  <g fill="#FFFFFF" fill-rule="evenodd">
+    <path d="M4 14H7Q9 14 9 16.5T7 19H6V21H4ZM6 15.5V17.5H7Q8 16.5 7 15.5Z"/>
+    <path d="M10 14H12Q15 14 15 17.5T12 21H10ZM12 15.5V19.5Q13.5 19.5 13.5 17.5T12 15.5Z"/>
+    <path d="M16 14H20V16H18V17H20V18.5H18V21H16Z"/>
+  </g>
+</svg>

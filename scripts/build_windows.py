@@ -79,6 +79,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+ChangesAssociations=yes
 DisableProgramGroupPage=yes
 
 [Languages]
@@ -100,6 +101,19 @@ Name: "{{autodesktop}}\\{APP_NAME}"; Filename: "{{app}}\\{APP_NAME}.exe"; Tasks:
 Name: "{{usersendto}}\\FoldPDF 合併成 PDF"; Filename: "{{app}}\\{APP_NAME}.exe"; Parameters: "--merge"; IconFilename: "{{app}}\\{APP_NAME}.exe"; Tasks: sendto
 
 [Registry]
+; Register an available PDF handler without assigning the user's default.
+Root: HKA; Subkey: "Software\\Classes\\FoldPDF.Document"; ValueType: string; ValueName: ""; ValueData: "PDF 文件 (FoldPDF)"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\\Classes\\FoldPDF.Document\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\PDF-FileIcon.ico"",0"
+Root: HKA; Subkey: "Software\\Classes\\FoldPDF.Document\\shell\\open\\command"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\{APP_NAME}.exe"" --open ""%1"""
+Root: HKA; Subkey: "Software\\Classes\\.pdf\\OpenWithProgids"; ValueType: string; ValueName: "FoldPDF.Document"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\\FoldPDF\\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{APP_NAME}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\\FoldPDF\\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "離線檢視與編輯 PDF 文件"
+Root: HKA; Subkey: "Software\\FoldPDF\\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{{app}}\\{APP_NAME}.exe"",0"
+Root: HKA; Subkey: "Software\\FoldPDF\\Capabilities\\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "FoldPDF.Document"
+Root: HKA; Subkey: "Software\\RegisteredApplications"; ValueType: string; ValueName: "FoldPDF"; ValueData: "Software\\FoldPDF\\Capabilities"; Flags: uninsdeletevalue
+; Older installs selected via Browse may use the executable as the ProgID.
+Root: HKA; Subkey: "Software\\Classes\\Applications\\FoldPDF.exe\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\PDF-FileIcon.ico"",0"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: MatchesExistingFoldPDF
+
 ; 1. Open & edit .pdf files with FoldPDF
 Root: HKCU; Subkey: "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\FoldPDF.Open"; ValueType: string; ValueName: ""; ValueData: "使用 FoldPDF 開啟與編輯"; Flags: uninsdeletekey; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\FoldPDF.Open"; ValueType: string; ValueName: "Icon"; ValueData: """{{app}}\\{APP_NAME}.exe"",0"; Tasks: contextmenu
@@ -118,6 +132,21 @@ Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge\\command
 
 [Run]
 Filename: "{{app}}\\{APP_NAME}.exe"; Description: "安裝完成後立即啟動 {APP_NAME}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function MatchesExistingFoldPDF: Boolean;
+var
+  Command, Exe: String;
+begin
+  Result := False;
+  if RegValueExists(HKEY_AUTO, 'Software\\Classes\\Applications\\FoldPDF.exe\\DefaultIcon', '') then Exit;
+  Result := RegQueryStringValue(HKEY_AUTO, 'Software\\Classes\\Applications\\FoldPDF.exe\\shell\\open\\command', '', Command);
+  if not Result then Exit;
+  Exe := ExpandConstant('{{app}}\\{APP_NAME}.exe');
+  Command := Trim(Command) + ' ';
+  Result := (CompareText(Copy(Command, 1, Length(Exe) + 3), '"' + Exe + '" ') = 0)
+         or (CompareText(Copy(Command, 1, Length(Exe) + 1), Exe + ' ') = 0);
+end;
 '''
 
     iss_path = ROOT / "build" / "foldpdf_generated.iss"

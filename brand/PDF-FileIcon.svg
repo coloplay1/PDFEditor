@@ -1,16 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FoldPDF File Icon">
-  <defs>
-    <filter id="docShadow" x="-10%" y="-10%" width="120%" height="120%">
-      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0B2239" flood-opacity="0.14"/>
-    </filter>
-  </defs>
-  <path d="M96 36 H336 L432 132 V456 C432 470 420 482 406 482 H122 C108 482 96 470 96 456 Z" fill="#FFFFFF" stroke="#DCE3EC" stroke-width="4" filter="url(#docShadow)"/>
-  <path d="M336 36 V110 C336 122 346 132 358 132 H432 Z" fill="#E3E9F0"/>
-  <g id="foldpdf-mark" transform="translate(136 124) scale(2)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FoldPDF PDF document">
+  <path d="M116 26H334L426 118V456A30 30 0 0 1 396 486H116A30 30 0 0 1 86 456V56A30 30 0 0 1 116 26Z" fill="#FFFFFF" stroke="#B7C4D2" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M332 29V108Q332 120 344 120H423Z" fill="#DCE4EE"/>
+  <g id="foldpdf-mark" transform="translate(142 98) scale(1.9)">
     <polygon points="14,18 60,44 60,104 14,78" fill="#00B8A5"/>
     <polygon points="60,44 106,18 106,78 60,104" fill="#00695F"/>
     <polygon points="24.12,35.72 50.8,50.8 50.8,59.2 31.02,48.02 31.02,55.22 45.28,63.28 45.28,71.08 31.02,63.02 31.02,76.22 24.12,72.32" fill="#FFFFFF"/>
     <polygon points="58.5,43.15 60,44 61.5,43.15 60.25,103.85 59.75,103.85" fill="#FFFFFF"/>
   </g>
-  <text x="256" y="428" text-anchor="middle" font-family="'Segoe UI Variable Display', 'Segoe UI', sans-serif" font-size="96" font-weight="800" letter-spacing="2" fill="#00695F">PDF</text>
+  <rect x="70" y="320" width="372" height="132" rx="26" fill="#CF102A"/>
+  <g fill="#FFFFFF" fill-rule="evenodd" aria-label="PDF">
+    <path d="M125 340H166C212 340 212 404 166 404H150V432H125ZM150 361V383H164C179 383 179 361 164 361Z"/>
+    <path d="M215 340H252C316 340 316 432 252 432H215ZM240 362V410H251C282 410 282 362 251 362Z"/>
+    <path d="M316 340H387V362H341V377H382V398H341V432H316Z"/>
+  </g>
 </svg>

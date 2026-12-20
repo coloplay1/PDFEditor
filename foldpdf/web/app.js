@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.10",
+    version: "0.9.11",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -10,7 +10,7 @@
   const Editor = window.FoldPDFEditor;
 
   const DRAWER_TITLES = {
-    annotate: "批註與簽核",
+    annotate: "印章與簽核",
     history: "歷史紀錄",
     forms: "表單填寫",
     redact: "敏感資料塗黑",
@@ -186,7 +186,7 @@
   }
 
   async function apiPost(path, payload = {}) {
-    if (path.startsWith("/api/tabs/") || payload.new_tab || path === "/api/doc/new" ||
+    if (path.startsWith("/api/tabs/") || payload.new_tab || path === "/api/doc/new" || path === "/api/tools/ocr" ||
         path === "/api/workspace/exit") await flushPosition();
     // Operations on the PDF must see what the reader shows. Committing the
     // overlays replaces page IDs, so remap any page references by position.
@@ -196,7 +196,10 @@
     if (needsDocument && state.activeTabId) {
       payload = { expected_tab_id: state.activeTabId, ...payload };
     }
-    if (needsDocument && Editor?.pending().total) {
+    if (path === "/api/tools/ocr") {
+      if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
+      payload = { ...payload, revision: state.doc.revision, annotations: Editor.annotationPayload() };
+    } else if (needsDocument && Editor?.pending().total) {
       if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
       const tab = state.activeTabId;
       const pages = state.doc.pages;
@@ -417,7 +420,7 @@
   }
 
   function isCloseConfirmDisabled() {
-    return !!prefs.skipClose;
+    return prefs.skipClose !== false;
   }
 
   function syncCloseConfirmCheckbox() {
@@ -427,13 +430,11 @@
 
   function requestCloseDocTab(tabId) {
     const tab = (state.tabs || []).find((t) => t.tab_id === tabId);
-    if (!tab) {
-      closeDocTab(tabId);
-      return;
-    }
+    if (!tab) return;
+    if (tabId === state.activeTabId) Editor?.finishInline();
     const pending = Editor?.pending(tabId).total || 0;
     if (isCloseConfirmDisabled() && !pending && !tab.dirty) {
-      closeDocTab(tabId);
+      closeDocTab(tabId, tab.revision);
       return;
     }
     state.pendingCloseTabId = tabId;
@@ -447,7 +448,11 @@
     }
     if (saveCloseBtn) saveCloseBtn.classList.toggle("hidden", !tab.dirty && !pending);
     const dontAsk = $("chk-close-dont-ask");
-    if (dontAsk) dontAsk.checked = false;
+    if (dontAsk) {
+      dontAsk.checked = false;
+      dontAsk.closest("label").classList.toggle("hidden", isCloseConfirmDisabled());
+    }
+    $("btn-close-tab-confirm").textContent = pending || tab.dirty ? "不儲存並關閉" : "確認關閉";
     $("close-tab-confirm-modal").classList.remove("hidden");
   }
 
@@ -594,9 +599,9 @@
     }
   }
 
-  async function closeDocTab(tabId) {
+  async function closeDocTab(tabId, cleanRevision) {
     try {
-      const res = await apiPost("/api/tabs/close", { tab_id: tabId });
+      const res = await apiPost("/api/tabs/close", { tab_id: tabId, clean_revision: cleanRevision });
       state.selectedUids.clear();
       state.currentUid = null;
       hidePreviewBanner();
@@ -712,7 +717,7 @@
     $("btn-history").disabled = !state.doc.has_document;
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
-      pending || state.doc.dirty ? "尚未儲存" : "已儲存";
+      pending || state.doc.dirty ? "尚未儲存" : state.doc.untitled ? "空白文件" : "已儲存";
     $("status-save").classList.toggle("unsaved", !!pending || state.doc.dirty);
     const current = document.querySelector(".doc-tab.active .dirty-dot");
     if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
@@ -1365,6 +1370,17 @@
     files.openPrint();
   }
 
+  // All file-open paths share the same reader and tool rail setup. Switching
+  // existing tabs or redrawing the document should respect a manual collapse.
+  function showOpenedDocument(doc, initial = false) {
+    state.docFromMerge = false;
+    state.selectedUids.clear();
+    state.currentUid = null;
+    hidePreviewBanner();
+    applyDocState(doc, { animateOpen: true, switchToReader: true, showTools: true });
+    if (Anim && !initial) Anim.showFeedback("open", `已開啟 ${doc.doc_name}`);
+  }
+
   async function openUploadedFile(file, password = "", resume = 0, view = null) {
     setLoading(true, `正在開啟 ${file.name}…`);
     try {
@@ -1373,12 +1389,7 @@
       tabSources.set(state.activeTabId, { file });
       if (resume) res.document.resume_page = resume;
       if (view) res.document.resume_view = view;
-      state.docFromMerge = false;
-      state.selectedUids.clear();
-      state.currentUid = null;
-      applyDocState(res.document, { animateOpen: true, switchToReader: true });
-      hidePreviewBanner();
-      if (Anim) Anim.showFeedback("open", `已開啟 ${res.document.doc_name}`);
+      showOpenedDocument(res.document);
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
@@ -1392,26 +1403,21 @@
   }
 
   function openRecent(path) {
-    return openPathWithPassword(path, "", { fromRecent: true });
+    return openPathWithPassword(path);
   }
 
-  async function openPathWithPassword(filePath, password = "", { resume = 0, view = null, fromRecent = false } = {}) {
+  async function openPathWithPassword(filePath, password = "", { resume = 0, view = null } = {}) {
     setLoading(true, password ? "正在解鎖並開啟文件…" : "正在開啟文件…");
     try {
       const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true });
       if (resume) res.document.resume_page = resume;
       if (view) res.document.resume_view = view;
-      state.docFromMerge = false;
-      state.selectedUids.clear();
-      state.currentUid = null;
-      applyDocState(res.document, { animateOpen: true, switchToReader: true, showTools: fromRecent });
-      hidePreviewBanner();
-      if (Anim) Anim.showFeedback("open", `已開啟 ${res.document.doc_name}`);
+      showOpenedDocument(res.document);
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
         if (password) toast("密碼不正確，請重新輸入。", "error");
-        askPassword((pw) => openPathWithPassword(filePath, pw, { resume, view, fromRecent }));
+        askPassword((pw) => openPathWithPassword(filePath, pw, { resume, view }));
         return;
       }
       toast(err.message, "error");
@@ -1450,14 +1456,7 @@
           askPassword((pw) => openPathWithPassword(res.path, pw));
           return;
         }
-        if (res.document) {
-          state.docFromMerge = false;
-          state.selectedUids.clear();
-          state.currentUid = null;
-          applyDocState(res.document, { animateOpen: true, switchToReader: true });
-          hidePreviewBanner();
-          if (Anim) Anim.showFeedback("open", `已開啟 ${res.document.doc_name}`);
-        }
+        if (res.document) showOpenedDocument(res.document);
       } catch (err) {
         toast(err.message, "error");
       }
@@ -1770,7 +1769,8 @@
       if (initial) {
         syncTabsFromPayload(data);
         applyMergeQueue(data.merge_queue);
-        applyDocState(data.document, { animateOpen: data.document.has_document, switchToReader: data.document.has_document });
+        if (data.document.has_document) showOpenedDocument(data.document, true);
+        else applyDocState(data.document);
         if (data.event && data.event.seq) state.lastEventSeq = data.event.seq;
         if (data.merge_queue.count > 0 && (data.merge_queue.incoming_seq || 0) > state.lastAutoMergedSeq) {
           openRightDrawer("merge");
@@ -1791,11 +1791,7 @@
           }
         } else if (data.event.kind === "open") {
           syncTabsFromPayload(data);
-          state.docFromMerge = false;
-          state.selectedUids.clear();
-          state.currentUid = null;
-          applyDocState(data.document, { animateOpen: true, switchToReader: true });
-          if (Anim) Anim.showFeedback("open", `已開啟 ${data.document.doc_name}`);
+          showOpenedDocument(data.document);
         }
       }
     } catch {
@@ -2091,8 +2087,8 @@
         action: () => runExportPagePng(page.uid, page.page_number),
       },
       { sep: true },
-      { ico: "✎", label: "批註、蓋章與手寫簽名…", action: () => openRightDrawer("annotate") },
-      { ico: "T", label: "輕度改字（點選修改文字）…", action: () => openRightDrawer("text-edit") },
+      { ico: "印", label: "印章與簽核…", action: () => openRightDrawer("annotate") },
+      { ico: "T", label: "改字…", action: () => openRightDrawer("text-edit") },
       { ico: "■", label: "敏感資料永久塗黑…", action: () => openRightDrawer("redact") },
       { ico: "💧", label: "加入浮水印…", action: () => openRightDrawer("watermark") },
       { ico: "#", label: "加入頁碼與頁首頁尾…", action: () => openRightDrawer("header-footer") },
@@ -3113,7 +3109,7 @@
     if (chkConfirmClose) {
       chkConfirmClose.addEventListener("change", (ev) => {
         workspace.savePrefs({ skipClose: !ev.target.checked });
-        toast(ev.target.checked ? "已開啟關閉 PDF 分頁確認提醒。" : "已關閉 PDF 分頁關閉提醒。");
+        toast(ev.target.checked ? "關閉未變更的分頁也會提醒。" : "僅在有未儲存變更時提醒。");
       });
     }
     $("btn-close-tab-cancel").addEventListener("click", closeTabConfirmModal);
@@ -3210,6 +3206,13 @@
       toast,
       setLoading,
       applyDocState,
+      openOcrPreview(doc) {
+        const resume = state.doc.pages.find(p => p.uid === state.currentUid)?.page_number || 1;
+        state.selectedUids.clear();
+        state.currentUid = null;
+        state.docFromMerge = false;
+        applyDocState({ ...doc, resume_page: resume }, { switchToReader: true });
+      },
       showPreviewBanner,
       openRightDrawer,
       scrollToPageUid,

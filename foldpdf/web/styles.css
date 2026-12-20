@@ -1770,37 +1770,7 @@ html, body {
   background: rgba(220, 38, 38, 0.22);
 }
 
-/* Tool Chips, Color Swatches & Draft Lists inside Drawers */
-.tool-chip-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.tool-chip {
-  padding: 7px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-
-.tool-chip:hover {
-  border-color: var(--brand-primary);
-  background: var(--surface-subtle);
-}
-
-.tool-chip.active {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  border-color: var(--brand-primary);
-}
-
+/* Color swatches and draft lists */
 .swatch-row {
   display: flex;
   align-items: center;

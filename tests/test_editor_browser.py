@@ -37,7 +37,7 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             page.goto(url)
             loc = page.locator
             expect(loc("#right-pane")).to_have_css("width", "54px")
-            page.click('#tool-rail-list [data-open-drawer="text-edit"]')
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
             expect(loc("#right-pane")).to_have_css("width", "54px")
             expect(loc("#editor-floating-bar")).to_be_hidden()
             assert loc("#word-format-bar").evaluate("e => e.offsetHeight < 50 && e.scrollWidth <= e.clientWidth")
@@ -329,7 +329,7 @@ def test_default_tool_rail_and_search():
             search = loc("#tool-search-input")
             expect(loc("#splash-overlay")).to_be_hidden()
             expect(pane).to_have_css("width", "54px")
-            expect(cards).to_have_count(14)
+            expect(cards).to_have_count(13)
             expect(search).to_be_hidden()
             assert cards.evaluate_all("items => items.every(b => b.title && b.getAttribute('aria-label') === b.title)")
             if os.environ.get("FOLDPDF_UI_SHOTS"):
@@ -339,7 +339,7 @@ def test_default_tool_rail_and_search():
             expect(cards).to_have_count(1)
             page.click("#btn-right-compact")
             expect(search).to_be_hidden()
-            expect(cards).to_have_count(14)
+            expect(cards).to_have_count(13)
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             expect(loc("#drawer-merge")).to_be_visible()
             page.click("#btn-drawer-back")
@@ -484,8 +484,8 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.click("#btn-open-settings")
             page.click("#customize-tools")
             rows = page.locator("#custom-tools-list .work-row")
-            rows.nth(2).locator("[aria-pressed]").click()
-            rows.nth(3).locator("input").uncheck()
+            rows.filter(has_text="表單填寫").locator("[aria-pressed]").click()
+            rows.filter(has_text="塗黑").locator("input").uncheck()
             with page.expect_response("**/api/workspace/settings"):
                 page.click("#tools-save")
             page.click("#btn-drawer-back")
@@ -504,7 +504,7 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.goto(second.start())
             loc = page.locator
             expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
-            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(13)
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(12)
             expect(loc("#recent-list")).to_contain_text("test.pdf")
             page.click('#recover-list [aria-label="復原草稿"]')
             expect(loc("#status-save")).to_have_text("尚未儲存")
@@ -613,6 +613,8 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             page.click("#file-button")
             page.click("#file-new")
             expect(loc("#page-total-label")).to_have_text("1")
+            page.click("#btn-rotate-right")
+            expect(loc("#status-save")).to_have_text("尚未儲存")
             page.click("#file-button")
             page.click("#file-close-all")
             expect(loc("#exit-list")).to_contain_text("未命名")
@@ -659,7 +661,7 @@ def test_word_dialog_and_download(tmp_path):
                 page.click("#file-word")
                 expect(loc("#word-dialog")).to_be_visible()
 
-            page.click('#tool-rail-list [data-open-drawer="text-edit"]')
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
             loc(".overlay-text-block").first.dblclick()
             loc(".inline-pdf-text").fill("新版 Report")
             page.keyboard.press("Enter")
@@ -727,6 +729,8 @@ def test_drop_recent_and_close_layout(tmp_path):
     c.drawString(44, 720, "Original")
     c.save()
     server = FoldPDFServer()
+    # Users can still explicitly opt into confirmation even for clean tabs.
+    server.app_state.workspace.preferences({"skipClose": False})
     url = server.start()
     try:
         with sync_playwright() as pw:
@@ -1280,7 +1284,6 @@ def test_reader_find_copy_style_and_tabs(tmp_path, monkeypatch):
             tabs.last.click()
             expect(loc("#input-page-jump")).to_have_value("3")
             tabs.last.click(button="middle")
-            page.click("#btn-close-tab-confirm")
             expect(tabs).to_have_count(1)
             page.keyboard.press("Control+Shift+t")
             expect(tabs).to_have_count(2)
@@ -1712,3 +1715,304 @@ def test_restore_zoom_and_offsets(tmp_path):
             finally:
                 server.stop()
         browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_clean_tab_close_and_unsaved_guard(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    app = server.app_state
+    target = tmp_path / "first.pdf"
+    app.native_dialogs["save_file"] = lambda _: str(target)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page()
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            tabs = loc("#doc-tabs-strip .doc-tab")
+            modal = loc("#close-tab-confirm-modal")
+            page.click("#btn-new-tab")
+            expect(tabs).to_have_count(1)
+            expect(loc(".doc-tab.active .dirty-dot")).to_be_hidden()
+            expect(loc("#status-save")).to_have_text("空白文件")
+            page.keyboard.press("Control+w")
+            expect(tabs).to_have_count(0)
+            expect(modal).to_be_hidden()
+            page.click("#btn-new-tab")
+            expect(tabs).to_have_count(1)
+            with page.expect_response("**/api/doc/rotate"):
+                page.click("#btn-rotate-right")
+            expect(loc("#status-save")).to_have_text("尚未儲存")
+            tabs.first.click(button="middle")
+            expect(modal).to_be_visible()
+            loc("#btn-close-tab-cancel").click()
+            page.keyboard.press("Control+s")
+            expect(loc("#status-save")).to_have_text("已儲存")
+            assert target.exists()
+            loc("#btn-new-tab").click()
+            expect(tabs).to_have_count(2)
+            tabs.first.locator(".tab-close").click()
+            expect(tabs).to_have_count(1)
+            expect(modal).to_be_hidden()
+            page.click("#file-button")
+            page.click("#file-close-all")
+            expect(tabs).to_have_count(0)
+            expect(loc("#exit-dialog")).to_be_hidden()
+            # Ctrl+W must finish the inline field before checking for unsaved work.
+            sample = tmp_path / "typed.pdf"
+            c = Canvas(str(sample))
+            c.drawString(40, 740, "Original")
+            c.save()
+            page.set_input_files("#input-open-pdf", sample)
+            expect(tabs).to_have_count(1)
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc(".overlay-text-block").first.click()
+            loc(".inline-pdf-text").fill("Changed")
+            page.keyboard.press("Control+w")
+            expect(modal).to_be_visible()
+            page.click("#btn-close-tab-cancel")
+            expect(loc(".source-edit")).to_have_text("Changed")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_ocr_preview_save_separate_from_original(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from PIL import Image, ImageDraw, ImageFont
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    source, target = tmp_path / "scan.pdf", tmp_path / "searchable.pdf"
+    image = Image.new("RGB", (600, 240), "white")
+    font = ImageFont.truetype("foldpdf/assets/fonts/NotoSansTC-Regular.ttf", 48)
+    ImageDraw.Draw(image).text((30, 55), "系統帳號管理", font=font, fill="#18324a")
+    c = Canvas(str(source), pagesize=(480, 360))
+    c.drawInlineImage(image, 30, 100, 420, 168)
+    c.save()
+    before = source.read_bytes()
+    server = FoldPDFServer()
+    app = server.app_state
+    app.open_in_new_tab(source)
+    original_state = app.session.get_state()
+    first = app.session
+    paths = iter(["", str(source), str(target)])
+    suggested = []
+    def choose(name):
+        suggested.append(name)
+        return next(paths)
+    app.native_dialogs["save_file"] = choose
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page()
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            titles = loc("#doc-tabs-strip .doc-tab-title")
+            page.click('#tool-rail-list [data-open-drawer="ocr"]')
+            with page.expect_response("**/api/tools/ocr", timeout=90000) as reply:
+                page.click("#btn-run-ocr")
+            assert reply.value.ok
+            expect(titles).to_have_text(["scan.pdf", "scan_OCR可搜尋.pdf"])
+            expect(loc("#status-save")).to_have_text("尚未儲存")
+            assert first.get_state() == original_state
+            assert app.session is not first and not app.session.origin_path
+            assert not app.session.saved_destination()
+            for cancelled in (True, False):
+                with page.expect_response("**/api/doc/save") as res:
+                    loc("#banner-btn-save").click()
+                if cancelled:
+                    assert res.value.json()["cancelled"]
+                else:
+                    assert res.value.status == 400
+                expect(loc("#loading-overlay")).to_be_hidden()
+                assert first.get_state() == original_state and app.session.dirty
+                assert source.read_bytes() == before and not target.exists()
+            page.keyboard.press("Control+s")
+            expect(titles).to_have_text(["scan.pdf", "searchable.pdf"])
+            expect(loc("#status-save")).to_have_text("已儲存")
+            assert suggested == ["scan_OCR可搜尋.pdf"] * 3
+            assert app.session.saved_destination() == str(target.resolve())
+            assert source.read_bytes() == before and first.get_state() == original_state
+            recognized = loc("#ocr-text-output")
+            assert "系統帳號管理" in recognized.input_value()
+            titles.first.click()
+            expect(recognized).to_have_value("")
+            expect(loc("#ocr-result-box")).to_be_hidden()
+            titles.last.click()
+            expect(recognized).to_have_value(re.compile("系統帳號管理"))
+            assert not extract_page_text_blocks(source, 0)["blocks"]
+            assert any("系統帳號管理" in b["text"] for b in extract_page_text_blocks(target, 0)["blocks"])
+            page.keyboard.press("Control+w")
+            expect(titles).to_have_text(["scan.pdf"])
+            page.keyboard.press("Control+w")
+            expect(titles).to_have_count(0)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_ocr_preserves_source_drafts(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    path = tmp_path / "invoice.pdf"
+    c = Canvas(str(path), pagesize=(400, 500))
+    c.drawString(50, 430, "Invoice")
+    c.save()
+    server = FoldPDFServer()
+    app = server.app_state
+    app.open_in_new_tab(path)
+    original = app.session
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page()
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc(".overlay-text-block").first.click()
+            loc(".inline-pdf-text").fill("Revised")
+            page.keyboard.press("Enter")
+            page.click('#tool-rail-list [data-open-drawer="ocr"]')
+            page.check("#ocr-skip-existing")
+            with page.expect_response("**/api/tools/ocr", timeout=90000) as reply:
+                page.click("#btn-run-ocr")
+            assert reply.value.ok
+            tabs = loc("#doc-tabs-strip .doc-tab")
+            expect(tabs).to_have_count(2)
+            assert not original.dirty and not original.get_state()["can_undo"]
+            output = tmp_path / "preview.pdf"
+            app.session.export_assembled_pdf(output)
+            assert any(b["text"] == "Revised" for b in extract_page_text_blocks(output, 0)["blocks"])
+            page.keyboard.press("Control+w")
+            expect(loc("#close-tab-confirm-modal")).to_be_visible()
+            loc("#btn-close-tab-confirm").click()
+            expect(tabs).to_have_count(1)
+            expect(loc(".source-edit")).to_have_text("Revised")
+            expect(loc("#status-save")).to_have_text("尚未儲存")
+            page.keyboard.press("Control+z")
+            expect(loc(".source-edit")).to_have_count(0)
+            expect(loc("#status-save")).to_have_text("已儲存")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+@pytest.mark.parametrize("running,compact", [(False, True), (True, False)])
+def test_default_pdf_open_restores_right_tools(tmp_path, running, compact):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.main import _parse_args, _resolve_initial_intent
+    from foldpdf.ipc import send_to_running_instance, write_instance_info
+
+    path = tmp_path / "開啟 測試.pdf"
+    c = Canvas(str(path))
+    for i in range(3):
+        c.drawString(50, 700, str(i + 1))
+        c.showPage()
+    c.save()
+    mode, paths = _resolve_initial_intent(_parse_args([str(path)]))
+    assert mode == "open"
+    server = FoldPDFServer()
+    app = server.app_state
+    ws = app.workspace
+    ws.preferences({"rightOpen": False, "compact": compact, "railWidth": 234})
+    ws.remember(path)
+    ws.reading_page(path, 2)
+    if not running:
+        app.open_in_new_tab(paths[0])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 830})
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            pane = loc("#right-pane")
+            if running:
+                expect(pane).to_have_css("width", "0px")
+                page.click("#btn-new-tab")
+                expect(loc("#status-save")).to_have_text("空白文件")
+                page.click("#btn-rotate-right")
+                expect(loc("#status-save")).to_have_text("尚未儲存")
+                page.fill("#tool-search-input", "no-such-tool")
+                page.click("#btn-toggle-right")
+                expect(pane).to_have_css("width", "0px")
+                write_instance_info(server.port, app.token, runtime_dir=tmp_path)
+                assert send_to_running_instance(mode, paths, runtime_dir=tmp_path)
+            expect(loc("#doc-tabs-strip .active .doc-tab-title")).to_have_text(path.name)
+            expect(loc("#input-page-jump")).to_have_value("2")
+            expect(pane).to_have_css("width", "54px" if compact else "234px")
+            expect(loc("#btn-toggle-right")).to_have_attribute("aria-expanded", "true")
+            expect(loc("#tool-search-input")).to_have_value("")
+            loc('#tool-rail-list [data-open-drawer="ocr"]').click()
+            expect(loc("#drawer-ocr")).to_be_visible()
+            assert ws.prefs["rightOpen"] is False
+            if running:
+                loc("#doc-tabs-strip .doc-tab").first.click()
+                expect(loc("#status-save")).to_have_text("尚未儲存")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_edit_rail_picture_signature_and_stamp_drawer(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "office.pdf"
+    c = Canvas(str(source), pagesize=(500, 650))
+    c.drawString(40, 520, "Approval")
+    c.save()
+    server = FoldPDFServer()
+    app = server.app_state
+    app.workspace.preferences({"order": ["text-edit", "forms", "annotate"], "favorites": ["annotate"]})
+    app.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 800})
+            page.set_default_timeout(8000)
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc('#edit-rail [title="更多"], #ann-tool-grid, #tool-rail-list [data-open-drawer="text-edit"]')).to_have_count(0)
+            stamp = loc("#tool-rail-list .rail-item").first
+            expect(stamp).to_have_accessible_name("印章與簽核")
+            expect(stamp).to_have_class(re.compile("favorite"))
+            with page.expect_file_chooser() as picker:
+                loc("#edit-rail #btn-ann-insert-img").click()
+            picker.value.set_files("brand/AppIcon.png")
+            expect(loc("#btn-ann-insert-img")).to_have_attribute("aria-pressed", "true")
+            expect(loc("#right-pane")).to_have_css("width", "54px")
+            loc(".page-overlay-layer").first.click(position={"x": 180, "y": 180})
+            expect(loc(".kind-image img")).to_have_count(1)
+            page.click("#quick-sign")
+            expect(loc("#signature-modal")).to_be_visible()
+            page.click("#btn-sig-cancel")
+            stamp.click()
+            expect(loc("#drawer-title")).to_have_text("印章與簽核")
+            expect(loc("#drawer-annotate h4").first).to_have_text("公司章／職章")
+            expect(loc("#drawer-annotate [data-canvas-tool]")).to_have_count(0)
+            expect(loc("#stamp-presets")).to_be_visible()
+            expect(loc("#btn-open-sig-modal")).to_be_visible()
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                page.screenshot(path="test-results/office-rail.png")
+            page.click("#btn-drawer-back")
+            page.click('#tool-rail-list [data-open-drawer="forms"]')
+            page.click("#btn-forms-fallback-ann")
+            expect(loc('#edit-rail [data-canvas-tool="textbox"]')).to_have_attribute("aria-pressed", "true")
+            expect(loc("#drawer-annotate")).to_be_hidden()
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()

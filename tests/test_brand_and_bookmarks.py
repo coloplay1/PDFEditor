@@ -102,3 +102,16 @@ def test_server_serves_brand_assets_and_animation_modules():
             assert len(resp.read()) > 100
     finally:
         server.stop()
+
+
+def test_document_icon_badge_distinguishes_it_from_executable():
+    def has_badge(icon, size):
+        frame = icon.ico.getimage((size, size)).convert("RGBA")
+        colors = frame.crop((0, size // 2, size, size)).getcolors(maxcolors=size * size)
+        red_pixels = sum(count for count, (r, g, b, a) in colors
+                         if r > 160 and g < 85 and b < 105 and a > 220)
+        return red_pixels > size * size * .05
+
+    with Image.open(BRAND_DIR / "PDF-FileIcon.ico") as doc, Image.open(BRAND_DIR / "AppIcon.ico") as app:
+        for size in REQUIRED_ICO_SIZES:
+            assert has_badge(doc, size) and not has_badge(app, size), size
