@@ -1031,7 +1031,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         apply_annotations(output, annotated, edits)
                         output = annotated
                     first = len(target.pages)
-                    document = target.insert_path(output)
+                    document = target.insert_path(
+                        output,
+                        history_label="跨分頁複製頁面",
+                        history_detail=f"新增 {len(indices)} 頁",
+                    )
                     target.private_source |= session.private_source
                     app._activate_tab(target_id)
                     return {"document": document, "first": first, "copied": len(indices),
@@ -1164,6 +1168,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/doc/redo":
             return {"document": session.redo()}
 
+        if path == "/api/doc/history/jump":
+            if "index" not in body:
+                raise PDFEngineError("請指定要回復的歷史紀錄步驟。")
+            return {"document": session.jump_history(int(body["index"]))}
+
         if path == "/api/doc/save":
             default_name = str(body.get("filename") or session.doc_name or "FoldPDF_output.pdf")
             if not default_name.lower().endswith(".pdf"):
@@ -1188,7 +1197,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             if not res.get("cancelled") and (res.get("saved_path") or res.get("download_url")):
                 if annotations:
-                    session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+                    session.replace_with_pdf(
+                        out_tmp,
+                        display_name=session.doc_name or default_name,
+                        history_label="儲存並寫入批註與改字",
+                        history_detail=f"共 {len(annotations)} 項",
+                    )
                 with self.app_state._lock, session._lock:
                     if res.get("saved_path"):
                         dest = Path(res["saved_path"]).resolve()
@@ -1371,7 +1385,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if body.get("open_in_new_tab"):
                 res["document"] = self.app_state.open_in_new_tab(out_tmp, display_name=default_name, mark_dirty=True)
             elif preview_only or body.get("apply_to_session"):
-                res["document"] = session.replace_with_pdf(out_tmp, display_name=default_name)
+                res["document"] = session.replace_with_pdf(
+                    out_tmp,
+                    display_name=default_name,
+                    history_label="抽取頁面",
+                    history_detail=f"保留 {len(indices)} 頁",
+                )
             return res
 
         if path == "/api/tools/split_every_n":
@@ -1428,7 +1447,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
-                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+                res["document"] = session.replace_with_pdf(
+                    out_tmp,
+                    display_name=session.doc_name or default_name,
+                    history_label="套用浮水印",
+                    history_detail=f"共 {summary.get('pages', total)} 頁",
+                )
             return res
 
         if path == "/api/tools/header_footer":
@@ -1463,7 +1487,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
-                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+                res["document"] = session.replace_with_pdf(
+                    out_tmp,
+                    display_name=session.doc_name or default_name,
+                    history_label="套用頁碼與頁首頁尾",
+                    history_detail=f"共 {summary.get('pages', total)} 頁",
+                )
             return res
 
         if path == "/api/tools/compress":
@@ -1500,7 +1529,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
-                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+                saved_pct = float(summary.get("saved_percent") or 0.0)
+                cmp_detail = "已維持原檔" if summary.get("original_kept") else f"瘦身 {saved_pct:.1f}%"
+                res["document"] = session.replace_with_pdf(
+                    out_tmp,
+                    display_name=session.doc_name or default_name,
+                    history_label="壓縮最佳化",
+                    history_detail=cmp_detail,
+                )
             return res
 
         if path == "/api/tools/protect":
@@ -1604,7 +1640,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
-                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+                res["document"] = session.replace_with_pdf(
+                    out_tmp,
+                    display_name=session.doc_name or default_name,
+                    history_label="寫入批註與改字",
+                    history_detail=f"共 {len(annotations)} 項",
+                )
             return res
 
         if path == "/api/tools/redact_search":
@@ -1629,7 +1670,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
-                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+                res["document"] = session.replace_with_pdf(
+                    out_tmp,
+                    display_name=session.doc_name or default_name,
+                    history_label="套用永久塗黑",
+                    history_detail=f"共 {len(redactions)} 處",
+                )
             return res
 
         if path == "/api/tools/fill_forms":
@@ -1648,7 +1694,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
-                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+                res["document"] = session.replace_with_pdf(
+                    out_tmp,
+                    display_name=session.doc_name or default_name,
+                    history_label="填寫表單",
+                    history_detail="永久平面化" if flatten else "可續編輯",
+                )
             return res
 
         if path == "/api/tools/ocr":

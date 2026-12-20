@@ -2150,8 +2150,8 @@ html, body {
   color: var(--text);
 }
 #edit-rail .ico { width: 18px; height: 18px; }
-#edit-rail button:hover, #edit-history button:hover { background: var(--surface-hover); }
-#edit-rail .active, #edit-history button[aria-current=true], #btn-history.is-active {
+#edit-rail button:hover, .history-list button:hover { background: var(--surface-hover); }
+#edit-rail .active, .history-list button[aria-current=true], #btn-history.is-active {
   background: var(--accent-soft);
   border-color: var(--brand-primary);
   color: var(--accent-text);
@@ -2199,15 +2199,22 @@ html, body {
 #word-format-bar .wf-size-select { width: 72px; }
 #word-format-bar #font-preview-trigger { width: clamp(145px, 16vw, 210px); }
 #font-preview-trigger { white-space: nowrap; overflow: hidden; }
-#edit-history { position: relative; overflow-y: auto; display: grid; gap: 5px; max-height: calc(100vh - 222px); }
 .history-intro { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 0 0 12px; }
-#edit-history button {
-  display: grid; text-align: left; font: inherit; font-size: 13px;
-  gap: 4px; background: var(--surface); color: var(--text); cursor: pointer;
-  padding: 10px 12px; border-radius: 7px; border: 1px solid var(--border);
+.history-group { display: grid; gap: 6px; margin-bottom: 14px; }
+.history-group-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 2px;
 }
-#edit-history small { color: var(--muted); font-size: 12px; }
-#edit-history .future { opacity: .65; }
+.history-list { position: relative; overflow-y: auto; display: grid; gap: 5px; max-height: calc(42vh - 56px); }
+.history-list button {
+  display: grid; text-align: left; font: inherit; font-size: 13px;
+  gap: 3px; background: var(--surface); color: var(--text); cursor: pointer;
+  padding: 9px 11px; border-radius: 7px; border: 1px solid var(--border);
+}
+.history-row-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.history-row-top time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.history-list small { color: var(--muted); font-size: 12px; }
+.history-list .future { opacity: .62; }
 .page-overlay-layer.editing-lines { cursor: default; }
 #line-ocr-source { max-width: 100%; max-height: 34px; object-fit: contain; }
 #line-ocr-text { overflow-wrap: anywhere; max-height: 5em; overflow-y: auto; }

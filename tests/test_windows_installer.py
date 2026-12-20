@@ -46,8 +46,17 @@ def test_pdf_document_icon_registration(tmp_path, monkeypatch):
         ]
         assert len(hkcu_legacy) == 1
         assert icon in hkcu_legacy[0] and "Check: MatchesCurrentUserFoldPDF" in hkcu_legacy[0]
-        assert "IsAdminInstallMode and MatchesExistingFoldPDFIn(HKEY_CURRENT_USER)" in script
-        assert not any(r"Applications\FoldPDF.exe\shell" in line for line in entries)
+        auto_file = entry(r"Classes\pdf_auto_file\DefaultIcon")
+        assert icon in auto_file and "Check: MatchesExistingPdfAutoFile" in auto_file
+        hkcu_auto_file = [
+            line for line in entries
+            if line.startswith(r'Root: HKCU; Subkey: "Software\Classes\pdf_auto_file\DefaultIcon";')
+        ]
+        assert len(hkcu_auto_file) == 1
+        assert icon in hkcu_auto_file[0] and "Check: MatchesCurrentUserPdfAutoFile" in hkcu_auto_file[0]
+        assert "IsAdminInstallMode and MatchesExistingFoldPDFKeyIn(HKEY_CURRENT_USER, 'Software\\Classes\\Applications\\FoldPDF.exe')" in script
+        assert "IsAdminInstallMode and MatchesExistingFoldPDFKeyIn(HKEY_CURRENT_USER, 'Software\\Classes\\pdf_auto_file')" in script
+        assert not any(r"Applications\FoldPDF.exe\shell" in line or r"pdf_auto_file\shell" in line for line in entries)
         (dist / "FoldPDF-Setup.exe").touch()
 
     monkeypatch.setattr(build_windows.subprocess, "run", compile_script)

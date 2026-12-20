@@ -259,7 +259,8 @@
   }
 
   function checkpoint(label = TYPE_LABELS[ed.mode] || "修改批註", detail = "") {
-    undo.push({ before: snapshot(), label, detail });
+    const time = new Date().toTimeString().slice(0, 8);
+    undo.push({ before: snapshot(), label, detail, time });
     if (undo.length > 50) {
       undo.shift();
       historyOffset++;
@@ -297,14 +298,26 @@
 
   function renderHistory() {
     const list = $("edit-history");
-    const entries = [{ label: historyOffset ? "最早保留的狀態" : "目前 PDF" }, ...undo, ...redo.slice().reverse()];
+    const entries = [{ label: historyOffset ? "最早保留的狀態" : "目前 PDF", detail: "", time: "" }, ...undo, ...redo.slice().reverse()];
+    const countEl = $("edit-history-count");
+    if (countEl) countEl.textContent = undo.length + redo.length ? `共 ${undo.length + redo.length} 步` : "尚無草稿";
     list.replaceChildren();
-    entries.forEach(({label, detail}, index) => {
+    entries.forEach(({ label, detail, time }, index) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.setAttribute("aria-current", String(index === undo.length));
       btn.classList.toggle("future", index > undo.length);
-      btn.textContent = label;
+      const top = document.createElement("span");
+      top.className = "history-row-top";
+      const title = document.createElement("span");
+      title.textContent = label;
+      top.appendChild(title);
+      if (time) {
+        const tm = document.createElement("time");
+        tm.textContent = time;
+        top.appendChild(tm);
+      }
+      btn.appendChild(top);
       if (detail) {
         const info = document.createElement("small");
         info.textContent = detail;
@@ -314,7 +327,7 @@
       list.appendChild(btn);
     });
     const current = list.children[undo.length];
-    if (current.offsetHeight) list.scrollTop = current.offsetTop - list.clientHeight / 2;
+    if (current?.offsetHeight) list.scrollTop = current.offsetTop - list.clientHeight / 2;
   }
 
   function uidShort() {

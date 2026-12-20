@@ -2193,3 +2193,97 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_unified_document_and_draft_history_timeline(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "timeline-demo.pdf"
+    c = Canvas(str(source), pagesize=(500, 620))
+    c.drawString(48, 520, "Timeline Page One")
+    c.showPage()
+    c.drawString(48, 520, "Timeline Page Two")
+    c.save()
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            # Perform two document-level operations: rotate right, then insert a blank page.
+            page.click("#btn-rotate-right")
+            expect(loc("#status-save")).to_have_text("尚未儲存")
+            with page.expect_response("**/api/doc/insert_blank"):
+                page.click("#btn-insert-blank")
+            expect(loc("#page-total-label")).to_have_text("3")
+
+            # Open the unified history drawer and inspect document history entries.
+            page.click("#btn-history")
+            expect(loc("#drawer-history")).to_be_visible()
+            doc_rows = loc("#doc-history button")
+            expect(doc_rows).to_have_count(3)
+            expect(loc("#doc-history-count")).to_have_text("共 2 步變更")
+            expect(doc_rows.nth(0)).to_contain_text("開啟文件")
+            expect(doc_rows.nth(1)).to_contain_text("向右旋轉 90°")
+            expect(doc_rows.nth(2)).to_contain_text("插入空白頁")
+            expect(doc_rows.nth(2)).to_have_attribute("aria-current", "true")
+            expect(doc_rows.nth(2).locator("time")).to_have_text(re.compile(r"^\d{2}:\d{2}:\d{2}$"))
+
+            # Click step 1 ("向右旋轉 90°") -> restores 2 pages and marks step 2 as future.
+            with page.expect_response("**/api/doc/history/jump"):
+                doc_rows.nth(1).click()
+            expect(loc("#page-total-label")).to_have_text("2")
+            expect(doc_rows.nth(1)).to_have_attribute("aria-current", "true")
+            expect(doc_rows.nth(2)).to_have_class(re.compile("future"))
+
+            # Click step 0 ("開啟文件") -> returns to clean saved state.
+            with page.expect_response("**/api/doc/history/jump"):
+                doc_rows.nth(0).click()
+            expect(loc("#status-save")).to_have_text("已儲存")
+            assert server.app_state.session.pages[0]["rotation"] == 0
+
+            # Jump forward to step 2 ("插入空白頁") -> restores 3 pages.
+            with page.expect_response("**/api/doc/history/jump"):
+                doc_rows.nth(2).click()
+            expect(loc("#page-total-label")).to_have_text("3")
+
+            # Add an in-progress draft text edit so both document and draft history appear together.
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc(".overlay-text-block").first.dblclick()
+            inline = loc(".inline-pdf-text")
+            expect(inline).to_be_visible()
+            inline.fill("Timeline Edited")
+            page.keyboard.press("Enter")
+            expect(loc(".kind-text_edit")).to_have_count(1)
+
+            expect(loc("#drawer-history")).to_be_visible()
+            expect(loc("#doc-history button")).to_have_count(3)
+            expect(loc("#edit-history button")).to_have_count(2)
+            expect(loc("#edit-history-count")).to_have_text("共 1 步")
+            expect(loc("#edit-history button").nth(1).locator("time")).to_have_text(
+                re.compile(r"^\d{2}:\d{2}:\d{2}$")
+            )
+
+            # Dismissing confirmation preserves draft and stays on 3 pages.
+            page.once("dialog", lambda d: d.dismiss())
+            loc("#doc-history button").nth(0).click()
+            expect(loc("#page-total-label")).to_have_text("3")
+            expect(loc(".kind-text_edit")).to_have_count(1)
+
+            # Accepting confirmation clears draft and restores step 0 (2 pages, clean).
+            page.once("dialog", lambda d: d.accept())
+            with page.expect_response("**/api/doc/history/jump"):
+                loc("#doc-history button").nth(0).click()
+            expect(loc("#page-total-label")).to_have_text("2")
+            expect(loc(".kind-text_edit")).to_have_count(0)
+            expect(loc("#status-save")).to_have_text("已儲存")
+            browser.close()
+    finally:
+        server.stop()

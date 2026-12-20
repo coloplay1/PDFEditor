@@ -449,3 +449,82 @@ def test_expired_downloads_preserve_active_transfers_and_originals(tmp_path):
         assert not app._download_users
     finally:
         app.close()
+
+
+def test_document_history_timeline_and_jump_api():
+    server = FoldPDFServer()
+    app = server.app_state
+    base = server.start().rstrip("/")
+    try:
+        doc = app.open_bytes_in_new_tab(_make_pdf_bytes(3), "history-demo.pdf")
+        assert doc["history_index"] == 0
+        assert [h["label"] for h in doc["history"]] == ["開啟文件"]
+        assert doc["history"][0]["current"] is True
+        assert doc["history"][0]["future"] is False
+        assert len(doc["history"][0]["time"]) == 8  # HH:MM:SS
+
+        uid1 = doc["pages"][0]["uid"]
+        status, body, _ = _req(base + "/api/doc/rotate", app.token, {"uids": [uid1], "delta": 90})
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert [h["label"] for h in doc["history"]] == ["開啟文件", "向右旋轉 90°"]
+        assert doc["history_index"] == 1
+
+        status, body, _ = _req(base + "/api/doc/insert_blank", app.token, {"at_index": 1})
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["page_count"] == 4
+        assert [h["label"] for h in doc["history"]] == ["開啟文件", "向右旋轉 90°", "插入空白頁"]
+
+        status, body, _ = _req(
+            base + "/api/tools/watermark",
+            app.token,
+            {"text": "DEMO", "preview_only": True},
+        )
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert [h["label"] for h in doc["history"]] == ["開啟文件", "向右旋轉 90°", "插入空白頁", "套用浮水印"]
+        assert doc["history_index"] == 3
+
+        # Jump directly back to step 1 (rotated 3-page document).
+        status, body, _ = _req(base + "/api/doc/history/jump", app.token, {"index": 1})
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["history_index"] == 1
+        assert doc["page_count"] == 3
+        assert doc["pages"][0]["rotation"] == 90
+        assert doc["can_undo"] is True and doc["can_redo"] is True
+        assert [h["future"] for h in doc["history"]] == [False, False, True, True]
+        assert [h["current"] for h in doc["history"]] == [False, True, False, False]
+
+        # Jump back to step 0 (initial clean state).
+        status, body, _ = _req(base + "/api/doc/history/jump", app.token, {"index": 0})
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["dirty"] is False
+        assert doc["can_undo"] is False
+        assert doc["can_redo"] is True
+        assert doc["pages"][0]["rotation"] == 0
+
+        # Jump forward to step 2 (4-page state).
+        status, body, _ = _req(base + "/api/doc/history/jump", app.token, {"index": 2})
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["page_count"] == 4
+        assert doc["history_index"] == 2
+
+        # Perform a new mutation from step 2 -> truncates future redo tail ("套用浮水印").
+        last_uid = doc["pages"][-1]["uid"]
+        status, body, _ = _req(base + "/api/doc/delete", app.token, {"uids": [last_uid]})
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["page_count"] == 3
+        assert [h["label"] for h in doc["history"]] == ["開啟文件", "向右旋轉 90°", "插入空白頁", "刪除頁面"]
+        assert doc["can_redo"] is False
+
+        # Out-of-range index returns HTTP 400.
+        with pytest.raises(urllib.error.HTTPError) as err:
+            _req(base + "/api/doc/history/jump", app.token, {"index": 99})
+        assert err.value.code == 400
+    finally:
+        server.stop()
