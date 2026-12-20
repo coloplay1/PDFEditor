@@ -40,6 +40,13 @@ def test_pdf_document_icon_registration(tmp_path, monkeypatch):
         assert "uninsdeletevalue" in entry("RegisteredApplications", "FoldPDF")
         legacy = entry(r"Classes\Applications\FoldPDF.exe\DefaultIcon")
         assert icon in legacy and "Check: MatchesExistingFoldPDF" in legacy
+        hkcu_legacy = [
+            line for line in entries
+            if line.startswith(r'Root: HKCU; Subkey: "Software\Classes\Applications\FoldPDF.exe\DefaultIcon";')
+        ]
+        assert len(hkcu_legacy) == 1
+        assert icon in hkcu_legacy[0] and "Check: MatchesCurrentUserFoldPDF" in hkcu_legacy[0]
+        assert "IsAdminInstallMode and MatchesExistingFoldPDFIn(HKEY_CURRENT_USER)" in script
         assert not any(r"Applications\FoldPDF.exe\shell" in line for line in entries)
         (dist / "FoldPDF-Setup.exe").touch()
 

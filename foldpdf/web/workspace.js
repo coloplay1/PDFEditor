@@ -22,20 +22,166 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
   }
 
   // Reuse the original buttons so all existing handlers, labels and badges survive.
-  const tools = new Map(Array.from($("tool-rail-list").querySelectorAll(".rail-item"),
+  const railList = $("tool-rail-list");
+  const tools = new Map(Array.from(railList.querySelectorAll(".rail-item"),
     btn => [btn.dataset.openDrawer || btn.dataset.action, btn]));
   const defaults = [...tools.keys()];
   const ordered = order => [...new Set([...(order || []), ...defaults])].filter(key => tools.has(key));
+  function visualOrder() {
+    const stars = new Set(prefs.favorites);
+    return ordered(prefs.order).sort((a, b) => Number(stars.has(b)) - Number(stars.has(a)));
+  }
   function layout() {
     const stars = new Set(prefs.favorites);
-    const order = ordered(prefs.order).sort((a, b) => Number(stars.has(b)) - Number(stars.has(a)));
-    for (const key of order) {
+    for (const key of visualOrder()) {
       const item = tools.get(key);
       item.classList.toggle("favorite", stars.has(key));
       item.dataset.excluded = String(!!prefs.hidden?.includes(key));
-      $("tool-rail-list").append(item);
+      railList.append(item);
     }
     filterToolRail();
+  }
+
+  // Long-press on any right-rail tool to drag it up or down directly (works in compact and expanded modes).
+  if (railList?.addEventListener) {
+    let railDrag = null;
+    let suppressRailClickUntil = 0;
+
+    const clearDropIndicators = () => {
+      railList.querySelectorAll(".rail-drop-before, .rail-drop-after").forEach(el => {
+        el.classList.remove("rail-drop-before", "rail-drop-after");
+      });
+    };
+
+    const endRailDrag = (commit) => {
+      if (!railDrag) return;
+      const d = railDrag;
+      railDrag = null;
+      if (d.timer) clearTimeout(d.timer);
+      clearDropIndicators();
+      d.item.classList.remove("rail-dragging");
+      railList.classList.remove("rail-reordering");
+      try {
+        if (d.active && d.item.hasPointerCapture?.(d.pointerId)) {
+          d.item.releasePointerCapture(d.pointerId);
+        }
+      } catch (_e) {}
+      if (!d.active) return;
+      suppressRailClickUntil = Date.now() + 400;
+      if (!commit || !d.targetKey || d.targetKey === d.key) return;
+      const order = visualOrder();
+      const stars = new Set(prefs.favorites);
+      const fromIdx = order.indexOf(d.key);
+      if (fromIdx === -1) return;
+      order.splice(fromIdx, 1);
+      const targetIdx = order.indexOf(d.targetKey);
+      if (targetIdx === -1) return;
+      const insertIdx = targetIdx + (d.placeAfter ? 1 : 0);
+      order.splice(insertIdx, 0, d.key);
+      if (stars.size) {
+        const prev = order[insertIdx - 1];
+        const next = order[insertIdx + 1];
+        if (!stars.has(d.key) && next && stars.has(next)) stars.add(d.key);
+        else if (stars.has(d.key) && prev && !stars.has(prev)) stars.delete(d.key);
+      }
+      savePrefs({ order, favorites: [...stars] });
+      layout();
+    };
+
+    const updateRailDropTarget = (clientY) => {
+      if (!railDrag?.active) return;
+      const listRect = railList.getBoundingClientRect();
+      if (clientY < listRect.top + 28) railList.scrollTop -= 10;
+      else if (clientY > listRect.bottom - 28) railList.scrollTop += 10;
+      const visible = Array.from(railList.querySelectorAll(".rail-item")).filter(
+        el => el.dataset.excluded !== "true" && !el.classList.contains("hidden") && el.offsetParent !== null
+      );
+      if (!visible.length) return;
+      let target = visible[visible.length - 1];
+      let placeAfter = true;
+      for (const el of visible) {
+        const r = el.getBoundingClientRect();
+        if (clientY < r.top + r.height / 2) {
+          target = el;
+          placeAfter = false;
+          break;
+        }
+        if (clientY <= r.bottom) {
+          target = el;
+          placeAfter = true;
+          break;
+        }
+      }
+      const targetKey = target.dataset.openDrawer || target.dataset.action;
+      railDrag.targetKey = targetKey;
+      railDrag.placeAfter = placeAfter;
+      clearDropIndicators();
+      if (targetKey && targetKey !== railDrag.key) {
+        target.classList.add(placeAfter ? "rail-drop-after" : "rail-drop-before");
+      }
+    };
+
+    railList.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0) return;
+      if ($("tool-search-input")?.value?.trim()) return;
+      const item = ev.target?.closest?.(".rail-item");
+      if (!item || !railList.contains(item)) return;
+      const key = item.dataset.openDrawer || item.dataset.action;
+      if (!key || !tools.has(key)) return;
+      endRailDrag(false);
+      const d = {
+        key, item, pointerId: ev.pointerId,
+        startX: ev.clientX, startY: ev.clientY, lastY: ev.clientY,
+        active: false, targetKey: null, placeAfter: false, timer: null,
+      };
+      d.timer = setTimeout(() => {
+        if (railDrag !== d) return;
+        d.timer = null;
+        d.active = true;
+        item.classList.add("rail-dragging");
+        railList.classList.add("rail-reordering");
+        try { item.setPointerCapture?.(d.pointerId); } catch (_e) {}
+        updateRailDropTarget(d.lastY);
+      }, 240);
+      railDrag = d;
+    });
+
+    railList.addEventListener("pointermove", ev => {
+      if (!railDrag || ev.pointerId !== railDrag.pointerId) return;
+      railDrag.lastY = ev.clientY;
+      if (!railDrag.active) {
+        if (Math.hypot(ev.clientX - railDrag.startX, ev.clientY - railDrag.startY) > 8) {
+          endRailDrag(false);
+        }
+        return;
+      }
+      ev.preventDefault();
+      updateRailDropTarget(ev.clientY);
+    });
+
+    railList.addEventListener("pointerup", ev => {
+      if (!railDrag || ev.pointerId !== railDrag.pointerId) return;
+      endRailDrag(true);
+    });
+
+    railList.addEventListener("pointercancel", ev => {
+      if (!railDrag || ev.pointerId !== railDrag.pointerId) return;
+      endRailDrag(false);
+    });
+
+    railList.addEventListener("click", ev => {
+      if (Date.now() < suppressRailClickUntil) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+      }
+    }, true);
+
+    window.addEventListener?.("keydown", ev => {
+      if (ev.key === "Escape" && railDrag?.active) {
+        ev.preventDefault();
+        endRailDrag(false);
+      }
+    });
   }
 
   let config;

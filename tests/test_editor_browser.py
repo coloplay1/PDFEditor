@@ -1242,6 +1242,7 @@ def test_reader_find_copy_style_and_tabs(tmp_path, monkeypatch):
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(server.start())
             loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
             first = loc(".reader-text span").first
             first.hover()
             expect(first).to_have_text("帳號聯絡資料 1")
@@ -2013,6 +2014,182 @@ def test_edit_rail_picture_signature_and_stamp_drawer(tmp_path):
             expect(loc('#edit-rail [data-canvas-tool="textbox"]')).to_have_attribute("aria-pressed", "true")
             expect(loc("#drawer-annotate")).to_be_hidden()
             assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_format_painter_preserves_text_aspect_ratio_and_width(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+    from foldpdf.fonts import resolve_font_name
+
+    source = tmp_path / "painter-width.pdf"
+    font_name = resolve_font_name("builtin_noto_sans_tc")
+    c = Canvas(str(source), pagesize=(540, 620))
+    c.setFont(font_name, 24)
+    c.setFillColorRGB(0.06, 0.43, 0.38)
+    c.drawString(50, 520, "系統主旨")
+    c.setFont(font_name, 12)
+    c.setFillColorRGB(0.12, 0.13, 0.14)
+    c.drawString(50, 420, "補充說明")
+    c.drawString(50, 340, "備註欄位")
+    c.save()
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 860})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            loc("#zoom-select").select_option("100")
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+
+            lines = loc(".overlay-text-block")
+            expect(lines).to_have_count(3)
+            src_box = lines.nth(0).bounding_box()
+            orig_target_box = lines.nth(1).bounding_box()
+            assert src_box["width"] > orig_target_box["width"] * 1.5
+
+            # Select large top line, switch to bundled Huninn font, and paint onto smaller line below.
+            lines.nth(0).click()
+            loc("#font-preview-trigger").click()
+            loc(".font-preview-row").filter(has_text="粉圓體").click()
+            page.evaluate("document.fonts.ready")
+            loc("#btn-format-painter").click()
+            expect(loc("#btn-format-painter")).to_have_attribute("aria-pressed", "true")
+            lines.nth(1).click()
+            expect(loc("#btn-format-painter")).to_have_attribute("aria-pressed", "false")
+            page.evaluate("document.fonts.ready")
+
+            painted = loc(".source-edit").filter(has_text="補充說明")
+            expect(painted).to_have_count(1)
+            expect(painted).to_have_css("color", "rgb(15, 110, 97)")
+            expect(painted).to_have_css("font-size", "24px")
+            # Wait for rAF scaleX fit and verify no horizontal compression occurs.
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            scale_x = painted.locator(".line-preview").evaluate(
+                "el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a"
+            )
+            assert scale_x == pytest.approx(1.0, abs=0.02)
+            painted_box = painted.bounding_box()
+            assert painted_box["width"] > orig_target_box["width"] * 1.6
+            # Cover mask must remain confined to the original narrow target block width.
+            mask_width_px = painted.evaluate(
+                "el => parseFloat(el.style.getPropertyValue('--mask-width')) / 100 * el.getBoundingClientRect().width"
+            )
+            assert mask_width_px == pytest.approx(orig_target_box["width"], abs=2.5)
+
+            # Enlarging a small line via the toolbar font-size selector must also avoid horizontal squishing.
+            lines.nth(2).click()
+            loc("#fmt-font-size").select_option("24")
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            enlarged = loc(".source-edit").filter(has_text="備註欄位")
+            expect(enlarged).to_have_css("font-size", "24px")
+            enlarged_scale_x = enlarged.locator(".line-preview").evaluate(
+                "el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a"
+            )
+            assert enlarged_scale_x == pytest.approx(1.0, abs=0.02)
+
+            # Painting a smaller 12pt style back onto the enlarged line should shrink its box height cleanly.
+            lines.nth(2).click()
+            loc("#fmt-font-size").select_option("12")
+            loc("#btn-format-painter").click()
+            lines.nth(1).click()
+            page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            shrunk_box = loc(".source-edit").filter(has_text="補充說明").bounding_box()
+            assert shrunk_box["height"] == pytest.approx(orig_target_box["height"], abs=2.5)
+            # Undo the shrink-back and the 12pt change so both lines return to 24pt for saved PDF verification.
+            page.keyboard.press("Control+z")
+            page.keyboard.press("Control+z")
+
+            # Verify saved PDF preserves proportional width (no ReportLab horizontal compression).
+            with page.expect_download() as download:
+                page.keyboard.press("Control+s")
+            saved_blocks = extract_page_text_blocks(download.value.path(), 0)["blocks"]
+            top_saved = next(b for b in saved_blocks if b["text"] == "系統主旨")
+            painted_saved = next(b for b in saved_blocks if b["text"] == "補充說明")
+            enlarged_saved = next(b for b in saved_blocks if b["text"] == "備註欄位")
+            assert painted_saved["font_size"] == pytest.approx(24.0, abs=0.5)
+            assert painted_saved["nw"] == pytest.approx(top_saved["nw"], rel=0.12)
+            assert enlarged_saved["font_size"] == pytest.approx(24.0, abs=0.5)
+            assert enlarged_saved["nw"] == pytest.approx(top_saved["nw"], rel=0.15)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "rail-ctx.pdf"
+    c = Canvas(str(source), pagesize=(500, 620))
+    c.drawString(48, 520, "Page One")
+    c.showPage()
+    c.drawString(48, 520, "Page Two")
+    c.save()
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            # 1. Page right-click menu removes right/left-rail duplicates but keeps Print and page actions.
+            loc(".preview-canvas-wrap").first.click(button="right", position={"x": 100, "y": 100})
+            menu = loc("#pdf-context-menu")
+            expect(menu).to_be_visible()
+            for removed in ("印章與簽核…", "改字…", "敏感資料永久塗黑…", "加入浮水印…", "加入頁碼與頁首頁尾…", "壓縮最佳化…"):
+                expect(menu.locator(".ctx-item").filter(has_text=removed)).to_have_count(0)
+            for kept in ("列印目前文件…", "向右旋轉 90°", "擷取第 1 頁至新分頁繼續編輯", "刪除第 1 頁"):
+                expect(menu.locator(".ctx-item").filter(has_text=kept)).to_have_count(1)
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+
+            # 2. Long-press directly on right tool rail to drag an item up and persist order across reload.
+            def rail_keys():
+                return loc("#tool-rail-list .rail-item").evaluate_all(
+                    "els => els.map(el => el.dataset.openDrawer || el.dataset.action)"
+                )
+
+            initial_order = rail_keys()
+            assert initial_order[0] == "annotate"
+            src = loc('#tool-rail-list .rail-item[data-open-drawer="compress"]')
+            dst = loc('#tool-rail-list .rail-item[data-open-drawer="annotate"]')
+            src_box = src.bounding_box()
+            dst_box = dst.bounding_box()
+            page.mouse.move(src_box["x"] + src_box["width"] / 2, src_box["y"] + src_box["height"] / 2)
+            page.mouse.down()
+            page.wait_for_timeout(300)
+            expect(src).to_have_class(re.compile("rail-dragging"))
+            page.mouse.move(dst_box["x"] + dst_box["width"] / 2, dst_box["y"] + 4, steps=6)
+            expect(dst).to_have_class(re.compile("rail-drop-before"))
+            with page.expect_response("**/api/workspace/settings") as reply:
+                page.mouse.up()
+            assert reply.value.ok
+            # Releasing a long-press drag must not open the tool drawer.
+            expect(loc("#drawer-compress")).to_be_hidden()
+            assert rail_keys()[0] == "compress"
+
+            # Reload and verify the new order persisted.
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            assert rail_keys()[0] == "compress"
+
+            # Short click still opens the tool drawer normally.
+            loc('#tool-rail-list .rail-item[data-open-drawer="compress"]').click()
+            expect(loc("#drawer-compress")).to_be_visible()
+            expect(loc("#drawer-title")).to_have_text("壓縮最佳化")
             browser.close()
     finally:
         server.stop()

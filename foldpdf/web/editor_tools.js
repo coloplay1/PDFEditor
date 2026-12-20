@@ -94,13 +94,66 @@
     document.body.classList.toggle("painting-format", !!style);
   }
 
+  let measureCtx = null;
+
+  function measureLineWidthPt(item, fontSizePt) {
+    const text = String(item.text || "");
+    if (!text) return 0;
+    if (!measureCtx) {
+      if (typeof document?.createElement !== "function") return 0;
+      measureCtx = document.createElement("canvas").getContext?.("2d") || null;
+      if (!measureCtx) return 0;
+    }
+    const style = item.italic ? "italic" : "normal";
+    const weight = item.bold ? "700" : "400";
+    measureCtx.font = `${style} ${weight} ${fontSizePt}px ${getCssFontFamily(item.font_id)}`;
+    return measureCtx.measureText(text).width;
+  }
+
+  function fitLineRoom(uid, block, item, { resetSize = false } = {}) {
+    const pageInfo = ed.pageElements.get(uid)?.pageInfo;
+    if (!pageInfo) return false;
+    const baseW = resetSize ? block.nw : (item.line_width ?? block.nw);
+    const baseH = resetSize ? block.nh : (item.line_height ?? block.nh);
+    const neededH = Math.min(1 - block.ny, item.font_size / (.9 * pageInfo.height));
+    const nextH = Math.max(baseH, neededH);
+    const pts = fittedLinePoints(item.font_size, nextH * pageInfo.height);
+    const measuredPt = measureLineWidthPt(item, pts);
+    // Keep a small buffer so ReportLab metrics & faux-bold strokes do not trigger scaleX squishing.
+    const neededW = measuredPt > 0
+      ? Math.min(1 - block.nx, (measuredPt * 1.02 + 1.5) / pageInfo.width)
+      : baseW;
+    const nextW = Math.max(baseW, neededW);
+    const changed = nextW !== (item.line_width ?? block.nw) || nextH !== (item.line_height ?? block.nh);
+    if (nextW > block.nw || nextH > block.nh) {
+      item.line_width = nextW;
+      item.line_height = nextH;
+    } else {
+      delete item.line_width;
+      delete item.line_height;
+    }
+    return changed;
+  }
+
+  function refitLineWhenFontReady(uid, block, item) {
+    const tabAtApply = activeTab;
+    document.fonts?.ready?.then(() => {
+      if (activeTab !== tabAtApply || !ed.drafts.includes(item) || inlineEdit?.block === block) return;
+      if (fitLineRoom(uid, block, item)) renderOverlayForPage(uid);
+    });
+  }
+
   function togglePainter() {
     finishInline();
     if (painter) return setPainter(null);
     if (ed.selectedBlocks.size !== 1) return host.toast("請先點選一行來源文字。");
-    const [key, { block }] = ed.selectedBlocks.entries().next().value;
+    const [key, { uid, block }] = ed.selectedBlocks.entries().next().value;
     const source = ed.drafts.find(d => d.sourceBlockKey === key) || blockStyle(block);
-    const { font_id, font_size, bold, italic, underline, align, color } = source;
+    const pageInfo = ed.pageElements.get(uid)?.pageInfo;
+    const font_size = source.line_height && pageInfo
+      ? fittedLinePoints(source.font_size, source.line_height * pageInfo.height)
+      : source.font_size;
+    const { font_id, bold, italic, underline, align, color } = source;
     setPainter({ font_id, font_size, bold, italic, underline, align, color });
     host.toast("點一下目標行套用格式，按住 Ctrl 可連續套用，Esc 結束。");
   }
@@ -109,13 +162,9 @@
     const old = ed.drafts.find(d => d.sourceBlockKey === key);
     checkpoint("格式刷", "第 " + (pageIndex + 1) + " 頁");
     const item = upsertTextEditForBlock(uid, pageIndex, block, { ...(old || blockStyle(block)), ...painter });
-    // Make room for larger type while retaining the target's mask and width.
-    const height = ed.pageElements.get(uid).pageInfo.height;
-    const needed = Math.min(1 - block.ny, item.font_size / (.9 * height));
-    if (needed > (item.line_height ?? block.nh)) {
-      item.line_height = needed;
-      item.line_width ??= block.nw;
-    }
+    // Expand both height and width for larger/wider painted typography while retaining the original cover mask.
+    fitLineRoom(uid, block, item, { resetSize: true });
+    refitLineWhenFontReady(uid, block, item);
     ed.selectedId = null;
     ed.selectedBlocks.clear();
     ed.selectedBlocks.set(key, { uid, pageIndex, block });
@@ -1205,11 +1254,19 @@
       ev.stopPropagation();
       ev.preventDefault();
       const points = Math.round(edit.points * 10) / 10 + (ev.deltaY < 0 ? .5 : -.5);
-      const height = ed.pageElements.get(edit.uid).pageInfo.height;
+      const pageInfo = ed.pageElements.get(edit.uid).pageInfo;
+      const height = pageInfo.height;
       const limit = Math.min(72, (1 - edit.block.ny) * height * .9);
       if (limit < 6.5) return;
       edit.size.font_size = Math.min(limit, Math.max(6.5, points));
       edit.size.line_height = Math.max(edit.size.line_height, edit.size.font_size / (.9 * height));
+      const measuredPt = measureLineWidthPt({ ...edit.style, text: edit.input.value }, edit.size.font_size);
+      if (measuredPt > 0) {
+        edit.size.line_width = Math.min(
+          1 - edit.block.nx,
+          Math.max(edit.size.line_width, (measuredPt * 1.02 + 1.5) / pageInfo.width),
+        );
+      }
       document.body.appendChild(edit.sizeHint);
       edit.fit();
       clearTimeout(hintTimer);
@@ -1308,7 +1365,7 @@
       input.scrollLeft = 0;
       if (sizeHint.isConnected) updateSizeHint(sizeHint, grip, points, widthScale);
     };
-    inlineEdit = { input, frame, previous, size, sizeHint, startWidth, startHeight, fit,
+    inlineEdit = { input, frame, previous, size, style, sizeHint, startWidth, startHeight, fit,
       recoveryId: uidShort(), original: input.value, uid, pageIndex, block, tab: activeTab };
     bindLineGrip(grip, inlineEdit, entry.layer);
     $("btn-line-ocr").disabled = false;
@@ -1415,11 +1472,17 @@
     if (!continuing) checkpoint(label, where + " · " + (ed.selectedBlocks.size || 1) + " 段");
     if (ed.selectedBlocks.size) {
       const drafts = new Map(ed.drafts.map(d => [d.sourceBlockKey, d]));
+      const resizesText = ["font_id", "font_size", "bold", "italic"].includes(key);
       ed.selectedBlocks.forEach(({ uid, pageIndex, block }, id) => {
         const patch = { [key]: key === "font_size" ? Number(value) || block.font_size || 12 : value };
         const old = drafts.get(id);
-        if (old) Object.assign(old, patch);
-        else upsertTextEditForBlock(uid, pageIndex, block, { ...blockStyle(block), ...patch });
+        const item = old
+          ? Object.assign(old, patch)
+          : upsertTextEditForBlock(uid, pageIndex, block, { ...blockStyle(block), ...patch });
+        if (resizesText) {
+          fitLineRoom(uid, block, item, { resetSize: key === "font_size" });
+          refitLineWhenFontReady(uid, block, item);
+        }
       });
     } else {
       selected[key] = key === "font_size" ? Number(value) || 13 : value;

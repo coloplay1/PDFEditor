@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.11",
+    version: "0.9.12",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -2087,12 +2087,6 @@
         action: () => runExportPagePng(page.uid, page.page_number),
       },
       { sep: true },
-      { ico: "印", label: "印章與簽核…", action: () => openRightDrawer("annotate") },
-      { ico: "T", label: "改字…", action: () => openRightDrawer("text-edit") },
-      { ico: "■", label: "敏感資料永久塗黑…", action: () => openRightDrawer("redact") },
-      { ico: "💧", label: "加入浮水印…", action: () => openRightDrawer("watermark") },
-      { ico: "#", label: "加入頁碼與頁首頁尾…", action: () => openRightDrawer("header-footer") },
-      { ico: "⚡", label: "壓縮最佳化…", action: () => openRightDrawer("compress") },
       { ico: "🖨", label: "列印目前文件…", action: () => printCurrentDocument() },
       { sep: true },
       {
