@@ -104,31 +104,31 @@ jobs:
           generate_release_notes: true
 
       # Only this release merge opts in. Normal main pushes remain build-only.
-      - name: Publish the verified v0.9.11 binaries
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release FoldPDF v0.9.11 (Windows)')
+      - name: Publish the verified v0.9.12 binaries
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release FoldPDF v0.9.12 (Windows)')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python -c "from foldpdf import APP_VERSION; assert APP_VERSION == '0.9.11'"
+          python -c "from foldpdf import APP_VERSION; assert APP_VERSION == '0.9.12'"
           if ($LASTEXITCODE -ne 0) { throw "Unexpected application version" }
-          gh release create v0.9.11 dist/FoldPDF-Setup.exe dist/FoldPDF-win64-portable.zip --target "$env:GITHUB_SHA" --title "FoldPDF v0.9.11（Windows 安裝版與免安裝版）" --notes-file RELEASE-0.9.11.md
+          gh release create v0.9.12 dist/FoldPDF-Setup.exe dist/FoldPDF-win64-portable.zip --target "$env:GITHUB_SHA" --title "FoldPDF v0.9.12（Windows 安裝版與免安裝版）" --notes-file RELEASE-0.9.12.md
 
       - name: Verify published Windows downloads against the tested binaries
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release FoldPDF v0.9.11 (Windows)')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release FoldPDF v0.9.12 (Windows)')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
-          if ($release.tag_name -ne "v0.9.11") { throw "Unexpected latest release" }
+          if ($release.tag_name -ne "v0.9.12") { throw "Unexpected latest release" }
           foreach ($name in @("FoldPDF-Setup.exe", "FoldPDF-win64-portable.zip")) {
             $asset = $release.assets | Where-Object { $_.name -eq $name }
             $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash
             if ($asset.state -ne "uploaded" -or $asset.digest -ne "sha256:$hash" -or $asset.size -ne (Get-Item "dist/$name").Length) {
               throw "Unexpected release asset metadata for $name"
             }
-            gh release download v0.9.11 --pattern "$name" --dir verified
+            gh release download v0.9.12 --pattern "$name" --dir verified
             if ($LASTEXITCODE -ne 0 -or (Get-FileHash "verified/$name" -Algorithm SHA256).Hash -ne $hash) {
               throw "Download verification failed for $name"
             }

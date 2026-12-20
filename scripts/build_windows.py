@@ -113,6 +113,7 @@ Root: HKA; Subkey: "Software\\FoldPDF\\Capabilities\\FileAssociations"; ValueTyp
 Root: HKA; Subkey: "Software\\RegisteredApplications"; ValueType: string; ValueName: "FoldPDF"; ValueData: "Software\\FoldPDF\\Capabilities"; Flags: uninsdeletevalue
 ; Older installs selected via Browse may use the executable as the ProgID.
 Root: HKA; Subkey: "Software\\Classes\\Applications\\FoldPDF.exe\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\PDF-FileIcon.ico"",0"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: MatchesExistingFoldPDF
+Root: HKCU; Subkey: "Software\\Classes\\Applications\\FoldPDF.exe\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\PDF-FileIcon.ico"",0"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: MatchesCurrentUserFoldPDF
 
 ; 1. Open & edit .pdf files with FoldPDF
 Root: HKCU; Subkey: "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\FoldPDF.Open"; ValueType: string; ValueName: ""; ValueData: "使用 FoldPDF 開啟與編輯"; Flags: uninsdeletekey; Tasks: contextmenu
@@ -134,18 +135,53 @@ Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge\\command
 Filename: "{{app}}\\{APP_NAME}.exe"; Description: "安裝完成後立即啟動 {APP_NAME}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-function MatchesExistingFoldPDF: Boolean;
+function ExtractCommandExe(const Command: String): String;
 var
-  Command, Exe: String;
+  S: String;
+  P: Integer;
+begin
+  S := Trim(Command);
+  if S = '' then begin
+    Result := '';
+    Exit;
+  end;
+  if S[1] = '"' then begin
+    Delete(S, 1, 1);
+    P := Pos('"', S);
+    if P > 0 then Result := Copy(S, 1, P - 1)
+    else Result := S;
+  end else begin
+    P := Pos(' ', S);
+    if P > 0 then Result := Copy(S, 1, P - 1)
+    else Result := S;
+  end;
+end;
+
+function MatchesExistingFoldPDFIn(RootKey: Integer): Boolean;
+var
+  Command, CmdExe, Exe: String;
 begin
   Result := False;
-  if RegValueExists(HKEY_AUTO, 'Software\\Classes\\Applications\\FoldPDF.exe\\DefaultIcon', '') then Exit;
-  Result := RegQueryStringValue(HKEY_AUTO, 'Software\\Classes\\Applications\\FoldPDF.exe\\shell\\open\\command', '', Command);
-  if not Result then Exit;
+  if RegValueExists(RootKey, 'Software\\Classes\\Applications\\FoldPDF.exe\\DefaultIcon', '') then Exit;
+  if not RegQueryStringValue(RootKey, 'Software\\Classes\\Applications\\FoldPDF.exe\\shell\\open\\command', '', Command) then Exit;
   Exe := ExpandConstant('{{app}}\\{APP_NAME}.exe');
-  Command := Trim(Command) + ' ';
-  Result := (CompareText(Copy(Command, 1, Length(Exe) + 3), '"' + Exe + '" ') = 0)
-         or (CompareText(Copy(Command, 1, Length(Exe) + 1), Exe + ' ') = 0);
+  CmdExe := ExtractCommandExe(Command);
+  if CmdExe = '' then Exit;
+  if CompareText(CmdExe, Exe) = 0 then begin
+    Result := True;
+    Exit;
+  end;
+  Result := (CompareText(ExtractFileName(CmdExe), '{APP_NAME}.exe') = 0) and (not FileExists(CmdExe));
+end;
+
+function MatchesExistingFoldPDF: Boolean;
+begin
+  Result := MatchesExistingFoldPDFIn(HKEY_AUTO);
+end;
+
+function MatchesCurrentUserFoldPDF: Boolean;
+begin
+  Result := IsAdminInstallMode and MatchesExistingFoldPDFIn(HKEY_CURRENT_USER);
 end;
 '''
 
