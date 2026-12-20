@@ -393,6 +393,59 @@ def extract_page_text_blocks(
     return {"page_index": page_index, "width": pw, "height": ph, "blocks": blocks}
 
 
+def extract_embedded_image(path, index, password, rotation, nx, ny, fmt):
+    """Hit-test a page point, then decode the topmost image at native resolution."""
+    if (fmt not in ("png", "jpg") or any(type(v) not in (float, int) or not 0 <= v <= 1 for v in (nx, ny))):
+        raise PDFEngineError("請指定有效的圖片位置與格式。")
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(path), password=password or None)
+        try:
+            page = doc[index]
+            left, bottom, right, top = page.get_bbox()
+            for _ in range(((page.get_rotation() + rotation) % 360) // 90):
+                nx, ny = ny, 1 - nx
+            x, y = left + nx * (right - left), top - ny * (top - bottom)
+            hit = None
+            for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE]):
+                matrix = obj.get_matrix()
+                parent = obj.container
+                while parent is not None:
+                    matrix = matrix.multiply(parent.get_matrix())
+                    parent = parent.container
+                # Invert the image's unit square, including nested forms and skew.
+                det = matrix.a * matrix.d - matrix.b * matrix.c
+                if not det:
+                    continue
+                dx, dy = x - matrix.e, y - matrix.f
+                u = (matrix.d * dx - matrix.c * dy) / det
+                v = (matrix.a * dy - matrix.b * dx) / det
+                if 0 <= u <= 1 and 0 <= v <= 1:
+                    hit = obj
+            if hit is None:
+                raise PDFEngineError("這個位置沒有可擷取的內嵌圖片。整頁內容請選擇匯出頁面。")
+            width, height = hit.get_px_size()
+            if not 0 < width * height <= 24_000_000 or max(width, height) > 32768:
+                raise PDFEngineError("圖片尺寸超過擷取限制，請改用整頁匯出。")
+            # Discard the placement transform on this disposable document only.
+            # Rendering the object at 1:1 applies its own soft mask without page artwork.
+            hit.set_matrix(pdfium.PdfMatrix(a=width, d=height))
+            bitmap = hit.get_bitmap(render=True, scale_to_original=False)
+            try:
+                image = bitmap.to_pil().copy()
+            finally:
+                bitmap.close()
+        finally:
+            doc.close()
+    output = io.BytesIO()
+    if fmt == "jpg":
+        rgb = Image.new("RGB", image.size, "white")
+        rgb.paste(image, mask=image.getchannel("A") if "A" in image.getbands() else None)
+        rgb.save(output, "JPEG", quality=95)
+    else:
+        image.save(output, "PNG")
+    return output.getvalue()
+
+
 def reader_text(path, index, password, rotation):
     """Return lines in source orientation. The viewer rotates the entire selection layer."""
     with _PDFIUM_LOCK:

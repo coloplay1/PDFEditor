@@ -2262,13 +2262,13 @@ html, body {
 /* Compact the single formatting row as the document pane narrows. */
 #word-format-bar { container-type: inline-size; }
 #wf-sel-group button { gap: 0; }
-@container (max-width: 960px) {
+@container (max-width: 1020px) {
   #word-format-bar #font-preview-trigger { width: 148px; font-size: 12px; }
   #word-format-bar .wf-group { gap: 2px; }
   #word-format-bar .wf-btn, #wf-sel-group button { padding-inline: 5px; }
   #wf-sel-group span { display: none; }
 }
-@container (max-width: 735px) {
+@container (max-width: 870px) {
   #word-format-bar #font-preview-trigger { width: 124px; }
   #word-format-bar .wf-sep { display: none; }
 }
@@ -2561,3 +2561,7 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 #replace-preview:empty { display: none; }
 #replace-preview mark { background: #ffe89a; color: #302100; padding: 0 2px; }
 #replace-preview strong { color: var(--text); background: var(--accent-soft); padding: 0 2px; }
+
+.painting-format .overlay-text-block { cursor: crosshair; }
+.context-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
+.context-menu > * { flex-shrink: 0; }

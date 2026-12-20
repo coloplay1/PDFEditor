@@ -960,6 +960,8 @@ def test_resize_scanned_chinese_line(tmp_path):
             original = line.bounding_box()
 
             def drag(dx, dy):
+                before = float(field.evaluate("e => parseFloat(e.style.fontSize)"))
+                initial = loc(".inline-line-frame").bounding_box()["height"]
                 grip = loc(".inline-line-grip").bounding_box()
                 x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
                 page.mouse.move(x, y)
@@ -969,7 +971,7 @@ def test_resize_scanned_chinese_line(tmp_path):
                 expect(hint).to_be_visible()
                 height = loc(".inline-line-frame").bounding_box()["height"]
                 scale = loc(".page-overlay-layer").first.bounding_box()["height"] / 340
-                expected = min(blocks[index]["font_size"], height * .9 / scale)
+                expected = min(72, max(6.5, before * height / initial / scale), height * .9 / scale)
                 assert float(hint.inner_text().split()[1]) == pytest.approx(expected, abs=.07)
                 page.mouse.up()
                 expect(hint).to_have_count(0)
@@ -984,6 +986,8 @@ def test_resize_scanned_chinese_line(tmp_path):
             page.evaluate("document.fonts.ready")
             check_fit(original["width"])
             drag(80, 8)
+            grown = field.evaluate("e => parseFloat(e.style.fontSize)") * 340 / loc(".page-overlay-layer").first.bounding_box()["height"]
+            assert grown > blocks[index]["font_size"]
             wide = original["width"] + 80
             check_fit(wide)
             page.keyboard.press("Enter")
@@ -1009,6 +1013,7 @@ def test_resize_scanned_chinese_line(tmp_path):
                 page.keyboard.press("Control+s")
             saved = extract_page_text_blocks(download.value.path(), 0)["blocks"]
             updated = next(b for b in saved if b["text"] == "系統帳號管理")
+            assert updated["font_size"] == pytest.approx(grown, abs=.1)
             assert updated["nw"] > blocks[index]["nw"] * 1.3
             neighbor = next(b for b in blocks if "權限" in b["text"])
             assert updated["nx"] + updated["nw"] < neighbor["nx"]
@@ -1575,3 +1580,135 @@ def test_literal_replace_across_pages_and_undo(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_painter_images_and_favorite_stamp(tmp_path):
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "styles.pdf"
+    c = Canvas(str(source), pagesize=(600, 650))
+    c.setFont("Helvetica-Bold", 20)
+    c.setFillColorRGB(.2, .4, .6)
+    c.drawString(45, 580, "Source")
+    c.setFont("Helvetica", 12)
+    c.setFillColorRGB(0, 0, 0)
+    c.drawString(45, 490, "Target")
+    c.drawImage(ImageReader(Image.new("RGB", (80, 56), "red")), 45, 300, 160, 100)
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1240, "height": 870},
+                                    permissions=["clipboard-read", "clipboard-write"])
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            loc("#zoom-select").select_option("100")
+            wrap = loc(".preview-canvas-wrap").first
+            for fmt in ("PNG", "JPG"):
+                wrap.click(button="right", position={"x": 110, "y": 300})
+                with page.expect_download() as download:
+                    loc(".ctx-item").filter(has_text="另存原始圖片為 " + fmt).click()
+                with Image.open(download.value.path()) as image:
+                    assert image.format == ("PNG" if fmt == "PNG" else "JPEG")
+                    assert image.size == (80, 56)
+                    assert image.getpixel((10, 10))[0] > 248
+            wrap.click(button="right", position={"x": 110, "y": 300})
+            loc(".ctx-item").filter(has_text="複製原始圖片").click()
+            expect(loc(".toast").filter(has_text="已複製原始圖片")).to_be_visible()
+            assert page.evaluate("""async () => {
+                const [item] = await navigator.clipboard.read();
+                const img = await createImageBitmap(await item.getType("image/png"));
+                return [img.width, img.height];
+            }""") == [80, 56]
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            lines = loc(".overlay-text-block")
+            lines.first.click()
+            field = loc(".inline-pdf-text")
+            field.dispatch_event("wheel", {"ctrlKey": True, "deltaY": -100, "bubbles": True})
+            expect(loc(".inline-size-hint")).to_contain_text("20.5 pt")
+            expect(loc("#zoom-select")).to_have_value("100")
+            page.keyboard.press("Escape")
+            expect(loc(".source-edit")).to_have_count(0)
+            lines.first.click()
+            loc("#btn-fmt-underline").click()
+            brush = loc("#btn-format-painter")
+            brush.click()
+            expect(brush).to_have_attribute("aria-pressed", "true")
+            lines.nth(1).click()
+            expect(brush).to_have_attribute("aria-pressed", "false")
+            target = loc(".source-edit").filter(has_text="Target")
+            expect(target).to_have_css("color", "rgb(51, 102, 153)")
+            expect(target).to_have_css("font-size", "20px")
+            expect(target).to_have_css("text-decoration-line", "underline")
+            page.keyboard.press("Control+z")
+            expect(target).to_have_count(0)
+            page.keyboard.press("Control+y")
+            expect(target).to_have_count(1)
+            brush.click()
+            page.keyboard.press("Escape")
+            expect(brush).to_have_attribute("aria-pressed", "false")
+            page.click('#tool-rail-list [data-open-drawer="annotate"]')
+            loc("#stamp-date-format").select_option("roc")
+            loc("#stamp-date-mode").select_option("custom")
+            loc("#stamp-date").fill("2024-02-29")
+            loc("#stamp-custom-text").fill("已複核")
+            loc("#stamp-save").click()
+            expect(loc("#stamp-presets")).to_contain_text("已複核")
+            loc("#stamp-custom-text").fill("其他")
+            loc("#stamp-use").click()
+            expect(loc("#stamp-custom-text")).to_have_value("已複核")
+            expect(loc("#editor-mode-hint")).to_contain_text("民國113年02月29日")
+            page.once("dialog", lambda dialog: dialog.accept())
+            loc("#stamp-delete").click()
+            expect(loc("#stamp-use")).to_be_disabled()
+            expect(loc("#stamp-presets")).to_contain_text("尚無常用章")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_restore_zoom_and_offsets(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "resume.pdf"
+    c = Canvas(str(source), pagesize=(880, 950))
+    for n in range(3):
+        c.drawString(60, 810, "Page " + str(n))
+        c.showPage()
+    c.save()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome")
+        for first in (True, False):
+            server = FoldPDFServer()
+            server.app_state.open_in_new_tab(source)
+            try:
+                page = browser.new_page(viewport={"width": 1050, "height": 750})
+                page.goto(server.start())
+                loc = page.locator
+                expect(loc("#splash-overlay")).to_be_hidden()
+                if first:
+                    loc("#zoom-select").select_option("200")
+                    page.wait_for_timeout(300)
+                    with page.expect_response("**/api/workspace/position", timeout=6000):
+                        loc("#reader-scroll").evaluate("e => e.scrollTo(345, 2410)")
+                        expect(loc("#input-page-jump")).to_have_value("2")
+                    loc("#btn-new-tab").click()
+                    expect(loc("#zoom-select")).to_have_value("fit-width")
+                    expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(2)
+                    loc("#doc-tabs-strip .doc-tab").filter(has_text="resume.pdf").click()
+                expect(loc("#zoom-select")).to_have_value("200")
+                expect(loc("#input-page-jump")).to_have_value("2")
+                page.wait_for_timeout(450)
+                offsets = loc("#reader-scroll").evaluate("e => [e.scrollLeft, e.scrollTop]")
+                assert offsets == pytest.approx([345, 2410], abs=2)
+                page.close()
+            finally:
+                server.stop()
+        browser.close()

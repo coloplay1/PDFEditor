@@ -83,6 +83,46 @@
   let selectionRequest = 0;
   let pageRevision = "";
   let inlineEdit = null;
+  let painter = null;
+
+  function setPainter(style) {
+    painter = style;
+    const btn = $("btn-format-painter");
+    btn.classList.toggle("active", !!style);
+    btn.setAttribute("aria-pressed", String(!!style));
+    document.body.classList.toggle("painting-format", !!style);
+  }
+
+  function togglePainter() {
+    finishInline();
+    if (painter) return setPainter(null);
+    if (ed.selectedBlocks.size !== 1) return host.toast("請先點選一行來源文字。");
+    const [key, { block }] = ed.selectedBlocks.entries().next().value;
+    const source = ed.drafts.find(d => d.sourceBlockKey === key) || blockStyle(block);
+    const { font_id, font_size, bold, italic, underline, align, color } = source;
+    setPainter({ font_id, font_size, bold, italic, underline, align, color });
+    host.toast("點一下目標行套用格式，按住 Ctrl 可連續套用，Esc 結束。");
+  }
+
+  function paintLine(uid, pageIndex, block, key, repeat) {
+    const old = ed.drafts.find(d => d.sourceBlockKey === key);
+    checkpoint("格式刷", "第 " + (pageIndex + 1) + " 頁");
+    const item = upsertTextEditForBlock(uid, pageIndex, block, { ...(old || blockStyle(block)), ...painter });
+    // Make room for larger type while retaining the target's mask and width.
+    const height = ed.pageElements.get(uid).pageInfo.height;
+    const needed = Math.min(1 - block.ny, item.font_size / (.9 * height));
+    if (needed > (item.line_height ?? block.nh)) {
+      item.line_height = needed;
+      item.line_width ??= block.nw;
+    }
+    ed.selectedId = null;
+    ed.selectedBlocks.clear();
+    ed.selectedBlocks.set(key, { uid, pageIndex, block });
+    if (!repeat) setPainter(null);
+    syncSelectionStyle();
+    updateFloatingBar();
+    refreshAllPageOverlays();
+  }
   let previewFont = null;
   let colorGesture = null;
   let historyOffset = 0;
@@ -116,6 +156,7 @@
     const open = new Set(tabs.map(t => t.tab_id));
     for (const id of tabDrafts.keys()) if (!open.has(id)) tabDrafts.delete(id);
     if (tab === activeTab) return;
+    if (painter) setPainter(null);
     finishInline();
     previewFont = colorGesture = null;
     if (activeTab && open.has(activeTab)) {
@@ -123,7 +164,7 @@
         drafts: ed.drafts, redactions: ed.redactions, undo, redo, historyOffset, mode: ed.mode,
         fmt: ed.fmt, image: ed.pendingImageDataUrl, aspect: ed.pendingImageAspect,
         label: ed.pendingImageLabel,
-        stamp: ed.pendingStamp, stampDateMode: $("stamp-date-mode").value, stampDate: $("stamp-date").value,
+        stamp: ed.pendingStamp, stampForm: stampForm(),
         drawing: drawingStyle(),
         redactLabel: $("redact-label").value, redactColor: $("redact-color").value,
         redactSearch: $("redact-search-input").value,
@@ -143,9 +184,7 @@
     ed.pendingImageAspect = saved?.aspect || 2;
     ed.pendingImageLabel = saved?.label || "";
     ed.pendingStamp = saved?.stamp || null;
-    $("stamp-date-mode").value = saved?.stampDateMode || "today";
-    $("stamp-date").value = saved?.stampDate || "";
-    $("stamp-date").hidden = $("stamp-date-mode").value !== "custom";
+    loadStampForm(saved?.stampForm);
     $("brush-opacity").max = ed.mode === "highlight" ? 85 : 100;
     $("brush-opacity").value = (saved?.drawing.opacity ?? 1) * 100;
     $("brush-width").value = saved?.drawing.stroke_width ?? 2;
@@ -560,6 +599,32 @@
     return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, "0")).join("-");
   }
 
+  function stampForm() {
+    return { text: $("stamp-custom-text").value, color: $("stamp-color").value, shape: $("stamp-shape").value,
+      mode: $("stamp-date-mode").value, format: $("stamp-date-format").value, date: $("stamp-date").value };
+  }
+
+  function loadStampForm(form = {}) {
+    $("stamp-custom-text").value = form.text ?? "已核准";
+    $("stamp-color").value = form.color || "#c81e1e";
+    $("stamp-shape").value = form.shape || "rect";
+    $("stamp-date-mode").value = form.mode || "today";
+    $("stamp-date-format").value = form.format || "slash";
+    $("stamp-date-format").disabled = form.mode === "none";
+    $("stamp-date").value = form.date || "";
+    $("stamp-date").hidden = form.mode !== "custom";
+  }
+
+  function formatStampDate(value, format) {
+    const [year, month, day] = value.split("-");
+    if (format === "roc") {
+      const era = year > 1911 ? "民國" + (year - 1911) : "民前" + (1912 - year);
+      return era + "年" + month + "月" + day + "日";
+    }
+    if (format === "chinese") return year + "年" + month + "月" + day + "日";
+    return format === "dash" ? value : value.replaceAll("-", "/");
+  }
+
   function stampDate(reportError = true) {
     const mode = $("stamp-date-mode").value;
     if (mode === "none") return "";
@@ -571,7 +636,7 @@
       }
       return null;
     }
-    return (mode === "custom" ? field.value : localStampDate()).replaceAll("-", "/");
+    return formatStampDate(mode === "custom" ? field.value : localStampDate(), $("stamp-date-format").value);
   }
 
   function updateStampHint() {
@@ -719,6 +784,7 @@
 
   // --- Mode & Floating Bar Management ---
   function setMode(mode) {
+    if (painter) setPainter(null);
     if (mode && !hasDoc()) {
       host.toast("請先開啟一份 PDF 文件再使用此工具。", "error");
       return;
@@ -777,7 +843,7 @@
     $("btn-canvas-exit").textContent = ed.mode === "text_cover" ? "取消遮蓋" : "完成";
     updateTextHint();
     $("word-format-bar").classList.toggle("hidden", !typography);
-    for (const id of ["wf-sel-sep", "wf-sel-group", "fmt-bg-chip"]) $(id).classList.toggle("hidden", !text);
+    for (const id of ["wf-sel-sep", "wf-sel-group", "fmt-bg-chip", "btn-format-painter"]) $(id).classList.toggle("hidden", !text);
     document.querySelectorAll("[data-canvas-tool]").forEach(btn => {
       const active = btn.dataset.canvasTool === (ed.mode || "");
       btn.classList.toggle("active", active);
@@ -1030,11 +1096,12 @@
 
   function inlineChanged(edit) {
     return edit.input.value !== edit.original || edit.size.line_width !== edit.startWidth ||
-      edit.size.line_height !== edit.startHeight;
+      edit.size.line_height !== edit.startHeight || edit.size.font_size != null;
   }
 
   function saveLineSize(item, block, size) {
-    if (size.line_width !== block.nw || size.line_height !== block.nh) Object.assign(item, size);
+    if (size.font_size != null) item.font_size = size.font_size;
+    if (size.line_width !== block.nw || size.line_height !== block.nh || size.font_size != null) Object.assign(item, size);
     else {
       delete item.line_width;
       delete item.line_height;
@@ -1072,6 +1139,7 @@
       ...(old || blockStyle(block)), text: input.value,
     });
     saveLineSize(item, block, size);
+    syncSelectionStyle();
     updateFloatingBar();
     // Keep the next click target alive when leaving an inline field.
     const entry = ed.pageElements.get(uid);
@@ -1128,13 +1196,29 @@
   }
 
   function bindLineGrip(grip, edit, layer) {
-    let drag;
+    let drag, hintTimer;
+    edit.frame.addEventListener("wheel", ev => {
+      if (!ev.ctrlKey || !ev.deltaY || drag) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+      const points = Math.round(edit.points * 10) / 10 + (ev.deltaY < 0 ? .5 : -.5);
+      const height = ed.pageElements.get(edit.uid).pageInfo.height;
+      const limit = Math.min(72, (1 - edit.block.ny) * height * .9);
+      if (limit < 6.5) return;
+      edit.size.font_size = Math.min(limit, Math.max(6.5, points));
+      edit.size.line_height = Math.max(edit.size.line_height, edit.size.font_size / (.9 * height));
+      document.body.appendChild(edit.sizeHint);
+      edit.fit();
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(() => edit.sizeHint.remove(), 1000);
+    }, { passive: false });
     grip.addEventListener("pointerdown", ev => {
+      clearTimeout(hintTimer);
       if (ev.button !== 0 || drag) return;
       ev.preventDefault();
       ev.stopPropagation();
       grip.setPointerCapture(ev.pointerId);
-      drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, ...edit.size, page: layer.getBoundingClientRect() };
+      drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, ...edit.size, points: edit.points, page: layer.getBoundingClientRect() };
       document.body.appendChild(edit.sizeHint);
       edit.fit();
     });
@@ -1146,6 +1230,15 @@
         line_width + (ev.clientX - x) / page.width));
       size.line_height = Math.min(1 - block.ny, Math.max(Math.min(block.nh, 14 / page.height),
         line_height + (ev.clientY - y) / page.height));
+      if (ev.shiftKey) {
+        const ratio = Math.min(size.line_height / line_height, (1 - block.nx) / line_width);
+        size.line_height = line_height * ratio;
+        size.line_width = line_width * ratio;
+      }
+      if (size.line_height !== line_height) {
+        size.font_size = Math.min(72, Math.max(6.5, Math.round(drag.points * size.line_height / line_height * 10) / 10));
+      } else if (drag.font_size == null) delete size.font_size;
+      else size.font_size = drag.font_size;
       edit.fit();
     });
     const stopDrag = ev => {
@@ -1175,7 +1268,7 @@
     frame.style.top = block.ny * 100 + "%";
     const grip = document.createElement("div");
     grip.className = "inline-line-grip";
-    grip.title = "拖曳調整文字框，查看實際字級和字寬";
+    grip.title = "上下拖曳調整字級，左右調整字寬，Shift 等比例縮放，Ctrl＋滾輪微調字級";
     const sizeHint = document.createElement("span");
     sizeHint.className = "inline-size-hint";
     frame.append(input, grip);
@@ -1195,7 +1288,8 @@
       grip.style.bottom = (1 - block.ny - size.line_height) * entry.layer.clientHeight < 8 ? "0" : "";
       const scale = entry.layer.clientHeight / entry.pageInfo.height;
       const heightPt = size.line_height * entry.pageInfo.height;
-      const points = fittedLinePoints(style.font_size, heightPt);
+      const points = fittedLinePoints(size.font_size ?? style.font_size, heightPt);
+      inlineEdit.points = points;
       input.style.fontSize = points * scale + "px";
       // Native inputs scroll to the caret. Give the field its full text width
       // and fit it into the frame just like the preview, without changing the value.
@@ -1401,6 +1495,7 @@
           selectionRequest++;
           const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
           sampleLineColors(entry.el.querySelector("img"), b);
+          if (painter) return paintLine(uid, pageIndex, b, bKey, ev.ctrlKey || ev.metaKey);
           if (additive) {
             if (ed.selectedBlocks.has(bKey)) ed.selectedBlocks.delete(bKey);
             else ed.selectedBlocks.set(bKey, { uid, pageIndex, block: b });
@@ -2451,6 +2546,14 @@
   // --- Bind Word Toolbar, Drawer & Modal Controls ---
   function bindControls() {
     initFontPreview();
+    $("btn-format-painter").addEventListener("click", togglePainter);
+    document.addEventListener("keydown", ev => {
+      if (painter && ev.key === "Escape") {
+        ev.stopImmediatePropagation();
+        ev.preventDefault();
+        setPainter(null);
+      }
+    }, true);
     document.addEventListener("pointerdown", ev => {
       if (inlineEdit && ev.target.closest("#btn-line-ocr, #line-ocr-result")) {
         // The suggestion belongs to the active input. Do not commit on a pointer click.
@@ -2569,17 +2672,57 @@
     $("stamp-date-mode").addEventListener("change", () => {
       const field = $("stamp-date");
       field.hidden = $("stamp-date-mode").value !== "custom";
+      $("stamp-date-format").disabled = $("stamp-date-mode").value === "none";
       if (!field.hidden && !field.value) field.value = localStampDate();
       updateStampHint();
     });
     $("stamp-date").addEventListener("input", updateStampHint);
+    $("stamp-date-format").addEventListener("change", updateStampHint);
+    const list = $("stamp-presets");
+    let presets = [];
+    async function updatePresets(action = {}) {
+      $("stamp-save").disabled = $("stamp-delete").disabled = $("stamp-use").disabled = true;
+      try {
+        const result = await host.apiPost("/api/workspace/stamps", action);
+        presets = result.stamps;
+        list.replaceChildren();
+        for (const s of presets) {
+          const date = s.mode === "none" ? "無日期" : s.mode === "today" ?
+            "今天 " + formatStampDate(localStampDate(), s.format) : formatStampDate(s.date, s.format);
+          list.add(new Option(s.text + " · " + (s.shape === "rect" ? "方章" : "圓章") + " · " + date + " · " + s.color, s.id));
+        }
+        if (!presets.length) list.add(new Option("尚無常用章", ""));
+        if (action.action === "add") host.toast("已儲存常用章。", "success");
+      } catch (err) {
+        host.toast(err.message, "error");
+      } finally {
+        $("stamp-save").disabled = false;
+        list.disabled = $("stamp-delete").disabled = $("stamp-use").disabled = !presets.length;
+      }
+    }
+    updatePresets();
+    $("stamp-save").onclick = () => {
+      if (stampDate() === null) return;
+      updatePresets({ action: "add", ...stampForm() });
+    };
+    $("stamp-use").onclick = () => {
+      const stamp = presets.find(s => s.id === list.value);
+      if (!stamp) return;
+      loadStampForm(stamp);
+      prepareStamp(stamp.text, stamp.color, stamp.shape);
+    };
+    $("stamp-delete").onclick = () => {
+      if (window.confirm("從本機刪除這個常用章？")) updatePresets({ action: "delete", id: list.value });
+    };
     function prepareStamp(text, color, shape) {
       if (stampDate() === null) return;
       armImagePlacement("stamp", null, 1, text + "章", { text, color, shape });
     }
     document.querySelectorAll("[data-quick-stamp]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        prepareStamp(...btn.dataset.quickStamp.split("|"));
+        const [text, color, shape] = btn.dataset.quickStamp.split("|");
+        loadStampForm({ ...stampForm(), text, color, shape });
+        prepareStamp(text, color, shape);
       });
     });
     $("btn-place-custom-stamp").addEventListener("click", () => {
@@ -2667,6 +2810,7 @@
         redo = [];
         historyOffset = 0;
       }
+      if (painter) setPainter(null);
       pageRevision = revision;
       selectionRequest++;
       ed.textBlocksByUid.clear();

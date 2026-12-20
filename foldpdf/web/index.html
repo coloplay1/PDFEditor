@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.9</span>
+        <span class="muted" id="app-version">v0.9.10</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -293,6 +293,9 @@
           <!-- Word-Style Typography & Paragraph Batch Formatting Strip -->
           <div class="word-format-bar hidden" id="word-format-bar" aria-label="類 Word 字型與段落排版工具列">
             <div class="wf-group">
+              <button type="button" id="btn-format-painter" class="wf-btn" title="格式刷｜點選來源行後按此，再點目標行。Ctrl 連續套用，Esc 結束" aria-label="格式刷" aria-pressed="false">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="15" height="7" rx="2"/><path d="M18 6h3v7H11v4"/><rect x="9" y="16" width="4" height="6" rx="1"/></svg>
+              </button>
               <button type="button" id="font-preview-trigger" class="wf-select wf-font-select" aria-controls="font-preview-menu" aria-expanded="false">選擇字型</button>
               <div id="font-preview-menu" hidden>
                 <button type="button" class="btn btn-ghost btn-xs" id="btn-refresh-sys-fonts">重新掃描本機字型</button>
@@ -761,6 +764,12 @@
                       <option value="custom">自訂日期</option>
                       <option value="none">不顯示日期</option>
                     </select>
+                    <select id="stamp-date-format" aria-label="日期格式">
+                      <option value="slash">年/月/日</option>
+                      <option value="dash">年-月-日</option>
+                      <option value="chinese">西元年月日</option>
+                      <option value="roc">民國年月日</option>
+                    </select>
                     <input type="date" id="stamp-date" aria-label="自訂印章日期" min="0001-01-01" max="9999-12-31" required hidden />
                   </div>
                 </div>
@@ -774,7 +783,7 @@
                 </div>
                 <div class="form-field">
                   <label for="stamp-custom-text">自訂印章文字（例如：財務部審核／王小明）</label>
-                  <input type="text" id="stamp-custom-text" value="已核准" />
+                  <input type="text" id="stamp-custom-text" maxlength="32" value="已核准" />
                 </div>
                 <div class="form-grid-2">
                   <div class="form-field">
@@ -792,6 +801,15 @@
                 <div class="btn-row">
                   <button class="btn btn-primary" style="flex:1;" id="btn-place-custom-stamp">產生印章並蓋在頁面上</button>
                   <button class="btn btn-secondary" id="btn-upload-stamp-img">匯入印章圖…</button>
+                </div>
+                <div class="form-field" style="margin-top:12px">
+                  <label for="stamp-presets">常用章（儲存在這部電腦）</label>
+                  <select id="stamp-presets"></select>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn-secondary btn-xs" id="stamp-save">儲存目前設定</button>
+                  <button class="btn btn-primary btn-xs" id="stamp-use" disabled>套用並蓋章</button>
+                  <button class="btn btn-ghost btn-xs btn-danger-text" id="stamp-delete" disabled>刪除</button>
                 </div>
               </div>
 
@@ -1072,16 +1090,18 @@
         <li>Ctrl+Tab 切換下一個分頁，Ctrl+Shift+Tab 切換上一個。對分頁按右鍵可關閉其他分頁。</li>
         <li>從縮圖或「組織頁面」把選取的頁面拖到另一個文件分頁，可依原頁序複製到該文件末端。</li>
         <li>拖曳分頁可排序，按滑鼠中鍵關閉。Ctrl+Shift+T 重新開啟來源檔，已放棄的變更無法復原。</li>
-        <li>啟用「最近開啟」時會記住一般本機 PDF 的閱讀頁碼。清除紀錄也會移除已記住的頁碼。</li>
+        <li>啟用「最近開啟」時會記住一般本機 PDF 的頁碼、縮放模式與捲動位置。清除紀錄也會移除已記住的位置。</li>
+        <li>在閱讀區的內嵌圖片上按右鍵，可複製或另存 PNG、JPG。原圖可能包含裁切或遮蓋下的內容，分享前請先檢查。</li>
         <li>按分頁列的「＋」、Ctrl+T 或 Ctrl+N 新增空白 PDF。Alt+F 開啟「檔案」，Ctrl+O 開啟文件，Ctrl+D 檢視文件資訊。</li>
-        <li>在「公司章／職章」選擇今天、自訂日期或不顯示日期，再選擇印章並點擊頁面。已蓋好的章會保留原日期。</li>
+        <li>在「公司章／職章」選擇今天、自訂日期或不顯示日期，再選擇印章並點擊頁面。已蓋好的章會保留原日期。按「儲存目前設定」可將自訂文字、章型、顏色與日期格式存為常用章。</li>
         <li>第一次儲存先選擇位置。Ctrl+Shift+S 另存新檔，Ctrl+Alt+S 儲存所有已修改的分頁。</li>
         <li>列印前可選擇頁碼、奇偶頁及紙張。按右上角齒輪展開設定，再按一次返回。</li>
         <li>在「組織頁面」點選縮圖或勾選多頁，再按左轉、右轉。輸入頁碼並按 Enter 可直接定位。</li>
         <li>插入空白頁或檔案時，可指定第幾頁之前或之後。多選時預設以最後勾選的頁面為準。</li>
         <li>從設定自訂工具順序與最愛。程式異常結束後，可在首頁復原最後備份的草稿。</li>
         <li>選「改字」後單擊文字行。掃描頁可先按「辨識本頁文字」。</li>
-        <li>拖曳改字框右下角的小方塊，會即時顯示字級（pt）。文字擠不下時也會顯示壓縮後的字寬比例。要放大超過原字級，請在上方選擇更大的字級。</li>
+        <li>拖曳改字框右下角的小方塊，會即時顯示字級（pt）。文字擠不下時也會顯示壓縮後的字寬比例。上下調整字級，左右調整寬度，按住 Shift 上下拖曳可等比例縮放。指向改字框按 Ctrl＋滾輪，每次微調 0.5 pt。</li>
+        <li>格式刷可複製字型、字級、文字色、粗斜體、底線及對齊。點選來源行、按格式刷，再點目標行。按住 Ctrl 可連續套用，Esc 結束。</li>
         <li>按 Enter 確認改字，按 Esc 取消。</li>
         <li>編輯框與畫面文字不同時，按「重新辨識此行」，核對建議後再按「套用到編輯框」。辨識使用原頁面影像，未儲存的修改不會參與辨識。</li>
         <li>按住 Ctrl 點選多段，或用 Ctrl+A 全選本頁，再選擇字型。</li>

@@ -26,6 +26,7 @@ from . import APP_NAME, APP_TAGLINE, APP_VERSION
 from .editor_ops import (
     apply_annotations,
     apply_redactions,
+    extract_embedded_image,
     extract_page_text_blocks,
     fill_form_fields,
     inspect_form_fields,
@@ -175,6 +176,11 @@ class FoldPDFAppState:
             old.release_previews()
         self.active_tab_id = tab_id
 
+    def resume_view(self, session):
+        if not session.private_source and not session.dirty:
+            return self.workspace.reading_view(session.origin_path)
+        return None
+
     def resume_page(self, session):
         if session.private_source or session.dirty:
             return 1
@@ -195,6 +201,7 @@ class FoldPDFAppState:
                 if not display_name and not mark_dirty:
                     self.workspace.remember(path)
                     st["resume_page"] = self.resume_page(cur)
+                    st["resume_view"] = self.resume_view(cur)
                 if mark_dirty:
                     cur.dirty = True
                     st = cur.get_state()
@@ -205,6 +212,7 @@ class FoldPDFAppState:
                 if not display_name and not mark_dirty:
                     self.workspace.remember(path)
                     st["resume_page"] = self.resume_page(new_sess)
+                    st["resume_view"] = self.resume_view(new_sess)
                 if mark_dirty:
                     new_sess.dirty = True
                     st = new_sess.get_state()
@@ -503,7 +511,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     return
                 self._send_json(
                     {
-                        "document": dict(self.app_state.session.get_state(), resume_page=self.app_state.resume_page(self.app_state.session)),
+                        "document": dict(self.app_state.session.get_state(),
+                                         resume_page=self.app_state.resume_page(self.app_state.session),
+                                         resume_view=self.app_state.resume_view(self.app_state.session)),
                         "tabs": self.app_state.get_tabs_state(),
                         "active_tab_id": self.app_state.active_tab_id,
                         "merge_queue": self.app_state.merge_queue.get_state(),
@@ -631,6 +641,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             with ExitStack() as self.request_resources:
                 result = self._dispatch_post(path, body)
+                if path == "/api/doc/embedded_image" and isinstance(result, bytes):
+                    self._send_bytes(result, "image/png")
+                    return
                 if isinstance(result, dict) and "document" in result and "tabs" not in result:
                     result["tabs"] = self.app_state.get_tabs_state()
                     result["active_tab_id"] = self.app_state.active_tab_id
@@ -737,7 +750,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         finally:
             app.word.finish()
 
-    def _dispatch_post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    def _dispatch_post(self, path: str, body: dict[str, Any]) -> dict[str, Any] | bytes:
         with self.app_state._lock:
             if body.get("expected_tab_id") and body["expected_tab_id"] != self.app_state.active_tab_id:
                 raise PDFEngineError("文件已切換，請回到原分頁再操作。")
@@ -753,6 +766,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             ws = app.workspace
             if path == "/api/workspace/settings":
                 return {"preferences": ws.preferences(body)}
+            if path == "/api/workspace/stamps":
+                return {"stamps": ws.stamps(body)}
             if path == "/api/workspace/signature":
                 return {"signatures": ws.signature(body) if body else ws.signatures}
             if path == "/api/workspace/position":
@@ -764,7 +779,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                             if (not target.private_source and not target.dirty and type(number) is int
                                     and 1 <= number <= len(target.pages)
                                     and target.pages[number - 1]["uid"] == body.get("uid")):
-                                ws.reading_page(target.origin_path, number)
+                                ws.reading_page(target.origin_path, number, body.get("view"))
                 return {"ok": True}
             if path == "/api/workspace/recent":
                 return {"recent": ws.update_recent(body.get("action"), body.get("id")) if body else ws.recent}
@@ -1241,6 +1256,25 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     session.dirty = True
                     res["document"] = session.get_state()
             return res
+
+        if path == "/api/doc/embedded_image":
+            copy = body.get("copy") is True
+            fmt = "png" if copy else body.get("format")
+            with session._lock:
+                page = next((p for p in session.pages if p["uid"] == body.get("uid")), None)
+                if not page or page["is_blank"] or session.revision != body.get("revision"):
+                    raise PDFEngineError("頁面已變更或為空白頁，請重新選擇圖片。")
+                sid = page["source_id"]
+                data = extract_embedded_image(session.sources[sid], page["page_index"],
+                                              session.source_passwords.get(sid), page["rotation"],
+                                              body.get("nx"), body.get("ny"), fmt)
+                name = f"{Path(session.doc_name or 'document').stem}_圖片.{fmt}"
+            if copy:
+                return data
+            output = self.app_state.export_dir / f"image_{uuid.uuid4().hex}.{fmt}"
+            output.write_bytes(data)
+            return self._save_or_download(output, name, mime="image/png" if fmt == "png" else "image/jpeg",
+                                          use_native_save_dialog=bool(body.get("use_dialog")))
 
         if path == "/api/doc/page/export_image":
             uid = str(body.get("uid") or "").strip()
