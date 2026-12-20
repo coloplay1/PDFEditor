@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.9",
+    version: "0.9.10",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -128,7 +128,7 @@
     return data;
   }
 
-  const tabPages = new Map(), tabSources = new Map(), closedTabs = [];
+  const tabPages = new Map(), tabViews = new Map(), tabSources = new Map(), closedTabs = [];
   let lastPositionKey, pendingPosition, positionTimer, writes = Promise.resolve();
 
   function flushPosition() {
@@ -143,12 +143,23 @@
 
   function rememberPage(page) {
     const tab = state.activeTabId;
-    if (tabPages.get(tab) === page.page_number && lastPositionKey === tab + "/" + state.doc.revision) return;
-    lastPositionKey = tab + "/" + state.doc.revision;
+    const container = $("reader-scroll");
+    const wrap = $("reader-pages-stack").children[page.page_number - 1]?.querySelector(".preview-canvas-wrap");
+    const rect = wrap?.getBoundingClientRect();
+    if (!rect?.height || wrap.dataset.uid !== page.uid || state.centerView !== "reader") return;
+    const view = {
+      mode: state.zoomMode, zoom: state.zoom,
+      x: container.scrollLeft / Math.max(1, container.scrollWidth - container.clientWidth),
+      y: Math.max(-1, Math.min(1, (container.getBoundingClientRect().top - rect.top) / rect.height)),
+    };
+    const key = [tab, state.doc.revision, page.uid, view.mode, view.zoom, view.x, view.y].join("/");
+    if (key === lastPositionKey) return;
+    lastPositionKey = key;
+    tabViews.set(tab, view);
     tabPages.set(tab, page.page_number);
     if (!state.doc.origin_path || state.doc.dirty || prefs.remember === false) return;
     if (pendingPosition && pendingPosition.tab_id !== tab) flushPosition();
-    pendingPosition = { tab_id: tab, page: page.page_number, uid: page.uid };
+    pendingPosition = { tab_id: tab, page: page.page_number, uid: page.uid, view };
     clearTimeout(positionTimer);
     positionTimer = setTimeout(flushPosition, 350);
   }
@@ -157,19 +168,20 @@
     for (const id of ids) {
       const source = tabSources.get(id);
       if (source && prefs.remember !== false) {
-        closedTabs.push({ ...source, page: tabPages.get(id) || 1 });
+        closedTabs.push({ ...source, page: tabPages.get(id) || 1, view: tabViews.get(id) });
         if (closedTabs.length > 10) closedTabs.shift();
       }
       tabSources.delete(id);
       tabPages.delete(id);
+      tabViews.delete(id);
     }
   }
 
   function reopenTab() {
     const source = closedTabs.pop();
     if (!source) return;
-    if (source.path) return openPathWithPassword(source.path, "", { resume: source.page });
-    if (source.file) return openUploadedFile(source.file, "", source.page);
+    if (source.path) return openPathWithPassword(source.path, "", { resume: source.page, view: source.view });
+    if (source.file) return openUploadedFile(source.file, "", source.page, source.view);
     $("btn-new-tab").click();
   }
 
@@ -720,6 +732,15 @@
     if (!state.currentUid || !validUids.has(state.currentUid)) {
       if (docState.pages.length) {
         const resume = state.currentUid ? prevPageNum : tabPages.get(state.activeTabId) || docState.resume_page || 1;
+        if (!state.currentUid) {
+          const view = tabViews.get(state.activeTabId) || docState.resume_view;
+          state.zoomMode = view?.mode || "fit-width";
+          state.zoom = view?.zoom || 1;
+          if (view) {
+            tabViews.set(state.activeTabId, view);
+            tabPages.set(state.activeTabId, resume);
+          }
+        }
         const clampedIdx = Math.max(0, Math.min(resume - 1, docState.pages.length - 1));
         state.currentUid = docState.pages[clampedIdx].uid;
       } else {
@@ -1158,6 +1179,7 @@
     const activePage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
     state.currentUid = activePage.uid;
 
+    const view = tabPages.get(state.activeTabId) === activePage.page_number ? tabViews.get(state.activeTabId) : null;
     const refZoom = computeEffectiveZoom(activePage);
     state.zoom = refZoom;
     if (state.zoomMode === "fit-width" || state.zoomMode === "fit-page") {
@@ -1260,10 +1282,14 @@
       const targetEl = stack.children[activeIdx];
       if (targetEl) {
         state.suppressScrollSyncUntil = Date.now() + 180;
-        targetEl.scrollIntoView({ behavior: "auto", block: "start" });
+        const wrap = targetEl.querySelector(".preview-canvas-wrap").getBoundingClientRect();
+        const top = container.getBoundingClientRect().top;
+        container.scrollTop += view ? wrap.top - top + view.y * wrap.height : targetEl.getBoundingClientRect().top - top;
+        container.scrollLeft = (view?.x || 0) * Math.max(0, container.scrollWidth - container.clientWidth);
       }
     }
 
+    rememberPage(activePage);
     if (animateOpen && activeWrapEl && Anim) {
       Anim.animateSheetUnfold(activeWrapEl);
     }
@@ -1339,13 +1365,14 @@
     files.openPrint();
   }
 
-  async function openUploadedFile(file, password = "", resume = 0) {
+  async function openUploadedFile(file, password = "", resume = 0, view = null) {
     setLoading(true, `正在開啟 ${file.name}…`);
     try {
       const b64 = await fileToBase64(file);
       const res = await apiPost("/api/doc/open", { filename: file.name, data_base64: b64, password, new_tab: true });
       tabSources.set(state.activeTabId, { file });
       if (resume) res.document.resume_page = resume;
+      if (view) res.document.resume_view = view;
       state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
@@ -1355,7 +1382,7 @@
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
-        askPassword((pw) => openUploadedFile(file, pw, resume));
+        askPassword((pw) => openUploadedFile(file, pw, resume, view));
         return;
       }
       toast(err.message, "error");
@@ -1368,11 +1395,12 @@
     return openPathWithPassword(path, "", { fromRecent: true });
   }
 
-  async function openPathWithPassword(filePath, password = "", { resume = 0, fromRecent = false } = {}) {
+  async function openPathWithPassword(filePath, password = "", { resume = 0, view = null, fromRecent = false } = {}) {
     setLoading(true, password ? "正在解鎖並開啟文件…" : "正在開啟文件…");
     try {
       const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true });
       if (resume) res.document.resume_page = resume;
+      if (view) res.document.resume_view = view;
       state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
@@ -1383,7 +1411,7 @@
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
         if (password) toast("密碼不正確，請重新輸入。", "error");
-        askPassword((pw) => openPathWithPassword(filePath, pw, { resume, fromRecent }));
+        askPassword((pw) => openPathWithPassword(filePath, pw, { resume, view, fromRecent }));
         return;
       }
       toast(err.message, "error");
@@ -1978,6 +2006,36 @@
     }
   }
 
+  async function extractImage(point, format) {
+    if (Editor?.pending().redactions) return toast("請先完成永久塗黑，再擷取圖片。", "error");
+    if (point.expected_tab_id !== state.activeTabId || point.revision !== state.doc.revision) {
+      return toast("文件已變更，請重新選擇圖片。", "error");
+    }
+    const path = "/api/doc/embedded_image";
+    setLoading(true, "正在擷取原始圖片…");
+    try {
+      if (format === "copy") {
+        if (!navigator.clipboard?.write || !window.ClipboardItem) throw new Error("此環境無法複製圖片，請改用另存圖片。");
+        const resp = await fetch(path, { method: "POST",
+          headers: { "Content-Type": "application/json", "X-FoldPDF-Token": BOOT.token },
+          body: JSON.stringify({ ...point, copy: true }) });
+        if (!resp.ok) throw new Error((await resp.json()).error);
+        const blob = await resp.blob();
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        toast("已複製原始圖片，貼上前請確認沒有被遮蓋的敏感內容。", "success");
+      } else {
+        const res = await apiPost(path, { ...point, format, use_dialog: BOOT.hasNativeDialogs });
+        if (res.cancelled) return;
+        if (!res.saved_path) triggerDownload(res.download_url, res.filename);
+        toast("已匯出圖片 " + (res.saved_path || res.filename), "success");
+      }
+    } catch (err) {
+      toast(err.name === "NotAllowedError" ? "無法寫入剪貼簿，請改用另存圖片。" : err.message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function closePageContextMenu() {
     const menu = $("pdf-context-menu");
     if (menu) menu.classList.add("hidden");
@@ -2050,12 +2108,23 @@
       },
     ];
 
-    showContextMenu(ev, targetLabel, entries, "共 " + state.doc.page_count + " 頁");
+    const rect = ev.target.closest(".preview-canvas-wrap")?.getBoundingClientRect();
+    if (rect && !page.is_blank) {
+      const point = { uid: pageUid, expected_tab_id: state.activeTabId, revision: state.doc.revision,
+        nx: (ev.clientX - rect.left) / rect.width, ny: (ev.clientY - rect.top) / rect.height };
+      entries.unshift(
+        { ico: "▧", label: "複製原始圖片", action: () => extractImage(point, "copy") },
+        { ico: "↓", label: "另存原始圖片為 PNG…", action: () => extractImage(point, "png") },
+        { ico: "↓", label: "另存原始圖片為 JPG…", action: () => extractImage(point, "jpg") },
+        { sep: true });
+    }
+    showContextMenu(ev, targetLabel, entries, rect && !page.is_blank ? "原圖含遮蓋下的內容" : "共 " + state.doc.page_count + " 頁");
   }
 
   function showContextMenu(ev, label, entries, detail = "") {
     const menu = $("pdf-context-menu");
     menu.replaceChildren();
+    menu.scrollTop = 0;
     menu.setAttribute("aria-label", detail ? "PDF 頁面快捷選單" : "分頁快捷選單");
     const head = document.createElement("div");
     head.className = "ctx-menu-head";
@@ -2404,6 +2473,8 @@
         state.scrollSyncRaf = requestAnimationFrame(() => {
           state.scrollSyncRaf = null;
           syncActivePageFromScroll();
+          const current = state.doc.pages.find(p => p.uid === state.currentUid);
+          if (current) rememberPage(current);
         });
       }, { passive: true });
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import date
 import json
 import logging
 import os
@@ -48,6 +49,39 @@ def _preferences(data):
     return clean
 
 
+def _reading_view(view):
+    if not isinstance(view, dict) or view.get("mode") not in ("custom", "fit-page", "fit-width"):
+        return None
+    clean = {"mode": view["mode"]}
+    for key, low, high in (("zoom", .4, 2.2), ("x", 0, 1), ("y", -1, 1)):
+        value = view.get(key)
+        if type(value) not in (int, float) or not low <= value <= high:
+            return None
+        clean[key] = round(value, 6)
+    return clean
+
+
+def _stamp(data):
+    if not isinstance(data, dict):
+        return None
+    text = data.get("text")
+    mode = data.get("mode")
+    if (not isinstance(text, str) or not 1 <= len(text.strip()) <= 32
+            or not re.fullmatch(r"#[0-9a-fA-F]{6}", str(data.get("color")))
+            or data.get("shape") not in ("rect", "round")
+            or mode not in ("none", "today", "custom")
+            or data.get("format") not in ("slash", "dash", "chinese", "roc")):
+        return None
+    fixed = ""
+    if mode == "custom":
+        try:
+            fixed = date.fromisoformat(data.get("date")).isoformat()
+        except (ValueError, TypeError):
+            return None
+    return dict(text=text.strip(), color=data["color"].lower(), shape=data["shape"],
+                mode=mode, format=data["format"], date=fixed)
+
+
 class Workspace:
     def __init__(self, root: Path):
         self.root = root
@@ -91,7 +125,16 @@ class Workspace:
             except (OSError, ValueError, KeyError, TypeError):
                 logging.warning("Could not record recent document")
 
-    def reading_page(self, path, page=None):
+    def reading_view(self, path):
+        with self.lock:
+            if path and self.prefs.get("remember", True):
+                key = os.path.normcase(os.path.abspath(path))
+                for item in self.recent:
+                    if os.path.normcase(item["path"]) == key:
+                        return _reading_view(item.get("view"))
+            return None
+
+    def reading_page(self, path, page=None, view=None):
         """A position is part of a recent entry. Never resurrect a removed entry."""
         with self.lock:
             if not path or not self.prefs.get("remember", True):
@@ -101,9 +144,10 @@ class Workspace:
                 if os.path.normcase(item["path"]) != key:
                     continue
                 previous = item.get("page", 1)
-                if page is not None and page != previous:
+                clean = _reading_view(view)
+                if page is not None and (page != previous or (clean and clean != item.get("view"))):
                     rows = self.recent.copy()
-                    rows[i] = dict(item, page=page)
+                    rows[i] = dict(item, page=page, view=clean)
                     self._recent(rows)
                 return previous if type(previous) is int and previous > 0 else 1
             return 1
@@ -126,6 +170,32 @@ class Workspace:
                         r["pinned"] = not r["pinned"]
                 return self._recent(sorted(rows, key=lambda row: not row["pinned"]))
             raise PDFEngineError("未知的清單操作。")
+
+    def stamps(self, data):
+        with self.lock:
+            path = self.root / "stamps.json"
+            rows = _read(path, [])
+            items = []
+            for row in rows[:24] if isinstance(rows, list) else []:
+                stamp = _stamp(row)
+                if stamp and re.fullmatch("[0-9a-f]{32}", str(row.get("id"))):
+                    items.append(dict(stamp, id=row["id"]))
+            if not data:
+                return items
+            if data.get("action") == "add":
+                stamp = _stamp(data)
+                if not stamp:
+                    raise PDFEngineError("請檢查印章文字、顏色與日期。")
+                items = [s for s in items if any(s[k] != v for k, v in stamp.items())]
+                if len(items) >= 24:
+                    raise PDFEngineError("最多可儲存 24 個常用章，請先移除不需要的印章。")
+                items.insert(0, dict(stamp, id=uuid.uuid4().hex))
+            elif data.get("action") == "delete":
+                items = [s for s in items if s["id"] != data.get("id")]
+            else:
+                raise PDFEngineError("未知的常用章操作。")
+            _write(path, items)
+            return items
 
     def signature(self, data):
         with self.lock:

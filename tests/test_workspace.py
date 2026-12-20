@@ -424,3 +424,59 @@ def test_cross_tab_copy_is_independent_and_undoable(tmp_path):
         assert target.redo()["page_count"] == 4
     finally:
         server.stop()
+
+
+def test_named_stamps_and_reading_view(tmp_path):
+    import pytest
+
+    ws = Workspace(tmp_path)
+    source = pdf(tmp_path / "read.pdf", 3)
+    ws.remember(source)
+    view = dict(mode="custom", zoom=1.75, x=.4, y=.6)
+    ws.reading_page(source, 2, view)
+    assert Workspace(tmp_path).reading_view(source) == view
+    ws.reading_page(source, 2, dict(view, zoom=float("nan")))
+    assert ws.reading_view(source) == view
+    ws.reading_page(source, 2, dict(view, x=.8))
+    assert Workspace(tmp_path).reading_view(source)["x"] == .8
+    ws.preferences({"remember": False})
+    ws.reading_page(source, 2, view)
+    assert Workspace(tmp_path).reading_view(source) is None
+    assert not ws.recent
+
+    form = dict(action="add", text="審核", mode="custom", format="roc", date="2024-02-29",
+                color="#00695f", shape="round")
+    saved = ws.stamps(form)
+    assert saved == Workspace(tmp_path).stamps({})
+    assert len(ws.stamps(form)) == 1
+    with pytest.raises(PDFEngineError):
+        ws.stamps(dict(form, date="2025-02-29"))
+    items = ws.stamps(dict(form, mode="today"))
+    assert len(items) == 2 and not items[0]["date"]
+    assert ws.stamps(dict(action="delete", id=items[1]["id"])) == items[:1]
+
+
+def test_embedded_image_nested_rotation_and_bounds(tmp_path):
+    import io
+    import pytest
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
+    from foldpdf.editor_ops import extract_embedded_image
+
+    path = tmp_path / "nested.pdf"
+    c = Canvas(str(path), pagesize=(400, 500))
+    c.beginForm("photo")
+    c.drawImage(ImageReader(Image.new("RGB", (80, 30), "red")), 0, 0, 100, 50)
+    c.drawImage(ImageReader(Image.new("RGB", (42, 28), "blue")), 0, 0, 100, 50)
+    c.endForm()
+    c.translate(50, 400)
+    c.doForm("photo")
+    c.save()
+    for angle, x, y in [(0, .25, .15), (90, .85, .25), (180, .75, .85), (270, .15, .75)]:
+        data = extract_embedded_image(path, 0, None, angle, x, y, "png")
+        with Image.open(io.BytesIO(data)) as image:
+            assert image.size == (42, 28)
+            assert image.getpixel((20, 10))[:3] == (0, 0, 255)
+    for x, y, fmt in [(.5, .5, "png"), (.25, .15, "pdf"), (0, -1, "jpg")]:
+        with pytest.raises(PDFEngineError):
+            extract_embedded_image(path, 0, None, 0, x, y, fmt)
