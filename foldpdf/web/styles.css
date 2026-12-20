@@ -2251,6 +2251,12 @@ html, body {
   background: var(--brand-primary); border: 2px solid white; border-radius: 3px;
   box-shadow: 0 0 0 1px var(--brand-primary); cursor: nwse-resize; touch-action: none;
 }
+.inline-size-hint {
+  position: fixed; z-index: 100; pointer-events: none; user-select: none;
+  padding: 5px 9px; border-radius: var(--radius-sm); box-shadow: var(--shadow-sm);
+  background: #0b2239; color: white; white-space: nowrap;
+  font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
 .erasing .page-overlay-svg > *:hover { cursor: pointer; opacity: .45; }
 
 /* Compact the single formatting row as the document pane narrows. */
@@ -2540,3 +2546,18 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 }
 .find-hit.current { background: rgba(255, 144, 22, .56); outline: 2px solid #dd7105; }
 .doc-tab.tab-drop { box-shadow: inset 0 -3px #009889; }
+
+.find-hit.replace-hit { z-index: 6; }
+.ctx-menu-head span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#find-replace[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--brand-primary); }
+#replace-panel {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 6px; flex-basis: 100%; min-width: 0; font-size: 12px;
+}
+#replace-value { flex: 0 1 240px; width: 40%; min-width: 90px; }
+#replace-panel small, #replace-preview { flex-basis: 100%; text-align: right; }
+#replace-panel small { font-size: 12px; color: var(--muted); }
+#replace-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 3.2em; overflow: auto; }
+#replace-preview:empty { display: none; }
+#replace-preview mark { background: #ffe89a; color: #302100; padding: 0 2px; }
+#replace-preview strong { color: var(--text); background: var(--accent-soft); padding: 0 2px; }

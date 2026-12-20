@@ -947,6 +947,12 @@ def test_resize_scanned_chinese_line(tmp_path):
             loc("#find-query").fill("系統帳號")
             page.keyboard.press("Enter")
             expect(loc("#find-count")).to_have_text("1 / 1")
+            loc("#find-replace").click()
+            loc("#replace-value").fill("系統用戶")
+            loc("#replace-one").click()
+            expect(loc(".source-edit")).to_have_text("系統用戶")
+            page.click("#btn-undo")
+            expect(loc(".source-edit")).to_have_count(0)
             page.keyboard.press("Escape")
             line = loc(".overlay-text-block").nth(index)
             field = loc(".inline-pdf-text")
@@ -959,7 +965,14 @@ def test_resize_scanned_chinese_line(tmp_path):
                 page.mouse.move(x, y)
                 page.mouse.down()
                 page.mouse.move(x + dx, y + dy, steps=4)
+                hint = loc(".inline-size-hint")
+                expect(hint).to_be_visible()
+                height = loc(".inline-line-frame").bounding_box()["height"]
+                scale = loc(".page-overlay-layer").first.bounding_box()["height"] / 340
+                expected = min(blocks[index]["font_size"], height * .9 / scale)
+                assert float(hint.inner_text().split()[1]) == pytest.approx(expected, abs=.07)
                 page.mouse.up()
+                expect(hint).to_have_count(0)
                 expect(field).to_be_focused()
 
             def check_fit(width):
@@ -1315,6 +1328,250 @@ def test_recent_restores_collapsed_tool_rail(tmp_path, monkeypatch):
             expect(pane).to_have_css("width", "212px")
             expect(loc("#tool-search-input")).to_have_value("")
             expect(loc('#tool-rail-list [data-open-drawer="merge"]')).to_be_visible()
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+@pytest.mark.parametrize("entry,compact", [("plus", True), ("Control+t", False), ("Control+n", True), ("menu", False)])
+def test_first_blank_document_restores_tool_rail(tmp_path, monkeypatch, entry, compact):
+    from playwright.sync_api import expect, sync_playwright
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    server = FoldPDFServer()
+    ws = server.app_state.workspace
+    ws.preferences({"rightOpen": False, "compact": compact, "railWidth": 234})
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 870})
+            page.goto(server.start())
+            loc = page.locator
+            pane = loc("#right-pane")
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(pane).to_have_css("width", "0px")
+            if entry == "plus":
+                page.click("#btn-new-tab")
+            elif entry == "menu":
+                page.click("#file-button")
+                page.click("#file-new")
+            else:
+                page.keyboard.press(entry)
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(1)
+            expect(pane).to_have_css("width", "54px" if compact else "234px")
+            expect(loc("#btn-toggle-right")).to_have_attribute("aria-expanded", "true")
+            loc('#tool-rail-list [data-open-drawer="merge"]').click()
+            expect(loc("#drawer-merge")).to_be_visible()
+            assert ws.prefs["rightOpen"] is False
+            page.click("#btn-drawer-back")
+            page.click("#btn-toggle-right")
+            expect(pane).to_have_css("width", "0px")
+            page.click("#btn-new-tab")
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(2)
+            expect(loc("#btn-toggle-right")).to_have_attribute("aria-expanded", "false")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_live_line_size_during_drag(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    source = tmp_path / "point-size.pdf"
+    c = Canvas(str(source), pagesize=(500, 420))
+    c.setFont("Helvetica", 24)
+    c.drawString(42, 315, "Sample invoice")
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1180, "height": 820})
+            page.goto(server.start())
+            loc = page.locator
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            field = loc(".inline-pdf-text")
+            hint = loc(".inline-size-hint")
+            for zoom in (100, 150):
+                loc("#zoom-select").select_option(str(zoom))
+                loc(".overlay-text-block").first.click()
+                expect(field).to_be_focused()
+                page.evaluate("document.fonts.ready")
+                grip = loc(".inline-line-grip").bounding_box()
+                x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
+                page.mouse.move(x, y)
+                page.mouse.down()
+                expect(hint).to_contain_text("字級 24 pt")
+                page.mouse.move(x - 70, y, steps=3)
+                expect(hint).to_have_text(re.compile(r"字級 24 pt · 字寬 [0-9]{1,2}%"))
+                page.mouse.move(x + 100, y - 12 * zoom / 100, steps=3)
+                expect(hint).to_be_in_viewport(ratio=1)
+                points = float(hint.inner_text().split()[1])
+                assert 0 < points < 24
+                assert points == pytest.approx(field.evaluate("e => parseFloat(e.style.fontSize)") * 100 / zoom, abs=.06)
+                if zoom == 100:
+                    page.keyboard.press("Escape")
+                    expect(hint).to_have_count(0)
+                    page.mouse.up()
+                    expect(loc(".source-edit")).to_have_count(0)
+                else:
+                    page.mouse.up()
+                    expect(hint).to_have_count(0)
+                    expect(field).to_be_focused()
+                    field.fill("Revised")
+                    page.keyboard.press("Enter")
+                    preview = loc(".source-edit")
+                    expect(preview).to_have_text("Revised")
+                    assert points == pytest.approx(preview.evaluate("e => parseFloat(e.style.fontSize)") / 1.5, abs=.06)
+                    with page.expect_download() as download:
+                        page.keyboard.press("Control+s")
+                    saved = extract_page_text_blocks(download.value.path(), 0)["blocks"]
+                    revised = next(b for b in saved if b["text"] == "Revised")
+                    assert points == pytest.approx(revised["font_size"], abs=.06)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_copy_pages_switch_and_keep_tab(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    server = FoldPDFServer()
+    for name, count in [("dest", 1), ("source", 3)]:
+        path = tmp_path / (name + ".pdf")
+        c = Canvas(str(path), pagesize=(360, 460))
+        for i in range(count):
+            c.drawString(50, 402, f"{name} {i+1}")
+            c.showPage()
+        c.save()
+        server.app_state.open_in_new_tab(path)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 820})
+            page.set_default_timeout(7000)
+            page.goto(server.start())
+            loc = page.locator
+            tabs = loc("#doc-tabs-strip .doc-tab")
+            active = loc("#doc-tabs-strip .active .doc-tab-title")
+            expect(active).to_have_text("source.pdf")
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc(".overlay-text-block").first.click()
+            loc(".inline-pdf-text").fill("copied draft")
+            page.keyboard.press("Enter")
+            page.click("#btn-toggle-organize")
+            cards = loc(".org-card")
+            cards.nth(2).click()
+            cards.first.click(modifiers=["Control"])
+            cards.first.drag_to(tabs.first)
+            expect(active).to_have_text("dest.pdf")
+            expect(loc("#page-total-label")).to_have_text("3")
+            expect(loc("#input-page-jump")).to_have_value("2")
+            out = tmp_path / "result.pdf"
+            server.app_state.session.export_assembled_pdf(out)
+            assert any(b["text"] == "copied draft" for b in extract_page_text_blocks(out, 1)["blocks"])
+            assert extract_page_text_blocks(out, 2)["blocks"][0]["text"] == "source 3"
+            page.keyboard.press("Control+z")
+            expect(loc("#page-total-label")).to_have_text("1")
+            page.keyboard.press("Control+y")
+            expect(loc("#page-total-label")).to_have_text("3")
+            page.keyboard.press("Control+Tab")
+            expect(active).to_have_text("source.pdf")
+            expect(loc(".source-edit")).to_have_text("copied draft")
+            page.keyboard.press("Control+Shift+Tab")
+            expect(active).to_have_text("dest.pdf")
+            tabs.last.click(button="right")
+            loc("#pdf-context-menu").get_by_text("關閉其他分頁").click()
+            expect(loc("#exit-list li")).to_have_text("dest.pdf")
+            page.click("#exit-cancel")
+            expect(tabs).to_have_count(2)
+            tabs.last.click(button="right")
+            loc("#pdf-context-menu").get_by_text("關閉其他分頁").click()
+            page.click("#exit-discard")
+            expect(tabs).to_have_count(1)
+            expect(active).to_have_text("source.pdf")
+            expect(loc(".source-edit")).to_have_text("copied draft")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_literal_replace_across_pages_and_undo(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    pdfmetrics.registerFont(TTFont("ReplaceTC", "foldpdf/assets/fonts/NotoSansTC-Regular.ttf"))
+    source = tmp_path / "replace.pdf"
+    c = Canvas(str(source), pagesize=(490, 480))
+    for text in ["聯絡帳號和帳號", "帳號 A+B", "保留原文"]:
+        c.setFont("ReplaceTC", 18)
+        c.drawString(42, 360, text)
+        c.showPage()
+    c.save()
+    original = source.read_bytes()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1200, "height": 820})
+            page.set_default_timeout(8000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.keyboard.press("Control+h")
+            expect(loc("#replace-panel")).to_be_visible()
+            search = loc("#find-query")
+            search.fill("帳號")
+            search.press("Enter")
+            expect(loc("#find-count")).to_have_text("1 / 3")
+            value = loc("#replace-value")
+            value.fill("使用者")
+            expect(loc("#replace-preview mark")).to_have_text("帳號")
+            expect(loc("#replace-preview strong")).to_have_text("使用者")
+            loc("#replace-one").click()
+            drafts = loc(".source-edit")
+            expect(drafts).to_have_text("聯絡使用者和帳號")
+            expect(loc("#find-count")).to_have_text("1 / 2")
+            value.fill("帳戶")
+            page.once("dialog", lambda d: d.dismiss())
+            loc("#replace-all").click()
+            expect(drafts).to_have_text("聯絡使用者和帳號")
+            page.once("dialog", lambda d: d.accept())
+            loc("#replace-all").click()
+            expect(drafts).to_have_text(["聯絡使用者和帳戶", "帳戶 A+B"])
+            expect(loc("#find-count")).to_have_text("已取代 2 筆")
+            loc("#btn-undo").click()
+            expect(drafts).to_have_text("聯絡使用者和帳號")
+            expect(loc("#find-count")).to_have_text("1 / 2")
+            loc("#btn-redo").click()
+            expect(drafts).to_have_count(2)
+            search.fill("a+b")
+            search.press("Enter")
+            expect(loc("#find-count")).to_have_text("1 / 1")
+            value.fill("$1")
+            value.press("Enter")
+            expect(drafts).to_have_text(["聯絡使用者和帳戶", "帳戶 $1"])
+            page.keyboard.press("Escape")
+            expect(loc("#find-bar")).to_be_hidden()
+            with page.expect_download() as download:
+                page.keyboard.press("Control+s")
+            for i, text in enumerate(["聯絡使用者和帳戶", "帳戶 $1", "保留原文"]):
+                blocks = extract_page_text_blocks(download.value.path(), i)["blocks"]
+                assert any(b["text"] == text for b in blocks)
+            assert source.read_bytes() == original
+            assert not errors
             browser.close()
     finally:
         server.stop()

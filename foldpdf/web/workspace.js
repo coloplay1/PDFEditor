@@ -216,13 +216,14 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
   const dialog = $("exit-dialog");
   let showing = false, closingTabs = false, bulkSaving = false;
   const normalHint = $("exit-hint").textContent;
-  let confirmedTabs = [], pendingUpdate = null, discardSnapshot;
+  let confirmedTabs = [], pendingUpdate = null, discardSnapshot, keepTabId = null;
+  const closingDirty = () => dirtyTabs().filter(t => t.tab_id !== keepTabId);
 
-  async function saveAll() {
+  async function saveAll(except = null) {
     if (bulkSaving || isBusy()) return false;
     Editor.finishInline();
     const original = state.activeTabId;
-    const changed = dirtyTabs();
+    const changed = dirtyTabs().filter(t => t.tab_id !== except);
     bulkSaving = true;
     try {
       for (const { tab_id: id } of changed) {
@@ -237,15 +238,17 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     } finally { bulkSaving = false; }
   }
   async function finishExit(discard = false) {
-    if (!discard && dirtyTabs().length) throw new Error("還有未儲存的文件。");
+    if (!discard && closingDirty().length) throw new Error("還有未儲存的文件。");
     if (confirmedTabs.join() !== state.tabs.map(t => t.tab_id).join()) {
       throw new Error("分頁已變更，請重新確認。");
     }
     if (closingTabs) {
-      const res = await apiPost("/api/tabs/close_all", { tabs: state.tabs, discard });
+      const res = await apiPost("/api/tabs/close_all", {
+        tabs: discard ? discardSnapshot : state.tabs, discard, keep_tab_id: keepTabId,
+      });
       state.selectedUids.clear();
       state.currentUid = null;
-      applyDocState(res.document);
+      applyDocState(res.document, { switchToReader: !!keepTabId });
       return;
     }
     await writes;
@@ -258,8 +261,9 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     try { await send("exit", { tabs, discard, update: pendingUpdate }); }
     catch (err) { exiting = false; throw err; }
   }
-  async function requestExit(tabsOnly = false, update = null) {
+  async function requestExit(tabsOnly = false, update = null, keep = null) {
     if (exiting || showing || bulkSaving || isBusy()) return;
+    keepTabId = tabsOnly ? keep : null;
     pendingUpdate = update;
     dialog.classList.toggle("updating", !!update);
     $("exit-discard").textContent = update ? "不儲存並更新" : "全部放棄";
@@ -269,12 +273,12 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     $("exit-save").textContent = update ? "全部儲存並更新" : "全部儲存";
     closingTabs = tabsOnly;
     confirmedTabs = state.tabs.map(t => t.tab_id);
-    $("exit-title").textContent = update ? "重新啟動並更新前，要儲存變更嗎？" : tabsOnly ? "關閉所有分頁前要儲存變更嗎？" : "要在離開 FoldPDF 前儲存變更嗎？";
+    $("exit-title").textContent = keepTabId ? "關閉其他分頁前要儲存變更嗎？" : update ? "重新啟動並更新前，要儲存變更嗎？" : tabsOnly ? "關閉所有分頁前要儲存變更嗎？" : "要在離開 FoldPDF 前儲存變更嗎？";
     showing = true;
     try {
       if (!tabsOnly) await send("exit", { cancel: true });
       Editor.finishInline();
-      const tabs = dirtyTabs();
+      const tabs = closingDirty();
       if (!tabs.length) return await finishExit();
       discardSnapshot = state.tabs.map(t => ({ ...t }));
       $("exit-list").replaceChildren(...tabs.map(t => {
@@ -298,7 +302,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
   $("exit-save").onclick = async () => {
     dialog.close();
     try {
-      if (!await saveAll()) return;
+      if (!await saveAll(keepTabId)) return;
       await finishExit();
     } catch (err) { report(err); }
     finally { showing = false; }

@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-20（台灣）。程式基準為 [v0.9.8](RELEASE-0.9.8.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-20（台灣）。程式基準為 [v0.9.9](RELEASE-0.9.9.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.8) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.8 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.8) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.9) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.9 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.9) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -14,12 +14,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v0.9.6](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.6) 已經由 [PR #12](https://github.com/coloplay1/PDFEditor/pull/12) 合併，兩個 Windows 下載檔均通過[回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50562745582)。
 - v0.9.7 加入「＋」左側分隔線與「不儲存並更新」，同時改善長文件預覽、閒置輪詢、過期下載、合併副本及日誌。由 v0.9.6 升級時仍是舊版視窗。要測試新選項請用模擬的後續更新，避免在真實文件上放棄變更。
 - [v0.9.8](RELEASE-0.9.8.md) 加入全文搜尋、拖選複製、改字比對原稿、分頁操作和閱讀頁碼。使用者另回報 v0.9.7 從首頁「最近開啟」進入 PDF 後右側工具列消失，本版一併修正。
+- [v0.9.9](RELEASE-0.9.9.md) 將搜尋取代、跨文件拖曳複製、分頁快捷鍵及右鍵選單與前兩次修正一起發行。基準為 [PR #14](https://github.com/coloplay1/PDFEditor/pull/14) 的 v0.9.8。
 
 ## 接下來怎麼做
 
-1. 確認 v0.9.8 的 Windows 工作完成，Release 內有安裝版與免安裝 ZIP，且末步的回下載驗證通過。若失敗，先查失敗步驟及現有標籤、資產，避免重複發布。
-2. 若已發布，下一個建議是 Windows 實機量測。版本號與後續發版時間尚未決定。先核對使用者新回報，再依 [路線圖](ROADMAP.md) 排序。
-3. 以同一台電腦和相同測試 PDF，比較 v0.9.7 與 v0.9.8。記錄啟動、開多分頁、連續縮放、切換、OCR、匯出 ZIP、全部關閉、退出各階段。記下耗時、FoldPDF 與 WebView2 的記憶體、暫存目錄與安裝目錄大小。做三輪並保留測試頁數、DPI 和環境資料。
+1. [v0.9.8](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.8) 已經由 [PR #14](https://github.com/coloplay1/PDFEditor/pull/14) 合併，安裝版及免安裝 ZIP 均通過[回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50587767718)。使用者已確認改字修正有效。
+2. 核對 v0.9.9 的 PR、Windows 工作、正式版下載及 SHA-256 回下載驗證是否完成。已發布就避免重推。下次先核對使用者新回報，再依 [路線圖](ROADMAP.md) 排序。
+3. 以同一台電腦和相同測試 PDF，比較 v0.9.8 與 v0.9.9。記錄啟動、開多分頁、連續縮放、切換、OCR、匯出 ZIP、全部關閉、退出各階段。記下耗時、FoldPDF 與 WebView2 的記憶體、暫存目錄與安裝目錄大小。做三輪並保留測試頁數、DPI 和環境資料。
 4. 分開追查安裝檔案、更新下載、工作暫存和復原草稿。若需清理，先確認程式擁有檔案且沒有下載、列印、復原或其他執行中實例使用。不可用目錄前綴批次刪除整個系統暫存或使用者設定。
 
 ## 程式位置與限制
@@ -32,6 +33,21 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程及 PNG 快取。上限為每個分頁 80 張或 64 MiB，切換時清前一分頁快取。此限制不含 OCR 引擎或 WebView2。 |
 | 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。異常退出殘留仍待評估。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v0.9.9 回歸檢查
+
+- Ctrl+H 使用 /api/doc/find 的 editable_lines 模式，比對改字工具使用的水平文字行。reader.js 將目前單頁 OCR、可見文字行與既有改字草稿合併，依逐筆位置更新同一行的後續命中。editor_tools.js 的 replaceLines 驗證文字並保存一個復原步驟。原文仍可存在，不能作為機密塗黑。Ctrl+F 原有搜尋維持獨立。
+- /api/tabs/copy_pages 核對來源與目標版本，依來源頁序組裝選取頁並套用所選頁的批註，將獨立副本插入目標末端。來源待塗黑或目標有未寫入的圖層時會提示先處理。保護文件的副本沿用停用復原備份的限制。
+- Ctrl+Tab 和 Ctrl+Shift+Tab 依實際順序切換。關閉其他分頁透過 keep_tab_id 排除指定分頁，儲存、放棄、清除復原草稿及重開紀錄都須排除該分頁。
+- 測試涵蓋繁中多次取代、取消和復原、特殊符號、已辨識掃描頁、跨文件多頁與旋轉、來源關閉、修改版本不符，以及保留分頁的未儲存草稿。Windows 實機仍需留意 WebView2 快捷鍵、長文件、大量取代和原稿背景色。
+- 本版包含下列兩項先前在本機完成的修正。
+
+- 使用者回報沒有開啟文件時按「＋」建立空白 PDF，右側工具列沒有出現。以 `rightOpen: false` 啟動，修正前已重現新增後工具列寬度仍為 0。
+- `file_menu.js` 新增首份空白文件成功時，與「最近開啟」共用 `app.js` 的 `applyDocState` 顯示工具列流程，保留圖示或清單模式及自訂寬度。已有文件時再新增分頁尊重手動收合狀態，沒有更動改字程式。
+- Chromium 本機測試涵蓋「＋」、Ctrl+T、Ctrl+N、檔案選單、工具操作、最近開啟、分頁及改字，10 項通過。JavaScript 語法與現有 Node.js 測試通過。尚待下一次發版的完整 CI 與 Windows 驗證。
+- 同一分支加入行內改字提示。按住右下角控制點，顯示目前字級（pt，至小數一位）。文字受水平壓縮時再顯示編輯框內的字寬比例。放開或取消即移除提示。原有遮罩、OCR 取樣區、工具列指定字級和拖曳邏輯保持不變。
+- `editor_tools.js` 的 `fittedLinePoints` 用 PDF 頁高及調整後的框高計算字級，與 `editor_ops.py` 寫入單行改字的規則一致。加高框時最多恢復至選定字級，更大字級須由上方選單指定。測試 `test_live_line_size_during_drag` 比對 100% 與 150% 頁面縮放、水平壓縮、取消、預覽及儲存後的實際字級。`test_resize_scanned_chinese_line` 同步檢查繁中 OCR 行的提示。
+- 前兩項修正完成時通過 102 項測試。v0.9.9 合併所有改動後，在僅開啟本機回環的 Linux 環境，以 Chromium 及合成測試檔完整跑完 105 項測試，全部通過。JavaScript 語法及 Node.js 測試亦通過。
 
 ## v0.9.8 回歸檢查
 
