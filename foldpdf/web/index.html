@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.12</span>
+        <span class="muted" id="app-version">v0.9.13</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -806,8 +806,21 @@
             </div>
 
             <div class="drawer-section" id="drawer-history">
-              <div class="history-intro">點選紀錄回到該步驟。最多保留 50 步，寫入 PDF 後可整批復原。</div>
-              <div id="edit-history"></div>
+              <div class="history-intro">點選任一步驟即可直接回復或重做。紀錄僅在本次開啟期間暫存，關閉分頁自動清除、不增加原 PDF 體積。</div>
+              <div class="history-group" id="doc-history-section">
+                <div class="history-group-head">
+                  <span>文件與頁面紀錄</span>
+                  <span class="muted" id="doc-history-count"></span>
+                </div>
+                <div id="doc-history" class="history-list"></div>
+              </div>
+              <div class="history-group" id="edit-history-section">
+                <div class="history-group-head">
+                  <span>改字與批註草稿</span>
+                  <span class="muted" id="edit-history-count"></span>
+                </div>
+                <div id="edit-history" class="history-list"></div>
+              </div>
             </div>
 
             <!-- Drawer: Form Filling -->

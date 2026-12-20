@@ -111,9 +111,11 @@ Root: HKA; Subkey: "Software\\FoldPDF\\Capabilities"; ValueType: string; ValueNa
 Root: HKA; Subkey: "Software\\FoldPDF\\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{{app}}\\{APP_NAME}.exe"",0"
 Root: HKA; Subkey: "Software\\FoldPDF\\Capabilities\\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "FoldPDF.Document"
 Root: HKA; Subkey: "Software\\RegisteredApplications"; ValueType: string; ValueName: "FoldPDF"; ValueData: "Software\\FoldPDF\\Capabilities"; Flags: uninsdeletevalue
-; Older installs selected via Browse may use the executable as the ProgID.
+; Older installs selected via Browse may use Applications\\FoldPDF.exe or pdf_auto_file as the ProgID.
 Root: HKA; Subkey: "Software\\Classes\\Applications\\FoldPDF.exe\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\PDF-FileIcon.ico"",0"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: MatchesExistingFoldPDF
 Root: HKCU; Subkey: "Software\\Classes\\Applications\\FoldPDF.exe\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\PDF-FileIcon.ico"",0"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: MatchesCurrentUserFoldPDF
+Root: HKA; Subkey: "Software\\Classes\\pdf_auto_file\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\PDF-FileIcon.ico"",0"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: MatchesExistingPdfAutoFile
+Root: HKCU; Subkey: "Software\\Classes\\pdf_auto_file\\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\PDF-FileIcon.ico"",0"; Flags: uninsdeletevalue uninsdeletekeyifempty; Check: MatchesCurrentUserPdfAutoFile
 
 ; 1. Open & edit .pdf files with FoldPDF
 Root: HKCU; Subkey: "Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\FoldPDF.Open"; ValueType: string; ValueName: ""; ValueData: "使用 FoldPDF 開啟與編輯"; Flags: uninsdeletekey; Tasks: contextmenu
@@ -157,13 +159,13 @@ begin
   end;
 end;
 
-function MatchesExistingFoldPDFIn(RootKey: Integer): Boolean;
+function MatchesExistingFoldPDFKeyIn(RootKey: Integer; const ProgIdSubkey: String): Boolean;
 var
   Command, CmdExe, Exe: String;
 begin
   Result := False;
-  if RegValueExists(RootKey, 'Software\\Classes\\Applications\\FoldPDF.exe\\DefaultIcon', '') then Exit;
-  if not RegQueryStringValue(RootKey, 'Software\\Classes\\Applications\\FoldPDF.exe\\shell\\open\\command', '', Command) then Exit;
+  if RegValueExists(RootKey, ProgIdSubkey + '\\DefaultIcon', '') then Exit;
+  if not RegQueryStringValue(RootKey, ProgIdSubkey + '\\shell\\open\\command', '', Command) then Exit;
   Exe := ExpandConstant('{{app}}\\{APP_NAME}.exe');
   CmdExe := ExtractCommandExe(Command);
   if CmdExe = '' then Exit;
@@ -176,12 +178,22 @@ end;
 
 function MatchesExistingFoldPDF: Boolean;
 begin
-  Result := MatchesExistingFoldPDFIn(HKEY_AUTO);
+  Result := MatchesExistingFoldPDFKeyIn(HKEY_AUTO, 'Software\\Classes\\Applications\\FoldPDF.exe');
 end;
 
 function MatchesCurrentUserFoldPDF: Boolean;
 begin
-  Result := IsAdminInstallMode and MatchesExistingFoldPDFIn(HKEY_CURRENT_USER);
+  Result := IsAdminInstallMode and MatchesExistingFoldPDFKeyIn(HKEY_CURRENT_USER, 'Software\\Classes\\Applications\\FoldPDF.exe');
+end;
+
+function MatchesExistingPdfAutoFile: Boolean;
+begin
+  Result := MatchesExistingFoldPDFKeyIn(HKEY_AUTO, 'Software\\Classes\\pdf_auto_file');
+end;
+
+function MatchesCurrentUserPdfAutoFile: Boolean;
+begin
+  Result := IsAdminInstallMode and MatchesExistingFoldPDFKeyIn(HKEY_CURRENT_USER, 'Software\\Classes\\pdf_auto_file');
 end;
 '''
 

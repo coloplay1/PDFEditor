@@ -42,12 +42,16 @@ def verify(mode, filename):
         defaults = pdf_association()
         prog = r"Classes\FoldPDF.Document"
         legacy = r"Classes\Applications\FoldPDF.exe"
+        auto_file = r"Classes\pdf_auto_file"
         if mode == "currentuser":
-            # Model the pre-0.9.11 "Browse to FoldPDF.exe" case on the disposable runner.
+            # Model the pre-0.9.11 "Browse to FoldPDF.exe" case (both Applications\FoldPDF.exe and pdf_auto_file).
             import winreg
 
             assert user_value(legacy + r"\shell\open\command") is None
+            assert user_value(auto_file + r"\shell\open\command") is None
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Software\\" + legacy + r"\shell\open\command") as key:
+                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, f'"{app}" "%1"')
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Software\\" + auto_file + r"\shell\open\command") as key:
                 winreg.SetValueEx(key, "", 0, winreg.REG_SZ, f'"{app}" "%1"')
         with package.open("rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
@@ -74,6 +78,8 @@ def verify(mode, filename):
             assert user_value(prog + r"\shell\open\command") == f'"{app}" --open "%1"'
             assert user_value(legacy + r"\DefaultIcon") == f'"{icon}",0'
             assert user_value(legacy + r"\shell\open\command") == f'"{app}" "%1"'
+            assert user_value(auto_file + r"\DefaultIcon") == f'"{icon}",0'
+            assert user_value(auto_file + r"\shell\open\command") == f'"{app}" "%1"'
             assert user_value(r"Classes\.pdf\OpenWithProgids", "FoldPDF.Document") == ""
             assert user_value("RegisteredApplications", "FoldPDF") == r"Software\FoldPDF\Capabilities"
             assert user_value(r"FoldPDF\Capabilities\FileAssociations", ".pdf") == "FoldPDF.Document"
@@ -83,6 +89,8 @@ def verify(mode, filename):
             assert user_value(prog + r"\DefaultIcon") is None
             assert user_value(legacy + r"\DefaultIcon") is None
             assert user_value(legacy + r"\shell\open\command") == f'"{app}" "%1"'
+            assert user_value(auto_file + r"\DefaultIcon") is None
+            assert user_value(auto_file + r"\shell\open\command") == f'"{app}" "%1"'
             assert user_value(r"Classes\.pdf\OpenWithProgids", "FoldPDF.Document") is None
             assert user_value("RegisteredApplications", "FoldPDF") is None
             assert personal.read_text() == "preserve"

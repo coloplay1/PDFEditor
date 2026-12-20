@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.12",
+    version: "0.9.13",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -411,6 +411,9 @@
       });
     }
     applyRightPaneWidth();
+    if (drawerName === "history") {
+      renderDocHistory();
+    }
     if (Editor && drawerName) {
       Editor.onDrawerOpened(drawerName);
     }
@@ -723,6 +726,70 @@
     if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
   }
 
+  async function jumpDocHistory(entry) {
+    if (!entry || entry.current || state.busy) return;
+    if (Editor?.pending().total) {
+      const ok = window.confirm("目前有尚未套用的改字或批註草稿，回復到先前的頁面狀態會先清除這些草稿，確定要繼續嗎？");
+      if (!ok) return;
+      Editor.clearEdits();
+    }
+    try {
+      const res = await apiPost("/api/doc/history/jump", { index: entry.index });
+      hidePreviewBanner();
+      const cmpBox = $("cmp-result-box");
+      if (cmpBox) cmpBox.classList.add("hidden");
+      applyDocState(res.document);
+      pageFeedback(`已回復至「${entry.label}」`);
+    } catch (err) {
+      toast(err.message || "無法回復至該歷史步驟。", "error");
+    }
+  }
+
+  function renderDocHistory() {
+    const section = $("doc-history-section");
+    const list = $("doc-history");
+    const countEl = $("doc-history-count");
+    if (!section || !list) return;
+    const entries = Array.isArray(state.doc?.history) ? state.doc.history : [];
+    section.classList.toggle("hidden", !state.doc?.has_document || !entries.length);
+    if (!entries.length) {
+      list.replaceChildren();
+      if (countEl) countEl.textContent = "";
+      return;
+    }
+    const changes = Math.max(0, entries.length - 1);
+    if (countEl) countEl.textContent = changes ? `共 ${changes} 步變更` : "尚未變更";
+    list.replaceChildren();
+    let currentIdx = 0;
+    entries.forEach((entry, idx) => {
+      if (entry.current) currentIdx = idx;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("aria-current", String(Boolean(entry.current)));
+      btn.classList.toggle("future", Boolean(entry.future));
+      const top = document.createElement("span");
+      top.className = "history-row-top";
+      const title = document.createElement("span");
+      title.textContent = entry.label || "文件狀態";
+      top.appendChild(title);
+      if (entry.time) {
+        const tm = document.createElement("time");
+        tm.textContent = entry.time;
+        top.appendChild(tm);
+      }
+      btn.appendChild(top);
+      if (entry.detail) {
+        const info = document.createElement("small");
+        info.textContent = entry.detail;
+        btn.appendChild(info);
+      }
+      btn.addEventListener("click", () => jumpDocHistory(entry));
+      list.appendChild(btn);
+    });
+    const current = list.children[currentIdx];
+    if (current?.offsetHeight) list.scrollTop = current.offsetTop - list.clientHeight / 2;
+  }
+
   function applyDocState(docState, { animateOpen = false, switchToReader = false, showTools = false, restored = null } = {}) {
     const previous = state.doc;
     const prevPage = state.doc.pages.find((p) => p.uid === state.currentUid);
@@ -758,6 +825,7 @@
     $("btn-top-save").disabled = !hasDoc;
     $("btn-top-print").disabled = !hasDoc;
     syncEditControls();
+    renderDocHistory();
     $("input-page-jump").disabled = !hasDoc;
     $("zoom-select").disabled = !hasDoc;
     $("btn-zoom-in").disabled = !hasDoc;

@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -73,8 +74,9 @@ class DocumentSession:
         self.bookmarks: list[dict[str, Any]] = []
         self.dirty: bool = False
         self._clean_layout = None
-        self._undo_stack: list[list[dict[str, Any]]] = []
-        self._redo_stack: list[list[dict[str, Any]]] = []
+        self._history: list[dict[str, Any]] = []
+        self._history_index: int = -1
+        self._history_trimmed: bool = False
         self._render_cache: OrderedDict[tuple[str, float, int], bytes] = OrderedDict()
 
     def release_previews(self) -> None:
@@ -110,8 +112,9 @@ class DocumentSession:
         self.bookmarks.clear()
         self.dirty = False
         self._clean_layout = None
-        self._undo_stack.clear()
-        self._redo_stack.clear()
+        self._history.clear()
+        self._history_index = -1
+        self._history_trimmed = False
         self.release_previews()
 
     def _layout(self):
@@ -122,13 +125,43 @@ class DocumentSession:
         if not self.dirty:
             self._clean_layout = self._layout()
 
-    def _push_history(self) -> None:
+    @staticmethod
+    def _now_label() -> str:
+        return time.strftime("%H:%M:%S")
+
+    def _init_history(self, label: str = "開啟文件", detail: str = "") -> None:
+        self._history = [
+            {
+                "pages": copy.deepcopy(self.pages),
+                "label": label,
+                "detail": detail or f"共 {len(self.pages)} 頁",
+                "time": self._now_label(),
+            }
+        ]
+        self._history_index = 0
+        self._history_trimmed = False
+
+    def _prepare_history(self) -> None:
         self._remember_clean_layout()
+        if not self._history and self.pages:
+            self._init_history()
         self.revision += 1
-        self._undo_stack.append(copy.deepcopy(self.pages))
-        if len(self._undo_stack) > self.MAX_HISTORY:
-            self._undo_stack.pop(0)
-        self._redo_stack.clear()
+
+    def _commit_history(self, label: str, detail: str = "") -> None:
+        if self._history_index >= 0:
+            del self._history[self._history_index + 1 :]
+        self._history.append(
+            {
+                "pages": copy.deepcopy(self.pages),
+                "label": label,
+                "detail": detail,
+                "time": self._now_label(),
+            }
+        )
+        while len(self._history) > self.MAX_HISTORY + 1:
+            self._history.pop(0)
+            self._history_trimmed = True
+        self._history_index = len(self._history) - 1
 
     def _register_source_pdf(self, path: Path, password: str = "", *,
                              image_page_mode: str = "a4", replace: bool = False) -> tuple[str, dict[str, Any]]:
@@ -177,6 +210,7 @@ class DocumentSession:
                         "height": page_info["height"],
                     }
                 )
+            self._init_history("開啟文件", f"共 {len(self.pages)} 頁")
             return self.get_state()
 
     def open_bytes(self, data: bytes, filename: str, password: str = "") -> dict[str, Any]:
@@ -188,15 +222,25 @@ class DocumentSession:
         finally:
             staged.unlink(missing_ok=True)
 
-    def replace_with_pdf(self, pdf_path: str | Path, display_name: Optional[str] = None) -> dict[str, Any]:
+    def replace_with_pdf(
+        self,
+        pdf_path: str | Path,
+        display_name: Optional[str] = None,
+        *,
+        history_label: str = "更新文件",
+        history_detail: str = "",
+    ) -> dict[str, Any]:
         """Replace current pages with a newly processed PDF while preserving Undo history."""
         p = Path(pdf_path)
         if not p.is_file():
             raise PDFEngineError(f"找不到處理後的檔案：{p}")
         with self._lock:
             src_id, info = self._register_source_pdf(p)
-            if self.pages:
-                self._push_history()
+            had_pages = bool(self.pages)
+            if had_pages:
+                self._prepare_history()
+            else:
+                self.revision += 1
             self.pages = [
                 {
                     "uid": uuid.uuid4().hex[:10],
@@ -216,6 +260,11 @@ class DocumentSession:
             if info.get("bookmarks"):
                 self.bookmarks = list(info["bookmarks"])
             self.dirty = True
+            detail = history_detail or f"共 {len(self.pages)} 頁"
+            if had_pages:
+                self._commit_history(history_label, detail)
+            else:
+                self._init_history(history_label, detail)
             return self.get_state()
 
     def close_document(self) -> dict[str, Any]:
@@ -230,6 +279,8 @@ class DocumentSession:
         at_index: Optional[int] = None,
         password: str = "",
         image_page_mode: str = "a4",
+        history_label: str = "",
+        history_detail: str = "",
     ) -> dict[str, Any]:
         p = Path(path)
         if not p.is_file():
@@ -248,8 +299,9 @@ class DocumentSession:
                 }
                 for page_info in info["pages"]
             ]
-            if self.pages:
-                self._push_history()
+            had_pages = bool(self.pages)
+            if had_pages:
+                self._prepare_history()
             else:
                 self.revision += 1
             if not self.doc_name:
@@ -257,6 +309,12 @@ class DocumentSession:
             pos = len(self.pages) if at_index is None else max(0, min(int(at_index), len(self.pages)))
             self.pages[pos:pos] = new_entries
             self.dirty = True
+            label = history_label or "插入檔案"
+            detail = history_detail or f"第 {pos + 1} 頁 · 新增 {len(new_entries)} 頁"
+            if had_pages:
+                self._commit_history(label, detail)
+            else:
+                self._init_history("開啟文件", f"共 {len(self.pages)} 頁")
             return self.get_state()
 
     def insert_bytes(
@@ -272,7 +330,14 @@ class DocumentSession:
         staged = self.work_dir / f"insert_{uuid.uuid4().hex[:10]}{safe_ext}"
         try:
             staged.write_bytes(data)
-            return self.insert_path(staged, at_index=at_index, password=password, image_page_mode=image_page_mode)
+            return self.insert_path(
+                staged,
+                at_index=at_index,
+                password=password,
+                image_page_mode=image_page_mode,
+                history_label="插入檔案",
+                history_detail=Path(filename).name,
+            )
         finally:
             staged.unlink(missing_ok=True)
 
@@ -285,6 +350,7 @@ class DocumentSession:
             self.insert_blank_page(preset="a4")
             self.untitled = True
             self.dirty = False
+            self._init_history("新建空白文件", "共 1 頁")
             return self.get_state()
 
     def insert_blank_page(
@@ -302,8 +368,9 @@ class DocumentSession:
                 ref = self.pages[max(0, min(pos - 1, len(self.pages) - 1))]
                 width, height = float(ref["width"]), float(ref["height"])
 
-            if self.pages:
-                self._push_history()
+            had_pages = bool(self.pages)
+            if had_pages:
+                self._prepare_history()
             else:
                 self.revision += 1
             if not self.doc_name:
@@ -321,6 +388,10 @@ class DocumentSession:
                 },
             )
             self.dirty = True
+            if had_pages:
+                self._commit_history("插入空白頁", f"第 {pos + 1} 頁 · 共 {len(self.pages)} 頁")
+            else:
+                self._init_history("新建空白文件", "共 1 頁")
             return self.get_state()
 
     def reorder_pages(self, ordered_uids: Sequence[str]) -> dict[str, Any]:
@@ -335,9 +406,10 @@ class DocumentSession:
                 new_order.append(by_uid[uid])
             if [p["uid"] for p in new_order] == [p["uid"] for p in self.pages]:
                 return self.get_state()
-            self._push_history()
+            self._prepare_history()
             self.pages = new_order
             self.dirty = True
+            self._commit_history("調整頁面順序", f"共 {len(self.pages)} 頁")
             return self.get_state()
 
     def rotate_pages(self, uids: Sequence[str], delta_degrees: int = 90) -> dict[str, Any]:
@@ -350,13 +422,17 @@ class DocumentSession:
                 raise PDFEngineError("旋轉角度必須為 90 度的倍數。")
             if not target.issubset({p["uid"] for p in self.pages}):
                 raise PDFEngineError("找不到指定的頁面。")
-            self._push_history()
+            page_nums = [i + 1 for i, p in enumerate(self.pages) if p["uid"] in target]
+            self._prepare_history()
             for page in self.pages:
                 if page["uid"] in target:
                     page["rotation"] = (int(page["rotation"]) + delta) % 360
                     if delta in (90, 270):
                         page["width"], page["height"] = page["height"], page["width"]
             self.dirty = True
+            label = {90: "向右旋轉 90°", 270: "向左旋轉 90°", 180: "旋轉 180°"}.get(delta, "旋轉頁面")
+            detail = f"第 {page_nums[0]} 頁" if len(page_nums) == 1 else f"共 {len(page_nums)} 頁"
+            self._commit_history(label, detail)
             return self.get_state()
 
     def delete_pages(self, uids: Sequence[str]) -> dict[str, Any]:
@@ -364,37 +440,50 @@ class DocumentSession:
             target = set(uids)
             if not target:
                 raise PDFEngineError("請先選擇要刪除的頁面。")
+            page_nums = [i + 1 for i, p in enumerate(self.pages) if p["uid"] in target]
             remaining = [p for p in self.pages if p["uid"] not in target]
             if len(remaining) == len(self.pages):
                 raise PDFEngineError("找不到要刪除的頁面。")
             if len(remaining) == 0:
                 raise PDFEngineError("至少需要保留一頁，無法刪除全部頁面。")
-            self._push_history()
+            self._prepare_history()
             self.pages = remaining
             self.dirty = True
+            detail = (
+                f"第 {page_nums[0]} 頁 · 剩餘 {len(remaining)} 頁"
+                if len(page_nums) == 1
+                else f"刪除 {len(page_nums)} 頁 · 剩餘 {len(remaining)} 頁"
+            )
+            self._commit_history("刪除頁面", detail)
+            return self.get_state()
+
+    def jump_history(self, index: int) -> dict[str, Any]:
+        with self._lock:
+            if not self._history:
+                return self.get_state()
+            target = int(index)
+            if target < 0 or target >= len(self._history):
+                raise PDFEngineError("找不到指定的歷史紀錄步驟。")
+            if target == self._history_index:
+                return self.get_state()
+            self._remember_clean_layout()
+            self._history_index = target
+            self.revision += 1
+            self.pages = copy.deepcopy(self._history[target]["pages"])
+            self.dirty = self._layout() != self._clean_layout
             return self.get_state()
 
     def undo(self) -> dict[str, Any]:
         with self._lock:
-            if not self._undo_stack:
+            if self._history_index <= 0:
                 return self.get_state()
-            self._remember_clean_layout()
-            self._redo_stack.append(copy.deepcopy(self.pages))
-            self.revision += 1
-            self.pages = self._undo_stack.pop()
-            self.dirty = self._layout() != self._clean_layout
-            return self.get_state()
+            return self.jump_history(self._history_index - 1)
 
     def redo(self) -> dict[str, Any]:
         with self._lock:
-            if not self._redo_stack:
+            if self._history_index < 0 or self._history_index >= len(self._history) - 1:
                 return self.get_state()
-            self._remember_clean_layout()
-            self._undo_stack.append(copy.deepcopy(self.pages))
-            self.revision += 1
-            self.pages = self._redo_stack.pop()
-            self.dirty = self._layout() != self._clean_layout
-            return self.get_state()
+            return self.jump_history(self._history_index + 1)
 
     def render_page(self, uid: str, scale: float = 1.2) -> bytes:
         with self._lock:
@@ -508,8 +597,21 @@ class DocumentSession:
                 "page_count": len(self.pages),
                 "size_bytes": est_size,
                 "dirty": self.dirty,
-                "can_undo": len(self._undo_stack) > 0,
-                "can_redo": len(self._redo_stack) > 0,
+                "can_undo": self._history_index > 0,
+                "can_redo": 0 <= self._history_index < len(self._history) - 1,
+                "history_index": self._history_index,
+                "history": [
+                    {
+                        "index": i,
+                        "label": "最早保留的狀態" if i == 0 and self._history_trimmed else entry["label"],
+                        "detail": entry["detail"],
+                        "time": entry["time"],
+                        "page_count": len(entry["pages"]),
+                        "current": i == self._history_index,
+                        "future": i > self._history_index,
+                    }
+                    for i, entry in enumerate(self._history)
+                ],
                 "bookmarks": copy.deepcopy(self.bookmarks),
                 "pages": [
                     {
