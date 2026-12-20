@@ -292,3 +292,92 @@ def test_update_discard_rejects_stale_tabs_and_preserves_draft_if_launch_fails()
         assert folder.exists() and state.session.dirty and not state.exit_allowed.is_set()
     finally:
         server.stop()
+
+
+def test_reading_position_and_tab_order(tmp_path):
+    import pytest
+    from urllib.error import HTTPError
+    with patch("foldpdf.server.get_runtime_dir", return_value=tmp_path):
+        source = pdf(tmp_path / "read.pdf", 3)
+        server = FoldPDFServer()
+        server.start()
+        try:
+            data = post(server, "doc/open", path=str(source), new_tab=True)
+            tab = data["active_tab_id"]
+            page = data["document"]["pages"][2]
+            post(server, "workspace/position", tab_id=tab, page=3, uid=page["uid"])
+            post(server, "workspace/position", tab_id=tab, page=1, uid=page["uid"])
+            assert Workspace(tmp_path).reading_page(source) == 3
+            other = post(server, "doc/new")["active_tab_id"]
+            with pytest.raises(HTTPError):
+                post(server, "tabs/reorder", order=[tab, tab])
+            result = post(server, "tabs/reorder", order=[other, tab])
+            assert result["active_tab_id"] == other
+            assert [t["tab_id"] for t in result["tabs"]] == [other, tab]
+        finally:
+            server.stop()
+        again = FoldPDFServer()
+        again.start()
+        try:
+            assert again.app_state.open_in_new_tab(source)["resume_page"] == 3
+            again.app_state.workspace.update_recent("clear")
+            again.app_state.workspace.reading_page(source, 2)
+            assert not Workspace(tmp_path).recent
+            assert again.app_state.open_in_new_tab(source)["resume_page"] == 1
+            again.app_state.workspace.preferences({"remember": False})
+            again.app_state.workspace.reading_page(source, 3)
+            assert not Workspace(tmp_path).recent
+        finally:
+            again.stop()
+
+
+def test_reader_search_uses_visible_order_and_rotation(tmp_path):
+    import pytest
+    from urllib.error import HTTPError
+    from foldpdf.editor_ops import reader_text, extract_page_text_blocks
+
+    source = tmp_path / "rotated.pdf"
+    c = Canvas(str(source), pagesize=(400, 600))
+    c.setFont("Helvetica-BoldOblique", 18)
+    c.setFillColorRGB(.2, .4, .6)
+    c.drawString(40, 510, "Find me")
+    c.showPage()
+    c.drawString(40, 510, "Find deleted")
+    c.showPage()
+    hidden = c.beginText(40, 510)
+    hidden.setTextRenderMode(3)
+    hidden.textLine("Find hidden")
+    c.drawText(hidden)
+    c.save()
+    style = extract_page_text_blocks(source, 0)["blocks"][0]
+    assert style["bold"] and style["italic"] and style["ink_color"] == "#336699"
+    assert style["font_size"] == 18 and "Helvetica" in style["font_name"]
+    assert "ink_color" not in extract_page_text_blocks(source, 2)["blocks"][0]
+    with patch("foldpdf.server.get_runtime_dir", return_value=tmp_path):
+        server = FoldPDFServer()
+        server.start()
+        try:
+            state = server.app_state
+            pages = state.open_in_new_tab(source)["pages"]
+            session = state.session
+            session.delete_pages([pages[1]["uid"]])
+            session.reorder_pages([pages[2]["uid"], pages[0]["uid"]])
+            session.insert_blank_page(at_index=1)
+            for angle in (0, 90, 180, 270):
+                if angle:
+                    session.rotate_pages([pages[0]["uid"]])
+                assert reader_text(source, 0, None, angle)["rotation"] == angle
+                result = post(server, "doc/find", expected_tab_id=state.active_tab_id,
+                              revision=session.revision, query="find")
+                assert [m["page_index"] for m in result["matches"]] == [0, 2]
+                hit = result["matches"][1]
+                if angle == 0:
+                    x, y, w, h = (hit[k] for k in ("nx", "ny", "nw", "nh"))
+                else:
+                    x, y, w, h = 1-y-h, x, h, w
+                    assert [hit[k] for k in ("nx", "ny", "nw", "nh")] == pytest.approx([x, y, w, h])
+            with pytest.raises(HTTPError):
+                post(server, "doc/find", revision=-1, query="Find")
+            assert not list(state.export_dir.glob("*.pdf"))
+        finally:
+            server.stop()

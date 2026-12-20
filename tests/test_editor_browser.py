@@ -942,6 +942,12 @@ def test_resize_scanned_chinese_line(tmp_path):
                 page.click("#btn-te-ocr")
             blocks = reply.value.json()["blocks"]
             index = next(i for i, b in enumerate(blocks) if b["text"] == "系統帳號")
+            expect(loc(".reader-text span").nth(index)).to_have_text("系統帳號")
+            page.keyboard.press("Control+f")
+            loc("#find-query").fill("系統帳號")
+            page.keyboard.press("Enter")
+            expect(loc("#find-count")).to_have_text("1 / 1")
+            page.keyboard.press("Escape")
             line = loc(".overlay-text-block").nth(index)
             field = loc(".inline-pdf-text")
             preview = loc(".source-edit")
@@ -1182,6 +1188,133 @@ def test_recheck_traditional_chinese_against_visible_line(tmp_path):
             saved = extract_page_text_blocks(download.value.path(), 0)["blocks"]
             assert any(b["text"] == shown for b in saved)
             assert source.read_bytes() == original
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_reader_find_copy_style_and_tabs(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    pdfmetrics.registerFont(TTFont("ReaderSerif", "foldpdf/assets/fonts/NotoSerifTC-Regular.ttf"))
+    source = tmp_path / "reader.pdf"
+    c = Canvas(str(source), pagesize=(430, 590))
+    for n in range(1, 4):
+        c.setFont("ReaderSerif", 21)
+        c.setFillColorRGB(0, .2, .6)
+        c.drawString(45, 490, f"帳號聯絡資料 {n}")
+        c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1180, "height": 820})
+            page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(server.start())
+            loc = page.locator
+            first = loc(".reader-text span").first
+            first.hover()
+            expect(first).to_have_text("帳號聯絡資料 1")
+            box = first.bounding_box()
+            y = box["y"] + box["height"] / 2
+            page.mouse.move(box["x"] + 1, y)
+            page.mouse.down()
+            page.mouse.move(box["x"] + box["width"] - 1, y, steps=8)
+            page.mouse.up()
+            assert page.evaluate("getSelection().toString()").strip() == "帳號聯絡資料 1"
+            page.keyboard.press("Control+c")
+            assert page.evaluate("navigator.clipboard.readText()").strip() == "帳號聯絡資料 1"
+            page.keyboard.press("Control+f")
+            expect(loc("#find-query")).to_be_focused()
+            loc("#find-query").fill("聯絡")
+            page.keyboard.press("Enter")
+            expect(loc("#find-count")).to_have_text("1 / 3")
+            page.keyboard.press("Enter")
+            expect(loc("#input-page-jump")).to_have_value("2")
+            page.keyboard.press("Shift+Enter")
+            expect(loc("#input-page-jump")).to_have_value("1")
+            loc("#find-prev").click()
+            expect(loc("#input-page-jump")).to_have_value("3")
+            loc("#btn-zoom-in").click()
+            expect(loc(".reader-page-item.is-current .find-hit.current")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(loc(".find-hit")).to_have_count(0)
+            expect(loc(".doc-tab .dirty-dot")).to_be_hidden()
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc(".reader-page-item.is-current .overlay-text-block").first.click()
+            expect(loc(".inline-pdf-text")).to_have_css("color", "rgb(0, 51, 153)")
+            expect(loc("#fmt-font-select")).to_have_value("builtin_noto_serif_tc")
+            page.keyboard.press("Escape")
+            page.click("#btn-new-tab")
+            tabs = loc("#doc-tabs-strip .doc-tab")
+            expect(tabs).to_have_count(2)
+            tabs.first.drag_to(tabs.last)
+            expect(tabs.last).to_contain_text("reader.pdf")
+            assert server.app_state.get_tabs_state()[-1]["doc_name"] == "reader.pdf"
+            tabs.last.click()
+            expect(loc("#input-page-jump")).to_have_value("3")
+            tabs.last.click(button="middle")
+            page.click("#btn-close-tab-confirm")
+            expect(tabs).to_have_count(1)
+            page.keyboard.press("Control+Shift+t")
+            expect(tabs).to_have_count(2)
+            expect(loc("#input-page-jump")).to_have_value("3")
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_recent_restores_collapsed_tool_rail(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    source = tmp_path / "recent.pdf"
+    c = Canvas(str(source))
+    for i in range(3):
+        c.drawString(44, 720, "Report " + str(i))
+        c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    ws = server.app_state.workspace
+    ws.remember(source)
+    ws.reading_page(source, 2)
+    ws.preferences({"rightOpen": False, "compact": True})
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1366, "height": 768})
+            page.goto(server.start())
+            loc = page.locator
+            pane = loc("#right-pane")
+            expect(pane).to_have_css("width", "0px")
+            loc("#recent-list .work-file").click()
+            expect(loc("#input-page-jump")).to_have_value("2")
+            expect(pane).to_have_css("width", "54px")
+            expect(loc("#btn-toggle-right")).to_have_attribute("aria-expanded", "true")
+            loc('#tool-rail-list [data-open-drawer="merge"]').click()
+            expect(loc("#drawer-merge")).to_be_visible()
+            page.click("#btn-drawer-back")
+            page.click("#btn-right-compact")
+            page.fill("#tool-search-input", "missing tool")
+            page.click("#btn-toggle-right")
+            expect(pane).to_have_css("width", "0px")
+            page.click("#file-button")
+            loc("#file-recent").click()
+            loc("#file-sub button").first.click()
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(2)
+            expect(pane).to_have_css("width", "212px")
+            expect(loc("#tool-search-input")).to_have_value("")
+            expect(loc('#tool-rail-list [data-open-drawer="merge"]')).to_be_visible()
             browser.close()
     finally:
         server.stop()

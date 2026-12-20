@@ -167,13 +167,35 @@ class _Glyph(NamedTuple):
     size: float
     baseline: float
     origin: float
+    index: int
 
 
-def _visual_lines(textpage, page) -> list[dict[str, Any]]:
+def _source_style(textpage, index):
+    raw = pdfium.raw
+    if hasattr(raw, "FPDFText_GetTextObject"):
+        obj = raw.FPDFText_GetTextObject(textpage, index)
+        if obj and raw.FPDFTextObj_GetTextRenderMode(obj) in (3, 7):
+            return {}  # An invisible OCR layer does not describe the visible ink.
+    name, flags = ctypes.create_string_buffer(512), ctypes.c_int()
+    raw.FPDFText_GetFontInfo(textpage, index, name, len(name), flags)
+    family = re.sub(r"^[A-Z]{6}\+", "", name.value.decode("utf8", "replace"))
+    style = dict(font_name=family,
+                 bold=raw.FPDFText_GetFontWeight(textpage, index) >= 600 or
+                 bool(re.search("bold|black|heavy", family, re.I)),
+                 italic=bool(flags.value & 64 or re.search("italic|oblique", family, re.I)))
+    rgba = [ctypes.c_uint() for _ in range(4)]
+    if raw.FPDFText_GetFillColor(textpage, index, *rgba) and rgba[3].value:
+        style["ink_color"] = "#" + "".join(f"{c.value:02x}" for c in rgba[:3])
+    return style
+
+
+def _visual_lines(textpage, page, *, reader=False) -> list[dict[str, Any]]:
     """Join adjacent horizontal glyphs even when each has its own PDF text object."""
     pw, ph = page.get_size()
     left, bottom, right, top = page.get_bbox()
     rotation = page.get_rotation()
+    if reader:
+        rotation, pw, ph = 0, right - left, top - bottom
 
     def screen(x, y):
         if rotation == 90:
@@ -200,6 +222,7 @@ def _visual_lines(textpage, page) -> list[dict[str, Any]]:
         y1 = min(ph, max(g.bottom for g in run))
         size = statistics.median(g.size for g in run)
         baseline = statistics.median(g.baseline for g in run)
+        index = run[0].index
         run.clear()
         if not text or x1 <= x0 or y1 <= y0 or re.fullmatch(r"[.．·…⋯ ]{3,}", text):
             return
@@ -212,7 +235,7 @@ def _visual_lines(textpage, page) -> list[dict[str, Any]]:
                     and min(x1, c) - max(x0, a) > 0.65 * min(x1 - x0, c - a)):
                 del lines[i]
                 break
-        lines.append((x0, y0, x1, y1, size, baseline, text))
+        lines.append((x0, y0, x1, y1, size, baseline, text, index))
 
     for i in range(count):
         code = pdfium.raw.FPDFText_GetUnicode(textpage, i)
@@ -253,13 +276,14 @@ def _visual_lines(textpage, page) -> list[dict[str, Any]]:
                 flush()
             elif space and gap > em * 0.08:
                 ch = " " + ch
-        run.append(_Glyph(ch, x0, y0, x1, y1, size, baseline, ax))
+        run.append(_Glyph(ch, x0, y0, x1, y1, size, baseline, ax, i))
         space = False
     flush()
     return [
         dict(text=text, nx=x / pw, ny=y / ph, nw=(r - x) / pw, nh=(b - y) / ph,
-             font_size=round(size, 3), baseline=(base - y) / ph)
-        for x, y, r, b, size, base, text in sorted(lines, key=lambda row: (row[1], row[0]))
+             font_size=round(size, 3), baseline=(base - y) / ph,
+             **({} if reader else _source_style(textpage, index)))
+        for x, y, r, b, size, base, text, index in sorted(lines, key=lambda row: (row[1], row[0]))
     ]
 
 
@@ -369,12 +393,33 @@ def extract_page_text_blocks(
     return {"page_index": page_index, "width": pw, "height": ph, "blocks": blocks}
 
 
+def reader_text(path, index, password, rotation):
+    """Return lines in source orientation. The viewer rotates the entire selection layer."""
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(path), password=password or None)
+        try:
+            page = doc[index]
+            try:
+                textpage = page.get_textpage()
+                try:
+                    return {"blocks": _visual_lines(textpage, page, reader=True),
+                            "rotation": (page.get_rotation() + rotation) % 360}
+                finally:
+                    textpage.close()
+            finally:
+                page.close()
+        finally:
+            doc.close()
+
+
 def search_pdf_text(
     pdf_path: str | Path,
     query: str,
     *,
     password: Optional[str] = None,
     case_sensitive: bool = False,
+    reader_pages: Optional[Sequence[tuple[int, int, int]]] = None,
+    limit: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """Search for keyword matches across all pages, returning normalized top-left boxes."""
     needle = (query or "").strip()
@@ -385,14 +430,20 @@ def search_pdf_text(
     with _PDFIUM_LOCK:
         doc = pdfium.PdfDocument(str(pdf_path), password=password or None)
         try:
-            for p_idx in range(len(doc)):
-                page = doc[p_idx]
+            pages = reader_pages if reader_pages is not None else ((i, i, 0) for i in range(len(doc)))
+            for p_idx, src_idx, extra_rotation in pages:
+                page = doc[src_idx]
                 try:
                     pw, ph = page.get_size()
                     pw = max(1.0, float(pw))
                     ph = max(1.0, float(ph))
                     textpage = page.get_textpage()
                     try:
+                        if reader_pages is not None:
+                            x0, y0, x1, y1 = page.get_bbox()
+                            rotation = (page.get_rotation() + extra_rotation) % 360
+                            if extra_rotation % 180:
+                                pw, ph = ph, pw
                         searcher = textpage.search(needle, match_case=case_sensitive)
                         try:
                             while True:
@@ -413,6 +464,21 @@ def search_pdf_text(
                                     except Exception:
                                         continue
                                 if not xs or not ys:
+                                    continue
+                                if reader_pages is not None:
+                                    # CropBox offsets and /Rotate apply to both native and edited pages.
+                                    a, b, c, d = min(xs) - x0, y1 - max(ys), max(xs) - x0, y1 - min(ys)
+                                    width, height = x1 - x0, y1 - y0
+                                    for _ in range(rotation // 90):
+                                        a, b, c, d = height - d, a, height - b, c
+                                        width, height = height, width
+                                    a, b = max(0, a - 1), max(0, b - 1)
+                                    c, d = min(pw, c + 1), min(ph, d + 1)
+                                    if a < c and b < d:
+                                        matches.append(dict(page_index=p_idx, nx=a/pw, ny=b/ph,
+                                                            nw=(c-a)/pw, nh=(d-b)/ph))
+                                        if limit is not None and len(matches) >= limit:
+                                            return matches
                                     continue
                                 pad_x = 1.5
                                 pad_y = 1.5

@@ -1,7 +1,7 @@
 /* Desktop File menu and snapshot-based print preview. */
 window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspace, applyDocState,
-  openNativeOrBrowserFile, openPathWithPassword, openRightDrawer, requestCloseDocTab,
-  saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions }) {
+  openNativeOrBrowserFile, openRecent, openRightDrawer, requestCloseDocTab,
+  reopenTab, canReopen, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions }) {
   const $ = id => document.getElementById(id);
   const trigger = $("file-button"), menu = $("file-menu"), sub = $("file-sub");
   const hasDoc = () => state.doc.has_document;
@@ -61,6 +61,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     ["info", "文件資訊", "Ctrl+D", properties, hasDoc],
     ["reveal", "開啟檔案所在位置", "", reveal, canReveal],
     null,
+    ["reopen", "重新開啟已關閉分頁", "Ctrl+Shift+T", reopenTab, canReopen],
     ["close", "關閉目前文件", "Ctrl+W", () => requestCloseDocTab(state.activeTabId), hasDoc],
     ["close-all", "關閉所有文件", "Ctrl+Shift+W", () => workspace.requestExit(true), hasDoc],
     ["exit", "結束 FoldPDF", "Alt+F4", () => workspace.requestExit(), () => BOOT.nativeExit],
@@ -112,7 +113,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
         if (parentItem !== button) return;
         for (const row of recent) {
           const name = row.path.split(/[\\/]/).pop();
-          const link = item([row.id, name, row.pinned ? "已釘選" : "", () => openPathWithPassword(row.path)]);
+          const link = item([row.id, name, row.pinned ? "已釘選" : "", () => openRecent(row.path)]);
           link.title = row.path;
           sub.append(link);
         }

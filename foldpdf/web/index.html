@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.7</span>
+        <span class="muted" id="app-version">v0.9.8</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -97,6 +97,9 @@
         </button>
         <button class="btn btn-ghost btn-icon" id="btn-redo" disabled title="重做 (Ctrl+Y)">
           <svg class="ico" viewBox="0 0 24 24"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+        </button>
+        <button class="btn btn-ghost btn-icon" id="btn-find" disabled title="搜尋文件 (Ctrl+F)" aria-label="搜尋文件">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
         </button>
       </div>
 
@@ -355,6 +358,14 @@
           <div id="text-ocr-hint" role="status" hidden>
             <span id="text-ocr-page"></span>
             <button type="button" id="btn-te-ocr" class="btn btn-secondary btn-xs">辨識本頁文字（離線 OCR）</button>
+          </div>
+          <div id="find-bar" class="hidden" role="search">
+            <input id="find-query" class="tool-search-input" type="search" maxlength="256" placeholder="搜尋文件" aria-label="搜尋文件" autocomplete="off" spellcheck="false" />
+            <span id="find-count" role="status"></span>
+            <button id="find-prev" class="btn btn-ghost btn-icon" title="上一筆 (Shift+Enter)" aria-label="上一筆"><svg class="ico" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+            <button id="find-next" class="btn btn-ghost btn-icon" title="下一筆 (Enter)" aria-label="下一筆"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+            <button id="find-close" class="btn btn-ghost btn-icon" title="關閉搜尋 (Esc)" aria-label="關閉搜尋">✕</button>
+            <small id="find-hint" class="hidden">掃描頁請先用「改字 → 辨識本頁文字」或執行整份 OCR。</small>
           </div>
           <div class="reader-scroll" id="reader-scroll">
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
@@ -1048,6 +1059,9 @@
       <summary>常用操作與快捷鍵</summary>
       <ul>
         <li>「檔案 → 匯出為 → Word 文件」可匯出可編輯的 DOCX，或把原頁面以圖片保留。無須安裝 Office。</li>
+        <li>Ctrl+F 搜尋文件，Enter 下一筆，Shift+Enter 上一筆，Esc 關閉。選「選取」拖曳文字後按 Ctrl+C 複製。</li>
+        <li>拖曳分頁可排序，按滑鼠中鍵關閉。Ctrl+Shift+T 重新開啟來源檔，已放棄的變更無法復原。</li>
+        <li>啟用「最近開啟」時會記住一般本機 PDF 的閱讀頁碼。清除紀錄也會移除已記住的頁碼。</li>
         <li>按分頁列的「＋」、Ctrl+T 或 Ctrl+N 新增空白 PDF。Alt+F 開啟「檔案」，Ctrl+O 開啟文件，Ctrl+D 檢視文件資訊。</li>
         <li>在「公司章／職章」選擇今天、自訂日期或不顯示日期，再選擇印章並點擊頁面。已蓋好的章會保留原日期。</li>
         <li>第一次儲存先選擇位置。Ctrl+Shift+S 另存新檔，Ctrl+Alt+S 儲存所有已修改的分頁。</li>
@@ -1317,6 +1331,7 @@
   <script src="/editor_tools.js"></script>
   <script src="/workspace.js"></script>
   <script src="/file_menu.js"></script>
+  <script src="/reader.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

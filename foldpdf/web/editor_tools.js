@@ -522,9 +522,22 @@
     block.color = hex(ink);
   }
 
+  function matchFont(block) {
+    if (!block.font_name) return ed.fmt.font_id;
+    const family = name => name.toLowerCase().replace(/^foldfont_/, "").replace(/[\s,_-]/g, "")
+      .replace(/(regular|bold|italic|oblique|medium|light|ps|mt)+$/, "");
+    const key = family(block.font_name);
+    const exact = ed.fonts.find(f => key && (family(f.css_family) === key || family(f.label) === key));
+    if (exact) return exact.id;
+    if (/kai|楷/.test(key)) return "builtin_lxgw_wenkai_tc";
+    if (/huninn|粉圓/.test(key)) return "builtin_huninn";
+    if (/serif|mingliu|song|times|明體|宋體/.test(key)) return "builtin_noto_serif_tc";
+    return "builtin_noto_sans_tc";
+  }
+
   function blockStyle(block) {
-    return { font_id: ed.fmt.font_id, font_size: block.font_size || 12, bold: false,
-      italic: false, underline: false, align: "left", color: block.color || "#202124", bg_color: block.bg_color || "#ffffff" };
+    return { font_id: matchFont(block), font_size: block.font_size || 12, bold: !!block.bold,
+      italic: !!block.italic, underline: false, align: "left", color: block.ink_color || block.color || "#202124", bg_color: block.bg_color || "#ffffff" };
   }
 
   function syncSelectionStyle() {
@@ -889,6 +902,9 @@
         if (ed.loadingTextUids.get(uid) !== request) return null;
         const blocks = res.blocks || [];
         ed.textBlocksByUid.set(uid, blocks);
+        if (blocks[0]?.id.startsWith("ocr_")) {
+          window.dispatchEvent(new CustomEvent("foldpdf-ocr-lines", { detail: { uid, blocks } }));
+        }
         renderOverlayForPage(uid);
         return blocks;
       }).catch(() => {
