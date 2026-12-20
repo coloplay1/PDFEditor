@@ -50,6 +50,7 @@ class DocumentSession:
 
     MAX_HISTORY = 40
     MAX_RENDER_CACHE = 80
+    MAX_RENDER_BYTES = 64 * 1024 * 1024
 
     def __init__(self, work_dir: Optional[Path] = None) -> None:
         self._lock = threading.RLock()
@@ -72,9 +73,15 @@ class DocumentSession:
         self._redo_stack: list[list[dict[str, Any]]] = []
         self._render_cache: OrderedDict[tuple[str, float, int], bytes] = OrderedDict()
 
-    def close(self) -> None:
+    def release_previews(self) -> None:
         with self._lock:
             self._render_cache.clear()
+            # A render already outside the lock must not refill a released cache.
+            self._render_cache = OrderedDict()
+
+    def close(self) -> None:
+        with self._lock:
+            self.release_previews()
             if self._owns_work_dir:
                 shutil.rmtree(self.work_dir, ignore_errors=True)
 
@@ -84,6 +91,13 @@ class DocumentSession:
         self.doc_name = ""
         self.origin_path = ""
         self.save_stamp = None
+        # Only discard copies registered by this session, never the source PDF.
+        for sid, path in self.sources.items():
+            if path == self.work_dir / f"src_{sid}.pdf":
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass  # A concurrent Windows reader may still hold this file.
         self.sources.clear()
         self.source_passwords.clear()
         self.pages.clear()
@@ -91,7 +105,7 @@ class DocumentSession:
         self.dirty = False
         self._undo_stack.clear()
         self._redo_stack.clear()
-        self._render_cache.clear()
+        self.release_previews()
 
     def _push_history(self) -> None:
         self.revision += 1
@@ -100,48 +114,38 @@ class DocumentSession:
             self._undo_stack.pop(0)
         self._redo_stack.clear()
 
-    def _register_source_pdf(self, pdf_path: Path, password: str = "") -> tuple[str, dict[str, Any]]:
+    def _register_source_pdf(self, path: Path, password: str = "", *,
+                             image_page_mode: str = "a4", replace: bool = False) -> tuple[str, dict[str, Any]]:
         src_id = uuid.uuid4().hex[:10]
         local_copy = self.work_dir / f"src_{src_id}.pdf"
-        shutil.copy2(pdf_path, local_copy)
-        info = inspect_pdf(local_copy, password=password)
+        kind = classify_file(path)
+        try:
+            if kind == "pdf":
+                shutil.copyfile(path, local_copy)
+            elif kind == "image":
+                local_copy.write_bytes(image_to_pdf_bytes(path, page_mode=image_page_mode))
+            elif kind == "office":
+                convert_office_to_pdf(path, local_copy)
+            else:
+                raise PDFEngineError(f"不支援開啟此檔案格式：{path.suffix or '(無副檔名)'}")
+            info = inspect_pdf(local_copy, password=password)
+        except Exception:
+            local_copy.unlink(missing_ok=True)
+            raise
+        if replace:
+            self._clear_doc_state()
         self.private_source |= bool(info.get("is_encrypted") or password)
         self.sources[src_id] = local_copy
         if password:
             self.source_passwords[src_id] = password
         return src_id, info
 
-    def _ingest_any_as_pdf(self, path: Path, password: str = "", image_page_mode: str = "a4") -> Path:
-        kind = classify_file(path)
-        if kind == "pdf":
-            return path
-        if kind == "image":
-            out = self.work_dir / f"img_{uuid.uuid4().hex[:10]}.pdf"
-            out.write_bytes(image_to_pdf_bytes(path, page_mode=image_page_mode))
-            return out
-        if kind == "office":
-            out = self.work_dir / f"off_{uuid.uuid4().hex[:10]}.pdf"
-            convert_office_to_pdf(path, out)
-            return out
-        raise PDFEngineError(f"不支援開啟此檔案格式：{path.suffix or '(無副檔名)'}")
-
     def open_path(self, path: str | Path, password: str = "", display_name: Optional[str] = None) -> dict[str, Any]:
         p = Path(path)
         if not p.is_file():
             raise PDFEngineError(f"找不到檔案：{p}")
         with self._lock:
-            ingested = self._ingest_any_as_pdf(p, password=password)
-            # Validate before clearing existing open document
-            tmp_id = uuid.uuid4().hex[:10]
-            tmp_copy = self.work_dir / f"src_{tmp_id}.pdf"
-            shutil.copy2(ingested, tmp_copy)
-            info = inspect_pdf(tmp_copy, password=password)
-
-            self._clear_doc_state()
-            self.private_source = bool(info.get("is_encrypted") or password)
-            self.sources[tmp_id] = tmp_copy
-            if password:
-                self.source_passwords[tmp_id] = password
+            tmp_id, info = self._register_source_pdf(p, password=password, replace=True)
             self.doc_name = display_name or (p.stem + ".pdf")
             self.origin_path = str(p.resolve()) if not display_name else ""
             self.bookmarks = list(info.get("bookmarks") or [])
@@ -162,8 +166,11 @@ class DocumentSession:
     def open_bytes(self, data: bytes, filename: str, password: str = "") -> dict[str, Any]:
         safe_ext = Path(filename).suffix.lower() or ".pdf"
         staged = self.work_dir / f"upload_{uuid.uuid4().hex[:10]}{safe_ext}"
-        staged.write_bytes(data)
-        return self.open_path(staged, password=password, display_name=Path(filename).stem + ".pdf")
+        try:
+            staged.write_bytes(data)
+            return self.open_path(staged, password=password, display_name=Path(filename).stem + ".pdf")
+        finally:
+            staged.unlink(missing_ok=True)
 
     def replace_with_pdf(self, pdf_path: str | Path, display_name: Optional[str] = None) -> dict[str, Any]:
         """Replace current pages with a newly processed PDF while preserving Undo history."""
@@ -212,8 +219,7 @@ class DocumentSession:
         if not p.is_file():
             raise PDFEngineError(f"找不到要插入的檔案：{p}")
         with self._lock:
-            ingested = self._ingest_any_as_pdf(p, password=password, image_page_mode=image_page_mode)
-            src_id, info = self._register_source_pdf(ingested, password=password)
+            src_id, info = self._register_source_pdf(p, password=password, image_page_mode=image_page_mode)
             new_entries = [
                 {
                     "uid": uuid.uuid4().hex[:10],
@@ -248,8 +254,11 @@ class DocumentSession:
     ) -> dict[str, Any]:
         safe_ext = Path(filename).suffix.lower() or ".pdf"
         staged = self.work_dir / f"insert_{uuid.uuid4().hex[:10]}{safe_ext}"
-        staged.write_bytes(data)
-        return self.insert_path(staged, at_index=at_index, password=password, image_page_mode=image_page_mode)
+        try:
+            staged.write_bytes(data)
+            return self.insert_path(staged, at_index=at_index, password=password, image_page_mode=image_page_mode)
+        finally:
+            staged.unlink(missing_ok=True)
 
     def insert_blank_page(
         self,
@@ -365,6 +374,7 @@ class DocumentSession:
                 raise PDFEngineError(f"找不到頁面：{uid}")
             rounded_scale = round(max(0.2, min(float(scale), 3.0)), 2)
             rot = int(page["rotation"]) % 360
+            cache = self._render_cache
             cache_key = (uid, rounded_scale, rot)
             if cache_key in self._render_cache:
                 self._render_cache.move_to_end(cache_key)
@@ -392,9 +402,13 @@ class DocumentSession:
             )
 
         with self._lock:
-            self._render_cache[cache_key] = png
-            while len(self._render_cache) > self.MAX_RENDER_CACHE:
-                self._render_cache.popitem(last=False)
+            if cache is self._render_cache and len(png) <= self.MAX_RENDER_BYTES:
+                cache[cache_key] = png
+                cache.move_to_end(cache_key)
+                # At most 81 entries. Recount to handle concurrent duplicate renders.
+                size = sum(map(len, cache.values()))
+                while len(cache) > self.MAX_RENDER_CACHE or size > self.MAX_RENDER_BYTES:
+                    size -= len(cache.popitem(last=False)[1])
         return png
 
     def export_assembled_pdf(self, output_path: str | Path, mark_clean: bool = False) -> dict[str, Any]:
@@ -437,6 +451,12 @@ class DocumentSession:
         out = self.work_dir / f"snapshot_{uuid.uuid4().hex[:10]}.pdf"
         self.export_assembled_pdf(out, mark_clean=False)
         return out
+
+    def tab_summary(self) -> dict[str, Any]:
+        """Tab lists need no page plans, bookmark copies or filesystem stats."""
+        with self._lock:
+            return {"revision": self.revision, "doc_name": self.doc_name or "未命名.pdf",
+                    "page_count": len(self.pages), "dirty": bool(self.dirty)}
 
     def get_state(self) -> dict[str, Any]:
         with self._lock:

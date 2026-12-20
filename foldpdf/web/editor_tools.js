@@ -97,7 +97,7 @@
   function recoverySnapshot(tab) {
     const data = tab === activeTab ? ed : tabDrafts.get(tab);
     const drafts = [...(data?.drafts || [])];
-    if (inlineEdit?.tab === tab && inlineEdit.input.value !== inlineEdit.original) {
+    if (inlineEdit?.tab === tab && inlineChanged(inlineEdit)) {
       const { uid, pageIndex, block, input } = inlineEdit;
       const key = uid + "::" + block.id;
       const i = drafts.findIndex(d => d.sourceBlockKey === key);
@@ -105,6 +105,7 @@
       const item = { id: inlineEdit.recoveryId, sourceBlockKey: key, type: "text_edit", page_index: pageIndex,
         nx: block.nx, ny: block.ny, nw: block.nw, nh: block.nh, baseline: block.baseline,
         ...(old || blockStyle(block)), text: input.value };
+      saveLineSize(item, block, inlineEdit.size);
       if (old) drafts[i] = item;
       else drafts.push(item);
     }
@@ -1010,20 +1011,49 @@
     }
   }
 
+  function inlineChanged(edit) {
+    return edit.input.value !== edit.original || edit.size.line_width !== edit.startWidth ||
+      edit.size.line_height !== edit.startHeight;
+  }
+
+  function saveLineSize(item, block, size) {
+    if (size.line_width !== block.nw || size.line_height !== block.nh) Object.assign(item, size);
+    else {
+      delete item.line_width;
+      delete item.line_height;
+    }
+  }
+
+  function setLineSize(el, size) {
+    el.style.width = size.line_width * 100 + "%";
+    el.style.height = size.line_height * 100 + "%";
+  }
+
+  // Keep the original mask independent of the editable line and the OCR retry crop.
+  function layoutLine(el, block, size, background) {
+    setLineSize(el, size);
+    el.style.setProperty("--mask-width", block.nw / size.line_width * 100 + "%");
+    el.style.setProperty("--mask-height", block.nh / size.line_height * 100 + "%");
+    el.style.setProperty("--mask-color", background);
+  }
+
   function finishInline(cancel = false) {
     if (!inlineEdit) return;
-    const { input, original, uid, pageIndex, block, tab } = inlineEdit;
+    const { input, frame, uid, pageIndex, block, tab, previous, size } = inlineEdit;
+    const changed = inlineChanged(inlineEdit);
     inlineEdit = null;
     clearLineSuggestion();
     $("btn-line-ocr").disabled = true;
     $("btn-line-ocr").textContent = "重新辨識此行";
-    input.remove();
-    if (cancel || tab !== activeTab || original === input.value) return;
+    frame.remove();
+    if (previous) previous.style.visibility = "";
+    if (cancel || tab !== activeTab || !changed) return;
     const old = ed.drafts.find(d => d.sourceBlockKey === uid + "::" + block.id);
     checkpoint("修改文字", "第 " + (pageIndex + 1) + " 頁");
     const item = upsertTextEditForBlock(uid, pageIndex, block, {
       ...(old || blockStyle(block)), text: input.value,
     });
+    saveLineSize(item, block, size);
     updateFloatingBar();
     // Keep the next click target alive when leaving an inline field.
     const entry = ed.pageElements.get(uid);
@@ -1031,13 +1061,14 @@
       const { layer, pageInfo } = entry;
       const box = createDraggableBoxElement(item, false, layer.clientHeight / pageInfo.height, layer, uid);
       box.classList.add("source-edit");
-      const previous = Array.from(layer.querySelectorAll(".source-edit")).find(el => el.dataset.id === item.id);
+      const target = Array.from(layer.querySelectorAll(".overlay-text-block")).find(el => el.dataset.key === item.sourceBlockKey);
+      if (target) setLineSize(target, size);
       if (previous) previous.replaceWith(box);
       else layer.appendChild(box);
     }
   }
 
-  // Use the rendered font and a proportional position in the source line.
+  // Map the click back into the unscaled input, including alignment and padding.
   // The replacement font may have different advances from the embedded font.
   function placeCaret(input, clientX) {
     const rect = input.getBoundingClientRect();
@@ -1046,7 +1077,10 @@
     ctx.font = [css.fontStyle, css.fontWeight, css.fontSize, css.fontFamily].join(" ");
     const value = input.value;
     const width = ctx.measureText(value).width;
-    const x = (clientX - rect.left) * width / Math.max(1, rect.width);
+    const inset = parseFloat(css.paddingLeft);
+    const inner = input.clientWidth - 2 * inset;
+    const offset = (inner - width) * (css.textAlign === "right" ? 1 : css.textAlign === "center" ? .5 : 0);
+    const x = (clientX - rect.left) * input.clientWidth / Math.max(1, rect.width) - inset - offset;
     const ends = [0];
     for (const ch of value) ends.push(ends.at(-1) + ch.length);
     let lo = 0, hi = ends.length - 1;
@@ -1057,6 +1091,28 @@
       else hi = mid;
     }
     input.setSelectionRange(ends[lo], ends[lo]);
+  }
+
+  function bindLineGrip(grip, edit, layer) {
+    let drag;
+    grip.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0 || drag) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      grip.setPointerCapture(ev.pointerId);
+      drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, ...edit.size, page: layer.getBoundingClientRect() };
+    });
+    grip.addEventListener("pointermove", ev => {
+      if (ev.pointerId !== drag?.id) return;
+      const { page, x, y, line_width, line_height } = drag;
+      const { block, size } = edit;
+      size.line_width = Math.min(1 - block.nx, Math.max(Math.min(block.nw, 24 / page.width),
+        line_width + (ev.clientX - x) / page.width));
+      size.line_height = Math.min(1 - block.ny, Math.max(Math.min(block.nh, 14 / page.height),
+        line_height + (ev.clientY - y) / page.height));
+      edit.fit();
+    });
+    grip.addEventListener("lostpointercapture", () => { drag = null; });
   }
 
   function openSingleBlockEditor(uid, pageIndex, block, clientX) {
@@ -1070,15 +1126,49 @@
     input.className = "inline-pdf-text";
     input.setAttribute("aria-label", "編輯這行文字");
     input.value = existing?.text ?? block.text;
+    const frame = document.createElement("div");
+    frame.className = "inline-line-frame";
+    frame.style.left = block.nx * 100 + "%";
+    frame.style.top = block.ny * 100 + "%";
+    const grip = document.createElement("div");
+    grip.className = "inline-line-grip";
+    grip.title = "拖曳調整文字框寬度和高度";
+    frame.append(input, grip);
+    const previous = existing && Array.from(entry.layer.querySelectorAll(".source-edit")).find(el => el.dataset.id === existing.id);
+    if (previous) previous.style.visibility = "hidden";
+    const startWidth = existing?.line_width ?? Math.min(1 - block.nx, block.nw);
+    const startHeight = existing?.line_height ?? block.nh;
+    const size = { line_width: startWidth, line_height: startHeight };
     applyTypographyCss(input, style, entry.layer.clientHeight / entry.pageInfo.height);
-    Object.assign(input.style, {
-      left: block.nx * 100 + "%", top: block.ny * 100 + "%",
-      width: Math.min(1 - block.nx, block.nw) * 100 + "%",
-      height: block.nh * 100 + "%", color: style.color, background: style.bg_color,
-    });
-    inlineEdit = { input, recoveryId: uidShort(), original: input.value, uid, pageIndex, block, tab: activeTab };
+    input.style.color = style.color;
+    input.style.background = style.bg_color;
+    const fit = () => {
+      if (!frame.isConnected) return;
+      layoutLine(frame, block, size, style.bg_color);
+      // Keep the grip reachable even at the clipped page edges.
+      grip.style.right = (1 - block.nx - size.line_width) * entry.layer.clientWidth < 8 ? "0" : "";
+      grip.style.bottom = (1 - block.ny - size.line_height) * entry.layer.clientHeight < 8 ? "0" : "";
+      const scale = entry.layer.clientHeight / entry.pageInfo.height;
+      input.style.fontSize = Math.min((style.font_size || 12) * scale, frame.clientHeight * .9) + "px";
+      // Native inputs scroll to the caret. Give the field its full text width
+      // and fit it into the frame just like the preview, without changing the value.
+      input.style.width = "100%";
+      input.style.transform = "";
+      if (input.scrollWidth > input.clientWidth) {
+        const width = input.scrollWidth + 6; // two 2px insets and space for the caret
+        input.style.width = width + "px";
+        input.style.transform = `scaleX(${frame.clientWidth / width})`;
+      }
+      input.scrollLeft = 0;
+    };
+    inlineEdit = { input, frame, previous, size, startWidth, startHeight, fit,
+      recoveryId: uidShort(), original: input.value, uid, pageIndex, block, tab: activeTab };
+    bindLineGrip(grip, inlineEdit, entry.layer);
     $("btn-line-ocr").disabled = false;
-    input.addEventListener("input", clearLineSuggestion);
+    input.addEventListener("input", () => {
+      clearLineSuggestion();
+      fit();
+    });
     input.addEventListener("mousedown", ev => ev.stopPropagation());
     input.addEventListener("blur", () => finishInline());
     input.addEventListener("keydown", ev => {
@@ -1094,7 +1184,9 @@
         finishInline();
       }
     });
-    entry.layer.appendChild(input);
+    entry.layer.appendChild(frame);
+    fit();
+    document.fonts.ready.then(fit);
     input.focus({ preventScroll: true });
     placeCaret(input, clientX);
   }
@@ -1208,9 +1300,11 @@
       layer.appendChild(box);
     }
 
+    const pageDrafts = ed.drafts.filter(d => d.page_index === pageIndex);
     // 2. Clickable & multi-selectable detected text blocks in Light Text Edit mode
     if (ed.mode === "text_edit") {
       const blocks = ed.textBlocksByUid.get(uid) || [];
+      const edited = new Map(pageDrafts.map(d => [d.sourceBlockKey, d]));
       blocks.forEach((b) => {
         const bKey = `${uid}::${b.id}`;
         const el = document.createElement("div");
@@ -1219,8 +1313,8 @@
         el.title = "單擊編輯這行文字 · Ctrl 點選多行";
         el.style.left = `${b.nx * 100}%`;
         el.style.top = `${b.ny * 100}%`;
-        el.style.width = `${b.nw * 100}%`;
-        el.style.height = `${b.nh * 100}%`;
+        const draft = edited.get(bKey);
+        setLineSize(el, draft?.line_width ? draft : { line_width: b.nw, line_height: b.nh });
         el.addEventListener("mousedown", (ev) => ev.stopPropagation());
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -1246,7 +1340,6 @@
     }
 
     // 3. SVG layer for vector strokes (highlight, underline, rect, ink)
-    const pageDrafts = ed.drafts.filter(d => d.page_index === pageIndex);
     // Preview only in this render, never mutate drafts, history or the save payload.
     if (previewFont) {
       const visibleKeys = new Set(pageDrafts.map(d => d.sourceBlockKey));
@@ -1350,9 +1443,13 @@
       img.alt = item.summaryLabel || "圖片";
       el.appendChild(img);
     } else if (item.type === "text_edit") {
-      el.style.background = item.bg_color || "#FFFFFF";
       el.style.color = item.color || "#202124";
       applyTypographyCss(el, item, scaleFactor);
+      if (item.line_width) {
+        layoutLine(el, item, item, item.bg_color || "#FFFFFF");
+        const heightPt = item.line_height * ed.pageElements.get(uid).pageInfo.height;
+        el.style.fontSize = Math.min(item.font_size || 12, heightPt * .9) * scaleFactor + "px";
+      } else el.style.background = item.bg_color || "#FFFFFF";
       const span = document.createElement("span");
       span.className = "line-preview";
       span.textContent = item.text || "";
@@ -2280,7 +2377,7 @@
         ev.preventDefault();
         return;
       }
-      if (inlineEdit && inlineEdit.input !== ev.target) finishInline();
+      if (inlineEdit && !inlineEdit.frame.contains(ev.target)) finishInline();
     }, true);
     $("btn-line-ocr").addEventListener("click", retryLineOcr);
     $("line-ocr-dismiss").addEventListener("click", clearLineSuggestion);
@@ -2288,6 +2385,7 @@
       if (!inlineEdit || $("line-ocr-result").hidden) return;
       const { input } = inlineEdit;
       input.value = $("line-ocr-text").textContent;
+      inlineEdit.fit();
       clearLineSuggestion();
       input.focus({ preventScroll: true });
       input.select();

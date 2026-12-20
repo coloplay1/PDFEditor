@@ -704,6 +704,13 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                 font_size = max(6.5, min(float(ann.get("font_size", max(9.0, rect_h * 0.78))), 72.0))
                 lines = new_text.replace("\r\n", "\n").split("\n")
                 if len(lines) == 1:
+                    # Only the replacement line can resize. The cover above
+                    # always uses the original PDF/OCR bounds.
+                    line_h = rect_h
+                    if ann.get("line_width") and ann.get("line_height"):
+                        rect_w = max(1.0, min(w - x, float(ann["line_width"]) * w))
+                        line_h = max(1.0, min(h * (1 - ny), float(ann["line_height"]) * h))
+                        font_size = min(font_size, line_h * 0.9)
                     tw = text_width(lines[0], font_name, font_size)
                     # Keep the original point size and baseline. A wider
                     # replacement contracts only horizontally, as in the preview.
@@ -712,7 +719,9 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                         c.scale(rect_w / tw, 1)
                         x = 0
                         rect_w = tw
-                    if ann.get("baseline") is not None:
+                    if line_h != rect_h:
+                        baseline = y + rect_h - line_h * 0.5 - font_size * 0.4
+                    elif ann.get("baseline") is not None:
                         baseline = y + rect_h - float(ann["baseline"]) * h
                     else:
                         baseline = y + max(1.0, (rect_h - font_size * 0.82) * 0.5)

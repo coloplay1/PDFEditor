@@ -188,3 +188,65 @@ def test_single_instance_guard_and_delayed_cold_start_forward(tmp_path: Path):
     # Once primary releases guard, a new primary can acquire it cleanly
     assert guard2.acquire() is True
     guard2.release()
+
+
+def test_render_cache_limits_and_tab_release(tmp_path, monkeypatch):
+    state = FoldPDFAppState()
+    try:
+        first = state.active_tab_id
+        session = state.session
+        st = session.open_path(_make_pdf(tmp_path / "one.pdf", pages=3))
+        a, b, c = [page["uid"] for page in st["pages"]]
+        monkeypatch.setattr(session, "MAX_RENDER_BYTES", 8)
+        monkeypatch.setattr("foldpdf.session.render_page_png", lambda *args, **kw: b"png!")
+        for uid in (a, b, a, c):
+            assert session.render_page(uid) == b"png!"
+        assert [k[0] for k in session._render_cache] == [a, c]
+        monkeypatch.setattr("foldpdf.session.render_page_png", lambda *args, **kw: b"x" * 9)
+        assert session.render_page(b) == b"x" * 9
+        assert [k[0] for k in session._render_cache] == [a, c]
+        session.insert_blank_page()
+        state.open_in_new_tab(_make_pdf(tmp_path / "two.pdf"))
+        assert not session._render_cache
+        with monkeypatch.context() as check:
+            check.setattr(session, "get_state", lambda: pytest.fail("tab list rebuilt a page plan"))
+            assert [s["page_count"] for s in state.get_tabs_state()] == [4, 2]
+        assert state.switch_tab(first)["can_undo"]
+        assert session.undo()["page_count"] == 3
+
+        def switch_during_render(*args, **kw):
+            state.switch_tab(next(tid for tid in state.tabs if tid != first))
+            return b"late"
+
+        monkeypatch.setattr("foldpdf.session.render_page_png", switch_during_render)
+        assert session.render_page(a) == b"late"
+        assert not session._render_cache
+    finally:
+        state.close()
+
+
+def test_stage_cleanup_and_failed_open_preserve_original(tmp_path):
+    from foldpdf.pdf_engine import PDFEngineError
+
+    source = _make_pdf(tmp_path / "input.pdf")
+    original = source.read_bytes()
+    session = DocumentSession(work_dir=tmp_path / "work")
+    sentinel = session.work_dir / "keep.txt"
+    sentinel.write_text("keep")
+    try:
+        session.open_bytes(original, "first.pdf")
+        session.insert_bytes(original, "copy.pdf")
+        with pytest.raises(PDFEngineError):
+            session.open_bytes(b"invalid", "broken.pdf")
+        assert session.get_state()["page_count"] == 4
+        assert set(session.work_dir.iterdir()) == {sentinel, *session.sources.values()}
+        assert session.undo()["page_count"] == 2
+        assert session.redo()["page_count"] == 4
+        session.open_path(source)
+        assert len(session.sources) == 1
+        assert set(session.work_dir.iterdir()) == {sentinel, *session.sources.values()}
+        session.close_document()
+        assert list(session.work_dir.iterdir()) == [sentinel]
+        assert source.read_bytes() == original
+    finally:
+        session.close()

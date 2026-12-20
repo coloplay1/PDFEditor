@@ -2229,10 +2229,23 @@ html, body {
 .overlay-text-block.selected { border: 1px solid var(--brand-primary); background: rgba(0, 184, 165, .14); box-shadow: none; }
 .overlay-draft-item.source-edit { outline: none; pointer-events: none; overflow: visible; }
 .overlay-draft-item.kind-redact { z-index: 4; }
-.inline-pdf-text {
-  position: absolute; z-index: 5; min-width: 0; padding: 0; border: none; user-select: text; cursor: text;
+.inline-line-frame {
+  position: absolute; z-index: 5; box-shadow: var(--shadow-sm);
   outline: 2px solid var(--brand-primary); border-radius: 2px;
-  caret-color: var(--brand-primary); box-shadow: var(--shadow-sm);
+}
+.inline-line-frame::before, .source-edit::before {
+  content: ""; position: absolute; left: 0; top: 0; pointer-events: none;
+  width: var(--mask-width, 0); height: var(--mask-height, 0); background: var(--mask-color);
+}
+.inline-pdf-text {
+  position: absolute; left: 0; top: 0; height: 100%; box-sizing: border-box;
+  min-width: 0; padding: 0 2px; border: none; outline: none; line-height: 1;
+  user-select: text; cursor: text; transform-origin: left center; caret-color: var(--brand-primary);
+}
+.inline-line-grip {
+  position: absolute; right: -7px; bottom: -7px; width: 12px; height: 12px;
+  background: var(--brand-primary); border: 2px solid white; border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--brand-primary); cursor: nwse-resize; touch-action: none;
 }
 .erasing .page-overlay-svg > *:hover { cursor: pointer; opacity: .45; }
 
