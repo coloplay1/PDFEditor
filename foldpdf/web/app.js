@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.7",
+    version: "0.9.8",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -128,7 +128,54 @@
     return data;
   }
 
+  const tabPages = new Map(), tabSources = new Map(), closedTabs = [];
+  let lastPositionKey, pendingPosition, positionTimer, writes = Promise.resolve();
+
+  function flushPosition() {
+    clearTimeout(positionTimer);
+    const payload = pendingPosition;
+    pendingPosition = null;
+    if (payload) {
+      writes = writes.then(() => apiPost("/api/workspace/position", payload)).catch(() => {});
+    }
+    return writes;
+  }
+
+  function rememberPage(page) {
+    const tab = state.activeTabId;
+    if (tabPages.get(tab) === page.page_number && lastPositionKey === tab + "/" + state.doc.revision) return;
+    lastPositionKey = tab + "/" + state.doc.revision;
+    tabPages.set(tab, page.page_number);
+    if (!state.doc.origin_path || state.doc.dirty || prefs.remember === false) return;
+    if (pendingPosition && pendingPosition.tab_id !== tab) flushPosition();
+    pendingPosition = { tab_id: tab, page: page.page_number, uid: page.uid };
+    clearTimeout(positionTimer);
+    positionTimer = setTimeout(flushPosition, 350);
+  }
+
+  function recordClosed(ids) {
+    for (const id of ids) {
+      const source = tabSources.get(id);
+      if (source && prefs.remember !== false) {
+        closedTabs.push({ ...source, page: tabPages.get(id) || 1 });
+        if (closedTabs.length > 10) closedTabs.shift();
+      }
+      tabSources.delete(id);
+      tabPages.delete(id);
+    }
+  }
+
+  function reopenTab() {
+    const source = closedTabs.pop();
+    if (!source) return;
+    if (source.path) return openPathWithPassword(source.path, "", { resume: source.page });
+    if (source.file) return openUploadedFile(source.file, "", source.page);
+    $("btn-new-tab").click();
+  }
+
   async function apiPost(path, payload = {}) {
+    if (path.startsWith("/api/tabs/") || payload.new_tab || path === "/api/doc/new" ||
+        path === "/api/workspace/exit") await flushPosition();
     // Operations on the PDF must see what the reader shows. Committing the
     // overlays replaces page IDs, so remap any page references by position.
     const needsDocument = /^\/api\/doc\/(rotate|insert|insert_blank|delete|reorder|page\/export_image)$/.test(path) ||
@@ -163,6 +210,11 @@
       err.code = data.code;
       throw err;
     }
+    if (path === "/api/tabs/close") recordClosed([payload.tab_id]);
+    if (path === "/api/tabs/close_all") recordClosed(state.tabs.map(t => t.tab_id));
+    if (path === "/api/doc/new") tabSources.set(data.active_tab_id, { blank: true });
+    if ((path === "/api/workspace/recent" && ["clear", "remove"].includes(payload.action)) ||
+        (path === "/api/workspace/settings" && payload.remember === false)) closedTabs.length = 0;
     syncTabsFromPayload(data);
     return data;
   }
@@ -393,6 +445,48 @@
     state.pendingCloseTabId = null;
   }
 
+  function bindDocTab(el, id, strip) {
+    const type = "application/x-foldpdf-tab";
+    el.draggable = true;
+    el.addEventListener("mousedown", ev => {
+      if (ev.button === 1) ev.preventDefault();
+    });
+    el.addEventListener("auxclick", ev => {
+      if (ev.button !== 1) return;
+      ev.preventDefault();
+      Editor.finishInline();
+      requestCloseDocTab(id);
+    });
+    el.addEventListener("dragstart", ev => {
+      ev.dataTransfer.effectAllowed = "move";
+      ev.dataTransfer.setData(type, id);
+    });
+    el.addEventListener("dragover", ev => {
+      if (!ev.dataTransfer.types.includes(type)) return;
+      ev.preventDefault();
+      el.classList.add("tab-drop");
+      const box = strip.getBoundingClientRect();
+      if (ev.clientX > box.right - 24) strip.scrollLeft += 12;
+      if (ev.clientX < box.left + 24) strip.scrollLeft -= 12;
+    });
+    el.addEventListener("dragleave", () => el.classList.remove("tab-drop"));
+    el.addEventListener("drop", async ev => {
+      el.classList.remove("tab-drop");
+      const source = ev.dataTransfer.getData(type);
+      if (!source || source === id) return;
+      ev.preventDefault();
+      const order = state.tabs.map(t => t.tab_id);
+      const from = order.indexOf(source), to = order.indexOf(id);
+      if (from < 0 || to < 0) return;
+      order.splice(from, 1);
+      order.splice(to, 0, source);
+      try {
+        await apiPost("/api/tabs/reorder", { order });
+        renderDocTabs();
+      } catch (err) { toast(err.message, "error"); }
+    });
+  }
+
   function renderDocTabs() {
     const strip = $("doc-tabs-strip");
     if (!strip) return;
@@ -403,6 +497,7 @@
       const isAct = Boolean(tab.active) && inDocView;
       el.className = "doc-tab" + (isAct ? " active" : "");
       el.dataset.tabId = tab.tab_id;
+      bindDocTab(el, tab.tab_id, strip);
       el.setAttribute("role", "tab");
       el.title = `${tab.doc_name}（${tab.page_count} 頁）`;
       el.innerHTML = `
@@ -568,12 +663,15 @@
     const prevPageNum = prevPage ? prevPage.page_number : 1;
 
     state.doc = docState;
+    reader.sync();
+    if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
     const validUids = new Set(docState.pages.map((p) => p.uid));
     state.selectedUids = new Set([...state.selectedUids].filter((u) => validUids.has(u)));
     if (!state.currentUid || !validUids.has(state.currentUid)) {
       if (docState.pages.length) {
-        const clampedIdx = Math.max(0, Math.min(prevPageNum - 1, docState.pages.length - 1));
+        const resume = state.currentUid ? prevPageNum : tabPages.get(state.activeTabId) || docState.resume_page || 1;
+        const clampedIdx = Math.max(0, Math.min(resume - 1, docState.pages.length - 1));
         state.currentUid = docState.pages[clampedIdx].uid;
       } else {
         state.currentUid = null;
@@ -875,6 +973,7 @@
     const page = state.doc.pages.find((p) => p.uid === uid);
     if (!page) return;
     state.currentUid = page.uid;
+    rememberPage(page);
     Editor?.updateTextHint();
 
     $("input-page-jump").value = String(page.page_number);
@@ -906,6 +1005,8 @@
     const url = img.dataset.src;
     if (!url) return;
     img.dataset.loaded = "1";
+    reader.load(img.parentElement);
+    reader.paint(img.parentElement);
     img.dataset.retry = "0";
     img.onerror = async () => {
       if (!img.isConnected || !img.dataset.loaded) return;
@@ -1039,6 +1140,7 @@
 
       const wrap = document.createElement("div");
       wrap.className = "preview-canvas-wrap";
+      wrap.dataset.uid = page.uid;
       wrap.style.position = "relative";
       wrap.style.width = `${dispW}px`;
       wrap.style.height = `${dispH}px`;
@@ -1083,12 +1185,13 @@
         (entries, observer) => {
           if (observer !== state.readerObserver) return;
           for (const entry of entries) {
-            // Release only the page bitmap. Keep the layout, edit layer and source URL.
+            // Release the bitmap and selectable text. Keep the layout, edit layer and source URL.
             const img = entry.target.querySelector(".preview-canvas-wrap > img");
             if (entry.isIntersecting) {
               loadReaderPageImage(img);
             } else if (img?.dataset.loaded) {
               img.onerror = null;
+              reader.unload(img.parentElement);
               img.removeAttribute("src");
               delete img.dataset.loaded;
             }
@@ -1186,11 +1289,13 @@
     files.openPrint();
   }
 
-  async function openUploadedFile(file, password = "") {
+  async function openUploadedFile(file, password = "", resume = 0) {
     setLoading(true, `正在開啟 ${file.name}…`);
     try {
       const b64 = await fileToBase64(file);
       const res = await apiPost("/api/doc/open", { filename: file.name, data_base64: b64, password, new_tab: true });
+      tabSources.set(state.activeTabId, { file });
+      if (resume) res.document.resume_page = resume;
       state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
@@ -1200,7 +1305,7 @@
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
-        askPassword((pw) => openUploadedFile(file, pw));
+        askPassword((pw) => openUploadedFile(file, pw, resume));
         return;
       }
       toast(err.message, "error");
@@ -1209,21 +1314,33 @@
     }
   }
 
-  async function openPathWithPassword(filePath, password = "") {
+  function openRecent(path) {
+    return openPathWithPassword(path, "", { fromRecent: true });
+  }
+
+  async function openPathWithPassword(filePath, password = "", { resume = 0, fromRecent = false } = {}) {
     setLoading(true, password ? "正在解鎖並開啟文件…" : "正在開啟文件…");
     try {
       const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true });
+      if (resume) res.document.resume_page = resume;
       state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
       applyDocState(res.document, { animateOpen: true, switchToReader: true });
+      if (fromRecent) {
+        // Return to the tools after a successful open, preserving the user's
+        // icon/list choice and custom order without changing the startup preference.
+        $("tool-search-input").value = "";
+        filterToolRail();
+        if (!state.rightOpen || state.activeDrawer) openRightDrawer(null);
+      }
       hidePreviewBanner();
       if (Anim) Anim.showFeedback("open", `已開啟 ${res.document.doc_name}`);
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
         if (password) toast("密碼不正確，請重新輸入。", "error");
-        askPassword((pw) => openPathWithPassword(filePath, pw));
+        askPassword((pw) => openPathWithPassword(filePath, pw, { resume, fromRecent }));
         return;
       }
       toast(err.message, "error");
@@ -2915,7 +3032,7 @@
     document.addEventListener("keydown", (ev) => {
       if (ev.defaultPrevented || document.querySelector("dialog[open]") || saving || !$("loading-overlay").classList.contains("hidden")) return;
       if (ev.key !== "Escape" && document.querySelector(".modal-backdrop:not(.hidden)")) return;
-      if (files.handleKey(ev)) return;
+      if (reader.handleKey(ev) || files.handleKey(ev)) return;
       if (ev.key === "F1") {
         ev.preventDefault();
         $("btn-help").click();
@@ -2973,16 +3090,18 @@
       },
     });
   }
+  const reader = window.createReaderTools({ state, apiGet, apiPost, setCenterView, setActivePageIndicator });
   bindEvents();
   const workspace = window.createWorkspace({
-    state, Editor, prefs, apiPost, toast, openPathWithPassword, applyDocState, filterToolRail,
+    state, Editor, prefs, apiPost, toast, openRecent, applyDocState, filterToolRail,
     saveCurrentDocument, switchDocTab,
     isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({
     state, BOOT, Editor, apiPost, toast, workspace, applyDocState, openNativeOrBrowserFile,
-    openPathWithPassword, openRightDrawer, requestCloseDocTab, saveCurrentDocument,
+    openRecent, openRightDrawer, requestCloseDocTab, saveCurrentDocument,
     printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions,
+    reopenTab, canReopen: () => closedTabs.length > 0,
   });
   applyRightPaneWidth();
   syncThemeControls();

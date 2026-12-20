@@ -91,6 +91,23 @@ class Workspace:
             except (OSError, ValueError, KeyError, TypeError):
                 logging.warning("Could not record recent document")
 
+    def reading_page(self, path, page=None):
+        """A position is part of a recent entry. Never resurrect a removed entry."""
+        with self.lock:
+            if not path or not self.prefs.get("remember", True):
+                return 1
+            key = os.path.normcase(os.path.abspath(path))
+            for i, item in enumerate(self.recent):
+                if os.path.normcase(item["path"]) != key:
+                    continue
+                previous = item.get("page", 1)
+                if page is not None and page != previous:
+                    rows = self.recent.copy()
+                    rows[i] = dict(item, page=page)
+                    self._recent(rows)
+                return previous if type(previous) is int and previous > 0 else 1
+            return 1
+
     def _recent(self, rows):
         _write(self.root / "recent.json", rows)
         self.recent = rows

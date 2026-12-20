@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-20（台灣）。程式基準為 [v0.9.7](RELEASE-0.9.7.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-20（台灣）。程式基準為 [v0.9.8](RELEASE-0.9.8.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.7) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.7 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.7) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.8) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.8 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.8) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -13,12 +13,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - v0.9.6 合併使用者回報的文字框裁字修正、第一階段資源管理及交接文件。這次修正處理編輯框與排版，沿用 v0.9.5 的辨識模型。
 - [v0.9.6](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.6) 已經由 [PR #12](https://github.com/coloplay1/PDFEditor/pull/12) 合併，兩個 Windows 下載檔均通過[回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50562745582)。
 - v0.9.7 加入「＋」左側分隔線與「不儲存並更新」，同時改善長文件預覽、閒置輪詢、過期下載、合併副本及日誌。由 v0.9.6 升級時仍是舊版視窗。要測試新選項請用模擬的後續更新，避免在真實文件上放棄變更。
+- [v0.9.8](RELEASE-0.9.8.md) 加入全文搜尋、拖選複製、改字比對原稿、分頁操作和閱讀頁碼。使用者另回報 v0.9.7 從首頁「最近開啟」進入 PDF 後右側工具列消失，本版一併修正。
 
 ## 接下來怎麼做
 
-1. 確認 v0.9.7 的 Windows 工作完成，Release 內有安裝版與免安裝 ZIP，且末步的回下載驗證通過。若失敗，先查失敗步驟及現有標籤、資產，避免重複發布。
+1. 確認 v0.9.8 的 Windows 工作完成，Release 內有安裝版與免安裝 ZIP，且末步的回下載驗證通過。若失敗，先查失敗步驟及現有標籤、資產，避免重複發布。
 2. 若已發布，下一個建議是 Windows 實機量測。版本號與後續發版時間尚未決定。先核對使用者新回報，再依 [路線圖](ROADMAP.md) 排序。
-3. 以同一台電腦和相同測試 PDF，比較 v0.9.6 與 v0.9.7。記錄啟動、開多分頁、連續縮放、切換、OCR、匯出 ZIP、全部關閉、退出各階段。記下耗時、FoldPDF 與 WebView2 的記憶體、暫存目錄與安裝目錄大小。做三輪並保留測試頁數、DPI 和環境資料。
+3. 以同一台電腦和相同測試 PDF，比較 v0.9.7 與 v0.9.8。記錄啟動、開多分頁、連續縮放、切換、OCR、匯出 ZIP、全部關閉、退出各階段。記下耗時、FoldPDF 與 WebView2 的記憶體、暫存目錄與安裝目錄大小。做三輪並保留測試頁數、DPI 和環境資料。
 4. 分開追查安裝檔案、更新下載、工作暫存和復原草稿。若需清理，先確認程式擁有檔案且沒有下載、列印、復原或其他執行中實例使用。不可用目錄前綴批次刪除整個系統暫存或使用者設定。
 
 ## 程式位置與限制
@@ -31,6 +32,15 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程及 PNG 快取。上限為每個分頁 80 張或 64 MiB，切換時清前一分頁快取。此限制不含 OCR 引擎或 WebView2。 |
 | 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。異常退出殘留仍待評估。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v0.9.8 回歸檢查
+
+- 首頁與檔案選單的最近清單共用 `openRecent`。將 `rightOpen` 設為 false 可重現舊版右側寬度為 0。成功開啟後顯示工具列，保留圖示或清單偏好，清除工具篩選。測試涵蓋兩種入口及抽屜操作。
+- `foldpdf/web/reader.js` 顯示選取文字層和搜尋位置。`/api/doc/find` 按目前頁序搜尋各來源，不產生解密暫存副本。原生搜尋上限 10,000 筆。單頁 OCR 結果留在目前檢視，切換文件或版本時清空。測試改字與搜尋時須區分原文字層、隱藏 OCR 和尚未寫入的草稿。
+- `foldpdf/editor_ops.py` 取每行首字的可見字型和填色。缺字型時使用替代字型。待用 Windows 實機測試系統字型、密集表格、多欄、直排文字和繁中輸入法。
+- 分頁排序須保留原分頁識別碼。Ctrl+Shift+T 只重開來源，未儲存內容依原有草稿程序處理。頁碼跟隨最近清單，清除或停用紀錄時一併移除。
+- 本機 Chromium 以合成繁中 PDF 測試拖選複製、搜尋、縮放、分頁與改字，掃描件實測「系統帳號」。另一份 174 頁合成檔搜尋到 348 筆，從首筆往前跳至末筆，停留時載入 2 頁影像與文字層。此結果僅代表該視窗與測試文件。
+- 本機原有 93 項測試通過，新增及擴充測試分批通過。重跑整套時環境重啟，請核對本版 PR 的 Test 與 main 的 Windows 工作結果。
 
 ## v0.9.7 回歸檢查
 

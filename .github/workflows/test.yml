@@ -28,6 +28,7 @@ jobs:
       - name: Check frontend JS syntax
         run: |
           node --check foldpdf/web/animations.js
+          node --check foldpdf/web/reader.js
           node --check foldpdf/web/app.js
           node --check foldpdf/web/workspace.js
           node --check foldpdf/web/file_menu.js

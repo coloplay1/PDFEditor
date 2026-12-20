@@ -2515,3 +2515,28 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 #word-progress { width: 100%; height: 6px; accent-color: var(--accent-text); margin-top: 10px; }
 #word-status { white-space: pre-line; line-height: 1.6; overflow-wrap: anywhere; user-select: text; }
 #word-status:not(:empty) { margin-top: 8px; max-height: 160px; overflow: auto; }
+
+/* Document search and selectable PDF text. Editing tools sit above both. */
+#find-bar {
+  flex: none; display: flex; align-items: center; justify-content: flex-end;
+  gap: 6px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--border);
+}
+#find-query { flex: 0 1 240px; min-width: 90px; width: 40%; }
+#find-count { font-variant-numeric: tabular-nums; font-size: 12px; }
+#find-hint { text-align: right; flex-basis: 100%; }
+.reader-page-caption, .preview-canvas-wrap > img { user-select: none; -webkit-user-drag: none; }
+.reader-text {
+  position: absolute; inset: 0; z-index: 2; transform-origin: top left;
+  color: transparent; -webkit-text-fill-color: transparent; user-select: text;
+}
+.reader-text span {
+  position: absolute; white-space: pre; line-height: 1; transform-origin: left center;
+  user-select: text; cursor: text; font-family: Arial, "Microsoft JhengHei", sans-serif;
+}
+.reader-text span::selection { background: rgba(66, 148, 255, .42); color: transparent; }
+.find-hit {
+  position: absolute; pointer-events: none; z-index: 1; border-radius: 2px;
+  background: rgba(255, 215, 6, .45); outline: 1px solid #edbd3266;
+}
+.find-hit.current { background: rgba(255, 144, 22, .56); outline: 2px solid #dd7105; }
+.doc-tab.tab-drop { box-shadow: inset 0 -3px #009889; }

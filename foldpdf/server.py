@@ -32,6 +32,7 @@ from .editor_ops import (
     is_ocr_available,
     ocr_pdf_to_searchable,
     recognize_line,
+    reader_text,
     search_pdf_text,
 )
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
@@ -173,6 +174,11 @@ class FoldPDFAppState:
             old.release_previews()
         self.active_tab_id = tab_id
 
+    def resume_page(self, session):
+        if session.private_source or session.dirty:
+            return 1
+        return min(len(session.pages), self.workspace.reading_page(session.origin_path)) or 1
+
     def open_in_new_tab(
         self,
         path: str | Path,
@@ -187,6 +193,7 @@ class FoldPDFAppState:
                 st = cur.open_path(path, password=password, display_name=display_name)
                 if not display_name and not mark_dirty:
                     self.workspace.remember(path)
+                    st["resume_page"] = self.resume_page(cur)
                 if mark_dirty:
                     cur.dirty = True
                     st = cur.get_state()
@@ -196,6 +203,7 @@ class FoldPDFAppState:
                 st = new_sess.open_path(path, password=password, display_name=display_name)
                 if not display_name and not mark_dirty:
                     self.workspace.remember(path)
+                    st["resume_page"] = self.resume_page(new_sess)
                 if mark_dirty:
                     new_sess.dirty = True
                     st = new_sess.get_state()
@@ -494,7 +502,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     return
                 self._send_json(
                     {
-                        "document": self.app_state.session.get_state(),
+                        "document": dict(self.app_state.session.get_state(), resume_page=self.app_state.resume_page(self.app_state.session)),
                         "tabs": self.app_state.get_tabs_state(),
                         "active_tab_id": self.app_state.active_tab_id,
                         "merge_queue": self.app_state.merge_queue.get_state(),
@@ -514,6 +522,19 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 scale = float((query.get("scale") or ["1.2"])[0])
                 png = self.app_state.session.render_page(uid, scale=scale)
                 self._send_bytes(png, "image/png")
+                return
+
+            if path.startswith("/api/doc/page/") and path.endswith("/reader_text"):
+                uid = path.split("/")[-2]
+                session = self.app_state.session
+                with session._lock:
+                    page = next((p for p in session.pages if p["uid"] == uid), None)
+                    if not page:
+                        raise PDFEngineError("頁面已變更。")
+                    sid = page["source_id"]
+                    result = {"blocks": [], "rotation": 0} if page["is_blank"] else reader_text(
+                        session.sources[sid], page["page_index"], session.source_passwords.get(sid), page["rotation"])
+                self._send_json(result)
                 return
 
             if path.startswith("/api/doc/page/") and path.endswith("/text_blocks"):
@@ -733,6 +754,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 return {"preferences": ws.preferences(body)}
             if path == "/api/workspace/signature":
                 return {"signatures": ws.signature(body) if body else ws.signatures}
+            if path == "/api/workspace/position":
+                with app._lock:
+                    target = app.tabs.get(body.get("tab_id"))
+                    if target:
+                        with target._lock:
+                            number = body.get("page")
+                            if (not target.private_source and not target.dirty and type(number) is int
+                                    and 1 <= number <= len(target.pages)
+                                    and target.pages[number - 1]["uid"] == body.get("uid")):
+                                ws.reading_page(target.origin_path, number)
+                return {"ok": True}
             if path == "/api/workspace/recent":
                 return {"recent": ws.update_recent(body.get("action"), body.get("id")) if body else ws.recent}
             if path == "/api/workspace/recoveries":
@@ -942,6 +974,40 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/doc/print_release":
             self.app_state.prints.release(body.get("job"))
             return {"ok": True}
+
+        if path == "/api/tabs/reorder":
+            app = self.app_state
+            with app._lock:
+                order = body.get("order")
+                if (not isinstance(order, list) or not all(isinstance(t, str) for t in order)
+                        or len(order) != len(app.tabs) or set(order) != set(app.tabs)):
+                    raise PDFEngineError("分頁已變更，請重新拖曳。")
+                app.tabs = OrderedDict((tid, app.tabs[tid]) for tid in order)
+                return {"tabs": app.get_tabs_state(), "active_tab_id": app.active_tab_id}
+
+        if path == "/api/doc/find":
+            query = str(body.get("query") or "").strip()
+            if not query or len(query) > 256 or "\x00" in query:
+                raise PDFEngineError("請輸入 1 至 256 字的關鍵字。")
+            # Search only pages in the current plan. Never assemble a decrypted
+            # copy on disk or include deleted pages from the original file.
+            with session._lock:
+                if body.get("revision") != session.revision:
+                    raise PDFEngineError("文件已變更，請重新搜尋。")
+                groups = {}
+                for index, page in enumerate(session.pages):
+                    if not page["is_blank"]:
+                        groups.setdefault(page["source_id"], []).append((index, page["page_index"], page["rotation"]))
+                sources, passwords = session.sources.copy(), session.source_passwords.copy()
+            matches = []
+            maximum = 10000
+            for sid, pages in groups.items():
+                matches.extend(search_pdf_text(sources[sid], query, password=passwords.get(sid),
+                                               reader_pages=pages, limit=maximum + 1 - len(matches)))
+                if len(matches) > maximum:
+                    break
+            matches.sort(key=lambda m: m["page_index"])
+            return {"matches": matches[:maximum], "truncated": len(matches) > maximum}
 
         if path == "/api/tabs/switch":
             tab_id = str(body.get("tab_id") or "").strip()

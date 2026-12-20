@@ -1,5 +1,5 @@
 /* Local workspace controls. Server-owned data persists across loopback ports. */
-window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openPathWithPassword,
+window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openRecent,
   applyDocState, filterToolRail, saveCurrentDocument, switchDocTab, isBusy }) {
   const $ = id => document.getElementById(id);
   const send = (name, payload) => apiPost("/api/workspace/" + name, payload);
@@ -115,7 +115,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openP
     rows.forEach(({ id, path, pinned }) => {
       const row = document.createElement("div");
       row.className = "work-row";
-      const file = action(path.split(/[\\/]/).pop(), path, () => openPathWithPassword(path));
+      const file = action(path.split(/[\\/]/).pop(), path, () => openRecent(path));
       file.classList.add("work-file");
       row.append(file, action(pinned ? "取消釘選" : "釘選", pinned ? "取消釘選" : "釘選",
         () => recent("pin", id)), action("移除", "從清單移除", () => recent("remove", id)));
