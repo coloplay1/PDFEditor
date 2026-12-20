@@ -43,6 +43,7 @@ from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_av
 from .ipc import get_runtime_dir
 from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
+from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
     PDFEngineError,
     PasswordRequiredError,
@@ -50,10 +51,13 @@ from .pdf_engine import (
     apply_watermark,
     assemble_document,
     compress_pdf,
+    crop_pdf_pages,
     merge_files,
+    normalize_page_sizes,
     parse_page_ranges,
     pdf_to_images,
     protect_pdf,
+    render_page_png,
     split_pdf_every_n,
     split_pdf_extract,
     unprotect_pdf,
@@ -156,6 +160,7 @@ class FoldPDFAppState:
         self.close_requested = threading.Event()
         self.exit_allowed = threading.Event()
         self.destroy_window = None
+        self.compare_state: Optional[dict[str, Any]] = None
 
     def is_ocr_enabled(self) -> bool:
         return self.workspace.prefs.get("ocrEnabled", True) is not False
@@ -340,7 +345,15 @@ class FoldPDFAppState:
                 self._activate_tab(remaining[next_idx])
             return self.session.get_state()
 
+    def clear_compare(self) -> None:
+        with self._lock:
+            old_state = self.compare_state
+            self.compare_state = None
+        if old_state and old_state.get("dir"):
+            shutil.rmtree(old_state["dir"], ignore_errors=True)
+
     def close(self) -> None:
+        self.clear_compare()
         with self._lock:
             for sess in list(self.tabs.values()):
                 sess.close()
@@ -562,6 +575,32 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/workspace/performance":
                 self._send_json(self.app_state.performance_stats())
+                return
+
+            if path == "/api/compare/render":
+                cmp_state = self.app_state.compare_state
+                req_id = (query.get("id") or [""])[0]
+                side = (query.get("side") or ["old"])[0]
+                if not cmp_state or (req_id and cmp_state.get("id") != req_id):
+                    self._send_json({"error": "比對工作階段已結束或不存在"}, status=404)
+                    return
+                if side not in ("old", "new"):
+                    self._send_json({"error": "無效的比對側別"}, status=400)
+                    return
+                try:
+                    page_idx = int((query.get("page") or ["0"])[0])
+                    scale = max(0.3, min(3.0, float((query.get("scale") or ["1.2"])[0])))
+                except ValueError:
+                    self._send_json({"error": "無效的頁碼或縮放參數"}, status=400)
+                    return
+                src = cmp_state["old_path"] if side == "old" else cmp_state["new_path"]
+                pw = cmp_state["old_password"] if side == "old" else cmp_state["new_password"]
+                png = render_page_png(src, page_index=page_idx, scale=scale, password=pw)
+                self._send_bytes(
+                    png,
+                    "image/png",
+                    extra_headers={"Cache-Control": "private, max-age=300"},
+                )
                 return
 
             if path == "/api/fonts":
@@ -1040,6 +1079,112 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             return {"cancelled": False, "filename": Path(p).name, "document": state}
 
+        if path == "/api/dialogs/pick_compare_file":
+            picker = self.app_state.native_dialogs.get("open_pdf")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請直接使用檔案選擇器。")
+            selected = picker()
+            if not selected:
+                return {"cancelled": True}
+            p = Path(selected[0] if isinstance(selected, (list, tuple)) else selected)
+            if p.suffix.lower() != ".pdf":
+                raise PDFEngineError("檔案比對目前僅支援 PDF 檔案。")
+            return {"cancelled": False, "path": str(p), "filename": p.name}
+
+        if path == "/api/compare/clear":
+            self.app_state.clear_compare()
+            return {"ok": True}
+
+        if path == "/api/compare/report":
+            cmp_state = self.app_state.compare_state
+            if not cmp_state or not cmp_state.get("result"):
+                raise PDFEngineError("目前沒有可供匯出的比對結果。")
+            html_text = build_compare_report_html(cmp_state["result"])
+            old_stem = Path(cmp_state["result"].get("old_name") or "舊版").stem
+            new_stem = Path(cmp_state["result"].get("new_name") or "新版").stem
+            out_file = self.app_state.export_dir / f"compare_report_{uuid.uuid4().hex[:10]}.html"
+            out_file.write_text(html_text, encoding="utf-8")
+            default_name = f"比對報告_{old_stem}_vs_{new_stem}.html"
+            return self._save_or_download(
+                out_file,
+                default_name,
+                target_path=body.get("target_path"),
+                mime="text/html; charset=utf-8",
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+
+        if path == "/api/compare/run":
+            app = self.app_state
+            cmp_dir = Path(tempfile.mkdtemp(prefix="foldpdf_cmp_", dir=app.export_dir))
+
+            def _stage_side(prefix: str) -> tuple[Path, str, str]:
+                source = str(body.get(f"{prefix}_source") or "").strip()
+                pw = str(body.get(f"{prefix}_password") or "")
+                dst = cmp_dir / f"{prefix}.pdf"
+                if source == "current":
+                    with app._lock:
+                        cur = app.session
+                    if not cur.tab_summary()["page_count"]:
+                        raise PDFEngineError("目前分頁沒有開啟任何 PDF 文件。")
+                    cur.export_assembled_pdf(dst)
+                    return dst, cur.doc_name or f"{prefix}.pdf", ""
+                if source.startswith("tab:"):
+                    tid = source.split(":", 1)[1]
+                    with app._lock:
+                        target_sess = app.tabs.get(tid)
+                    if not target_sess or not target_sess.tab_summary()["page_count"]:
+                        raise PDFEngineError("找不到指定的已開啟分頁。")
+                    target_sess.export_assembled_pdf(dst)
+                    return dst, target_sess.doc_name or f"{prefix}.pdf", ""
+                raw_path = str(body.get(f"{prefix}_path") or "").strip()
+                if raw_path:
+                    p = Path(raw_path)
+                    if not p.is_file():
+                        raise PDFEngineError(f"找不到要比較的檔案：{p}")
+                    if p.suffix.lower() != ".pdf":
+                        raise PDFEngineError("檔案比對目前僅支援 PDF 檔案。")
+                    shutil.copyfile(p, dst)
+                    return dst, p.name, pw
+                b64 = body.get(f"{prefix}_data_base64")
+                if b64:
+                    fname = str(body.get(f"{prefix}_filename") or f"{prefix}.pdf")
+                    if Path(fname).suffix.lower() != ".pdf":
+                        raise PDFEngineError("檔案比對目前僅支援 PDF 檔案。")
+                    dst.write_bytes(base64.b64decode(b64))
+                    return dst, fname, pw
+                raise PDFEngineError("請先分別選擇「舊版 PDF」與「新版 PDF」再開始比對。")
+
+            try:
+                old_pdf, old_name, old_pw = _stage_side("old")
+                new_pdf, new_name, new_pw = _stage_side("new")
+                result = compare_pdfs(
+                    old_pdf,
+                    new_pdf,
+                    old_name=old_name,
+                    new_name=new_name,
+                    old_password=old_pw,
+                    new_password=new_pw,
+                    ignore_whitespace=bool(body.get("ignore_whitespace", True)),
+                    visual_diff=bool(body.get("visual_diff", True)),
+                )
+            except Exception:
+                shutil.rmtree(cmp_dir, ignore_errors=True)
+                raise
+
+            cmp_id = f"cmp_{uuid.uuid4().hex[:10]}"
+            app.clear_compare()
+            with app._lock:
+                app.compare_state = {
+                    "id": cmp_id,
+                    "dir": cmp_dir,
+                    "old_path": old_pdf,
+                    "new_path": new_pdf,
+                    "old_password": old_pw,
+                    "new_password": new_pw,
+                    "result": result,
+                }
+            return {"compare_id": cmp_id, **result}
+
         # --- Multi-tab management ---
         if path == "/api/tabs/close_all":
             app = self.app_state
@@ -1266,6 +1411,20 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise PDFEngineError("請指定要回復的歷史紀錄步驟。")
             return {"document": session.jump_history(int(body["index"]))}
 
+        if path == "/api/doc/bookmarks":
+            return {
+                "document": session.edit_bookmarks(
+                    str(body.get("action", "")),
+                    bookmark_id=str(body.get("id", "")),
+                    title=str(body.get("title", "")),
+                    page_number=body.get("page_number"),
+                    page_uid=str(body.get("page_uid", "")),
+                    level=int(body.get("level", 0) or 0),
+                    direction=str(body.get("direction", "")),
+                    delta=int(body.get("delta", 0) or 0),
+                )
+            }
+
         if path == "/api/doc/save":
             default_name = str(body.get("filename") or session.doc_name or "FoldPDF_output.pdf")
             if not default_name.lower().endswith(".pdf"):
@@ -1454,6 +1613,67 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             session.export_assembled_pdf(snap)
 
         # --- File tools (preview-first with undo support) ---
+        if path == "/api/tools/crop_resize":
+            total = session.tab_summary()["page_count"]
+            mode = str(body.get("mode", "resize")).strip().lower()
+            ranges_spec = str(body.get("ranges", "")).strip()
+            indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
+            preview_only = bool(body.get("preview_only", True))
+            folder = scratch if preview_only else self.app_state.export_dir
+            out_tmp = folder / f"crop_resize_{uuid.uuid4().hex[:10]}.pdf"
+            base = Path(session.doc_name or "document").stem
+
+            if mode == "crop":
+                top_mm = float(body.get("top_mm", 0) or 0)
+                bottom_mm = float(body.get("bottom_mm", 0) or 0)
+                left_mm = float(body.get("left_mm", 0) or 0)
+                right_mm = float(body.get("right_mm", 0) or 0)
+                stats = crop_pdf_pages(
+                    snap,
+                    out_tmp,
+                    page_indices=indices,
+                    top_mm=top_mm,
+                    bottom_mm=bottom_mm,
+                    left_mm=left_mm,
+                    right_mm=right_mm,
+                )
+                label = "裁切頁面邊距"
+                detail = f"套用 {stats['affected_pages']} 頁"
+                default_name = f"{base}_已裁切.pdf"
+            elif mode == "resize":
+                target_size = str(body.get("target_size", "a4") or "a4")
+                orientation = str(body.get("orientation", "auto") or "auto")
+                margin_mm = float(body.get("margin_mm", 0) or 0)
+                stats = normalize_page_sizes(
+                    snap,
+                    out_tmp,
+                    page_indices=indices,
+                    target_size=target_size,
+                    orientation=orientation,
+                    margin_mm=margin_mm,
+                )
+                orient_label = {"auto": "自動方向", "portrait": "直向", "landscape": "橫向"}.get(orientation, "")
+                label = f"統一頁面為 {stats['target_size']}"
+                detail = f"{orient_label} · 套用 {stats['affected_pages']} 頁"
+                default_name = f"{base}_{stats['target_size']}.pdf"
+            else:
+                raise PDFEngineError(f"不支援的版面處理模式：{mode}")
+
+            res = {} if preview_only else self._save_or_download(
+                out_tmp,
+                default_name,
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+            )
+            if not res.get("cancelled"):
+                res["document"] = session.replace_with_pdf(
+                    out_tmp,
+                    history_label=label,
+                    history_detail=detail,
+                )
+                res["stats"] = stats
+            return res
+
         if path == "/api/tools/split_extract":
             total = session.tab_summary()["page_count"]
             indices = parse_page_ranges(str(body.get("ranges", "")), total)

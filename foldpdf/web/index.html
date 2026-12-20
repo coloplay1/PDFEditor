@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.14</span>
+        <span class="muted" id="app-version">v0.9.15</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -194,6 +194,13 @@
         <div class="thumb-list" id="thumb-list">
           <div class="empty-hint">尚未開啟文件</div>
         </div>
+        <div class="bookmark-toolbar hidden" id="bookmark-toolbar">
+          <div class="bm-add-row">
+            <input type="text" id="bm-new-title" placeholder="輸入書籤名稱（留空＝目前頁）" aria-label="新增書籤名稱" />
+            <button type="button" class="btn btn-primary btn-xs" id="btn-bm-add" title="將目前頁加入書籤">＋新增</button>
+          </div>
+          <div class="bm-toolbar-hint">點書籤可跳頁；右側按鈕可改名、排序、縮排或刪除。</div>
+        </div>
         <div class="bookmark-list hidden" id="bookmark-list">
           <div class="empty-hint">此文件無內建書籤</div>
         </div>
@@ -241,10 +248,22 @@
             </div>
 
             <div class="quick-grid">
-              <button class="quick-card" data-open-drawer="create"><strong>建立 PDF</strong><span>從圖片或 Office 文件建立 PDF</span></button>
-              <button class="quick-card" data-open-drawer="split"><strong>拆分與擷取</strong><span>依頁數拆分，或擷取指定頁面</span></button>
-              <button class="quick-card" data-open-drawer="watermark"><strong>浮水印</strong><span>加入文字或圖片浮水印</span></button>
-              <button class="quick-card" data-open-drawer="header-footer"><strong>頁碼與頁首頁尾</strong><span>設定頁碼格式、位置與頁次範圍</span></button>
+              <button class="quick-card" data-open-drawer="create">
+                <span class="quick-card-head"><span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></span><strong>建立 PDF</strong></span>
+                <span class="quick-card-desc">從圖片或 Office 文件建立 PDF</span>
+              </button>
+              <button class="quick-card" data-open-drawer="split">
+                <span class="quick-card-head"><span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg></span><strong>拆分與擷取</strong></span>
+                <span class="quick-card-desc">依頁數拆分，或擷取指定頁面</span>
+              </button>
+              <button class="quick-card" data-open-drawer="watermark">
+                <span class="quick-card-head"><span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg></span><strong>浮水印</strong></span>
+                <span class="quick-card-desc">加入文字或圖片浮水印</span>
+              </button>
+              <button class="quick-card" data-open-drawer="header-footer">
+                <span class="quick-card-head"><span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="9" y1="17" x2="15" y2="17"/></svg></span><strong>頁碼與頁首頁尾</strong></span>
+                <span class="quick-card-desc">設定頁碼格式、位置與頁次範圍</span>
+              </button>
             </div>
             <section id="recent-section" class="work-list hidden">
               <div class="list-heading"><strong>最近開啟</strong><button class="btn btn-ghost" id="clear-recent">清除紀錄</button></div>
@@ -259,20 +278,70 @@
             <h2 style="margin: 0 0 6px; font-size: 18px;">FoldPDF 所有工具</h2>
             <p class="muted" style="margin: 0 0 18px;">點選任意工具將於右側展開設定面板，套用後直接在中央畫布預覽結果，滿意後再列印或儲存。</p>
             <div class="quick-grid">
-              <button class="quick-card" data-open-drawer="annotate"><strong>印章與簽核</strong><span>快速蓋章、自訂日期、匯入印章圖、管理常用章和手寫簽名</span></button>
-              <button class="quick-card" data-open-drawer="text-edit"><strong>改字</strong><span>點選原有文字區塊遮蓋並以開源繁中字型改寫（修錯字／改日期／改金額）</span></button>
-              <button class="quick-card" data-open-drawer="forms"><strong>表單填寫</strong><span>自動偵測 PDF 互動表單欄位即時填寫，並支援平面化鎖定</span></button>
-              <button class="quick-card" data-open-drawer="redact"><strong>敏感資料塗黑（Redaction）</strong><span>真正永久清除底層文字與影像，支援關鍵字一鍵搜尋標記</span></button>
-              <button class="quick-card" data-open-drawer="ocr"><strong>掃描檔離線 OCR</strong><span>全離線繁中／英文文字辨識，將掃描 PDF 轉為可搜尋可複製文件</span></button>
-              <button class="quick-card" data-open-drawer="create"><strong>建立 PDF</strong><span>將圖片或 Word / Excel / PPT 轉換為 PDF 預覽</span></button>
-              <button class="quick-card" data-open-drawer="merge"><strong>合併檔案</strong><span>資料夾與多檔批次混合合併，支援自然排序與自動書籤</span></button>
-              <button class="quick-card" data-action="organize"><strong>組織頁面</strong><span>多頁網格全景檢視，拖曳排序、旋轉、刪除與插頁</span></button>
-              <button class="quick-card" data-open-drawer="split"><strong>拆分與抽取</strong><span>抽取指定頁碼預覽，或依固定頁數批次拆成 ZIP</span></button>
-              <button class="quick-card" data-open-drawer="watermark"><strong>浮水印</strong><span>繁體中文文字（支援全頁平鋪）或圖片浮水印即時預覽</span></button>
-              <button class="quick-card" data-open-drawer="header-footer"><strong>頁碼與頁首頁尾</strong><span>支援 {n} / {total} 範本、顏色與指定頁碼範圍即時預覽</span></button>
-              <button class="quick-card" data-open-drawer="compress"><strong>壓縮最佳化</strong><span>五種方案與詳細自訂：DPI、畫質滑桿、灰階、清中繼資料與強力重壓</span></button>
-              <button class="quick-card" data-open-drawer="to-images"><strong>轉存為圖片</strong><span>輸出 150–300 DPI 高畫質 PNG / JPG 圖片壓縮包</span></button>
-              <button class="quick-card" data-open-drawer="security"><strong>保護與解除密碼</strong><span>AES-256 密碼保護權限設定，或解除已知密碼開檔預覽</span></button>
+              <button class="quick-card" data-open-drawer="annotate">
+                <span class="quick-card-head"><span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14a2 2 0 0 1 2 2v2H3v-2a2 2 0 0 1 2-2Zm5 0v-2c0-2-2-3-2-6a4 4 0 0 1 8 0c0 3-2 4-2 6v2M5 21h14"/></svg></span><strong>印章與簽核</strong></span>
+                <span class="quick-card-desc">快速蓋章、自訂日期、匯入印章圖、管理常用章和手寫簽名</span>
+              </button>
+              <button class="quick-card" data-open-drawer="text-edit">
+                <span class="quick-card-head"><span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6V4h12v2M9 4v13M6 17h5M13 21l1-4 6-6 3 3-6 6z"/></svg></span><strong>改字</strong></span>
+                <span class="quick-card-desc">點選原有文字區塊遮蓋並以開源繁中字型改寫（修錯字／改日期／改金額）</span>
+              </button>
+              <button class="quick-card" data-open-drawer="forms">
+                <span class="quick-card-head"><span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/><polyline points="15 15 16.5 16.5 19 13.5"/></svg></span><strong>表單填寫</strong></span>
+                <span class="quick-card-desc">自動偵測 PDF 互動表單欄位即時填寫，並支援平面化鎖定</span>
+              </button>
+              <button class="quick-card" data-open-drawer="redact">
+                <span class="quick-card-head"><span class="rail-ico ri-rose"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="6" y="10" width="12" height="4" fill="currentColor"/></svg></span><strong>敏感資料塗黑（Redaction）</strong></span>
+                <span class="quick-card-desc">真正永久清除底層文字與影像，支援關鍵字一鍵搜尋標記</span>
+              </button>
+              <button class="quick-card" data-open-drawer="ocr">
+                <span class="quick-card-head"><span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="10" x2="17" y2="10"/><line x1="7" y1="14" x2="14" y2="14"/></svg></span><strong>掃描檔離線 OCR</strong></span>
+                <span class="quick-card-desc">全離線繁中／英文文字辨識，將掃描 PDF 轉為可搜尋可複製文件</span>
+              </button>
+              <button class="quick-card" data-open-drawer="create">
+                <span class="quick-card-head"><span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></span><strong>建立 PDF</strong></span>
+                <span class="quick-card-desc">將圖片或 Word / Excel / PPT 轉換為 PDF 預覽</span>
+              </button>
+              <button class="quick-card" data-open-drawer="merge">
+                <span class="quick-card-head"><span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg></span><strong>合併檔案</strong></span>
+                <span class="quick-card-desc">資料夾與多檔批次混合合併，支援自然排序與自動書籤</span>
+              </button>
+              <button class="quick-card" data-action="organize">
+                <span class="quick-card-head"><span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span><strong>組織頁面</strong></span>
+                <span class="quick-card-desc">多頁網格全景檢視，拖曳排序、旋轉、刪除與插頁</span>
+              </button>
+              <button class="quick-card" data-open-drawer="split">
+                <span class="quick-card-head"><span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg></span><strong>拆分與抽取</strong></span>
+                <span class="quick-card-desc">抽取指定頁碼預覽，或依固定頁數批次拆成 ZIP</span>
+              </button>
+              <button class="quick-card" data-open-drawer="crop-resize">
+                <span class="quick-card-head"><span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg></span><strong>裁切與頁面尺寸</strong></span>
+                <span class="quick-card-desc">去除掃描黑邊／白邊，或一鍵等比例統一為 A4／A3／Letter</span>
+              </button>
+              <button class="quick-card" data-open-drawer="compare">
+                <span class="quick-card-head"><span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg></span><strong>比對兩份 PDF 差異</strong></span>
+                <span class="quick-card-desc">100% 離線並排對照舊版與新版，高亮文字增刪與影像變動並匯出報告</span>
+              </button>
+              <button class="quick-card" data-open-drawer="watermark">
+                <span class="quick-card-head"><span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg></span><strong>浮水印</strong></span>
+                <span class="quick-card-desc">繁體中文文字（支援全頁平鋪）或圖片浮水印即時預覽</span>
+              </button>
+              <button class="quick-card" data-open-drawer="header-footer">
+                <span class="quick-card-head"><span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="9" y1="17" x2="15" y2="17"/></svg></span><strong>頁碼與頁首頁尾</strong></span>
+                <span class="quick-card-desc">支援 {n} / {total} 範本、顏色與指定頁碼範圍即時預覽</span>
+              </button>
+              <button class="quick-card" data-open-drawer="compress">
+                <span class="quick-card-head"><span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg></span><strong>壓縮最佳化</strong></span>
+                <span class="quick-card-desc">五種方案與詳細自訂：DPI、畫質滑桿、灰階、清中繼資料與強力重壓</span>
+              </button>
+              <button class="quick-card" data-open-drawer="to-images">
+                <span class="quick-card-head"><span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span><strong>轉存為圖片</strong></span>
+                <span class="quick-card-desc">輸出 150–300 DPI 高畫質 PNG / JPG 圖片壓縮包</span>
+              </button>
+              <button class="quick-card" data-open-drawer="security">
+                <span class="quick-card-head"><span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span><strong>保護與解除密碼</strong></span>
+                <span class="quick-card-desc">AES-256 密碼保護權限設定，或解除已知密碼開檔預覽</span>
+              </button>
             </div>
           </div>
         </section>
@@ -409,6 +478,44 @@
           </div>
           <div class="organize-grid" id="organize-grid"></div>
         </section>
+
+        <!-- Center View 5: Side-by-Side PDF Comparison -->
+        <section class="stage-view" id="stage-compare">
+          <div class="compare-header">
+            <div class="btn-row">
+              <strong id="cmp-stage-title">兩份 PDF 並排比對</strong>
+              <span class="muted" id="cmp-stage-meta"></span>
+            </div>
+            <div class="compare-nav">
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-cmp-prev-page" title="上一頁">◀ 上一頁</button>
+              <span id="cmp-page-indicator">第 1 / 1 頁</span>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-cmp-next-page" title="下一頁">下一頁 ▶</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-cmp-prev-diff" title="跳至上一個差異">↑ 上個差異</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-cmp-next-diff" title="跳至下一個差異">↓ 下個差異</button>
+            </div>
+            <div class="btn-row">
+              <label class="check-row" style="margin:0; font-size:12px;"><input type="checkbox" id="chk-cmp-sync-scroll" checked /> 同步捲動</label>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-cmp-stage-export">匯出報告</button>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-cmp-exit">結束比對</button>
+            </div>
+          </div>
+          <div class="compare-split">
+            <div class="compare-pane" id="cmp-pane-old">
+              <div class="compare-pane-head old">
+                <span>舊版：<span id="cmp-old-label">—</span></span>
+                <span class="muted" id="cmp-old-page-meta"></span>
+              </div>
+              <div class="compare-scroll" id="cmp-scroll-old"></div>
+            </div>
+            <div class="compare-pane" id="cmp-pane-new">
+              <div class="compare-pane-head new">
+                <span>新版：<span id="cmp-new-label">—</span></span>
+                <span class="muted" id="cmp-new-page-meta"></span>
+              </div>
+              <div class="compare-scroll" id="cmp-scroll-new"></div>
+            </div>
+          </div>
+        </section>
       </main>
 
       <!-- Right Resizable & Collapsible Vertical Tool Rail & Action Drawer -->
@@ -454,6 +561,14 @@
             <button class="rail-item" data-open-drawer="split" data-keywords="拆分 分割 抽取 範圍">
               <span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg></span>
               <span>拆分與抽取</span>
+            </button>
+            <button class="rail-item" data-open-drawer="crop-resize" data-keywords="裁切 頁面 尺寸 大小 a4 a3 letter 縮放 黑邊 白邊 crop resize">
+              <span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg></span>
+              <span>裁切與頁面尺寸</span>
+            </button>
+            <button class="rail-item" data-open-drawer="compare" data-keywords="比對 比較 差異 對照 舊版 新版 合約 compare diff">
+              <span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg></span>
+              <span>比對 PDF 差異</span>
             </button>
             <button class="rail-item" data-open-drawer="watermark" data-keywords="浮水印 文字 圖片 機密">
               <span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg></span>
@@ -548,6 +663,144 @@
                 <button class="btn btn-secondary btn-block" id="btn-run-split-n">產生拆分 ZIP</button>
               </div>
               <div class="result-box hidden" id="split-result-box"></div>
+            </div>
+
+            <!-- Drawer: Crop & Normalize Page Sizes -->
+            <div class="drawer-section" id="drawer-crop-resize">
+              <div class="radio-row" style="margin-bottom:10px;">
+                <label class="radio-pill"><input type="radio" name="cr-mode" value="resize" checked /> 統一頁面尺寸</label>
+                <label class="radio-pill"><input type="radio" name="cr-mode" value="crop" /> 裁切邊距</label>
+              </div>
+
+              <div id="cr-resize-panel" class="sub-card">
+                <h4>統一為標準紙張（等比例置中）</h4>
+                <p class="muted" style="margin:0 0 10px;">將混合來源的異形頁面等比例縮放至標準紙張，保留向量文字清晰度不失真。</p>
+                <div class="form-field">
+                  <label for="cr-target-size">目標紙張尺寸</label>
+                  <select id="cr-target-size">
+                    <option value="a4" selected>A4（210 × 297 mm — 標準常用）</option>
+                    <option value="a3">A3（297 × 420 mm）</option>
+                    <option value="letter">Letter（216 × 279 mm）</option>
+                    <option value="a5">A5（148 × 210 mm）</option>
+                    <option value="legal">Legal（216 × 356 mm）</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="cr-orientation">頁面方向</label>
+                  <select id="cr-orientation">
+                    <option value="auto" selected>自動（維持各頁原本直／橫向）</option>
+                    <option value="portrait">全部轉為直向</option>
+                    <option value="landscape">全部轉為橫向</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="cr-margin-mm">額外留白邊距（mm）</label>
+                  <input type="number" id="cr-margin-mm" value="0" min="0" max="40" step="1" />
+                </div>
+                <div class="form-field">
+                  <label for="cr-resize-scope">套用範圍</label>
+                  <select id="cr-resize-scope">
+                    <option value="all" selected>全部頁面</option>
+                    <option value="current">僅目前頁面</option>
+                    <option value="custom">自訂頁碼範圍</option>
+                  </select>
+                </div>
+                <div class="form-field hidden" id="cr-resize-ranges-wrap">
+                  <label for="cr-resize-ranges">頁碼範圍（例如 1-3, 5）</label>
+                  <input type="text" id="cr-resize-ranges" placeholder="例如：1-3, 5" />
+                </div>
+                <button type="button" class="btn btn-primary btn-block" id="btn-run-resize">套用統一尺寸並預覽</button>
+              </div>
+
+              <div id="cr-crop-panel" class="sub-card hidden">
+                <h4>裁切頁面邊距（去除掃描黑邊／白邊）</h4>
+                <p class="muted" style="margin:0 0 8px;">依畫面上看到的上、下、左、右方向裁切指定公釐（mm），可隨時復原或從歷史紀錄回復。</p>
+                <div class="btn-row" style="margin-bottom:10px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="5">四邊 5 mm</button>
+                  <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="10">四邊 10 mm</button>
+                  <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="15">四邊 15 mm</button>
+                  <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="0">歸零</button>
+                </div>
+                <div class="crop-grid">
+                  <div class="form-field">
+                    <label for="cr-top-mm">上邊距（mm）</label>
+                    <input type="number" id="cr-top-mm" value="0" min="0" max="120" step="1" />
+                  </div>
+                  <div class="form-field">
+                    <label for="cr-bottom-mm">下邊距（mm）</label>
+                    <input type="number" id="cr-bottom-mm" value="0" min="0" max="120" step="1" />
+                  </div>
+                  <div class="form-field">
+                    <label for="cr-left-mm">左邊距（mm）</label>
+                    <input type="number" id="cr-left-mm" value="0" min="0" max="120" step="1" />
+                  </div>
+                  <div class="form-field">
+                    <label for="cr-right-mm">右邊距（mm）</label>
+                    <input type="number" id="cr-right-mm" value="0" min="0" max="120" step="1" />
+                  </div>
+                </div>
+                <div class="form-field">
+                  <label for="cr-crop-scope">套用範圍</label>
+                  <select id="cr-crop-scope">
+                    <option value="all" selected>全部頁面</option>
+                    <option value="current">僅目前頁面</option>
+                    <option value="custom">自訂頁碼範圍</option>
+                  </select>
+                </div>
+                <div class="form-field hidden" id="cr-crop-ranges-wrap">
+                  <label for="cr-crop-ranges">頁碼範圍（例如 1-3, 5）</label>
+                  <input type="text" id="cr-crop-ranges" placeholder="例如：1-3, 5" />
+                </div>
+                <button type="button" class="btn btn-primary btn-block" id="btn-run-crop">套用裁切並預覽</button>
+              </div>
+
+              <div class="result-box hidden" id="cr-result-box"></div>
+            </div>
+
+            <!-- Drawer: Compare Two PDFs -->
+            <div class="drawer-section" id="drawer-compare">
+              <div class="sub-card">
+                <h4>選擇要比對的兩份 PDF</h4>
+                <p class="muted" style="margin:0 0 10px;">100% 本機離線比對文字增刪改與影像變動，不修改原始檔案。</p>
+
+                <div class="form-field">
+                  <label for="cmp-old-source">舊版文件（左側）</label>
+                  <select id="cmp-old-source">
+                    <option value="file">選擇本機 PDF 檔案…</option>
+                  </select>
+                  <div id="cmp-old-file-row" style="margin-top:6px;">
+                    <button type="button" class="btn btn-secondary btn-block btn-xs" id="btn-cmp-pick-old">瀏覽舊版 PDF…</button>
+                    <input type="file" id="input-cmp-old" accept=".pdf,application/pdf" hidden />
+                    <div class="cmp-file-badge" id="cmp-old-file-name">尚未選擇檔案</div>
+                  </div>
+                </div>
+
+                <div class="form-field">
+                  <label for="cmp-new-source">新版文件（右側）</label>
+                  <select id="cmp-new-source">
+                    <option value="file">選擇本機 PDF 檔案…</option>
+                  </select>
+                  <div id="cmp-new-file-row" style="margin-top:6px;">
+                    <button type="button" class="btn btn-secondary btn-block btn-xs" id="btn-cmp-pick-new">瀏覽新版 PDF…</button>
+                    <input type="file" id="input-cmp-new" accept=".pdf,application/pdf" hidden />
+                    <div class="cmp-file-badge" id="cmp-new-file-name">尚未選擇檔案</div>
+                  </div>
+                </div>
+
+                <label class="check-row"><input type="checkbox" id="cmp-ignore-ws" checked /> 忽略空白與換行差異</label>
+                <label class="check-row"><input type="checkbox" id="cmp-visual-diff" checked /> 同時偵測影像／印章視覺差異</label>
+                <button type="button" class="btn btn-primary btn-block" id="btn-run-compare">開始離線並排比對</button>
+              </div>
+
+              <div class="sub-card hidden" id="cmp-summary-card">
+                <h4>比對結果與差異清單</h4>
+                <div class="muted" id="cmp-summary-text" style="margin-bottom:6px;">—</div>
+                <div class="cmp-diff-list" id="cmp-diff-list"></div>
+                <div class="btn-row" style="margin-top:6px;">
+                  <button type="button" class="btn btn-secondary" id="btn-cmp-export-report" style="flex:1;">匯出報告（HTML）</button>
+                  <button type="button" class="btn btn-ghost" id="btn-cmp-clear">結束比對</button>
+                </div>
+              </div>
             </div>
 
             <!-- Drawer: Watermark -->

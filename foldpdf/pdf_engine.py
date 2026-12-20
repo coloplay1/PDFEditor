@@ -162,6 +162,41 @@ def _extract_bookmarks(pdf: pikepdf.Pdf) -> list[dict[str, Any]]:
     return bookmarks
 
 
+def _write_bookmarks(pdf: pikepdf.Pdf, bookmarks: Sequence[dict[str, Any]]) -> None:
+    """Replace a PDF's outline tree from flattened bookmark dicts ({title, page_number, level})."""
+    total = len(pdf.pages)
+    if total <= 0:
+        return
+    clean: list[tuple[str, int, int]] = []
+    for bm in bookmarks:
+        title = str(bm.get("title") or "").strip()
+        if not title:
+            continue
+        try:
+            page_num = int(bm.get("page_number", 1))
+        except (TypeError, ValueError):
+            page_num = 1
+        page_idx = max(0, min(total - 1, page_num - 1))
+        try:
+            level = max(0, min(3, int(bm.get("level", 0))))
+        except (TypeError, ValueError):
+            level = 0
+        clean.append((title[:200], page_idx, level))
+
+    with pdf.open_outline() as outline:
+        outline.root.clear()
+        stack: list[tuple[int, pikepdf.OutlineItem]] = []
+        for title, page_idx, level in clean:
+            item = pikepdf.OutlineItem(title, page_idx)
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            if stack:
+                stack[-1][1].children.append(item)
+            else:
+                outline.root.append(item)
+            stack.append((level, item))
+
+
 def inspect_pdf(path: str | Path, password: Optional[str] = None) -> dict[str, Any]:
     """Inspect basic metadata, bookmarks, and per-page dimensions of a PDF file."""
     p = Path(path)
@@ -170,7 +205,7 @@ def inspect_pdf(path: str | Path, password: Optional[str] = None) -> dict[str, A
     with _open_pikepdf(p, password=password) as pdf:
         pages_info = []
         for idx, page in enumerate(pdf.pages):
-            mb = page.mediabox
+            mb = page.get("/CropBox") or page.mediabox
             width = float(mb[2]) - float(mb[0])
             height = float(mb[3]) - float(mb[1])
             rot = int(page.get("/Rotate", 0)) % 360
@@ -344,7 +379,7 @@ def merge_files(
     pw_map = passwords or {}
 
     results: list[MergeItemResult] = []
-    bookmarks: list[tuple[str, int]] = []
+    bookmarks: list[dict[str, Any]] = []
     out_pdf = pikepdf.Pdf.new()
     temp_pdfs: list[pikepdf.Pdf] = []
     total = len(file_paths)
@@ -379,10 +414,13 @@ def merge_files(
 
                 try:
                     start_page = len(out_pdf.pages)
+                    src_bookmarks: list[dict[str, Any]] = []
                     if kind == "pdf":
                         pw = pw_map.get(str(src), "")
                         src_pdf = _open_pikepdf(src, password=pw)
                         temp_pdfs.append(src_pdf)
+                        if add_bookmarks:
+                            src_bookmarks = _extract_bookmarks(src_pdf)
                         added = len(src_pdf.pages)
                         out_pdf.pages.extend(src_pdf.pages)
                     elif kind == "image":
@@ -402,7 +440,16 @@ def merge_files(
                         added = 0
 
                     if added > 0 and add_bookmarks:
-                        bookmarks.append((custom_title, start_page))
+                        bookmarks.append({"title": custom_title, "page_number": start_page + 1, "level": 0})
+                        for sub in src_bookmarks:
+                            sub_page = max(1, min(added, int(sub.get("page_number", 1))))
+                            bookmarks.append(
+                                {
+                                    "title": str(sub.get("title") or "").strip(),
+                                    "page_number": start_page + sub_page,
+                                    "level": min(3, int(sub.get("level", 0)) + 1),
+                                }
+                            )
                     results.append(MergeItemResult(str(src), src.name, kind, added, "ok"))
                 except (PDFEngineError, OfficeConversionError) as exc:
                     if skip_errors:
@@ -414,9 +461,7 @@ def merge_files(
                 raise PDFEngineError("合併結果沒有任何有效頁面。")
 
             if add_bookmarks and bookmarks:
-                with out_pdf.open_outline() as outline:
-                    for title, page_idx in bookmarks:
-                        outline.root.append(pikepdf.OutlineItem(title, page_idx))
+                _write_bookmarks(out_pdf, bookmarks)
 
             out_pdf.save(str(out_path))
         finally:
@@ -440,6 +485,7 @@ def assemble_document(
     page_plan: Sequence[dict[str, Any]],
     output_path: str | Path,
     source_passwords: Optional[dict[str, str]] = None,
+    bookmarks: Optional[Sequence[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Assemble a new PDF from a virtual page plan (reorder, rotate, delete, insert blank/other PDFs)."""
     if not page_plan:
@@ -457,6 +503,8 @@ def assemble_document(
             if src_path:
                 with _open_pikepdf(src_path, password=pw_map.get(first_sid, "")) as src_pdf:
                     if [int(e["page_index"]) for e in page_plan] == list(range(len(src_pdf.pages))):
+                        if bookmarks is not None:
+                            _write_bookmarks(src_pdf, bookmarks)
                         src_pdf.save(str(out_path))
                         return {
                             "output_path": str(out_path),
@@ -497,6 +545,9 @@ def assemble_document(
             if delta_rot:
                 existing_rot = int(new_page.get("/Rotate", 0)) % 360
                 new_page.Rotate = (existing_rot + delta_rot) % 360
+
+        if bookmarks is not None:
+            _write_bookmarks(out_pdf, bookmarks)
 
         out_pdf.save(str(out_path))
     finally:
@@ -1536,4 +1587,182 @@ def pdf_to_images(
         "files": [str(f) for f in created],
         "count": len(created),
         "zip_path": zip_path_str,
+    }
+
+
+MM_TO_PT = 72.0 / 25.4
+
+PAPER_SIZES_PT: dict[str, tuple[float, float]] = {
+    "a4": (595.28, 841.89),
+    "a3": (841.89, 1190.55),
+    "a5": (419.53, 595.28),
+    "letter": (612.0, 792.0),
+    "legal": (612.0, 1008.0),
+}
+
+
+def crop_pdf_pages(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    page_indices: Optional[Sequence[int]] = None,
+    top_mm: float = 0.0,
+    bottom_mm: float = 0.0,
+    left_mm: float = 0.0,
+    right_mm: float = 0.0,
+    password: str = "",
+) -> dict[str, Any]:
+    """Crop margins (in visual top/bottom/left/right mm) on selected PDF pages."""
+    top = max(0.0, float(top_mm)) * MM_TO_PT
+    bottom = max(0.0, float(bottom_mm)) * MM_TO_PT
+    left = max(0.0, float(left_mm)) * MM_TO_PT
+    right = max(0.0, float(right_mm)) * MM_TO_PT
+    if top == 0.0 and bottom == 0.0 and left == 0.0 and right == 0.0:
+        raise PDFEngineError("請至少輸入一側大於 0 mm 的裁切邊距。")
+
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with _open_pikepdf(input_path, password=password) as pdf:
+        total = len(pdf.pages)
+        targets = set(range(total)) if page_indices is None else set(page_indices)
+        if not targets:
+            raise PDFEngineError("沒有要裁切的頁面。")
+
+        affected = 0
+        for idx in sorted(targets):
+            if idx < 0 or idx >= total:
+                raise PDFEngineError(f"頁碼超出範圍（1–{total}）：{idx + 1}")
+            page = pdf.pages[idx]
+            box = page.get("/CropBox") or page.mediabox
+            x0, y0, x1, y1 = float(box[0]), float(box[1]), float(box[2]), float(box[3])
+            if x1 < x0:
+                x0, x1 = x1, x0
+            if y1 < y0:
+                y0, y1 = y1, y0
+
+            rot = int(page.get("/Rotate", 0)) % 360
+            if rot == 90:
+                nx0, nx1, ny0, ny1 = x0 + top, x1 - bottom, y0 + left, y1 - right
+            elif rot == 180:
+                nx0, nx1, ny0, ny1 = x0 + right, x1 - left, y0 + top, y1 - bottom
+            elif rot == 270:
+                nx0, nx1, ny0, ny1 = x0 + bottom, x1 - top, y0 + right, y1 - left
+            else:
+                nx0, nx1, ny0, ny1 = x0 + left, x1 - right, y0 + bottom, y1 - top
+
+            if (nx1 - nx0) < 36.0 or (ny1 - ny0) < 36.0:
+                raise PDFEngineError(f"第 {idx + 1} 頁裁切邊距過大，請縮小數值以保留有效內容。")
+
+            new_box = pikepdf.Array([round(nx0, 2), round(ny0, 2), round(nx1, 2), round(ny1, 2)])
+            page.CropBox = new_box
+            page.MediaBox = new_box
+            if "/TrimBox" in page:
+                page.TrimBox = new_box
+            affected += 1
+
+        pdf.save(str(out_path))
+
+    return {
+        "output_path": str(out_path),
+        "page_count": total,
+        "affected_pages": affected,
+        "size_bytes": out_path.stat().st_size,
+    }
+
+
+def normalize_page_sizes(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    page_indices: Optional[Sequence[int]] = None,
+    target_size: str = "a4",
+    orientation: str = "auto",
+    margin_mm: float = 0.0,
+    password: str = "",
+) -> dict[str, Any]:
+    """Scale and center selected pages proportionally onto a uniform standard paper size (e.g., A4)."""
+    size_key = str(target_size or "a4").strip().lower()
+    if size_key not in PAPER_SIZES_PT:
+        raise PDFEngineError(f"不支援的目標紙張尺寸：{target_size}")
+    orient = str(orientation or "auto").strip().lower()
+    if orient not in ("auto", "portrait", "landscape"):
+        raise PDFEngineError(f"不支援的方向設定：{orientation}")
+    margin_pt = max(0.0, float(margin_mm)) * MM_TO_PT
+
+    base_w, base_h = PAPER_SIZES_PT[size_key]
+    if min(base_w, base_h) - 2.0 * margin_pt < 36.0:
+        raise PDFEngineError("留白邊距過大，請縮小數值。")
+
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Extract source bookmarks first so outlines are preserved cleanly.
+    with _open_pikepdf(input_path, password=password) as src_pike:
+        src_bookmarks = _extract_bookmarks(src_pike)
+
+    reader = pypdf.PdfReader(str(input_path))
+    if reader.is_encrypted:
+        if not reader.decrypt(password or ""):
+            raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。")
+
+    total = len(reader.pages)
+    targets = set(range(total)) if page_indices is None else set(page_indices)
+    if not targets:
+        raise PDFEngineError("沒有要調整尺寸的頁面。")
+
+    writer = pypdf.PdfWriter()
+    affected = 0
+    for idx in range(total):
+        page = reader.pages[idx]
+        if idx not in targets:
+            writer.add_page(page)
+            continue
+
+        if (page.rotation or 0) % 360 != 0:
+            page.transfer_rotation_to_content()
+
+        box = page.cropbox
+        x0 = float(box.left)
+        y0 = float(box.bottom)
+        src_w = float(box.width)
+        src_h = float(box.height)
+        if src_w <= 0 or src_h <= 0:
+            writer.add_page(page)
+            continue
+
+        if orient == "landscape" or (orient == "auto" and src_w > src_h):
+            dst_w, dst_h = max(base_w, base_h), min(base_w, base_h)
+        else:
+            dst_w, dst_h = min(base_w, base_h), max(base_w, base_h)
+
+        avail_w = dst_w - 2.0 * margin_pt
+        avail_h = dst_h - 2.0 * margin_pt
+        scale = min(avail_w / src_w, avail_h / src_h)
+        tx = margin_pt + (avail_w - src_w * scale) / 2.0
+        ty = margin_pt + (avail_h - src_h * scale) / 2.0
+
+        blank = writer.add_blank_page(width=dst_w, height=dst_h)
+        transform = pypdf.Transformation().translate(-x0, -y0).scale(scale, scale).translate(tx, ty)
+        blank.merge_transformed_page(page, transform)
+        affected += 1
+
+    buf = io.BytesIO()
+    writer.write(buf)
+    buf.seek(0)
+
+    if src_bookmarks:
+        with pikepdf.open(buf) as out_pike:
+            _write_bookmarks(out_pike, src_bookmarks)
+            out_pike.save(str(out_path))
+    else:
+        out_path.write_bytes(buf.getvalue())
+
+    return {
+        "output_path": str(out_path),
+        "page_count": total,
+        "affected_pages": affected,
+        "target_size": size_key.upper(),
+        "orientation": orient,
+        "size_bytes": out_path.stat().st_size,
     }
