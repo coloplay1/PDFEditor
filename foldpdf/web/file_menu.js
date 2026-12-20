@@ -33,7 +33,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
       ["頁數", doc.page_count], ["目前頁面", "第 " + page.page_number + " 頁"],
       ["頁面尺寸", mm(page.width) + " × " + mm(page.height) + " mm"],
       ["來源大小", "約 " + formatBytes(doc.size_bytes)],
-      ["編輯狀態", doc.dirty || Editor.pending().total ? "尚未儲存" : "已儲存"],
+      ["編輯狀態", doc.dirty || Editor.pending().total ? "尚未儲存" : doc.untitled ? "空白文件" : "已儲存"],
     ];
     const list = $("info-fields");
     list.replaceChildren();

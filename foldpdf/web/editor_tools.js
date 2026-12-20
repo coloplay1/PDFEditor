@@ -45,6 +45,7 @@
     mode: null,
     drafts: [],
     redactions: [],
+    ocrResult: null,
     selectedId: null,
     selectedBlocks: new Map(), // blockKey ("uid::blockId") -> { uid, pageIndex, block }
     fonts: [], // catalog from /api/fonts
@@ -166,6 +167,7 @@
         label: ed.pendingImageLabel,
         stamp: ed.pendingStamp, stampForm: stampForm(),
         drawing: drawingStyle(),
+        ocrResult: ed.ocrResult,
         redactLabel: $("redact-label").value, redactColor: $("redact-color").value,
         redactSearch: $("redact-search-input").value,
       });
@@ -178,6 +180,7 @@
     redo = saved?.redo || [];
     ed.drafts = restored?.drafts || saved?.drafts || [];
     ed.redactions = restored?.redactions || saved?.redactions || [];
+    showOcrResult(saved?.ocrResult);
     ed.mode = saved?.mode || null;
     ed.fmt = saved?.fmt || { ...ed.fmt };
     ed.pendingImageDataUrl = saved?.image || null;
@@ -844,8 +847,8 @@
     updateTextHint();
     $("word-format-bar").classList.toggle("hidden", !typography);
     for (const id of ["wf-sel-sep", "wf-sel-group", "fmt-bg-chip", "btn-format-painter"]) $(id).classList.toggle("hidden", !text);
-    document.querySelectorAll("[data-canvas-tool]").forEach(btn => {
-      const active = btn.dataset.canvasTool === (ed.mode || "");
+    document.querySelectorAll("[data-canvas-tool], [data-placement]").forEach(btn => {
+      const active = (btn.dataset.canvasTool ?? btn.dataset.placement) === (ed.mode || "");
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
     });
@@ -2309,14 +2312,14 @@
       listEl.innerHTML = `
         <div class="empty-hint" style="padding:12px 8px;">
           此 PDF 未偵測到互動式 AcroForm 表單欄位。<br/>
-          若為掃描或一般靜態表格，可直接點下方按鈕改用文字方塊與手寫簽名填寫！
-          <button type="button" class="btn btn-secondary btn-block" id="btn-forms-fallback-ann" style="margin-top:10px;">前往「文字方塊／手寫簽名」填寫</button>
+          可用文字框填寫，或從左側工具列選擇「簽名」。
+          <button type="button" class="btn btn-secondary btn-block" id="btn-forms-fallback-ann" style="margin-top:10px;">使用文字框填寫</button>
         </div>
       `;
       if (applyCard) applyCard.classList.add("hidden");
       const fb = $("btn-forms-fallback-ann");
       if (fb) fb.addEventListener("click", () => {
-        host.openRightDrawer("annotate");
+        host.openRightDrawer(null);
         setMode("textbox");
       });
       return;
@@ -2403,6 +2406,13 @@
   }
 
   // --- Offline OCR ---
+  function showOcrResult(result = null) {
+    ed.ocrResult = result;
+    $("ocr-result-box").classList.toggle("hidden", !result);
+    $("ocr-result-summary").textContent = result?.summary || "";
+    $("ocr-text-output").value = result?.text || "";
+  }
+
   async function runOfflineOcr() {
     if (!hasDoc()) {
       host.toast("請先開啟一份掃描 PDF 文件。", "error");
@@ -2417,16 +2427,14 @@
         preview_only: true,
       });
       const s = res.summary || {};
-      ed.textBlocksByUid.clear();
-      if (res.document) {
-        host.applyDocState(res.document, { switchToReader: true });
-      }
-      const box = $("ocr-result-box");
-      $("ocr-result-summary").innerHTML = `<strong>離線 OCR 完成</strong>：辨識 ${s.ocr_pages || 0} 頁，共偵測 <strong>${s.total_lines || 0} 行文字</strong>${(s.skipped_pages && s.skipped_pages.length) ? `（略過已有文字 ${s.skipped_pages.length} 頁）` : ""}。已嵌入透明可搜尋／可複製文字層。`;
-      $("ocr-text-output").value = s.full_text || "（未辨識到文字）";
-      box.classList.remove("hidden");
+      if (res.document) host.openOcrPreview(res.document);
+      const skipped = s.skipped_pages?.length ? `（略過已有文字 ${s.skipped_pages.length} 頁）` : "";
+      showOcrResult({
+        summary: `離線 OCR 完成，辨識 ${s.ocr_pages || 0} 頁，共偵測 ${s.total_lines || 0} 行文字${skipped}。已嵌入透明可搜尋／可複製文字層。`,
+        text: s.full_text || "（未辨識到文字）",
+      });
       host.showPreviewBanner(
-        `離線 OCR 辨識完成（共 ${s.total_lines || 0} 行文字），已將掃描檔轉為可搜尋／可複製 PDF，確認後可另存。`,
+        `已在新分頁開啟 OCR 結果（共 ${s.total_lines || 0} 行）。請另存新檔，原分頁已保留。`,
         "save",
         `OCR 完成（${s.total_lines || 0} 行）`
       );

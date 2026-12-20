@@ -64,12 +64,15 @@ class DocumentSession:
         self.private_source = False
         self.doc_name: str = ""
         self.origin_path: str = ""
+        self.ocr_source_path = ""
+        self.untitled = False
         self.save_stamp = None
         self.sources: dict[str, Path] = {}
         self.source_passwords: dict[str, str] = {}
         self.pages: list[dict[str, Any]] = []
         self.bookmarks: list[dict[str, Any]] = []
         self.dirty: bool = False
+        self._clean_layout = None
         self._undo_stack: list[list[dict[str, Any]]] = []
         self._redo_stack: list[list[dict[str, Any]]] = []
         self._render_cache: OrderedDict[tuple[str, float, int], bytes] = OrderedDict()
@@ -91,6 +94,8 @@ class DocumentSession:
         self.private_source = False
         self.doc_name = ""
         self.origin_path = ""
+        self.ocr_source_path = ""
+        self.untitled = False
         self.save_stamp = None
         # Only discard copies registered by this session, never the source PDF.
         for sid, path in self.sources.items():
@@ -104,11 +109,21 @@ class DocumentSession:
         self.pages.clear()
         self.bookmarks.clear()
         self.dirty = False
+        self._clean_layout = None
         self._undo_stack.clear()
         self._redo_stack.clear()
         self.release_previews()
 
+    def _layout(self):
+        # Immutable page IDs distinguish different documents, even at the same page count.
+        return tuple((p["uid"], p["rotation"]) for p in self.pages)
+
+    def _remember_clean_layout(self):
+        if not self.dirty:
+            self._clean_layout = self._layout()
+
     def _push_history(self) -> None:
+        self._remember_clean_layout()
         self.revision += 1
         self._undo_stack.append(copy.deepcopy(self.pages))
         if len(self._undo_stack) > self.MAX_HISTORY:
@@ -261,6 +276,17 @@ class DocumentSession:
         finally:
             staged.unlink(missing_ok=True)
 
+    def new_blank_document(self, name: str) -> dict[str, Any]:
+        """The initial sheet is the starting state, not an inserted page edit."""
+        with self._lock:
+            if self.pages:
+                raise PDFEngineError("請先建立新的分頁。")
+            self.doc_name = name
+            self.insert_blank_page(preset="a4")
+            self.untitled = True
+            self.dirty = False
+            return self.get_state()
+
     def insert_blank_page(
         self,
         *,
@@ -352,20 +378,22 @@ class DocumentSession:
         with self._lock:
             if not self._undo_stack:
                 return self.get_state()
+            self._remember_clean_layout()
             self._redo_stack.append(copy.deepcopy(self.pages))
             self.revision += 1
             self.pages = self._undo_stack.pop()
-            self.dirty = True
+            self.dirty = self._layout() != self._clean_layout
             return self.get_state()
 
     def redo(self) -> dict[str, Any]:
         with self._lock:
             if not self._redo_stack:
                 return self.get_state()
+            self._remember_clean_layout()
             self._undo_stack.append(copy.deepcopy(self.pages))
             self.revision += 1
             self.pages = self._redo_stack.pop()
-            self.dirty = True
+            self.dirty = self._layout() != self._clean_layout
             return self.get_state()
 
     def render_page(self, uid: str, scale: float = 1.2) -> bytes:
@@ -429,6 +457,7 @@ class DocumentSession:
         if mark_clean:
             with self._lock:
                 self.dirty = False
+                self.untitled = False
                 self.origin_path = str(Path(output_path).resolve())
                 self.doc_name = Path(output_path).name
         return result
@@ -475,6 +504,7 @@ class DocumentSession:
                 "has_document": len(self.pages) > 0,
                 "doc_name": self.doc_name,
                 "origin_path": self.origin_path,
+                "untitled": self.untitled,
                 "page_count": len(self.pages),
                 "size_bytes": est_size,
                 "dirty": self.dirty,

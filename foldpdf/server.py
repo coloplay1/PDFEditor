@@ -676,6 +676,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         mime: str = "application/pdf",
         use_native_save_dialog: bool = False,
         download_id: Optional[str] = None,
+        protected_source: str = "",
     ) -> dict[str, Any]:
         saved_to = ""
         chosen = (target_path or "").strip()
@@ -688,6 +689,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
         if chosen:
             dst = Path(chosen)
+            if protected_source and dst.resolve() == Path(protected_source).resolve():
+                if download_id is None and temp_output.parent == self.app_state.export_dir:
+                    temp_output.unlink(missing_ok=True)
+                raise PDFEngineError("請為 OCR 結果選擇其他檔名或位置，以保留原始 PDF。")
             self._copy_output(temp_output, dst)
             saved_to = str(dst)
 
@@ -970,8 +975,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 while name in names:
                     number += 1
                     name = f"未命名文件 ({number}).pdf"
-                app.session.doc_name = name
-                return {"document": app.session.insert_blank_page(preset="a4")}
+                return {"document": app.session.new_blank_document(name)}
 
         if path == "/api/doc/reveal":
             if sys.platform != "win32" or not session.origin_path:
@@ -1074,7 +1078,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/tabs/close":
             tab_id = str(body.get("tab_id") or "").strip() or None
-            return {"document": self.app_state.close_tab(tab_id)}
+            app = self.app_state
+            if "clean_revision" not in body:
+                return {"document": app.close_tab(tab_id)}
+            with app._lock:
+                target = app.tabs.get(tab_id or app.active_tab_id)
+                if not target:
+                    raise PDFEngineError("找不到指定的分頁。")
+                with target._lock:
+                    if target.dirty or target.revision != body["clean_revision"]:
+                        raise PDFEngineError("分頁已有變更，請重新確認後再關閉。")
+                    return {"document": app.close_tab(tab_id)}
 
         # --- Document open & page management ---
         if path == "/api/doc/close":
@@ -1170,6 +1184,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             res = self._save_or_download(
                 out_tmp, default_name, target_path=destination,
                 use_native_save_dialog=bool(body.get("use_dialog", False)),
+                protected_source=session.ocr_source_path,
             )
             if not res.get("cancelled") and (res.get("saved_path") or res.get("download_url")):
                 if annotations:
@@ -1181,6 +1196,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         session.doc_name = dest.name
                         session.save_stamp = session.file_stamp(dest) if dest.suffix.lower() == ".pdf" else None
                     session.dirty = False
+                    session.untitled = False
                     session.revision += 1
                     self.app_state.workspace.delete(session.recovery_id)
                 if res.get("saved_path"):
@@ -1319,6 +1335,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
     def _file_tool(self, path: str, body: dict[str, Any], session: DocumentSession, scratch: Path) -> dict[str, Any]:
         snap = scratch / "input.pdf"
+        if path == "/api/tools/ocr":
+            with session._lock:
+                source_revision = session.revision
+                source_path = session.origin_path or session.ocr_source_path
+                if body.get("revision", source_revision) != source_revision:
+                    raise PDFEngineError("文件已變更，請重新執行 OCR。")
         if not (path == "/api/tools/unprotect" and (body.get("data_base64") or body.get("path"))):
             session.export_assembled_pdf(snap)
 
@@ -1630,7 +1652,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/ocr":
-            out_tmp = self.app_state.export_dir / f"ocr_{uuid.uuid4().hex[:10]}.pdf"
+            preview_only = bool(body.get("preview_only", True))
+            if body.get("annotations"):
+                # Use a snapshot so the source tab keeps its editable overlays and undo steps.
+                annotated = scratch / "annotated.pdf"
+                apply_annotations(snap, annotated, body["annotations"])
+                snap = annotated
+            folder = scratch if preview_only else self.app_state.export_dir
+            out_tmp = folder / f"ocr_{uuid.uuid4().hex[:10]}.pdf"
             total = session.tab_summary()["page_count"]
             ranges_spec = str(body.get("ranges", "")).strip()
             indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
@@ -1645,16 +1674,26 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             )
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_OCR可搜尋.pdf"
-            preview_only = bool(body.get("preview_only", True))
-            res = self._save_or_download(
+            app = self.app_state
+            res = {} if preview_only else self._save_or_download(
                 out_tmp,
                 default_name,
-                target_path=None if preview_only else body.get("target_path"),
-                use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
+                target_path=body.get("target_path"),
+                use_native_save_dialog=bool(body.get("use_dialog", False)),
+                protected_source=source_path,
             )
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
-                res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
+                with app._lock, session._lock:
+                    if app.session is not session or session.revision != source_revision:
+                        if preview_only:
+                            raise PDFEngineError("來源文件已切換或變更，請回到原分頁重新執行 OCR。")
+                        return res
+                    saved = res.get("saved_path")
+                    res["document"] = app.open_in_new_tab(
+                        saved or out_tmp, display_name=None if saved else default_name, mark_dirty=preview_only)
+                    app.session.private_source |= session.private_source
+                    app.session.ocr_source_path = source_path
             return res
 
         raise PDFEngineError(f"未知的操作路徑：{path}")

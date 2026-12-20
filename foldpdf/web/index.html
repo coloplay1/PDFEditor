@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.10</span>
+        <span class="muted" id="app-version">v0.9.11</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -182,8 +182,8 @@
         <button type="button" data-canvas-tool="ellipse" title="橢圓"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 8 0 1 0 18 0 9 8 0 1 0-18 0"/></svg>橢圓</button>
         <button type="button" data-canvas-tool="eraser" title="橡皮擦"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14L14 3l7 7-10 10H9zM8 9l8 8M10 20h11"/></svg>橡皮擦</button>
         <span class="tool-divider"></span>
-        <button type="button" id="quick-sign" title="簽名"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17Q15-4 12 6T7 16q0 3 8-4-2 8 6 1M3 21h18"/></svg>簽名</button>
-        <button type="button" data-open-drawer="annotate" title="更多"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h2m5 0h2m5 0h2"/></svg>更多</button>
+        <button type="button" id="btn-ann-insert-img" data-placement="image" title="插入圖片" aria-label="插入圖片"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 3 3 5-6 5 6"/></svg>圖片</button>
+        <button type="button" id="quick-sign" data-placement="signature" title="簽名"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17Q15-4 12 6T7 16q0 3 8-4-2 8 6 1M3 21h18"/></svg>簽名</button>
       </nav>
       <!-- Left Collapsible Sidebar (Default Collapsed for Maximum Reading Area) -->
       <aside class="left-pane collapsed" id="left-pane">
@@ -259,8 +259,8 @@
             <h2 style="margin: 0 0 6px; font-size: 18px;">FoldPDF 所有工具</h2>
             <p class="muted" style="margin: 0 0 18px;">點選任意工具將於右側展開設定面板，套用後直接在中央畫布預覽結果，滿意後再列印或儲存。</p>
             <div class="quick-grid">
-              <button class="quick-card" data-open-drawer="annotate"><strong>批註與辦公簽核</strong><span>螢光筆、底線、框選、手繪塗鴉、便利貼、文字方塊、圖片、公司章與手寫簽名</span></button>
-              <button class="quick-card" data-open-drawer="text-edit"><strong>編輯文字</strong><span>點選原有文字區塊遮蓋並以開源繁中字型改寫（修錯字／改日期／改金額）</span></button>
+              <button class="quick-card" data-open-drawer="annotate"><strong>印章與簽核</strong><span>快速蓋章、自訂日期、匯入印章圖、管理常用章和手寫簽名</span></button>
+              <button class="quick-card" data-open-drawer="text-edit"><strong>改字</strong><span>點選原有文字區塊遮蓋並以開源繁中字型改寫（修錯字／改日期／改金額）</span></button>
               <button class="quick-card" data-open-drawer="forms"><strong>表單填寫</strong><span>自動偵測 PDF 互動表單欄位即時填寫，並支援平面化鎖定</span></button>
               <button class="quick-card" data-open-drawer="redact"><strong>敏感資料塗黑（Redaction）</strong><span>真正永久清除底層文字與影像，支援關鍵字一鍵搜尋標記</span></button>
               <button class="quick-card" data-open-drawer="ocr"><strong>掃描檔離線 OCR</strong><span>全離線繁中／英文文字辨識，將掃描 PDF 轉為可搜尋可複製文件</span></button>
@@ -422,13 +422,9 @@
             <button class="btn btn-ghost btn-icon rail-compact-btn" id="btn-right-compact" aria-controls="tool-search-input tool-rail-list" title="切換精簡圖示列／完整工具列" aria-label="切換精簡圖示列">⇔</button>
           </div>
           <div class="tool-rail-list" id="tool-rail-list">
-            <button class="rail-item" data-open-drawer="annotate" data-keywords="批註 螢光筆 底線 框選 手繪 塗鴉 便利貼 文字方塊 圖片 印章 公司章 職章 簽名 簽核">
-              <span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></span>
-              <span>批註與簽核</span>
-            </button>
-            <button class="rail-item" data-open-drawer="text-edit" data-keywords="改字 編輯文字 修改 錯字 日期 金額">
-              <span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></span>
-              <span>編輯文字</span>
+            <button class="rail-item" data-open-drawer="annotate" data-keywords="印章 公司章 職章 常用章 蓋章 核准 日期 手寫 簽名 簽核">
+              <span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14a2 2 0 0 1 2 2v2H3v-2a2 2 0 0 1 2-2Zm5 0v-2c0-2-2-3-2-6a4 4 0 0 1 8 0c0 3-2 4-2 6v2M5 21h14"/></svg></span>
+              <span>印章與簽核</span>
             </button>
             <button class="rail-item" data-open-drawer="forms" data-keywords="表單 填寫 欄位 勾選 acroform">
               <span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/><polyline points="15 15 16.5 16.5 19 13.5"/></svg></span>
@@ -739,21 +735,8 @@
               <div class="result-box hidden" id="sec-result-box"></div>
             </div>
 
-            <!-- Drawer: Annotate, Stamp & Signature -->
+            <!-- Keep the existing key for saved tool order and favorites. -->
             <div class="drawer-section" id="drawer-annotate">
-              <div class="sub-card">
-                <h4>繪圖與文字批註（直接在頁面上拖曳或點擊）</h4>
-                <div class="tool-chip-grid" id="ann-tool-grid">
-                  <button class="tool-chip" data-canvas-tool="highlight">螢光筆</button>
-                  <button class="tool-chip" data-canvas-tool="underline">水平底線</button>
-                  <button class="tool-chip" data-canvas-tool="rect">框選方框</button>
-                  <button class="tool-chip" data-canvas-tool="ink">自由筆刷</button>
-                  <button class="tool-chip" data-canvas-tool="textbox">文字方塊</button>
-                  <button class="tool-chip" data-canvas-tool="note">便利貼</button>
-                  <button class="tool-chip" id="btn-ann-insert-img">插入圖片…</button>
-                </div>
-              </div>
-
               <div class="sub-card">
                 <h4>公司章／職章</h4>
                 <div class="form-field">
@@ -782,15 +765,15 @@
                   <button class="btn btn-secondary btn-xs" data-quick-stamp="作廢|#64748B|rect">作廢</button>
                 </div>
                 <div class="form-field">
-                  <label for="stamp-custom-text">自訂印章文字（例如：財務部審核／王小明）</label>
-                  <input type="text" id="stamp-custom-text" maxlength="32" value="已核准" />
+                  <label for="stamp-custom-text">自訂印章文字</label>
+                  <input type="text" id="stamp-custom-text" placeholder="例如財務部審核" maxlength="32" value="已核准" />
                 </div>
                 <div class="form-grid-2">
                   <div class="form-field">
                     <label for="stamp-shape">章型</label>
                     <select id="stamp-shape">
-                      <option value="rect" selected>方章／橢圓職章</option>
-                      <option value="round">圓形公司章</option>
+                      <option value="rect" selected>方章</option>
+                      <option value="round">圓章</option>
                     </select>
                   </div>
                   <div class="form-field">
@@ -799,7 +782,7 @@
                   </div>
                 </div>
                 <div class="btn-row">
-                  <button class="btn btn-primary" style="flex:1;" id="btn-place-custom-stamp">產生印章並蓋在頁面上</button>
+                  <button class="btn btn-primary" style="flex:1;" id="btn-place-custom-stamp">放置印章</button>
                   <button class="btn btn-secondary" id="btn-upload-stamp-img">匯入印章圖…</button>
                 </div>
                 <div class="form-field" style="margin-top:12px">
@@ -815,7 +798,7 @@
 
               <div class="sub-card">
                 <h4>手寫簽名</h4>
-                <p class="muted" style="margin:0 0 8px;">使用滑鼠或觸控板手寫簽名（可儲存供日後一鍵重用），再點擊 PDF 頁面放置並調整大小。</p>
+                <p class="muted" style="margin:0 0 8px;">選擇已儲存的簽名或開啟簽名板，再點選頁面放置。</p>
                 <div class="saved-sig-list" id="saved-sig-list"></div>
                 <button class="btn btn-primary btn-block" id="btn-open-sig-modal">開啟手寫簽名板</button>
               </div>
@@ -882,7 +865,7 @@
             <div class="drawer-section" id="drawer-ocr">
               <div class="sub-card">
                 <h4>掃描檔全離線 OCR（繁體中文／英文）</h4>
-                <p class="muted" style="margin:0 0 10px;">使用 Apache-2.0 開源 RapidOCR 離線辨識掃描影像 PDF，保留原始畫面並嵌入透明可搜尋／可複製文字層，全程不上傳雲端。</p>
+                <p class="muted" style="margin:0 0 10px;">使用 RapidOCR 在本機辨識，全程不上傳雲端。結果會在新分頁開啟，保留原始畫面並加入可搜尋、可複製的文字層。</p>
                 <div class="form-field">
                   <label for="ocr-ranges">頁碼範圍（留空＝全部頁面）</label>
                   <input type="text" id="ocr-ranges" placeholder="留空處理全部頁面，例如：1-5" />
@@ -924,7 +907,7 @@
                     <option value="dark">深色模式</option>
                   </select>
                 </div>
-                <label class="check-row"><input type="checkbox" id="chk-confirm-close-tab" checked /> 關閉 PDF 分頁前顯示確認提醒</label>
+                <label class="check-row"><input type="checkbox" id="chk-confirm-close-tab" /> 關閉未變更的分頁時也顯示提醒</label>
                 <label class="check-row"><input type="checkbox" id="chk-reduced-motion" /> 減少動態效果</label>
                 <button class="btn btn-secondary btn-block" id="btn-replay-splash">重播品牌啟動畫面</button>
               </div>
@@ -1093,7 +1076,10 @@
         <li>啟用「最近開啟」時會記住一般本機 PDF 的頁碼、縮放模式與捲動位置。清除紀錄也會移除已記住的位置。</li>
         <li>在閱讀區的內嵌圖片上按右鍵，可複製或另存 PNG、JPG。原圖可能包含裁切或遮蓋下的內容，分享前請先檢查。</li>
         <li>按分頁列的「＋」、Ctrl+T 或 Ctrl+N 新增空白 PDF。Alt+F 開啟「檔案」，Ctrl+O 開啟文件，Ctrl+D 檢視文件資訊。</li>
+        <li>左側「圖片」可插入圖片，「簽名」可直接手寫簽名。點選右側「印章與簽核」管理常用章及已儲存的簽名。</li>
         <li>在「公司章／職章」選擇今天、自訂日期或不顯示日期，再選擇印章並點擊頁面。已蓋好的章會保留原日期。按「儲存目前設定」可將自訂文字、章型、顏色與日期格式存為常用章。</li>
+        <li>空白新分頁及沒有未儲存變更的文件預設可直接關閉。若需要每次確認，可在設定中開啟提醒。</li>
+        <li>使用「掃描檔離線 OCR」會在新分頁預覽可搜尋的 PDF。另存只會更新結果分頁，取消儲存後仍可繼續編輯。</li>
         <li>第一次儲存先選擇位置。Ctrl+Shift+S 另存新檔，Ctrl+Alt+S 儲存所有已修改的分頁。</li>
         <li>列印前可選擇頁碼、奇偶頁及紙張。按右上角齒輪展開設定，再按一次返回。</li>
         <li>在「組織頁面」點選縮圖或勾選多頁，再按左轉、右轉。輸入頁碼並按 Enter 可直接定位。</li>

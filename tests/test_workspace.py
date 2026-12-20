@@ -220,8 +220,16 @@ def test_file_commands_and_destination_guard(tmp_path: Path):
             assert post(server, "doc/save", use_dialog=True)["saved_path"] == str(other)
             assert source.read_bytes() == original
             new = post(server, "doc/new")
-            assert len(new["tabs"]) == 2 and new["document"]["dirty"]
+            assert len(new["tabs"]) == 2 and not new["document"]["dirty"]
             assert not new["document"]["can_undo"]
+            revision = new["document"]["revision"]
+            assert app.workspace.checkpoint(app.session, {"revision": revision}) == "clean"
+            new = post(server, "doc/insert_blank")
+            assert new["document"]["dirty"]
+            import pytest
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                post(server, "tabs/close", tab_id=new["active_tab_id"], clean_revision=revision)
+            assert exc.value.code == 400 and len(app.session.pages) == 2
             for args in (dict(tabs=[], discard=True), dict(tabs=new["tabs"])):
                 try:
                     post(server, "tabs/close_all", **args)
@@ -480,3 +488,59 @@ def test_embedded_image_nested_rotation_and_bounds(tmp_path):
     for x, y, fmt in [(.5, .5, "png"), (.25, .15, "pdf"), (0, -1, "jpg")]:
         with pytest.raises(PDFEngineError):
             extract_embedded_image(path, 0, None, 0, x, y, fmt)
+
+
+def test_blank_and_saved_undo_baseline(tmp_path):
+    session = DocumentSession()
+    try:
+        blank = session.new_blank_document("未命名文件.pdf")
+        assert not blank["dirty"] and blank["untitled"]
+        assert session.insert_blank_page()["dirty"]
+        assert not session.undo()["dirty"]
+        assert session.redo()["dirty"]
+        session.export_assembled_pdf(tmp_path / "saved.pdf", mark_clean=True)
+        assert session.undo()["dirty"]
+        clean = session.redo()
+        assert not clean["dirty"] and not clean["untitled"]
+    finally:
+        session.close()
+
+
+def test_ocr_does_not_replace_source_or_leave_private_backup(tmp_path):
+    import pytest
+    import shutil
+    from urllib.error import HTTPError
+
+    server = FoldPDFServer()
+    app = server.app_state
+    source = pdf(tmp_path / "original.pdf", 1)
+    app.open_in_new_tab(source)
+    original = app.session
+    original.private_source = True
+    server.start()
+    try:
+        def simulate_ocr(input_path, output_path, **_):
+            shutil.copyfile(input_path, output_path)
+            return {"ocr_pages": 1}
+
+        with patch("foldpdf.server.ocr_pdf_to_searchable", side_effect=simulate_ocr) as recognizer:
+            with pytest.raises(HTTPError):
+                post(server, "tools/ocr", revision=original.revision + 1)
+            recognizer.assert_not_called()
+            result = post(server, "tools/ocr", revision=original.revision, preview_only=True)
+            assert len(result["tabs"]) == 2 and not app.downloads
+            assert not list(app.export_dir.glob("ocr_*.pdf"))
+            assert app.session is not original and app.session.dirty
+            assert app.session.private_source
+            assert app.workspace.checkpoint(app.session, {"revision": app.session.revision}) == "private"
+            assert not original.dirty and original.origin_path == str(source.resolve())
+            post(server, "tabs/close", tab_id=result["active_tab_id"])
+            assert app.session is original
+            output = tmp_path / "copy.pdf"
+            saved = post(server, "tools/ocr", preview_only=False, target_path=str(output), apply_to_session=True)
+            assert saved["document"]["origin_path"] == str(output.resolve())
+            assert not app.session.dirty and app.session.private_source
+            assert app.session.ocr_source_path == str(source.resolve()) and app.session is not original
+            assert len(saved["tabs"]) == 2
+    finally:
+        server.stop()

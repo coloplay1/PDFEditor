@@ -121,6 +121,8 @@ def test_manual_update_and_unsaved_document(monkeypatch, tmp_path, choice):
             page.click("#file-button")
             page.click("#file-new")
             expect(loc(".doc-tab.active")).to_contain_text("未命名")
+            page.click("#btn-rotate-right")
+            expect(loc("#status-save")).to_have_text("尚未儲存")
             page.keyboard.press("F1")
             expect(loc("#check-update")).to_be_visible()
             fetch.assert_not_called()
