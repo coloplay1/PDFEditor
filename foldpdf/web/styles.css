@@ -136,7 +136,11 @@ html, body {
   scrollbar-width: none;
 }
 .doc-tabs-strip::-webkit-scrollbar { display: none; }
-#btn-new-tab { flex: none; margin: 0 2px 2px; border-radius: 50%; width: 28px; height: 28px; }
+#btn-new-tab { position: relative; flex: none; margin: 0 2px 2px 7px; border-radius: 50%; width: 28px; height: 28px; }
+#btn-new-tab::before {
+  content: ""; position: absolute; left: -6px; top: 50%; transform: translateY(-50%);
+  width: 1px; height: 16px; background: var(--muted); opacity: .60; pointer-events: none;
+}
 #btn-new-tab:hover { color: var(--brand-primary); background: var(--accent-soft); }
 
 .brand-mini {
@@ -2451,7 +2455,7 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 }
 
 /* Word export is a file action, separate from the PDF editing drawers. */
-#exit-discard[hidden] { display: none; }
+#exit-dialog.updating { width: 440px; }
 #word-dialog { width: 490px; max-height: 94vh; overflow: auto; font-size: 13px; }
 #word-dialog [hidden] { display: none; }
 #word-dialog header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }

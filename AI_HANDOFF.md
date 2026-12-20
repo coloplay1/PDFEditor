@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-20（台灣）。程式基準為 [v0.9.6](RELEASE-0.9.6.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-20（台灣）。程式基準為 [v0.9.7](RELEASE-0.9.7.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.6) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.6 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.6) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.7) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.7 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.7) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -11,12 +11,14 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - v0.9.3 加入手動更新並改善拖入檔案紀錄、關閉分頁與 Word 選頁。v0.9.4 加入行內改字、新分頁和核准章自訂日期。
 - [v0.9.5](RELEASE-0.9.5.md) 已用於繁中 OCR 和單行重新辨識。「帳」「聯」可能誤辨或漏字，先區分原 PDF 隱藏文字層、OCR 結果和替代字型。舊計畫中的效能項目改由 v0.9.6 開始。
 - v0.9.6 合併使用者回報的文字框裁字修正、第一階段資源管理及交接文件。這次修正處理編輯框與排版，沿用 v0.9.5 的辨識模型。
+- [v0.9.6](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.6) 已經由 [PR #12](https://github.com/coloplay1/PDFEditor/pull/12) 合併，兩個 Windows 下載檔均通過[回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50562745582)。
+- v0.9.7 加入「＋」左側分隔線與「不儲存並更新」，同時改善長文件預覽、閒置輪詢、過期下載、合併副本及日誌。由 v0.9.6 升級時仍是舊版視窗。要測試新選項請用模擬的後續更新，避免在真實文件上放棄變更。
 
 ## 接下來怎麼做
 
-1. 確認 v0.9.6 的 Windows 工作完成，Release 內有安裝版與免安裝 ZIP，且末步的回下載驗證通過。若失敗，先查失敗步驟及現有標籤、資產，避免重複發布。
+1. 確認 v0.9.7 的 Windows 工作完成，Release 內有安裝版與免安裝 ZIP，且末步的回下載驗證通過。若失敗，先查失敗步驟及現有標籤、資產，避免重複發布。
 2. 若已發布，下一個建議是 Windows 實機量測。版本號與後續發版時間尚未決定。先核對使用者新回報，再依 [路線圖](ROADMAP.md) 排序。
-3. 以同一台電腦和相同測試 PDF，比較 v0.9.5 與 v0.9.6。記錄啟動、開多分頁、連續縮放、切換、OCR、匯出 ZIP、全部關閉、退出各階段。記下耗時、FoldPDF 與 WebView2 的記憶體、暫存目錄與安裝目錄大小。做三輪並保留測試頁數、DPI 和環境資料。
+3. 以同一台電腦和相同測試 PDF，比較 v0.9.6 與 v0.9.7。記錄啟動、開多分頁、連續縮放、切換、OCR、匯出 ZIP、全部關閉、退出各階段。記下耗時、FoldPDF 與 WebView2 的記憶體、暫存目錄與安裝目錄大小。做三輪並保留測試頁數、DPI 和環境資料。
 4. 分開追查安裝檔案、更新下載、工作暫存和復原草稿。若需清理，先確認程式擁有檔案且沒有下載、列印、復原或其他執行中實例使用。不可用目錄前綴批次刪除整個系統暫存或使用者設定。
 
 ## 程式位置與限制
@@ -27,8 +29,15 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 閱讀器與分頁 | `foldpdf/web/app.js`、`workspace.js`、`editor_tools.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
 | 行內改字 | 前端 `openSingleBlockEditor`、`finishInline` 及後端 `foldpdf/editor_ops.py`。原始 nw、nh 用於遮蓋與重新辨識，line_width、line_height 是調整後的頁面比例。測試「系統帳號」改為「系統帳號管理」、縮小、取消、復原及另存。 |
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程及 PNG 快取。上限為每個分頁 80 張或 64 MiB，切換時清前一分頁快取。此限制不含 OCR 引擎或 WebView2。 |
-| 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。過期下載的磁碟回收及異常退出殘留仍待評估。 |
+| 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。異常退出殘留仍待評估。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v0.9.7 回歸檢查
+
+- `foldpdf/web/workspace.js` 與 `foldpdf/server.py` 共同處理更新前的儲存、取消與放棄。比對分頁及版本，先啟動已驗證的更新程式，再移除草稿。更新啟動失敗須保留文件。
+- `foldpdf/web/app.js` 使用 IntersectionObserver 保留可視區上下 900 px 內的頁面影像。IPC 輪詢附上已讀事件序號，收到新事件仍要讀完整狀態。
+- `foldpdf/session.py` 清理已移除的合併上傳副本。主日誌由 `foldpdf/main.py` 設定 2 MiB 輪替並保留三份備份。暫存清理只限已登記的工作檔，不掃描舊版遺留資料夾。
+- 本機 Chromium 用相同 174 頁測試檔在 12 個位置跳頁並回到起點，讀取已載入完整圖像的數量。v0.9.6 最多 36 張，v0.9.7 最多 3 張。未發生新事件時，單次查詢的回應本文從 19,569 降到 26 位元組。圖像數量會隨縮放和視窗大小變化。尚無 Windows 整體記憶體節省比例。
 
 ## 驗證與發布
 
@@ -42,7 +51,9 @@ for file in tests/*.js; do node "$file" || exit 1; done
 FOLDPDF_BROWSER_TEST=1 python -m pytest -q
 ```
 
-本次 Linux 本機使用 Chromium 和合成 PDF，86 項測試通過。另以 8 個分頁各 1,000 個模擬頁面量測 get_tabs_state，單次 Python 配置峰值約從 598 KiB 降至 2 KiB。這項數據只適用於取得分頁清單。實際 Windows 使用量、中文輸入法與使用者原稿仍待實機核對。
+v0.9.7 在只啟用回環介面的 Linux 隔離環境以 Chromium 和合成 PDF 執行，93 項測試通過。OCR 載入前呼叫 ONNX Runtime 的停用遙測介面。
+
+v0.9.6 曾以 8 個分頁各 1,000 個模擬頁面量測 get_tabs_state，單次 Python 配置峰值約從 598 KiB 降至 2 KiB。這項數據只適用於取得分頁清單。實際 Windows 使用量、中文輸入法與使用者原稿仍待實機核對。
 
 發布時同步 `foldpdf/__init__.py`、`pyproject.toml`、`foldpdf/web/app.js`、`foldpdf/web/index.html`、對應的 RELEASE 文件和 Windows 工作流程。先過 PR 測試，再核對合併的提交。一般 main 推送會建置，指定版本的發布提交標題才會啟動對應的發布步驟。另推 v 開頭標籤也會觸發工作流程，避免同時使用兩條發布路徑。
 

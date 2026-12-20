@@ -97,11 +97,15 @@ def test_portable_upgrade_preserves_files_and_rolls_back(tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
-def test_manual_update_and_unsaved_document(monkeypatch):
+@pytest.mark.parametrize("choice", ["clean", "discard", "save"])
+def test_manual_update_and_unsaved_document(monkeypatch, tmp_path, choice):
     from playwright.sync_api import expect, sync_playwright
     server = FoldPDFServer()
     app = server.app_state
     app.destroy_window = Mock()
+    target = tmp_path / "saved.pdf"
+    save = Mock(return_value=str(target))
+    app.native_dialogs["save_file"] = save
     fetch = Mock(side_effect=[io.BytesIO(json.dumps(release()).encode()), io.BytesIO(DATA)])
     monkeypatch.setattr(u, "_get", fetch)
     monkeypatch.setattr(u, "install_mode", lambda: "currentuser")
@@ -127,16 +131,33 @@ def test_manual_update_and_unsaved_document(monkeypatch):
             expect(loc("#get-update")).to_have_text("重新啟動並更新")
             page.click("#get-update")
             expect(loc("#exit-dialog")).to_be_visible()
-            expect(loc("#exit-discard")).to_be_hidden()
+            expect(loc("#exit-discard")).to_have_text("不儲存並更新")
+            expect(loc("#exit-cancel")).to_be_focused()
+            expect(loc("#exit-hint")).to_contain_text("移除其復原草稿")
+            buttons = loc("#exit-dialog button")
+            assert len({round(btn.bounding_box()["y"]) for btn in buttons.all()}) == 1
+            if os.environ.get("FOLDPDF_UI_SHOTS"):
+                loc("#exit-dialog").screenshot(path="test-results/update-choice.png")
             page.click("#exit-cancel")
-            page.keyboard.press("Control+w")
-            page.click("#btn-close-tab-confirm")
-            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(0)
+            launch.assert_not_called()
+            assert app.session.dirty and not app.exit_allowed.is_set()
+            if choice == "clean":
+                page.keyboard.press("Control+w")
+                page.click("#btn-close-tab-confirm")
+                expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(0)
             page.click("#btn-help")
-            with page.expect_response(lambda res: res.url.endswith("/workspace/exit") and
-                                      res.request.post_data_json.get("update") is not None):
+            if choice != "clean":
                 page.click("#get-update")
+                expect(loc("#exit-dialog")).to_be_visible()
+            with page.expect_response(lambda res: res.url.endswith("/workspace/exit") and
+                                      res.request.post_data_json.get("update") is not None) as reply:
+                page.click("#get-update" if choice == "clean" else "#exit-" + choice)
+            assert reply.value.ok
+            assert reply.value.request.post_data_json["discard"] is (choice == "discard")
             launch.assert_called_once()
+            assert target.exists() is (choice == "save")
+            assert save.call_count == int(choice == "save")
+            assert app.exit_allowed.is_set()
             browser.close()
     finally:
         server.stop()

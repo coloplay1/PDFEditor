@@ -131,6 +131,7 @@ def test_api_auth_and_end_to_end_workflow(tmp_path: Path):
             payload={"download_id": wm_prev["download_id"], "target_path": str(saved_copy), "use_dialog": False},
         )
         assert status == 200 and saved_copy.is_file() and saved_copy.read_bytes().startswith(b"%PDF-")
+        assert json.loads(save_as_body)["download_id"] == wm_prev["download_id"]
 
         # Verify index.html uses CSS-masked text inputs instead of type="password" (no Edge password manager popup)
         status, index_html, _ = _req(f"{base}/")
@@ -404,3 +405,47 @@ def test_temporary_tool_inputs_and_streamed_results(monkeypatch):
         assert set(app.session.work_dir.iterdir()) == sources
     finally:
         server.stop()
+
+
+def test_poll_skips_unchanged_pages_but_reports_close_and_new_events(monkeypatch):
+    server = FoldPDFServer()
+    app = server.app_state
+    base = server.start().rstrip("/")
+    try:
+        app.open_bytes_in_new_tab(_make_pdf_bytes(5), "long.pdf")
+        with monkeypatch.context() as guard:
+            guard.setattr(app.session, "get_state", lambda: pytest.fail("idle poll read full document"))
+            app.close_requested.set()
+            assert json.loads(_req(base + "/api/state?since=0", app.token)[1]) == {"close_requested": True}
+        app.emit_event("open")
+        payload = json.loads(_req(base + "/api/state?since=0", app.token)[1])
+        assert payload["event"]["seq"] == 1 and len(payload["document"]["pages"]) == 5
+        assert "document" not in json.loads(_req(base + "/api/state?since=1", app.token)[1])
+        assert "document" in json.loads(_req(base + "/api/state", app.token)[1])
+    finally:
+        server.stop()
+
+
+def test_expired_downloads_preserve_active_transfers_and_originals(tmp_path):
+    app = FoldPDFAppState()
+    try:
+        app.DOWNLOAD_LIMIT = 2
+        external = tmp_path / "mine.pdf"
+        external.write_bytes(b"original")
+        app.register_download(external, external.name)
+        files = [app.export_dir / f"file_{i}.zip" for i in range(4)]
+        for path in files:
+            path.write_bytes(b"test")
+        first, second = [app.register_download(p, p.name) for p in files[:2]]
+        assert external.read_bytes() == b"original"
+        with app.use_download(first), app.use_download(first):
+            app.register_download(files[2], files[2].name)
+            app.register_download(files[3], files[3].name)
+            assert not files[1].exists() and second not in app.downloads
+            app.DOWNLOAD_IDLE_SECONDS = 0
+            app.prune_downloads()
+            assert list(app.export_dir.iterdir()) == [files[0]]
+        assert not app.downloads and not list(app.export_dir.iterdir())
+        assert not app._download_users
+    finally:
+        app.close()

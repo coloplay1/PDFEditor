@@ -60,12 +60,20 @@ def _ocr_models() -> dict[str, str]:
     return {key: str(path) for key, path in models.items()}
 
 
+def _offline_ocr_class():
+    import onnxruntime
+
+    onnxruntime.disable_telemetry_events()
+    from rapidocr import RapidOCR
+
+    return RapidOCR
+
+
 def is_ocr_available() -> bool:
     global _OCR_AVAILABLE_CACHE
     if _OCR_AVAILABLE_CACHE is None:
         try:
-            import onnxruntime  # noqa: F401
-            from rapidocr import RapidOCR  # noqa: F401
+            _offline_ocr_class()
 
             _ocr_models()
             _OCR_AVAILABLE_CACHE = True
@@ -78,9 +86,8 @@ def _get_ocr_engine() -> Any:
     global _OCR_ENGINE
     with _OCR_LOCK:
         if _OCR_ENGINE is None:
-            from rapidocr import RapidOCR
-
-            _OCR_ENGINE = RapidOCR(params={**_ocr_models(), "Global.log_level": "error"})
+            engine_class = _offline_ocr_class()
+            _OCR_ENGINE = engine_class(params={**_ocr_models(), "Global.log_level": "error"})
         return _OCR_ENGINE
 
 

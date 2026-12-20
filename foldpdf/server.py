@@ -15,7 +15,8 @@ import threading
 import time
 import urllib.parse
 import uuid
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from contextlib import ExitStack, contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -113,6 +114,9 @@ def _save_theme(mode: str) -> None:
 class FoldPDFAppState:
     """Shared thread-safe application state supporting multiple open PDF tabs."""
 
+    DOWNLOAD_LIMIT = 30
+    DOWNLOAD_IDLE_SECONDS = 24 * 60 * 60
+
     def __init__(
         self,
         *,
@@ -130,6 +134,8 @@ class FoldPDFAppState:
         self.prints = PrintQueue(self.export_dir)
         self.word = word_export.ExportProgress()
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
+        self._download_used: OrderedDict[str, float] = OrderedDict()
+        self._download_users: Counter[str] = Counter()
         self.native_dialogs = native_dialogs or {}
         self.on_activate_window = on_activate_window
         self.event_seq: int = 0
@@ -251,13 +257,54 @@ class FoldPDFAppState:
         self.merge_queue.close()
         shutil.rmtree(self.export_dir, ignore_errors=True)
 
-    def register_download(self, file_path: Path, filename: str, mime: str = "application/pdf") -> str:
+    def prune_downloads(self) -> None:
+        """Only remove FoldPDF exports with no remaining consumer, never scan TEMP."""
+        with self._lock:
+            cutoff = time.monotonic() - self.DOWNLOAD_IDLE_SECONDS
+            for ident, used in list(self._download_used.items()):
+                if used > cutoff and len(self._download_used) <= self.DOWNLOAD_LIMIT:
+                    break
+                path = self.downloads[ident][0]
+                shared = any(other != ident and value[0] == path for other, value in self.downloads.items())
+                if not shared and path.parent == self.export_dir and not path.is_symlink():
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        continue  # Retry when a Windows file lock is released.
+                del self.downloads[ident]
+                del self._download_used[ident]
+
+    @contextmanager
+    def use_download(self, ident: str):
+        # Do not hold the app lock while streaming or waiting for a native dialog.
+        with self._lock:
+            self.prune_downloads()
+            entry = self.downloads.get(ident)
+            if entry:
+                self._download_used.pop(ident, None)
+                self._download_users[ident] += 1
+        try:
+            yield entry
+        finally:
+            if entry:
+                with self._lock:
+                    self._download_users[ident] -= 1
+                    if not self._download_users[ident]:
+                        del self._download_users[ident]
+                        self._download_used[ident] = time.monotonic()
+                        self.prune_downloads()
+
+    def register_download(self, file_path: Path, filename: str, mime: str = "application/pdf",
+                          *, request: Optional[ExitStack] = None) -> str:
         dl_id = uuid.uuid4().hex[:12]
         with self._lock:
             self.downloads[dl_id] = (file_path, filename, mime)
-            if len(self.downloads) > 30:
-                oldest = next(iter(self.downloads))
-                self.downloads.pop(oldest, None)
+            if request is None:
+                self._download_used[dl_id] = time.monotonic()
+                self.prune_downloads()
+            else:
+                # Several tools reopen the result as a document before replying.
+                request.enter_context(self.use_download(dl_id))
         return dl_id
 
     def emit_event(self, kind: str, payload: Optional[dict[str, Any]] = None) -> None:
@@ -440,13 +487,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/state":
+                # The 450 ms IPC poll only needs a full document after a new event.
+                event = self.app_state.last_event
+                if query.get("since") == [str(event.get("seq", 0))]:
+                    self._send_json({"close_requested": self.app_state.close_requested.is_set()})
+                    return
                 self._send_json(
                     {
                         "document": self.app_state.session.get_state(),
                         "tabs": self.app_state.get_tabs_state(),
                         "active_tab_id": self.app_state.active_tab_id,
                         "merge_queue": self.app_state.merge_queue.get_state(),
-                        "event": self.app_state.last_event,
+                        "event": event,
                         "close_requested": self.app_state.close_requested.is_set(),
                     }
                 )
@@ -525,14 +577,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
             if path.startswith("/api/download/"):
                 dl_id = path.split("/api/download/", 1)[1].strip("/")
-                with self.app_state._lock:
-                    entry = self.app_state.downloads.get(dl_id)
-                if not entry or not entry[0].is_file():
-                    self._send_json({"error": "下載項目已過期或不存在"}, status=404)
-                    return
-                file_path, filename, mime = entry
-                quoted = urllib.parse.quote(filename)
-                self._send_file(file_path, mime, f"attachment; filename*=UTF-8''{quoted}")
+                with self.app_state.use_download(dl_id) as entry:
+                    if not entry or not entry[0].is_file():
+                        self._send_json({"error": "下載項目已過期或不存在"}, status=404)
+                        return
+                    file_path, filename, mime = entry
+                    quoted = urllib.parse.quote(filename)
+                    self._send_file(file_path, mime, f"attachment; filename*=UTF-8''{quoted}")
                 return
 
             self._send_json({"error": "未知的 API 路徑"}, status=404)
@@ -556,11 +607,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
         try:
             body = self._read_json_body()
-            result = self._dispatch_post(path, body)
-            if isinstance(result, dict) and "document" in result and "tabs" not in result:
-                result["tabs"] = self.app_state.get_tabs_state()
-                result["active_tab_id"] = self.app_state.active_tab_id
-            self._send_json(result)
+            with ExitStack() as self.request_resources:
+                result = self._dispatch_post(path, body)
+                if isinstance(result, dict) and "document" in result and "tabs" not in result:
+                    result["tabs"] = self.app_state.get_tabs_state()
+                    result["active_tab_id"] = self.app_state.active_tab_id
+                self._send_json(result)
         except PasswordRequiredError as exc:
             self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
         except (PDFEngineError, MissingGlyphError, UpdateError) as exc:
@@ -588,12 +640,15 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         target_path: Optional[str] = None,
         mime: str = "application/pdf",
         use_native_save_dialog: bool = False,
+        download_id: Optional[str] = None,
     ) -> dict[str, Any]:
         saved_to = ""
         chosen = (target_path or "").strip()
         if not chosen and use_native_save_dialog and "save_file" in self.app_state.native_dialogs:
             chosen = self.app_state.native_dialogs["save_file"](default_filename) or ""
             if not chosen:
+                if download_id is None and temp_output.parent == self.app_state.export_dir:
+                    temp_output.unlink(missing_ok=True)
                 return {"cancelled": True}
 
         if chosen:
@@ -601,7 +656,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             self._copy_output(temp_output, dst)
             saved_to = str(dst)
 
-        dl_id = self.app_state.register_download(temp_output, default_filename, mime=mime)
+        dl_id = download_id or self.app_state.register_download(
+            temp_output, default_filename, mime=mime, request=self.request_resources)
         return {
             "cancelled": False,
             "saved_path": saved_to,
@@ -714,11 +770,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 with app._lock:
                     if not app.destroy_window or body.get("tabs") != app.get_tabs_state():
                         raise PDFEngineError("文件狀態已變更，請重新確認。")
-                    if not body.get("discard") and any(s.dirty for s in app.tabs.values()):
+                    if body.get("discard") is not True and any(s.dirty for s in app.tabs.values()):
                         raise PDFEngineError("還有文件尚未儲存。")
                     if body.get("update"):
-                        if body.get("discard") or any(s.dirty for s in app.tabs.values()):
-                            raise PDFEngineError("請先儲存文件再安裝更新。")
+                        # A failed launch must keep the window, changes and recovery drafts intact.
                         app.updates.request("apply", body["update"], True)
                     for current in app.tabs.values():
                         try:
@@ -740,6 +795,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         # --- Keep-alive heartbeat & graceful shutdown for standalone app window ---
         if path == "/api/heartbeat":
             self.app_state.last_heartbeat = time.time()
+            self.app_state.prune_downloads()
             return {"ok": True}
 
         if path == "/api/shutdown":
@@ -791,18 +847,16 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/download/save_as":
             dl_id = str(body.get("download_id") or "").strip()
-            with self.app_state._lock:
-                entry = self.app_state.downloads.get(dl_id)
-            if not entry or not entry[0].is_file():
-                raise PDFEngineError("找不到可儲存的檔案，請重新執行轉換。")
-            file_path, filename, mime = entry
-            return self._save_or_download(
-                file_path,
-                filename,
-                target_path=body.get("target_path"),
-                mime=mime,
-                use_native_save_dialog=bool(body.get("use_dialog", True)),
-            )
+            with self.app_state.use_download(dl_id) as entry:
+                if not entry or not entry[0].is_file():
+                    raise PDFEngineError("找不到可儲存的檔案，請重新執行轉換。")
+                file_path, filename, mime = entry
+                return self._save_or_download(
+                    file_path, filename, download_id=dl_id,
+                    target_path=body.get("target_path"),
+                    mime=mime,
+                    use_native_save_dialog=bool(body.get("use_dialog", True)),
+                )
 
         if path == "/api/dialogs/pick_merge_files":
             picker = self.app_state.native_dialogs.get("open_merge_files")
@@ -1006,8 +1060,6 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     self.app_state.workspace.delete(session.recovery_id)
                 if res.get("saved_path"):
                     self.app_state.workspace.remember(res["saved_path"])
-            elif res.get("cancelled"):
-                out_tmp.unlink(missing_ok=True)
             res["document"] = session.get_state()
             return res
 
@@ -1044,7 +1096,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"merge_queue": queue.clear()}
 
         if path == "/api/merge/execute":
-            entries = queue.get_file_entries()
+            entries = self.request_resources.enter_context(queue.borrow_files())
             if not entries:
                 raise PDFEngineError("合併清單目前是空的，請先加入檔案。")
             file_paths = [p for p, _ in entries]
@@ -1148,6 +1200,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
+            if res.get("cancelled"):
+                return res
             if body.get("open_in_new_tab"):
                 res["document"] = self.app_state.open_in_new_tab(out_tmp, display_name=default_name, mark_dirty=True)
             elif preview_only or body.get("apply_to_session"):

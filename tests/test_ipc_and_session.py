@@ -250,3 +250,37 @@ def test_stage_cleanup_and_failed_open_preserve_original(tmp_path):
         assert source.read_bytes() == original
     finally:
         session.close()
+
+
+def test_clear_queue_only_removes_idle_uploads(tmp_path):
+    queue = MergeQueue(staging_dir=tmp_path / "staging")
+    original = _make_pdf(tmp_path / "staging" / "original.pdf")
+    queue.add_paths([original])
+    upload = queue.add_uploaded_file("copy.pdf", original.read_bytes())["items"][-1]
+    copy = Path(upload["path"])
+    with queue.borrow_files() as entries:
+        assert len(entries) == 2
+        queue.remove(upload["id"])
+        queue.clear()
+        assert original.exists() and copy.exists()
+    assert original.exists() and not copy.exists()
+
+
+def test_log_rotation_bounds(tmp_path, monkeypatch):
+    import logging
+    from unittest.mock import patch
+    from foldpdf import main
+
+    monkeypatch.setattr(main, "get_runtime_dir", lambda: tmp_path)
+    with patch.object(logging, "basicConfig") as configure:
+        path = main._setup_logging()
+    handler = configure.call_args.kwargs["handlers"][0]
+    try:
+        assert handler.maxBytes == 2 * 1024 * 1024 and handler.backupCount == 3
+        handler.maxBytes = 100
+        for n in range(10):
+            handler.handle(logging.makeLogRecord({"msg": str(n) + "x" * 60, "levelno": logging.INFO}))
+        assert len(list(path.parent.glob("foldpdf.log*"))) == 4
+        assert path.read_text().startswith("9")
+    finally:
+        handler.close()

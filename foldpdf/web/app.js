@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.6",
+    version: "0.9.7",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -908,6 +908,7 @@
     img.dataset.loaded = "1";
     img.dataset.retry = "0";
     img.onerror = async () => {
+      if (!img.isConnected || !img.dataset.loaded) return;
       if (img.dataset.retry === "0") {
         img.dataset.retry = "1";
         img.src = `${url}&r=${Date.now()}`;
@@ -945,11 +946,6 @@
     const items = [...$("reader-pages-stack").querySelectorAll(".reader-page-item")];
     const targetIdx = items.findIndex((el) => el.dataset.uid === targetPage.uid);
     if (targetIdx < 0) return;
-
-    // Eagerly load target page and immediate neighbors before scrolling
-    for (let i = Math.max(0, targetIdx - 1); i <= Math.min(items.length - 1, targetIdx + 1); i++) {
-      loadReaderPageImage(items[i].querySelector("img"));
-    }
 
     state.suppressScrollSyncUntil = Date.now() + (smooth ? 480 : 120);
     items[targetIdx].scrollIntoView({
@@ -1074,10 +1070,7 @@
         activeWrapEl = wrap;
       }
 
-      // Eagerly render active page and its immediate neighbors so first paint is instant
-      if (Math.abs(idx - activeIdx) <= 2) {
-        loadReaderPageImage(img);
-      }
+      if (idx === activeIdx) loadReaderPageImage(img);
 
       frag.appendChild(item);
     });
@@ -1087,23 +1080,23 @@
 
     if ("IntersectionObserver" in window) {
       state.readerObserver = new IntersectionObserver(
-        (entries) => {
+        (entries, observer) => {
+          if (observer !== state.readerObserver) return;
           for (const entry of entries) {
+            // Release only the page bitmap. Keep the layout, edit layer and source URL.
+            const img = entry.target.querySelector(".preview-canvas-wrap > img");
             if (entry.isIntersecting) {
-              const img = entry.target.querySelector("img");
               loadReaderPageImage(img);
-              state.readerObserver.unobserve(entry.target);
+            } else if (img?.dataset.loaded) {
+              img.onerror = null;
+              img.removeAttribute("src");
+              delete img.dataset.loaded;
             }
           }
         },
-        { root: container, rootMargin: "900px 0px", threshold: 0.01 }
+        { root: container, rootMargin: "900px 0px", threshold: 0 }
       );
-      stack.querySelectorAll(".reader-page-item").forEach((el) => {
-        const img = el.querySelector("img");
-        if (img && img.dataset.loaded !== "1") {
-          state.readerObserver.observe(el);
-        }
-      });
+      for (const item of stack.children) state.readerObserver.observe(item);
     } else {
       stack.querySelectorAll("img").forEach(loadReaderPageImage);
     }
@@ -1585,7 +1578,7 @@
 
   async function syncServerState(initial = false) {
     try {
-      const data = await apiGet("/api/state");
+      const data = await apiGet(initial ? "/api/state" : `/api/state?since=${state.lastEventSeq}`);
       if (initial) {
         syncTabsFromPayload(data);
         applyMergeQueue(data.merge_queue);

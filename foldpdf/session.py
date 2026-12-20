@@ -9,6 +9,7 @@ import tempfile
 import threading
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -503,6 +504,8 @@ class MergeQueue:
         self.staging_dir = staging_dir or Path(tempfile.mkdtemp(prefix="foldpdf_queue_"))
         self.staging_dir.mkdir(parents=True, exist_ok=True)
         self.items: list[dict[str, Any]] = []
+        self._uploads: set[Path] = set()
+        self._merges = 0
         self.incoming_seq: int = 0
         self.last_incoming_mode: str = ""
 
@@ -578,11 +581,41 @@ class MergeQueue:
         if ext not in SUPPORTED_MERGE_EXTS:
             raise PDFEngineError(f"不支援的合併格式：{safe_name}")
         staged = self.staging_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
-        staged.write_bytes(data)
-        with self._lock:
+        try:
+            staged.write_bytes(data)
             item = self._build_item(staged, display_name=safe_name)
+        except Exception:
+            staged.unlink(missing_ok=True)
+            raise
+        with self._lock:
+            self._uploads.add(staged)
             self.items.append(item)
             return self.get_state()
+
+    def _release_uploads(self) -> None:
+        if self._merges or not self._uploads:
+            return
+        retained = {it["path"] for it in self.items}
+        for path in self._uploads.copy():
+            if str(path.resolve()) not in retained:
+                try:
+                    path.unlink(missing_ok=True)
+                    self._uploads.remove(path)
+                except OSError:
+                    pass  # Retry after the next queue change or at shutdown.
+
+    @contextmanager
+    def borrow_files(self):
+        # A concurrent remove/clear must not invalidate a running conversion.
+        with self._lock:
+            entries = self.get_file_entries()
+            self._merges += 1
+        try:
+            yield entries
+        finally:
+            with self._lock:
+                self._merges -= 1
+                self._release_uploads()
 
     def reorder(self, ordered_ids: Sequence[str]) -> dict[str, Any]:
         with self._lock:
@@ -605,11 +638,13 @@ class MergeQueue:
     def remove(self, item_id: str) -> dict[str, Any]:
         with self._lock:
             self.items = [it for it in self.items if it["id"] != item_id]
+            self._release_uploads()
             return self.get_state()
 
     def clear(self) -> dict[str, Any]:
         with self._lock:
             self.items.clear()
+            self._release_uploads()
             return self.get_state()
 
     def get_file_paths(self) -> list[str]:
