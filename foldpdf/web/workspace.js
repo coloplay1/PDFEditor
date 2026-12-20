@@ -215,7 +215,8 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openP
   const dirtyTabs = () => state.tabs.filter(t => t.dirty || Editor.pending(t.tab_id).total);
   const dialog = $("exit-dialog");
   let showing = false, closingTabs = false, bulkSaving = false;
-  let confirmedTabs = [], pendingUpdate = null;
+  const normalHint = $("exit-hint").textContent;
+  let confirmedTabs = [], pendingUpdate = null, discardSnapshot;
 
   async function saveAll() {
     if (bulkSaving || isBusy()) return false;
@@ -248,24 +249,34 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openP
       return;
     }
     await writes;
+    // A new document or revision must be confirmed again before discarding.
+    const tabs = discard ? discardSnapshot : state.tabs;
+    if (discard && JSON.stringify(tabs) !== JSON.stringify(state.tabs)) {
+      throw new Error("文件狀態已變更，請重新確認。");
+    }
     exiting = true;
-    try { await send("exit", { tabs: state.tabs, discard, update: pendingUpdate }); }
+    try { await send("exit", { tabs, discard, update: pendingUpdate }); }
     catch (err) { exiting = false; throw err; }
   }
   async function requestExit(tabsOnly = false, update = null) {
     if (exiting || showing || bulkSaving || isBusy()) return;
     pendingUpdate = update;
-    $("exit-discard").hidden = !!update;
+    dialog.classList.toggle("updating", !!update);
+    $("exit-discard").textContent = update ? "不儲存並更新" : "全部放棄";
+    $("exit-hint").textContent = update
+      ? "選「不儲存並更新」會放棄上列文件未儲存的變更，並移除其復原草稿。若選擇全部儲存，取消任一存檔就會停止更新。"
+      : normalHint;
     $("exit-save").textContent = update ? "全部儲存並更新" : "全部儲存";
     closingTabs = tabsOnly;
     confirmedTabs = state.tabs.map(t => t.tab_id);
-    $("exit-title").textContent = update ? "儲存所有變更後再重新啟動並更新？" : tabsOnly ? "關閉所有分頁前要儲存變更嗎？" : "要在離開 FoldPDF 前儲存變更嗎？";
+    $("exit-title").textContent = update ? "重新啟動並更新前，要儲存變更嗎？" : tabsOnly ? "關閉所有分頁前要儲存變更嗎？" : "要在離開 FoldPDF 前儲存變更嗎？";
     showing = true;
     try {
       if (!tabsOnly) await send("exit", { cancel: true });
       Editor.finishInline();
       const tabs = dirtyTabs();
       if (!tabs.length) return await finishExit();
+      discardSnapshot = state.tabs.map(t => ({ ...t }));
       $("exit-list").replaceChildren(...tabs.map(t => {
         const li = document.createElement("li");
         const marks = Editor.pending(t.tab_id).redactions;

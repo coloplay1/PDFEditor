@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.6</span>
+        <span class="muted" id="app-version">v0.9.7</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -1075,10 +1075,10 @@
       <button class="btn btn-primary" id="tools-save">完成</button>
     </div>
   </dialog>
-  <dialog id="exit-dialog" class="modal-card" aria-labelledby="exit-title">
+  <dialog id="exit-dialog" class="modal-card" aria-labelledby="exit-title" aria-describedby="exit-hint">
     <h3 id="exit-title">要在離開 FoldPDF 前儲存變更嗎？</h3>
     <ul id="exit-list"></ul>
-    <p class="muted">首次儲存的文件會依序詢問儲存位置。取消任一存檔會停止關閉，放棄則會移除這些文件的復原草稿。</p>
+    <p class="muted" id="exit-hint">首次儲存的文件會依序詢問儲存位置。取消任一存檔會停止關閉，放棄則會移除這些文件的復原草稿。</p>
     <div class="modal-actions">
       <button class="btn btn-secondary" id="exit-cancel" autofocus>取消</button>
       <button class="btn btn-secondary btn-danger-text" id="exit-discard">全部放棄</button>

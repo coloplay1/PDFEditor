@@ -264,3 +264,31 @@ def test_print_snapshot_isolation(tmp_path: Path):
                 assert not path.exists()
         finally:
             server.stop()
+
+
+def test_update_discard_rejects_stale_tabs_and_preserves_draft_if_launch_fails():
+    from foldpdf.updates import UpdateError
+    import pytest
+    server = FoldPDFServer()
+    state = server.app_state
+    state.destroy_window = threading.Event().set
+    server.start()
+    try:
+        state.session.insert_blank_page()
+        tabs = state.get_tabs_state()
+        state.session.insert_blank_page()
+        assert state.workspace.checkpoint(state.session, {"revision": state.session.revision}) == "saved"
+        folder = state.workspace.backups / state.session.recovery_id
+        with patch.object(state.updates, "request", side_effect=UpdateError("failed")) as apply:
+            for stale, discard in [(tabs, True), (state.get_tabs_state(), False), (state.get_tabs_state(), "true")]:
+                with pytest.raises(urllib.error.HTTPError) as exc:
+                    post(server, "workspace/exit", tabs=stale, discard=discard, update="id")
+                assert exc.value.code == 400
+            apply.assert_not_called()
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                post(server, "workspace/exit", tabs=state.get_tabs_state(), discard=True, update="id")
+            assert exc.value.code == 400
+            apply.assert_called_once_with("apply", "id", True)
+        assert folder.exists() and state.session.dirty and not state.exit_allowed.is_set()
+    finally:
+        server.stop()

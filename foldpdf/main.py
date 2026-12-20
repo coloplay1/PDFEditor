@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import shutil
 import subprocess
@@ -31,7 +32,9 @@ def _setup_logging() -> Path:
     log_dir = get_runtime_dir() / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / "foldpdf.log"
-    handlers: list[logging.Handler] = [logging.FileHandler(log_file, encoding="utf-8")]
+    handlers: list[logging.Handler] = [
+        RotatingFileHandler(log_file, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8", delay=True)
+    ]
     if sys.stderr is not None:
         handlers.append(logging.StreamHandler(sys.stderr))
     logging.basicConfig(
@@ -493,9 +496,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         return run_cli_worker(args.office_convert_worker)
 
-    _setup_logging()
-
     if args.check_webview:
+        _setup_logging()
         return _check_webview_packaging()
 
     mode, initial_paths = _resolve_initial_intent(args)
@@ -522,6 +524,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         # We are the sole primary instance: remove any stale instance.json before booting server
         clear_instance_info()
 
+    # A forwarding process must not hold the main log open during Windows rotation.
+    _setup_logging()
     from .server import FoldPDFAppState, FoldPDFServer
     from .win_dialogs import build_native_dialogs
 

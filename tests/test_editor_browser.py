@@ -402,6 +402,14 @@ def test_organize_long_document(tmp_path, monkeypatch):
             loc = page.locator
             expect(loc("#status-size")).to_have_text("141 × 212 mm")
             expect(loc("#status-bytes")).to_contain_text("KB")
+            images = loc("#reader-pages-stack .preview-canvas-wrap > img")
+            for index in (0, 40, 100, 170, 0):
+                images.nth(index).evaluate("e => e.scrollIntoView({block:'center',behavior:'instant'})")
+                page.wait_for_function("""i => {
+                    const pages = document.querySelectorAll('#reader-pages-stack .preview-canvas-wrap > img');
+                    return pages[i].naturalWidth > 0 && !pages[i ? 0 : 170].hasAttribute("src") &&
+                        [...pages].filter(img => img.hasAttribute('src')).length < 12;
+                }""", arg=index)
             page.click("#btn-toggle-organize")
             expect(loc("#org-rot-r")).to_be_disabled()
             cards = loc(".org-card")
@@ -1002,6 +1010,11 @@ def test_new_tab_button_and_shortcuts():
             page.goto(server.start())
             loc = page.locator
             plus = loc("#btn-new-tab")
+            assert plus.evaluate("""e => {
+                const bar = getComputedStyle(e, '::before');
+                return bar.width === '1px' && bar.height === '16px' &&
+                    bar.backgroundColor !== 'rgba(0, 0, 0, 0)' && bar.pointerEvents === 'none';
+            }""")
             tabs = loc("#doc-tabs-strip .doc-tab")
             plus.click()
             expect(tabs).to_have_count(1)
