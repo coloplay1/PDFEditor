@@ -4,6 +4,12 @@
 
 # FoldPDF
 
+<p>
+  <a href="https://github.com/coloplay1/PDFEditor/releases/latest"><img src="https://img.shields.io/github/v/release/coloplay1/PDFEditor?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=00B8A5" alt="最新版本" /></a>
+  <a href="https://github.com/coloplay1/PDFEditor/releases"><img src="https://img.shields.io/github/downloads/coloplay1/PDFEditor/total?label=%E7%B8%BD%E4%B8%8B%E8%BC%89%E6%AC%A1%E6%95%B8&color=00695F" alt="總下載次數" /></a>
+  <a href="https://github.com/coloplay1/PDFEditor/releases/latest"><img src="https://img.shields.io/github/downloads/coloplay1/PDFEditor/latest/total?label=%E6%9C%80%E6%96%B0%E7%89%88%E4%B8%8B%E8%BC%89&color=0B2239" alt="最新版下載次數" /></a>
+</p>
+
 **輕量、專業、高效率的 Windows 11 風格離線 PDF 編輯與資料夾批次合併工具**（商用安全開源授權、支援深淺色模式、零檔案外傳）
 
 ---
@@ -17,7 +23,7 @@
 | **安裝版（推薦）** | 一般同仁使用：安裝精靈自動固定路徑、建立桌面捷徑，並**自動啟用檔案總管右鍵選單**（不需管理員權限） | **[下載 FoldPDF-Setup.exe](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Setup.exe)** |
 | **免安裝綠色版** | 習慣免安裝或 IT 備用：解壓縮後直接雙擊 `FoldPDF.exe` 即可開啟獨立桌面視窗 | **[下載 FoldPDF-win64-portable.zip](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-win64-portable.zip)** |
 
-* **[查看所有歷史版本與更新紀錄（Releases）](https://github.com/coloplay1/PDFEditor/releases)**
+* **[查看所有歷史版本與更新紀錄（Releases）](https://github.com/coloplay1/PDFEditor/releases)** · **[各版本下載次數統計](https://somsubhra.github.io/github-release-stats/?username=coloplay1&repository=PDFEditor)**
 
 ### 右鍵選單快速使用
 安裝完成後（或免安裝版於「**設定與整合**」一鍵啟用後）：
@@ -26,6 +32,13 @@
 * 一次選取超過 15 個檔案時，按右鍵 → **傳送到 → FoldPDF 合併成 PDF**，或直接對整個資料夾按右鍵 → **在 FoldPDF 中合併資料夾內檔案...**
 
 ---
+
+## v0.9.14 更新重點
+
+**[v0.9.14 Office 風格「檔案 → 進階…」效能與資源管理視窗](RELEASE-0.9.14.md)**
+
+- **高資源功能自由開關**：新增類似 Office 的「檔案 → 進階…」獨立設定視窗，支援停用／卸載離線 OCR 引擎（RapidOCR）、切換省記憶體預覽模式（快取降為 20 張／16 MiB 並停用高 DPI 倍頻算圖）、停用左側縮圖預覽、關閉閱讀模式文字選取層、調整歷史紀錄步數上限（40／10／1 步）與跳過啟動展開動畫。
+- **即時資源狀態與一鍵釋放**：即時顯示頁面快取、OCR 引擎載入狀態與本機復原草稿佔用，提供「立即釋放記憶體與快取」與「還原預設值」。
 
 ## v0.9.13 更新重點
 

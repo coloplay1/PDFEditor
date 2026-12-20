@@ -8,13 +8,31 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   let key, timer, truncated, serial = 0, hits = [], current = -1, busy = false;
   const percent = n => n * 100 + "%";
 
+  function textLayerEnabled() {
+    return state.advanced?.readerTextLayer !== false;
+  }
+
   function unload(wrap) {
     const layer = wrap.querySelector(".reader-text");
     if (layer && !window.getSelection()?.containsNode(layer, true)) layer.remove();
     wrap.querySelectorAll(".find-hit").forEach(el => el.remove());
   }
 
+  function setTextLayerEnabled(enabled) {
+    if (!enabled) {
+      stack.querySelectorAll(".reader-text").forEach(el => el.remove());
+      return;
+    }
+    stack.querySelectorAll(".preview-canvas-wrap").forEach(wrap => {
+      const img = wrap.querySelector(":scope > img");
+      if (img?.dataset.loaded && !wrap.querySelector(".reader-text")) {
+        load(wrap);
+      }
+    });
+  }
+
   async function load(wrap) {
+    if (!textLayerEnabled()) return;
     const uid = wrap.dataset.uid;
     if (!uid || wrap.querySelector(".reader-text")) return;
     const layer = document.createElement("div");
@@ -22,7 +40,10 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     wrap.append(layer);
     try {
       const data = scans.get(uid) || await apiGet("/api/doc/page/" + encodeURIComponent(uid) + "/reader_text");
-      if (!layer.isConnected) return;
+      if (!layer.isConnected || !textLayerEnabled()) {
+        layer.remove();
+        return;
+      }
       const w = parseFloat(wrap.style.width), h = parseFloat(wrap.style.height);
       const rotate = data.rotation;
       const width = rotate % 180 ? h : w, height = rotate % 180 ? w : h;
@@ -322,5 +343,5 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     reset();
     if (input.value.trim()) timer = setTimeout(find, 300);
   };
-  return { sync, load, unload, paint, handleKey };
+  return { sync, load, unload, paint, handleKey, setTextLayerEnabled };
 };

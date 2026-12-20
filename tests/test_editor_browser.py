@@ -2287,3 +2287,100 @@ def test_unified_document_and_draft_history_timeline(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_file_advanced_options_dialog_and_resource_controls(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    source = tmp_path / "advanced-demo.pdf"
+    c = Canvas(str(source), pagesize=(500, 620))
+    c.drawString(48, 520, "Advanced Options Page One")
+    c.showPage()
+    c.drawString(48, 520, "Advanced Options Page Two")
+    c.save()
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-text").first).to_be_attached()
+
+            # Open Office-style File -> Advanced dialog.
+            page.click("#file-button")
+            page.click("#file-advanced")
+            expect(loc("#advanced-dialog")).to_be_visible()
+            expect(loc("#adv-stat-cache")).to_contain_text("上限 64 MB")
+            expect(loc("#adv-stat-ocr")).not_to_have_text("檢查中…")
+
+            # Disable resource-heavy features and switch to low-memory / 1-step history.
+            loc("#adv-ocr-enabled").uncheck()
+            loc("#adv-low-mem").check()
+            loc("#adv-disable-thumbs").check()
+            loc("#adv-reader-text").uncheck()
+            loc("#adv-history-limit").select_option("1")
+            loc("#adv-reduced-motion").check()
+            loc("#adv-skip-splash").check()
+            with page.expect_response("**/api/workspace/settings"):
+                page.click("#adv-save")
+            expect(loc("#advanced-dialog")).to_be_hidden()
+
+            # Reader text layer is removed immediately.
+            expect(loc(".reader-text")).to_have_count(0)
+
+            # Left thumbnail pane uses lightweight text list with zero thumbnail <img> elements.
+            page.click("#btn-toggle-left")
+            expect(loc(".thumb-disabled-banner")).to_be_visible()
+            expect(loc("#thumb-list img")).to_have_count(0)
+            expect(loc("#thumb-list .thumb-item")).to_have_count(2)
+
+            # OCR drawer reflects disabled state.
+            page.click('#tool-rail-list [data-open-drawer="ocr"]')
+            expect(loc("#btn-run-ocr")).to_be_disabled()
+            expect(loc("#btn-run-ocr")).to_contain_text("停用")
+
+            # Settings drawer syncs reduced motion and exposes shortcut button.
+            page.click("#btn-open-settings")
+            expect(loc("#chk-reduced-motion")).to_be_checked()
+            expect(loc("#info-ocr")).to_contain_text("停用")
+
+            # Reload preserves all Advanced settings and skips splash immediately.
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-text")).to_have_count(0)
+            page.click("#file-button")
+            page.click("#file-advanced")
+            expect(loc("#advanced-dialog")).to_be_visible()
+            expect(loc("#adv-ocr-enabled")).not_to_be_checked()
+            expect(loc("#adv-low-mem")).to_be_checked()
+            expect(loc("#adv-disable-thumbs")).to_be_checked()
+            expect(loc("#adv-reader-text")).not_to_be_checked()
+            expect(loc("#adv-history-limit")).to_have_value("1")
+            expect(loc("#adv-skip-splash")).to_be_checked()
+            expect(loc("#adv-stat-cache")).to_contain_text("上限 16 MB")
+            expect(loc("#adv-stat-ocr")).to_have_text("已停用（未載入）")
+
+            # Release memory button clears preview cache and updates status text.
+            with page.expect_response("**/api/workspace/release_memory"):
+                page.click("#adv-release-mem")
+            expect(loc("#adv-release-status")).to_contain_text("已清空預覽快取")
+            expect(loc("#adv-stat-cache")).to_contain_text("0 張")
+
+            # Reset defaults and save restores OCR, text layer, and thumbnails.
+            page.click("#adv-reset")
+            with page.expect_response("**/api/workspace/settings"):
+                page.click("#adv-save")
+            expect(loc("#advanced-dialog")).to_be_hidden()
+            expect(loc(".reader-text").first).to_be_attached()
+            page.click('#tool-rail-list [data-open-drawer="ocr"]')
+            expect(loc("#btn-run-ocr")).to_be_enabled()
+            browser.close()
+    finally:
+        server.stop()

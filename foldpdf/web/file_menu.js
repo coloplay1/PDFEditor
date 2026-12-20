@@ -1,6 +1,6 @@
 /* Desktop File menu and snapshot-based print preview. */
 window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspace, applyDocState,
-  openNativeOrBrowserFile, openRecent, openRightDrawer, requestCloseDocTab,
+  openNativeOrBrowserFile, openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab,
   reopenTab, canReopen, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions }) {
   const $ = id => document.getElementById(id);
   const trigger = $("file-button"), menu = $("file-menu"), sub = $("file-sub");
@@ -60,6 +60,8 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     ["print", "列印…", "Ctrl+P", printCurrentDocument, hasDoc],
     ["info", "文件資訊", "Ctrl+D", properties, hasDoc],
     ["reveal", "開啟檔案所在位置", "", reveal, canReveal],
+    null,
+    ["advanced", "進階…", "", () => openAdvancedDialog?.()],
     null,
     ["reopen", "重新開啟已關閉分頁", "Ctrl+Shift+T", reopenTab, canReopen],
     ["close", "關閉目前文件", "Ctrl+W", () => requestCloseDocTab(state.activeTabId), hasDoc],
@@ -251,10 +253,17 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     picker.hidden = !choosing;
     if (choosing && !pageButtons.childElementCount) renderWordPicker();
     wordRange.hidden = wordScope.value !== "custom";
+    const ocrEnabled = state.advanced?.ocrEnabled !== false;
     $("word-scan").hidden = $("word-layout").checked;
+    const wordOcr = $("word-ocr");
+    if (wordOcr) {
+      wordOcr.disabled = !ocrEnabled;
+      if (!ocrEnabled) wordOcr.checked = false;
+    }
     $("word-hint").textContent = $("word-layout").checked
       ? "包含目前的文字修改、批註和簽名。全程在本機轉換。"
-      : "保留文字修改。無法辨識或有未儲存圖形批註、簽名的頁面會以圖片保留。原 PDF 的隱藏文字可能被擷取，分享前請核對。";
+      : "保留文字修改。無法辨識或有未儲存圖形批註、簽名的頁面會以圖片保留。原 PDF 的隱藏文字可能被擷取，分享前請核對。"
+        + (ocrEnabled ? "" : "（離線 OCR 已在「檔案 → 進階」中停用）");
     $("word-count").textContent = "共 " + count + " 頁";
     wordStatus.textContent = count ? "" : choosing ? "請至少選取一頁。" : "請輸入有效頁碼（1–" + input.count + "）。";
     wordGo.disabled = !count;

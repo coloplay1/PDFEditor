@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import gc
 import io
 import math
 import re
@@ -89,6 +90,21 @@ def _get_ocr_engine() -> Any:
             engine_class = _offline_ocr_class()
             _OCR_ENGINE = engine_class(params={**_ocr_models(), "Global.log_level": "error"})
         return _OCR_ENGINE
+
+
+def is_ocr_loaded() -> bool:
+    with _OCR_LOCK:
+        return _OCR_ENGINE is not None
+
+
+def unload_ocr_engine() -> bool:
+    global _OCR_ENGINE
+    with _OCR_LOCK:
+        was_loaded = _OCR_ENGINE is not None
+        _OCR_ENGINE = None
+    if was_loaded:
+        gc.collect()
+    return was_loaded
 
 
 def _ocr_lines(image: Image.Image):

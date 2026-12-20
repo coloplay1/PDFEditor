@@ -79,6 +79,53 @@ class DocumentSession:
         self._history_trimmed: bool = False
         self._render_cache: OrderedDict[tuple[str, float, int], bytes] = OrderedDict()
 
+    @property
+    def max_history(self) -> int:
+        return self.MAX_HISTORY
+
+    @property
+    def max_render_cache(self) -> int:
+        return self.MAX_RENDER_CACHE
+
+    @property
+    def max_render_bytes(self) -> int:
+        return self.MAX_RENDER_BYTES
+
+    def apply_limits(
+        self,
+        *,
+        max_history: Optional[int] = None,
+        max_render_cache: Optional[int] = None,
+        max_render_bytes: Optional[int] = None,
+    ) -> None:
+        with self._lock:
+            if max_history is not None:
+                self.MAX_HISTORY = max(1, int(max_history))
+                while len(self._history) > self.MAX_HISTORY + 1:
+                    if self._history_index > 0:
+                        self._history.pop(0)
+                        self._history_index -= 1
+                        self._history_trimmed = True
+                    else:
+                        self._history.pop()
+            if max_render_cache is not None:
+                self.MAX_RENDER_CACHE = max(1, int(max_render_cache))
+            if max_render_bytes is not None:
+                self.MAX_RENDER_BYTES = max(1024 * 1024, int(max_render_bytes))
+            size = sum(map(len, self._render_cache.values()))
+            while (
+                len(self._render_cache) > self.MAX_RENDER_CACHE
+                or size > self.MAX_RENDER_BYTES
+            ):
+                size -= len(self._render_cache.popitem(last=False)[1])
+
+    def cache_stats(self) -> dict[str, int]:
+        with self._lock:
+            return {
+                "items": len(self._render_cache),
+                "bytes": sum(map(len, self._render_cache.values())),
+            }
+
     def release_previews(self) -> None:
         with self._lock:
             self._render_cache.clear()
@@ -158,7 +205,7 @@ class DocumentSession:
                 "time": self._now_label(),
             }
         )
-        while len(self._history) > self.MAX_HISTORY + 1:
+        while len(self._history) > self.max_history + 1:
             self._history.pop(0)
             self._history_trimmed = True
         self._history_index = len(self._history) - 1
@@ -520,12 +567,12 @@ class DocumentSession:
             )
 
         with self._lock:
-            if cache is self._render_cache and len(png) <= self.MAX_RENDER_BYTES:
+            if cache is self._render_cache and len(png) <= self.max_render_bytes:
                 cache[cache_key] = png
                 cache.move_to_end(cache_key)
-                # At most 81 entries. Recount to handle concurrent duplicate renders.
+                # Recount to handle concurrent duplicate renders.
                 size = sum(map(len, cache.values()))
-                while len(cache) > self.MAX_RENDER_CACHE or size > self.MAX_RENDER_BYTES:
+                while len(cache) > self.max_render_cache or size > self.max_render_bytes:
                     size -= len(cache.popitem(last=False)[1])
         return png
 
