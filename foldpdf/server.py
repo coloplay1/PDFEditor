@@ -155,20 +155,17 @@ class FoldPDFAppState:
         with self._lock:
             items: list[dict[str, Any]] = []
             for tid, sess in self.tabs.items():
-                st = sess.get_state()
-                if not st["has_document"]:
-                    continue
-                items.append(
-                    {
-                        "tab_id": tid,
-                        "revision": st["revision"],
-                        "doc_name": st["doc_name"] or "未命名.pdf",
-                        "page_count": st["page_count"],
-                        "dirty": bool(st["dirty"]),
-                        "active": tid == self.active_tab_id,
-                    }
-                )
+                summary = sess.tab_summary()
+                if summary["page_count"]:
+                    items.append({"tab_id": tid, **summary, "active": tid == self.active_tab_id})
             return items
+
+    def _activate_tab(self, tab_id: str) -> None:
+        # Called with the app lock held. Keep undo history but drop cached PNG previews.
+        old = self.tabs.get(self.active_tab_id)
+        if old is not None and tab_id != self.active_tab_id:
+            old.release_previews()
+        self.active_tab_id = tab_id
 
     def open_in_new_tab(
         self,
@@ -180,7 +177,7 @@ class FoldPDFAppState:
     ) -> dict[str, Any]:
         with self._lock:
             cur = self.session
-            if not cur.get_state()["has_document"]:
+            if not cur.tab_summary()["page_count"]:
                 st = cur.open_path(path, password=password, display_name=display_name)
                 if not display_name and not mark_dirty:
                     self.workspace.remember(path)
@@ -201,13 +198,13 @@ class FoldPDFAppState:
                 raise
             new_tid = f"tab_{uuid.uuid4().hex[:8]}"
             self.tabs[new_tid] = new_sess
-            self.active_tab_id = new_tid
+            self._activate_tab(new_tid)
             return st
 
     def open_bytes_in_new_tab(self, data: bytes, filename: str, *, password: str = "") -> dict[str, Any]:
         with self._lock:
             cur = self.session
-            if not cur.get_state()["has_document"]:
+            if not cur.tab_summary()["page_count"]:
                 return cur.open_bytes(data, filename, password=password)
             new_sess = DocumentSession()
             try:
@@ -217,14 +214,14 @@ class FoldPDFAppState:
                 raise
             new_tid = f"tab_{uuid.uuid4().hex[:8]}"
             self.tabs[new_tid] = new_sess
-            self.active_tab_id = new_tid
+            self._activate_tab(new_tid)
             return st
 
     def switch_tab(self, tab_id: str) -> dict[str, Any]:
         with self._lock:
             if tab_id not in self.tabs:
                 raise PDFEngineError("找不到指定的分頁。")
-            self.active_tab_id = tab_id
+            self._activate_tab(tab_id)
             return self.tabs[tab_id].get_state()
 
     def close_tab(self, tab_id: Optional[str] = None) -> dict[str, Any]:
@@ -242,7 +239,7 @@ class FoldPDFAppState:
             remaining = list(self.tabs.keys())
             if self.active_tab_id == target:
                 next_idx = max(0, min(idx - 1, len(remaining) - 1))
-                self.active_tab_id = remaining[next_idx]
+                self._activate_tab(remaining[next_idx])
             return self.session.get_state()
 
     def close(self) -> None:
@@ -296,6 +293,19 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
+
+    def _send_file(self, path: Path, mime: str, disposition: str) -> None:
+        with path.open("rb") as source:
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(os.fstat(source.fileno()).st_size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Disposition", disposition)
+            self.end_headers()
+            try:
+                shutil.copyfileobj(source, self.wfile, length=256 * 1024)
+            except ConnectionError:
+                return  # The client closed the preview or cancelled a download.
 
     def _send_json(self, obj: Any, status: int = 200) -> None:
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -492,11 +502,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/doc/inline.pdf":
                 snap = self.app_state.session.materialize_temp_pdf()
-                self._send_bytes(
-                    snap.read_bytes(),
-                    "application/pdf",
-                    extra_headers={"Content-Disposition": "inline; filename=\"FoldPDF_preview.pdf\""},
-                )
+                try:
+                    self._send_file(snap, "application/pdf", 'inline; filename="FoldPDF_preview.pdf"')
+                finally:
+                    snap.unlink(missing_ok=True)
                 return
 
             if path == "/api/doc/print_image":
@@ -523,13 +532,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     return
                 file_path, filename, mime = entry
                 quoted = urllib.parse.quote(filename)
-                self._send_bytes(
-                    file_path.read_bytes(),
-                    mime,
-                    extra_headers={
-                        "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
-                    },
-                )
+                self._send_file(file_path, mime, f"attachment; filename*=UTF-8''{quoted}")
                 return
 
             self._send_json({"error": "未知的 API 路徑"}, status=404)
@@ -701,7 +704,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     if not session.pages:
                         session.close()
                     else:
-                        app.active_tab_id = f"tab_{uuid.uuid4().hex[:8]}"
+                        app._activate_tab(f"tab_{uuid.uuid4().hex[:8]}")
                     app.tabs[app.active_tab_id] = restored
                     return {"document": restored.get_state(), "edits": edits}
             if path == "/api/workspace/exit":
@@ -854,7 +857,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             with app._lock:
                 names = {s.doc_name.casefold() for s in app.tabs.values() if s.pages}
                 if app.session.pages:
-                    app.active_tab_id = "tab_" + uuid.uuid4().hex[:8]
+                    app._activate_tab("tab_" + uuid.uuid4().hex[:8])
                     app.tabs[app.active_tab_id] = DocumentSession()
                 name = "未命名文件.pdf"
                 number = 1
@@ -1101,10 +1104,31 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 use_native_save_dialog=bool(body.get("use_dialog", False)),
             )
 
+        # --- Windows shell integration ---
+        if path == "/api/shell/install_sendto":
+            return install_sendto()
+        if path == "/api/shell/uninstall_sendto":
+            return uninstall_sendto()
+        if path == "/api/shell/install_context_menu":
+            return install_context_menu()
+        if path == "/api/shell/uninstall_context_menu":
+            return uninstall_context_menu()
+
+        if path.startswith("/api/tools/"):
+            # Inputs and intermediates are private to this request. Downloadable
+            # results stay in export_dir and survive the end of the request.
+            with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as folder:
+                return self._file_tool(path, body, session, Path(folder))
+        raise PDFEngineError(f"未知的操作路徑：{path}")
+
+    def _file_tool(self, path: str, body: dict[str, Any], session: DocumentSession, scratch: Path) -> dict[str, Any]:
+        snap = scratch / "input.pdf"
+        if not (path == "/api/tools/unprotect" and (body.get("data_base64") or body.get("path"))):
+            session.export_assembled_pdf(snap)
+
         # --- File tools (preview-first with undo support) ---
         if path == "/api/tools/split_extract":
-            snap = session.materialize_temp_pdf()
-            total = session.get_state()["page_count"]
+            total = session.tab_summary()["page_count"]
             indices = parse_page_ranges(str(body.get("ranges", "")), total)
             base = Path(session.doc_name or "document").stem
             raw_fn = str(body.get("filename") or "").strip()
@@ -1131,10 +1155,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/split_every_n":
-            snap = session.materialize_temp_pdf()
             every_n = int(body.get("every_n", 1))
             base = Path(session.doc_name or "document").stem
-            split_dir = self.app_state.export_dir / f"split_{uuid.uuid4().hex[:10]}"
+            split_dir = scratch / "parts"
             zip_tmp = self.app_state.export_dir / f"split_{uuid.uuid4().hex[:10]}.zip"
             summary = split_pdf_every_n(snap, every_n, split_dir, base_name=base, zip_output=zip_tmp)
             preview_only = bool(body.get("preview_only", False))
@@ -1145,18 +1168,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 mime="application/zip",
                 use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
+            summary["files"] = [Path(f).name for f in summary["files"]]
             res["summary"] = summary
             return res
 
         if path == "/api/tools/watermark":
-            snap = session.materialize_temp_pdf()
-            total = session.get_state()["page_count"]
+            total = session.tab_summary()["page_count"]
             ranges_spec = str(body.get("ranges", "")).strip()
             indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
 
             wm_image_path: Optional[Path] = None
             if body.get("image_base64"):
-                wm_image_path = self.app_state.export_dir / f"wm_{uuid.uuid4().hex[:8]}.png"
+                wm_image_path = scratch / "watermark.png"
                 wm_image_path.write_bytes(base64.b64decode(body["image_base64"]))
 
             out_tmp = self.app_state.export_dir / f"wm_out_{uuid.uuid4().hex[:10]}.pdf"
@@ -1189,8 +1212,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/header_footer":
-            snap = session.materialize_temp_pdf()
-            total = session.get_state()["page_count"]
+            total = session.tab_summary()["page_count"]
             ranges_spec = str(body.get("ranges", "")).strip()
             indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
             out_tmp = self.app_state.export_dir / f"hf_out_{uuid.uuid4().hex[:10]}.pdf"
@@ -1225,7 +1247,6 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/compress":
-            snap = session.materialize_temp_pdf()
             level = str(body.get("level", "medium"))
             raw_dpi = body.get("image_dpi")
             image_dpi = None if raw_dpi in (None, "", "none") else int(raw_dpi)
@@ -1263,7 +1284,6 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/protect":
-            snap = session.materialize_temp_pdf()
             out_tmp = self.app_state.export_dir / f"enc_{uuid.uuid4().hex[:10]}.pdf"
             summary = protect_pdf(
                 snap,
@@ -1289,7 +1309,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/tools/unprotect":
             pw = str(body.get("password", ""))
             if body.get("data_base64"):
-                src_tmp = self.app_state.export_dir / f"locked_{uuid.uuid4().hex[:10]}.pdf"
+                src_tmp = scratch / "locked.pdf"
                 src_tmp.write_bytes(base64.b64decode(body["data_base64"]))
                 base = Path(str(body.get("filename") or "document.pdf")).stem
                 out_tmp = self.app_state.export_dir / f"unlocked_{uuid.uuid4().hex[:10]}.pdf"
@@ -1299,7 +1319,6 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 out_tmp = self.app_state.export_dir / f"unlocked_{uuid.uuid4().hex[:10]}.pdf"
                 summary = unprotect_pdf(body["path"], out_tmp, password=pw)
             else:
-                snap = session.materialize_temp_pdf()
                 base = Path(session.doc_name or "document").stem
                 out_tmp = self.app_state.export_dir / f"unlocked_{uuid.uuid4().hex[:10]}.pdf"
                 summary = unprotect_pdf(snap, out_tmp, password="")
@@ -1320,14 +1339,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/to_images":
-            snap = session.materialize_temp_pdf()
-            total = session.get_state()["page_count"]
+            total = session.tab_summary()["page_count"]
             ranges_spec = str(body.get("ranges", "")).strip()
             indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
             fmt = str(body.get("format", "png"))
             dpi = int(body.get("dpi", 150))
             base = Path(session.doc_name or "document").stem
-            img_dir = self.app_state.export_dir / f"imgs_{uuid.uuid4().hex[:10]}"
+            img_dir = scratch / "images"
             zip_tmp = self.app_state.export_dir / f"imgs_{uuid.uuid4().hex[:10]}.zip"
             summary = pdf_to_images(
                 snap,
@@ -1346,18 +1364,15 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 mime="application/zip",
                 use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
+            summary["files"] = [Path(f).name for f in summary["files"]]
             res["summary"] = summary
             return res
 
         # --- Phase 2 & 3: Annotations, Light Text Edit, Forms, True Redaction & Offline OCR ---
         if path == "/api/tools/annotate":
-            snap = session.materialize_temp_pdf()
             out_tmp = self.app_state.export_dir / f"ann_{uuid.uuid4().hex[:10]}.pdf"
-            try:
-                annotations = body.get("annotations") or []
-                summary = apply_annotations(snap, out_tmp, annotations)
-            finally:
-                snap.unlink(missing_ok=True)
+            annotations = body.get("annotations") or []
+            summary = apply_annotations(snap, out_tmp, annotations)
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_批註.pdf"
             preview_only = bool(body.get("preview_only", True))
@@ -1373,24 +1388,16 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/redact_search":
-            snap = session.materialize_temp_pdf()
-            try:
-                query_text = str(body.get("query") or "")
-                case_sensitive = bool(body.get("case_sensitive", False))
-                matches = search_pdf_text(snap, query_text, case_sensitive=case_sensitive)
-            finally:
-                snap.unlink(missing_ok=True)
+            query_text = str(body.get("query") or "")
+            case_sensitive = bool(body.get("case_sensitive", False))
+            matches = search_pdf_text(snap, query_text, case_sensitive=case_sensitive)
             return {"matches": matches, "count": len(matches)}
 
         if path == "/api/tools/redact":
-            snap = session.materialize_temp_pdf()
             out_tmp = self.app_state.export_dir / f"redact_{uuid.uuid4().hex[:10]}.pdf"
-            try:
-                redactions = body.get("redactions") or []
-                dpi = int(body.get("dpi", 220))
-                summary = apply_redactions(snap, out_tmp, redactions, dpi=dpi)
-            finally:
-                snap.unlink(missing_ok=True)
+            redactions = body.get("redactions") or []
+            dpi = int(body.get("dpi", 220))
+            summary = apply_redactions(snap, out_tmp, redactions, dpi=dpi)
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_已塗黑.pdf"
             preview_only = bool(body.get("preview_only", True))
@@ -1406,14 +1413,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/fill_forms":
-            snap = session.materialize_temp_pdf()
             out_tmp = self.app_state.export_dir / f"form_{uuid.uuid4().hex[:10]}.pdf"
-            try:
-                values = body.get("values") or {}
-                flatten = bool(body.get("flatten", False))
-                summary = fill_form_fields(snap, out_tmp, values, flatten=flatten)
-            finally:
-                snap.unlink(missing_ok=True)
+            values = body.get("values") or {}
+            flatten = bool(body.get("flatten", False))
+            summary = fill_form_fields(snap, out_tmp, values, flatten=flatten)
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_已填表單.pdf"
             preview_only = bool(body.get("preview_only", True))
@@ -1429,23 +1432,19 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/ocr":
-            snap = session.materialize_temp_pdf()
             out_tmp = self.app_state.export_dir / f"ocr_{uuid.uuid4().hex[:10]}.pdf"
-            try:
-                total = session.get_state()["page_count"]
-                ranges_spec = str(body.get("ranges", "")).strip()
-                indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
-                dpi = int(body.get("dpi", 180))
-                skip_existing = bool(body.get("skip_existing_text", False))
-                summary = ocr_pdf_to_searchable(
-                    snap,
-                    out_tmp,
-                    page_indices=indices,
-                    dpi=dpi,
-                    skip_existing_text=skip_existing,
-                )
-            finally:
-                snap.unlink(missing_ok=True)
+            total = session.tab_summary()["page_count"]
+            ranges_spec = str(body.get("ranges", "")).strip()
+            indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
+            dpi = int(body.get("dpi", 180))
+            skip_existing = bool(body.get("skip_existing_text", False))
+            summary = ocr_pdf_to_searchable(
+                snap,
+                out_tmp,
+                page_indices=indices,
+                dpi=dpi,
+                skip_existing_text=skip_existing,
+            )
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_OCR可搜尋.pdf"
             preview_only = bool(body.get("preview_only", True))
@@ -1459,16 +1458,6 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
                 res["document"] = session.replace_with_pdf(out_tmp, display_name=session.doc_name or default_name)
             return res
-
-        # --- Windows shell integration ---
-        if path == "/api/shell/install_sendto":
-            return install_sendto()
-        if path == "/api/shell/uninstall_sendto":
-            return uninstall_sendto()
-        if path == "/api/shell/install_context_menu":
-            return install_context_menu()
-        if path == "/api/shell/uninstall_context_menu":
-            return uninstall_context_menu()
 
         raise PDFEngineError(f"未知的操作路徑：{path}")
 

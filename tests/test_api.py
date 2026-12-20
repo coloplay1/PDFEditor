@@ -367,3 +367,40 @@ def test_save_includes_edits_only_after_dialog_confirms(tmp_path: Path):
         assert state.session.undo()["pages"] == before["pages"]
     finally:
         server.stop()
+
+
+def test_temporary_tool_inputs_and_streamed_results(monkeypatch):
+    import io
+    from zipfile import ZipFile
+
+    server = FoldPDFServer()
+    app = server.app_state
+    base = server.start().rstrip("/")
+    try:
+        app.open_bytes_in_new_tab(_make_pdf_bytes(2), "report.pdf")
+        sources = set(app.session.sources.values())
+        exports = set(app.export_dir.iterdir())
+        original_read = Path.read_bytes
+
+        def guard_read(path):
+            if path.suffix == ".zip" or path.name.startswith("snapshot_"):
+                pytest.fail("large response should be streamed")
+            return original_read(path)
+
+        monkeypatch.setattr(Path, "read_bytes", guard_read)
+        assert _req(base + "/api/doc/inline.pdf", app.token)[1].startswith(b"%PDF")
+        for tool, body in [("split_every_n", {"every_n": 1}), ("to_images", {"dpi": 72})]:
+            result = json.loads(_req(base + "/api/tools/" + tool, app.token, body)[1])
+            data = _req(base + result["download_url"])[1]
+            with ZipFile(io.BytesIO(data)) as archive:
+                assert archive.namelist() == result["summary"]["files"]
+                assert len(archive.namelist()) == 2
+            exports.add(app.downloads[result["download_id"]][0])
+            assert set(app.export_dir.iterdir()) == exports
+        with pytest.raises(urllib.error.HTTPError) as error:
+            _req(base + "/api/tools/split_extract", app.token, {"ranges": "99"})
+        assert error.value.code == 400
+        assert set(app.export_dir.iterdir()) == exports
+        assert set(app.session.work_dir.iterdir()) == sources
+    finally:
+        server.stop()

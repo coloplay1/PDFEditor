@@ -1,0 +1,49 @@
+# FoldPDF 開發交接
+
+更新日期為 2026-12-20（台灣）。程式基準為 [v0.9.6](RELEASE-0.9.6.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.6) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.6 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.6) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+
+## 目前在做什麼
+
+Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的輕量 PDF 編輯器。重點是操作直覺、離線處理、繁體中文、檔案總管整合，以及避免長期使用後記憶體與磁碟佔用持續增加。更新由使用者在「說明」手動啟動。請保留安裝版與免安裝版兩種發行形式。
+
+- v0.9.3 加入手動更新並改善拖入檔案紀錄、關閉分頁與 Word 選頁。v0.9.4 加入行內改字、新分頁和核准章自訂日期。
+- [v0.9.5](RELEASE-0.9.5.md) 已用於繁中 OCR 和單行重新辨識。「帳」「聯」可能誤辨或漏字，先區分原 PDF 隱藏文字層、OCR 結果和替代字型。舊計畫中的效能項目改由 v0.9.6 開始。
+- v0.9.6 合併使用者回報的文字框裁字修正、第一階段資源管理及交接文件。這次修正處理編輯框與排版，沿用 v0.9.5 的辨識模型。
+
+## 接下來怎麼做
+
+1. 確認 v0.9.6 的 Windows 工作完成，Release 內有安裝版與免安裝 ZIP，且末步的回下載驗證通過。若失敗，先查失敗步驟及現有標籤、資產，避免重複發布。
+2. 若已發布，下一個建議是 Windows 實機量測。版本號與後續發版時間尚未決定。先核對使用者新回報，再依 [路線圖](ROADMAP.md) 排序。
+3. 以同一台電腦和相同測試 PDF，比較 v0.9.5 與 v0.9.6。記錄啟動、開多分頁、連續縮放、切換、OCR、匯出 ZIP、全部關閉、退出各階段。記下耗時、FoldPDF 與 WebView2 的記憶體、暫存目錄與安裝目錄大小。做三輪並保留測試頁數、DPI 和環境資料。
+4. 分開追查安裝檔案、更新下載、工作暫存和復原草稿。若需清理，先確認程式擁有檔案且沒有下載、列印、復原或其他執行中實例使用。不可用目錄前綴批次刪除整個系統暫存或使用者設定。
+
+## 程式位置與限制
+
+| 工作 | 入口及注意事項 |
+| --- | --- |
+| 桌面與工作區 | `foldpdf/main.py`、`ipc.py`、`server.py`、`workspace.py`。Windows 使用者資料位於 `%LOCALAPPDATA%\FoldPDF`，工作副本在系統暫存。 |
+| 閱讀器與分頁 | `foldpdf/web/app.js`、`workspace.js`、`editor_tools.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
+| 行內改字 | 前端 `openSingleBlockEditor`、`finishInline` 及後端 `foldpdf/editor_ops.py`。原始 nw、nh 用於遮蓋與重新辨識，line_width、line_height 是調整後的頁面比例。測試「系統帳號」改為「系統帳號管理」、縮小、取消、復原及另存。 |
+| 資源管理 | `foldpdf/session.py` 維護來源、歷程及 PNG 快取。上限為每個分頁 80 張或 64 MiB，切換時清前一分頁快取。此限制不含 OCR 引擎或 WebView2。 |
+| 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。過期下載的磁碟回收及異常退出殘留仍待評估。 |
+| 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## 驗證與發布
+
+在 Python 3.12、Node.js 22、Chrome 環境，從專案根目錄執行下列命令。瀏覽器測試需設定環境變數，Windows PowerShell 可用 `$env:FOLDPDF_BROWSER_TEST="1"` 後執行 pytest。
+
+```bash
+python -m pip install -r requirements-dev.txt playwright
+python scripts/download_fonts.py --strict
+for file in foldpdf/web/*.js; do node --check "$file" || exit 1; done
+for file in tests/*.js; do node "$file" || exit 1; done
+FOLDPDF_BROWSER_TEST=1 python -m pytest -q
+```
+
+本次 Linux 本機使用 Chromium 和合成 PDF，86 項測試通過。另以 8 個分頁各 1,000 個模擬頁面量測 get_tabs_state，單次 Python 配置峰值約從 598 KiB 降至 2 KiB。這項數據只適用於取得分頁清單。實際 Windows 使用量、中文輸入法與使用者原稿仍待實機核對。
+
+發布時同步 `foldpdf/__init__.py`、`pyproject.toml`、`foldpdf/web/app.js`、`foldpdf/web/index.html`、對應的 RELEASE 文件和 Windows 工作流程。先過 PR 測試，再核對合併的提交。一般 main 推送會建置，指定版本的發布提交標題才會啟動對應的發布步驟。另推 v 開頭標籤也會觸發工作流程，避免同時使用兩條發布路徑。
+
+正式版應有 `FoldPDF-Setup.exe` 與 `FoldPDF-win64-portable.zip`。核對版本、大小、SHA-256、桌面視窗、打包程式 OCR 與更新測試。交接時附上 PR、Actions 和 Release 連結。

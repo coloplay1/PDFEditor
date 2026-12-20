@@ -906,6 +906,91 @@ def test_scanned_line_editor(tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_resize_scanned_chinese_line(tmp_path):
+    from PIL import Image, ImageDraw, ImageFont
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    source = tmp_path / "narrow-scan.pdf"
+    image = Image.new("RGB", (840, 240), "white")
+    font = ImageFont.truetype("foldpdf/assets/fonts/NotoSansTC-Regular.ttf", 48)
+    draw = ImageDraw.Draw(image)
+    for x, y, text in [(50, 75, "系統帳號"), (525, 75, "權限管理"), (48, 185, "聯絡資料與帳戶編號")]:
+        draw.text((x, y), text, anchor="ls", font=font, fill="#1a344b")
+    c = Canvas(str(source), pagesize=(490, 340))
+    # The scan is narrower than the replacement font at the OCR point size.
+    c.drawInlineImage(image, 35, 155, 335, 120)
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1110, "height": 750})
+            page.goto(server.start())
+            loc = page.locator
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            with page.expect_response("**/text_blocks?ocr=1", timeout=90000) as reply:
+                page.click("#btn-te-ocr")
+            blocks = reply.value.json()["blocks"]
+            index = next(i for i, b in enumerate(blocks) if b["text"] == "系統帳號")
+            line = loc(".overlay-text-block").nth(index)
+            field = loc(".inline-pdf-text")
+            preview = loc(".source-edit")
+            original = line.bounding_box()
+
+            def drag(dx, dy):
+                grip = loc(".inline-line-grip").bounding_box()
+                x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
+                page.mouse.move(x, y)
+                page.mouse.down()
+                page.mouse.move(x + dx, y + dy, steps=4)
+                page.mouse.up()
+                expect(field).to_be_focused()
+
+            def check_fit(width):
+                page.keyboard.press("End")
+                assert abs(field.bounding_box()["width"] - width) < 1
+                assert field.evaluate("e => e.scrollLeft === 0 && e.scrollWidth <= e.clientWidth")
+
+            line.click()
+            page.evaluate("document.fonts.ready")
+            check_fit(original["width"])
+            drag(80, 8)
+            wide = original["width"] + 80
+            check_fit(wide)
+            page.keyboard.press("Enter")
+            expect(preview).to_have_text("系統帳號")
+            assert abs(preview.bounding_box()["height"] - original["height"] - 8) < 1
+            page.keyboard.press("Control+z")
+            expect(preview).to_have_count(0)
+            page.keyboard.press("Control+y")
+            expect(preview).to_have_count(1)
+            assert abs(line.bounding_box()["width"] - wide) < 1
+            line.click()
+            drag(-100, -20)
+            check_fit(wide - 100)
+            page.keyboard.press("Escape")
+            expect(preview).to_be_visible()
+            line.click()
+            check_fit(wide)
+            page.keyboard.insert_text("管理")
+            check_fit(wide)
+            page.keyboard.press("Enter")
+            expect(preview).to_have_text("系統帳號管理")
+            with page.expect_download() as download:
+                page.keyboard.press("Control+s")
+            saved = extract_page_text_blocks(download.value.path(), 0)["blocks"]
+            updated = next(b for b in saved if b["text"] == "系統帳號管理")
+            assert updated["nw"] > blocks[index]["nw"] * 1.3
+            neighbor = next(b for b in blocks if "權限" in b["text"])
+            assert updated["nx"] + updated["nw"] < neighbor["nx"]
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
 def test_new_tab_button_and_shortcuts():
     from playwright.sync_api import expect, sync_playwright
 
@@ -1070,6 +1155,7 @@ def test_recheck_traditional_chinese_against_visible_line(tmp_path):
             page.click("#btn-line-ocr")
             page.click("#line-ocr-apply")
             expect(field).to_have_value(shown)
+            assert field.evaluate("e => e.scrollLeft === 0 && e.scrollWidth <= e.clientWidth")
             page.keyboard.press("Escape")
             expect(loc(".source-edit")).to_have_count(0)
             loc(".overlay-text-block").click()
