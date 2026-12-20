@@ -419,6 +419,7 @@ def search_pdf_text(
     password: Optional[str] = None,
     case_sensitive: bool = False,
     reader_pages: Optional[Sequence[tuple[int, int, int]]] = None,
+    editable_lines: bool = False,
     limit: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """Search for keyword matches across all pages, returning normalized top-left boxes."""
@@ -427,6 +428,8 @@ def search_pdf_text(
         raise PDFEngineError("請輸入要搜尋的關鍵字。")
 
     matches: list[dict[str, Any]] = []
+    # Quickly reject pages with no candidate before resolving individual glyphs.
+    compact_needle = "".join(needle.lower().split()) if editable_lines else ""
     with _PDFIUM_LOCK:
         doc = pdfium.PdfDocument(str(pdf_path), password=password or None)
         try:
@@ -439,6 +442,20 @@ def search_pdf_text(
                     ph = max(1.0, float(ph))
                     textpage = page.get_textpage()
                     try:
+                        if editable_lines:
+                            # Use the same line boundaries and IDs as inline editing.
+                            # Only horizontal lines in an unrotated view are editable.
+                            if (page.get_rotation() + extra_rotation) % 360:
+                                continue
+                            content = textpage.get_text_bounded().replace("\u200b", "").replace("\ufeff", "")
+                            if compact_needle not in "".join(content.lower().split()):
+                                continue
+                            for i, block in enumerate(_visual_lines(textpage, page)):
+                                if needle.lower() in block["text"].lower():
+                                    matches.append(dict(block, id=f"tb_{p_idx}_{i}", page_index=p_idx))
+                                    if limit is not None and len(matches) >= limit:
+                                        return matches
+                            continue
                         if reader_pages is not None:
                             x0, y0, x1, y1 = page.get_bbox()
                             rotation = (page.get_rotation() + extra_rotation) % 360

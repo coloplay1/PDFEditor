@@ -196,6 +196,7 @@
     syncSelectionStyle();
     updateFloatingBar();
     refreshAllPageOverlays();
+    window.dispatchEvent(new Event("foldpdf-history"));
     return true;
   }
 
@@ -1057,6 +1058,7 @@
     if (!inlineEdit) return;
     const { input, frame, uid, pageIndex, block, tab, previous, size } = inlineEdit;
     const changed = inlineChanged(inlineEdit);
+    inlineEdit.sizeHint.remove();
     inlineEdit = null;
     clearLineSuggestion();
     $("btn-line-ocr").disabled = true;
@@ -1109,6 +1111,22 @@
     input.setSelectionRange(ends[lo], ends[lo]);
   }
 
+  // Match the saved PDF's single-line fit in points, independent of viewer zoom.
+  function fittedLinePoints(fontSize, heightPt) {
+    return Math.min(72, Math.max(6.5, fontSize || 12), Math.max(1, heightPt) * .9);
+  }
+
+  function updateSizeHint(hint, grip, points, widthScale) {
+    const compression = widthScale < 1 ? " · 字寬 " + Math.round(widthScale * 100) + "%" : "";
+    hint.textContent = "字級 " + Number(points.toFixed(1)) + " pt" + compression;
+    const rect = grip.getBoundingClientRect();
+    const w = hint.offsetWidth, h = hint.offsetHeight;
+    const left = rect.right + 10 + w <= window.innerWidth - 6 ? rect.right + 10 : rect.right - w;
+    const top = rect.bottom + 8 + h <= window.innerHeight - 6 ? rect.bottom + 8 : rect.top - h - 8;
+    hint.style.left = Math.max(6, Math.min(left, window.innerWidth - w - 6)) + "px";
+    hint.style.top = Math.max(6, Math.min(top, window.innerHeight - h - 6)) + "px";
+  }
+
   function bindLineGrip(grip, edit, layer) {
     let drag;
     grip.addEventListener("pointerdown", ev => {
@@ -1117,6 +1135,8 @@
       ev.stopPropagation();
       grip.setPointerCapture(ev.pointerId);
       drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, ...edit.size, page: layer.getBoundingClientRect() };
+      document.body.appendChild(edit.sizeHint);
+      edit.fit();
     });
     grip.addEventListener("pointermove", ev => {
       if (ev.pointerId !== drag?.id) return;
@@ -1128,7 +1148,14 @@
         line_height + (ev.clientY - y) / page.height));
       edit.fit();
     });
-    grip.addEventListener("lostpointercapture", () => { drag = null; });
+    const stopDrag = ev => {
+      if (ev.pointerId !== drag?.id) return;
+      drag = null;
+      edit.sizeHint.remove();
+    };
+    grip.addEventListener("pointerup", stopDrag);
+    grip.addEventListener("pointercancel", stopDrag);
+    grip.addEventListener("lostpointercapture", stopDrag);
   }
 
   function openSingleBlockEditor(uid, pageIndex, block, clientX) {
@@ -1148,7 +1175,9 @@
     frame.style.top = block.ny * 100 + "%";
     const grip = document.createElement("div");
     grip.className = "inline-line-grip";
-    grip.title = "拖曳調整文字框寬度和高度";
+    grip.title = "拖曳調整文字框，查看實際字級和字寬";
+    const sizeHint = document.createElement("span");
+    sizeHint.className = "inline-size-hint";
     frame.append(input, grip);
     const previous = existing && Array.from(entry.layer.querySelectorAll(".source-edit")).find(el => el.dataset.id === existing.id);
     if (previous) previous.style.visibility = "hidden";
@@ -1165,19 +1194,24 @@
       grip.style.right = (1 - block.nx - size.line_width) * entry.layer.clientWidth < 8 ? "0" : "";
       grip.style.bottom = (1 - block.ny - size.line_height) * entry.layer.clientHeight < 8 ? "0" : "";
       const scale = entry.layer.clientHeight / entry.pageInfo.height;
-      input.style.fontSize = Math.min((style.font_size || 12) * scale, frame.clientHeight * .9) + "px";
+      const heightPt = size.line_height * entry.pageInfo.height;
+      const points = fittedLinePoints(style.font_size, heightPt);
+      input.style.fontSize = points * scale + "px";
       // Native inputs scroll to the caret. Give the field its full text width
       // and fit it into the frame just like the preview, without changing the value.
       input.style.width = "100%";
       input.style.transform = "";
+      let widthScale = 1;
       if (input.scrollWidth > input.clientWidth) {
         const width = input.scrollWidth + 6; // two 2px insets and space for the caret
         input.style.width = width + "px";
-        input.style.transform = `scaleX(${frame.clientWidth / width})`;
+        widthScale = frame.clientWidth / width;
+        input.style.transform = `scaleX(${widthScale})`;
       }
       input.scrollLeft = 0;
+      if (sizeHint.isConnected) updateSizeHint(sizeHint, grip, points, widthScale);
     };
-    inlineEdit = { input, frame, previous, size, startWidth, startHeight, fit,
+    inlineEdit = { input, frame, previous, size, sizeHint, startWidth, startHeight, fit,
       recoveryId: uidShort(), original: input.value, uid, pageIndex, block, tab: activeTab };
     bindLineGrip(grip, inlineEdit, entry.layer);
     $("btn-line-ocr").disabled = false;
@@ -1238,6 +1272,36 @@
     };
     ed.drafts.push(created);
     return created;
+  }
+
+  function editedLines() {
+    return ed.drafts.filter(d => d.type === "text_edit" && d.sourceBlockKey);
+  }
+
+  // Validate the whole batch before creating one undo step. Never overwrite
+  // a line that was edited or restored after the search ran.
+  function replaceLines(changes, count) {
+    finishInline();
+    const drafts = new Map(editedLines().map(d => [d.sourceBlockKey, d]));
+    const pages = getDocPages();
+    for (const { uid, page_index, block, before, key } of changes) {
+      if (pages[page_index]?.uid !== uid || (drafts.get(key)?.text ?? block.text) !== before) {
+        throw new Error("文字已變更，請重新搜尋。");
+      }
+    }
+    checkpoint("搜尋取代", count + " 筆");
+    const changed = new Set();
+    for (const { uid, page_index, block, after, key } of changes) {
+      const draft = drafts.get(key);
+      if (draft) draft.text = after;
+      else {
+        sampleLineColors(ed.pageElements.get(uid)?.el.querySelector("img"), block);
+        upsertTextEditForBlock(uid, page_index, block, { ...blockStyle(block), text: after });
+      }
+      changed.add(uid);
+    }
+    changed.forEach(uid => renderOverlayForPage(uid));
+    updateFloatingBar();
   }
 
   function applyFormatToSelectedBlocks(key = "font_id", continuing = false) {
@@ -1464,7 +1528,7 @@
       if (item.line_width) {
         layoutLine(el, item, item, item.bg_color || "#FFFFFF");
         const heightPt = item.line_height * ed.pageElements.get(uid).pageInfo.height;
-        el.style.fontSize = Math.min(item.font_size || 12, heightPt * .9) * scaleFactor + "px";
+        el.style.fontSize = fittedLinePoints(item.font_size, heightPt) * scaleFactor + "px";
       } else el.style.background = item.bg_color || "#FFFFFF";
       const span = document.createElement("span");
       span.className = "line-preview";
@@ -2638,6 +2702,7 @@
       bindControls();
       loadFontCatalog(false);
     },
+    editedLines, replaceLines,
     activateTab, recoverySnapshot, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,

@@ -18,7 +18,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
       state.selectedUids.clear();
       state.docFromMerge = false;
       hidePreviewBanner();
-      applyDocState(result.document, { switchToReader: true });
+      applyDocState(result.document, { switchToReader: true, showTools: !hasDoc() });
     } finally {
       button.disabled = false;
     }

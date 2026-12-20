@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.8",
+    version: "0.9.9",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -211,7 +211,7 @@
       throw err;
     }
     if (path === "/api/tabs/close") recordClosed([payload.tab_id]);
-    if (path === "/api/tabs/close_all") recordClosed(state.tabs.map(t => t.tab_id));
+    if (path === "/api/tabs/close_all") recordClosed(state.tabs.map(t => t.tab_id).filter(id => id !== payload.keep_tab_id));
     if (path === "/api/doc/new") tabSources.set(data.active_tab_id, { blank: true });
     if ((path === "/api/workspace/recent" && ["clear", "remove"].includes(payload.action)) ||
         (path === "/api/workspace/settings" && payload.remember === false)) closedTabs.length = 0;
@@ -445,9 +445,52 @@
     state.pendingCloseTabId = null;
   }
 
+  const pageDragType = "application/x-foldpdf-pages";
+  let pageDrag = null;
+
+  function startPageDrag(ev, uid) {
+    const uids = state.selectedUids.has(uid) ? [...state.selectedUids] : [uid];
+    pageDrag = { expected_tab_id: state.activeTabId, revision: state.doc.revision, uids };
+    ev.dataTransfer.effectAllowed = "copyMove";
+    ev.dataTransfer.setData(pageDragType, uid);
+    ev.dataTransfer.setData("text/plain", uid);
+  }
+
+  async function copyPagesToTab(targetId, drag) {
+    if (!drag || drag.expected_tab_id !== state.activeTabId || drag.revision !== state.doc.revision) return;
+    const target = state.tabs.find(t => t.tab_id === targetId);
+    if (!target || targetId === state.activeTabId) return;
+    Editor.finishInline();
+    if (Editor.pending().redactions) return toast("請先確認或移除來源文件的待塗黑區域。", "error");
+    if (Editor.pending(targetId).total) return toast("請先儲存目標文件的編輯，再複製頁面。", "error");
+    setLoading(true, "正在複製頁面…");
+    try {
+      const pages = new Set(drag.uids);
+      const annotations = Editor.annotationPayload().filter(a => pages.has(state.doc.pages[a.page_index]?.uid));
+      const res = await apiPost("/api/tabs/copy_pages", {
+        ...drag, target_tab_id: targetId, target_revision: target.revision, annotations,
+      });
+      state.selectedUids.clear();
+      state.currentUid = res.document.pages[res.first].uid;
+      applyDocState(res.document, { switchToReader: true });
+      showPreviewBanner("已複製 " + res.copied + " 頁至文件末端，來源頁保留。可按 Ctrl+Z 復原。");
+    } catch (err) { toast(err.message, "error"); }
+    finally { setLoading(false); }
+  }
+
   function bindDocTab(el, id, strip) {
     const type = "application/x-foldpdf-tab";
     el.draggable = true;
+    el.addEventListener("contextmenu", ev => {
+      ev.preventDefault();
+      Editor.finishInline();
+      showContextMenu(ev, el.querySelector(".doc-tab-title").textContent, [
+        { ico: "✕", label: "關閉這個分頁", action: () => requestCloseDocTab(id) },
+        { ico: "⊟", label: "關閉其他分頁", disabled: state.tabs.length < 2,
+          action: () => workspace.requestExit(true, null, id) },
+        { ico: "↶", label: "重新開啟已關閉分頁", disabled: !closedTabs.length, action: reopenTab },
+      ]);
+    });
     el.addEventListener("mousedown", ev => {
       if (ev.button === 1) ev.preventDefault();
     });
@@ -462,7 +505,9 @@
       ev.dataTransfer.setData(type, id);
     });
     el.addEventListener("dragover", ev => {
-      if (!ev.dataTransfer.types.includes(type)) return;
+      const copying = pageDrag && ev.dataTransfer.types.includes(pageDragType);
+      if (copying ? id === state.activeTabId : !ev.dataTransfer.types.includes(type)) return;
+      ev.dataTransfer.dropEffect = copying ? "copy" : "move";
       ev.preventDefault();
       el.classList.add("tab-drop");
       const box = strip.getBoundingClientRect();
@@ -472,6 +517,10 @@
     el.addEventListener("dragleave", () => el.classList.remove("tab-drop"));
     el.addEventListener("drop", async ev => {
       el.classList.remove("tab-drop");
+      if (pageDrag && ev.dataTransfer.types.includes(pageDragType)) {
+        ev.preventDefault();
+        return copyPagesToTab(id, pageDrag);
+      }
       const source = ev.dataTransfer.getData(type);
       if (!source || source === id) return;
       ev.preventDefault();
@@ -657,7 +706,7 @@
     if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
   }
 
-  function applyDocState(docState, { animateOpen = false, switchToReader = false, restored = null } = {}) {
+  function applyDocState(docState, { animateOpen = false, switchToReader = false, showTools = false, restored = null } = {}) {
     const previous = state.doc;
     const prevPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const prevPageNum = prevPage ? prevPage.page_number : 1;
@@ -724,6 +773,12 @@
       $("btn-toggle-organize").classList.remove("is-active");
     }
 
+    if (hasDoc && showTools) {
+      // Reveal the configured rail for this document without changing startup preferences.
+      $("tool-search-input").value = "";
+      filterToolRail();
+      if (!state.rightOpen || state.activeDrawer) openRightDrawer(null);
+    }
     renderDocTabs();
     renderBookmarks();
     if (hasDoc && state.centerView === "organize") {
@@ -757,11 +812,11 @@
       return;
     }
 
-    let dragSrcUid = null;
     state.doc.pages.forEach((page, idx) => {
       const item = document.createElement("div");
       item.className = "thumb-item" + (page.uid === state.currentUid ? " active" : "");
       item.draggable = true;
+      item.title = "拖曳排序或拖至其他分頁複製";
       item.dataset.uid = page.uid;
 
       const checked = state.selectedUids.has(page.uid) ? "checked" : "";
@@ -770,7 +825,7 @@
       const lazyAttr = state.leftOpen && idx < 10 ? "" : 'loading="lazy"';
       item.innerHTML = `
         <div class="thumb-img-wrap">
-          <img ${lazyAttr} src="${pageRenderUrl(page.uid, 0.36, page.rotation)}" alt="第 ${page.page_number} 頁" />
+          <img draggable="false" ${lazyAttr} src="${pageRenderUrl(page.uid, 0.36, page.rotation)}" alt="第 ${page.page_number} 頁" />
         </div>
         <div class="thumb-meta">
           <label>
@@ -801,16 +856,14 @@
       });
 
       item.addEventListener("dragstart", (ev) => {
-        dragSrcUid = page.uid;
-        ev.dataTransfer.effectAllowed = "move";
-        ev.dataTransfer.setData("text/plain", page.uid);
+        startPageDrag(ev, page.uid);
       });
       item.addEventListener("dragover", (ev) => { ev.preventDefault(); item.classList.add("drag-over"); });
       item.addEventListener("dragleave", () => item.classList.remove("drag-over"));
       item.addEventListener("drop", async (ev) => {
         ev.preventDefault();
         item.classList.remove("drag-over");
-        const srcUid = dragSrcUid || ev.dataTransfer.getData("text/plain");
+        const srcUid = ev.dataTransfer.getData(pageDragType);
         if (!srcUid || srcUid === page.uid) return;
         await reorderPagesByDrop(srcUid, page.uid);
       });
@@ -865,7 +918,6 @@
     const fragment = document.createDocumentFragment();
     if (!state.doc.pages.length) return;
 
-    let dragSrcUid = null;
     state.doc.pages.forEach((page) => {
       const card = document.createElement("div");
       card.className = "org-card" + (state.selectedUids.has(page.uid) ? " selected" : "");
@@ -874,7 +926,7 @@
       const checked = state.selectedUids.has(page.uid) ? "checked" : "";
       card.dataset.uid = page.uid;
       card.innerHTML = `
-        <button class="org-thumb" type="button" title="點選此頁，Ctrl 加選，拖曳排序">
+        <button class="org-thumb" type="button" title="點選此頁，Ctrl 加選，拖曳排序或拖至其他分頁複製">
           <img draggable="false" loading="lazy" src="${pageRenderUrl(page.uid, 0.45, page.rotation)}" alt="第 ${page.page_number} 頁" />
         </button>
         <div class="org-foot">
@@ -898,16 +950,14 @@
       card.addEventListener("contextmenu", (ev) => openPageContextMenu(ev, page.uid));
 
       card.addEventListener("dragstart", (ev) => {
-        dragSrcUid = page.uid;
-        ev.dataTransfer.effectAllowed = "move";
-        ev.dataTransfer.setData("text/plain", page.uid);
+        startPageDrag(ev, page.uid);
       });
       card.addEventListener("dragover", (ev) => { ev.preventDefault(); card.classList.add("drag-over"); });
       card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
       card.addEventListener("drop", async (ev) => {
         ev.preventDefault();
         card.classList.remove("drag-over");
-        const srcUid = dragSrcUid || ev.dataTransfer.getData("text/plain");
+        const srcUid = ev.dataTransfer.getData(pageDragType);
         if (!srcUid || srcUid === page.uid) return;
         await reorderPagesByDrop(srcUid, page.uid);
       });
@@ -1326,14 +1376,7 @@
       state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
-      applyDocState(res.document, { animateOpen: true, switchToReader: true });
-      if (fromRecent) {
-        // Return to the tools after a successful open, preserving the user's
-        // icon/list choice and custom order without changing the startup preference.
-        $("tool-search-input").value = "";
-        filterToolRail();
-        if (!state.rightOpen || state.activeDrawer) openRightDrawer(null);
-      }
+      applyDocState(res.document, { animateOpen: true, switchToReader: true, showTools: fromRecent });
       hidePreviewBanner();
       if (Anim) Anim.showFeedback("open", `已開啟 ${res.document.doc_name}`);
     } catch (err) {
@@ -1961,15 +2004,6 @@
     const canDelete = state.doc.page_count - targetCount >= 1;
     const targetLabel = useMulti ? `已選取 ${targetCount} 頁` : `第 ${page.page_number} 頁`;
 
-    const menu = $("pdf-context-menu");
-    if (!menu) return;
-    menu.innerHTML = "";
-
-    const head = document.createElement("div");
-    head.className = "ctx-menu-head";
-    head.innerHTML = `<span>${escapeHtml(targetLabel)}</span><span>共 ${state.doc.page_count} 頁</span>`;
-    menu.appendChild(head);
-
     const entries = [
       {
         ico: "⊞",
@@ -2016,6 +2050,18 @@
       },
     ];
 
+    showContextMenu(ev, targetLabel, entries, "共 " + state.doc.page_count + " 頁");
+  }
+
+  function showContextMenu(ev, label, entries, detail = "") {
+    const menu = $("pdf-context-menu");
+    menu.replaceChildren();
+    menu.setAttribute("aria-label", detail ? "PDF 頁面快捷選單" : "分頁快捷選單");
+    const head = document.createElement("div");
+    head.className = "ctx-menu-head";
+    head.innerHTML = "<span>" + escapeHtml(label) + "</span><span>" + escapeHtml(detail) + "</span>";
+    menu.appendChild(head);
+
     entries.forEach((entry) => {
       if (entry.sep) {
         const hr = document.createElement("div");
@@ -2048,6 +2094,11 @@
   }
 
   function bindEvents() {
+    document.addEventListener("dragend", () => {
+      pageDrag = null;
+      document.querySelectorAll(".doc-tab.tab-drop").forEach(el => el.classList.remove("tab-drop"));
+    });
+
     // Top tabs
     $("tab-home").addEventListener("click", () => setCenterView("home"));
     $("tab-tools").addEventListener("click", () => setCenterView("tools"));
@@ -3032,6 +3083,16 @@
     document.addEventListener("keydown", (ev) => {
       if (ev.defaultPrevented || document.querySelector("dialog[open]") || saving || !$("loading-overlay").classList.contains("hidden")) return;
       if (ev.key !== "Escape" && document.querySelector(".modal-backdrop:not(.hidden)")) return;
+      if (ev.ctrlKey && !ev.altKey && !ev.isComposing && ev.key === "Tab" && state.tabs.length) {
+        ev.preventDefault();
+        if (ev.repeat) return;
+        closePageContextMenu();
+        Editor.finishInline();
+        const index = state.tabs.findIndex(t => t.tab_id === state.activeTabId);
+        const next = (index + (ev.shiftKey ? -1 : 1) + state.tabs.length) % state.tabs.length;
+        switchDocTab(state.tabs[next].tab_id);
+        return;
+      }
       if (reader.handleKey(ev) || files.handleKey(ev)) return;
       if (ev.key === "F1") {
         ev.preventDefault();
@@ -3090,7 +3151,7 @@
       },
     });
   }
-  const reader = window.createReaderTools({ state, apiGet, apiPost, setCenterView, setActivePageIndicator });
+  const reader = window.createReaderTools({ state, Editor, apiGet, apiPost, toast, setCenterView, setActivePageIndicator });
   bindEvents();
   const workspace = window.createWorkspace({
     state, Editor, prefs, apiPost, toast, openRecent, applyDocState, filterToolRail,

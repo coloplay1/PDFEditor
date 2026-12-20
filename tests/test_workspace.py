@@ -381,3 +381,46 @@ def test_reader_search_uses_visible_order_and_rotation(tmp_path):
             assert not list(state.export_dir.glob("*.pdf"))
         finally:
             server.stop()
+
+
+def test_cross_tab_copy_is_independent_and_undoable(tmp_path):
+    from urllib.error import HTTPError
+    import pytest
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    server = FoldPDFServer()
+    server.start()
+    try:
+        app = server.app_state
+        app.open_in_new_tab(pdf(tmp_path / "dest.pdf", 1))
+        target_id = app.active_tab_id
+        target = app.session
+        app.open_in_new_tab(pdf(tmp_path / "source.pdf", 3))
+        source_id = app.active_tab_id
+        source = app.session
+        source.insert_blank_page(at_index=1)
+        source.rotate_pages([source.pages[3]["uid"]])
+        source.private_source = True
+        uids = [source.pages[i]["uid"] for i in (3, 1, 0)]
+        kwargs = dict(expected_tab_id=source_id, revision=source.revision,
+                      target_tab_id=target_id, target_revision=target.revision)
+        for bad in ([uids[0], uids[0]], ["gone"], []):
+            with pytest.raises(HTTPError):
+                post(server, "tabs/copy_pages", uids=bad, **kwargs)
+        with pytest.raises(HTTPError):
+            post(server, "tabs/copy_pages", uids=uids, **dict(kwargs, target_revision=-1))
+        assert len(target.pages) == 1 and not target.dirty
+        reply = post(server, "tabs/copy_pages", uids=uids, **kwargs)
+        assert reply["active_tab_id"] == target_id
+        assert reply["first"] == 1 and reply["copied"] == 3
+        assert len(source.pages) == 4 and target.private_source
+        app.close_tab(source_id)
+        out = tmp_path / "copy.pdf"
+        target.export_assembled_pdf(out)
+        assert "Original page 1" in extract_page_text_blocks(out, 1)["blocks"][0]["text"]
+        assert not extract_page_text_blocks(out, 2)["blocks"]
+        assert inspect_pdf(out)["pages"][3]["rotation"] == 90
+        assert target.undo()["page_count"] == 1
+        assert target.redo()["page_count"] == 4
+    finally:
+        server.stop()

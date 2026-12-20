@@ -44,6 +44,7 @@ from .pdf_engine import (
     PasswordRequiredError,
     apply_header_footer,
     apply_watermark,
+    assemble_document,
     compress_pdf,
     merge_files,
     parse_page_ranges,
@@ -932,9 +933,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             with app._lock:
                 if body.get("tabs") != app.get_tabs_state():
                     raise PDFEngineError("分頁已變更，請重新確認。")
-                if not body.get("discard") and any(s.dirty for s in app.tabs.values()):
+                keep = body.get("keep_tab_id")
+                if keep is not None and keep not in app.tabs:
+                    raise PDFEngineError("找不到要保留的分頁。")
+                closing = [tid for tid in app.tabs if tid != keep]
+                if not body.get("discard") and any(app.tabs[tid].dirty for tid in closing):
                     raise PDFEngineError("尚有文件未儲存。")
-                for tid in list(app.tabs):
+                for tid in closing:
                     app.close_tab(tid)
                 return {"document": app.session.get_state()}
 
@@ -975,6 +980,44 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             self.app_state.prints.release(body.get("job"))
             return {"ok": True}
 
+        if path == "/api/tabs/copy_pages":
+            app = self.app_state
+            target_id = body.get("target_tab_id")
+            uids = body.get("uids")
+            if (not isinstance(uids, list) or not uids or not all(isinstance(u, str) for u in uids)
+                    or len(set(uids)) != len(uids)):
+                raise PDFEngineError("請重新選取要複製的頁面。")
+            with app._lock:
+                target = app.tabs.get(target_id)
+                if (not target or target is session or body.get("expected_tab_id") != app.active_tab_id
+                        or session is not app.session):
+                    raise PDFEngineError("請拖曳至另一份已開啟的 PDF。")
+                with session._lock, target._lock, tempfile.TemporaryDirectory(dir=app.export_dir) as folder:
+                    if (body.get("revision") != session.revision or not target.pages
+                            or body.get("target_revision") != target.revision):
+                        raise PDFEngineError("文件已變更，請重新拖曳。")
+                    selected = set(uids)
+                    # Preserve source order, including inserted blanks and rotations.
+                    indices = [i for i, page in enumerate(session.pages) if page["uid"] in selected]
+                    if len(indices) != len(selected):
+                        raise PDFEngineError("選取頁面已變更。")
+                    output = Path(folder) / "pages.pdf"
+                    assemble_document(session.sources, [session.pages[i] for i in indices], output,
+                                      source_passwords=session.source_passwords)
+                    mapping = {original: new for new, original in enumerate(indices)}
+                    edits = [dict(a, page_index=mapping[a["page_index"]]) for a in body.get("annotations", [])
+                             if a.get("page_index") in mapping]
+                    if edits:
+                        annotated = Path(folder) / "edited.pdf"
+                        apply_annotations(output, annotated, edits)
+                        output = annotated
+                    first = len(target.pages)
+                    document = target.insert_path(output)
+                    target.private_source |= session.private_source
+                    app._activate_tab(target_id)
+                    return {"document": document, "first": first, "copied": len(indices),
+                            "tabs": app.get_tabs_state(), "active_tab_id": target_id}
+
         if path == "/api/tabs/reorder":
             app = self.app_state
             with app._lock:
@@ -1003,7 +1046,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             maximum = 10000
             for sid, pages in groups.items():
                 matches.extend(search_pdf_text(sources[sid], query, password=passwords.get(sid),
-                                               reader_pages=pages, limit=maximum + 1 - len(matches)))
+                                               reader_pages=pages, limit=maximum + 1 - len(matches),
+                                               editable_lines=body.get("editable_lines") is True))
                 if len(matches) > maximum:
                     break
             matches.sort(key=lambda m: m["page_index"])

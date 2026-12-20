@@ -1,8 +1,10 @@
-/* Read-only document search and text selection. No annotation or redaction state. */
-window.createReaderTools = function ({ state, apiGet, apiPost, setCenterView, setActivePageIndicator }) {
+/* Read-only search and selection, with explicit, undoable replacements via the editor. */
+window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, setCenterView, setActivePageIndicator }) {
   const $ = id => document.getElementById(id);
   const bar = $("find-bar"), input = $("find-query"), stack = $("reader-pages-stack");
   const scans = new Map(), byPage = new Map();
+  const panel = $("replace-panel"), value = $("replace-value"), preview = $("replace-preview");
+  const replacing = () => !panel.classList.contains("hidden");
   let key, timer, truncated, serial = 0, hits = [], current = -1, busy = false;
   const percent = n => n * 100 + "%";
 
@@ -50,7 +52,7 @@ window.createReaderTools = function ({ state, apiGet, apiPost, setCenterView, se
     wrap.querySelectorAll(".find-hit").forEach(el => el.remove());
     for (const i of byPage.get(wrap.dataset.uid) || []) {
       const hit = hits[i], mark = document.createElement("div");
-      mark.className = "find-hit" + (i === current ? " current" : "");
+      mark.className = "find-hit" + (hit.line ? " replace-hit" : "") + (i === current ? " current" : "");
       Object.assign(mark.style, { left: percent(hit.nx), top: percent(hit.ny),
         width: percent(hit.nw), height: percent(hit.nh) });
       wrap.append(mark);
@@ -59,7 +61,12 @@ window.createReaderTools = function ({ state, apiGet, apiPost, setCenterView, se
 
   function status(message) {
     $("find-count").textContent = message;
+    $("replace-one").disabled = !hits.length;
+    $("replace-all").disabled = !hits.length || !!truncated;
+    showPreview();
     $("find-prev").disabled = $("find-next").disabled = !hits.length;
+    $("find-hint").textContent = replacing() ? "找不到可取代的文字。掃描頁請先辨識，旋轉頁請先轉正。" :
+      "掃描頁請先用「改字 → 辨識本頁文字」或執行整份 OCR。";
     $("find-hint").classList.toggle("hidden", message !== "找不到文字");
   }
 
@@ -77,6 +84,9 @@ window.createReaderTools = function ({ state, apiGet, apiPost, setCenterView, se
     reset();
     bar.classList.add("hidden");
     input.value = "";
+    value.value = "";
+    panel.classList.add("hidden");
+    $("find-replace").setAttribute("aria-expanded", "false");
   }
 
   function sync() {
@@ -117,6 +127,116 @@ window.createReaderTools = function ({ state, apiGet, apiPost, setCenterView, se
     hits.sort((a, b) => a.page_index - b.page_index);
   }
 
+  function setReplaceMode(open) {
+    panel.classList.toggle("hidden", !open);
+    $("find-replace").setAttribute("aria-expanded", String(open));
+    reset();
+    if (input.value.trim()) find();
+  }
+
+  function showPreview() {
+    preview.replaceChildren();
+    const hit = hits[current];
+    if (!hit?.line) return;
+    const { before, page_index } = hit.line;
+    const mark = document.createElement("mark"), replacement = document.createElement("strong");
+    mark.textContent = before.slice(hit.start, hit.end);
+    replacement.textContent = value.value || "（清除）";
+    preview.append("第 " + (page_index + 1) + " 頁　", before.slice(Math.max(0, hit.start - 15), hit.start),
+      mark, before.slice(hit.end, hit.end + 15), "  →  ", replacement);
+  }
+
+  function positionHit(hit) {
+    const { block, before } = hit.line;
+    const width = block.line_width || block.nw;
+    hit.nx = block.nx + hit.start * width / before.length;
+    hit.nw = (hit.end - hit.start) * width / before.length;
+    hit.ny = block.ny;
+    hit.nh = block.line_height || block.nh;
+    return hit;
+  }
+
+  function editableHits(blocks, query) {
+    const lines = new Map();
+    function add(block, page_index) {
+      const uid = state.doc.pages[page_index].uid, key = uid + "::" + block.id;
+      lines.set(key, { key, uid, block, page_index, before: block.text });
+    }
+    for (const block of blocks) add(block, block.page_index);
+    state.doc.pages.forEach((page, i) => {
+      for (const block of scans.get(page.uid)?.blocks || []) add(block, i);
+    });
+    for (const draft of Editor.editedLines()) {
+      const page = state.doc.pages[draft.page_index];
+      if (!page || !draft.sourceBlockKey.startsWith(page.uid + "::")) continue;
+      add({ ...draft, id: draft.sourceBlockKey.split("::")[1] }, draft.page_index);
+    }
+    const literal = query.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(literal, "giu");
+    const results = [];
+    const sorted = [...lines.values()].sort((a, b) =>
+      a.page_index - b.page_index || a.block.ny - b.block.ny || a.block.nx - b.block.nx);
+    for (const line of sorted) {
+      for (const match of line.before.matchAll(pattern)) {
+        if (results.length >= 10000) {
+          truncated = true;
+          return results;
+        }
+        results.push(positionHit({ line, page_index: line.page_index, start: match.index,
+          end: match.index + match[0].length }));
+      }
+    }
+    return results;
+  }
+
+  function displayHits(index) {
+    byPage.clear();
+    stack.querySelectorAll(".find-hit").forEach(el => el.remove());
+    hits.forEach((hit, i) => {
+      const uid = state.doc.pages[hit.page_index].uid;
+      if (!byPage.has(uid)) byPage.set(uid, []);
+      byPage.get(uid).push(i);
+    });
+    current = index;
+    stack.querySelectorAll("img[data-loaded]").forEach(img => paint(img.parentElement));
+    move(0);
+  }
+
+  function replace(all) {
+    if (!replacing() || !hits.length || (all && truncated)) return;
+    const text = value.value, selected = all ? hits : [hits[current]];
+    if ((all || !text) && !confirm("確定要" + (text ? "取代" : "清除") + "這 " + selected.length +
+        " 筆文字嗎？可用 Ctrl+Z 復原。原文仍可能被搜尋或複製。")) return;
+    const changes = new Map();
+    let count = 0;
+    // Walk backwards so multiple hits on one line keep their original offsets.
+    for (let i = selected.length - 1; i >= 0; --i) {
+      const { line, start, end } = selected[i];
+      if (line.before.slice(start, end) === text) continue;
+      const change = changes.get(line.key) || { ...line, after: line.before };
+      change.after = change.after.slice(0, start) + text + change.after.slice(end);
+      changes.set(line.key, change);
+      count++;
+    }
+    if (!count) return toast("取代文字與原文相同。");
+    try { Editor.replaceLines([...changes.values()], count); }
+    catch (err) { toast(err.message, "error"); find(); return; }
+    if (all || hits.length === 1) {
+      reset();
+      status("已取代 " + count + " 筆");
+      return;
+    }
+    const [done] = hits.splice(current, 1);
+    done.line.before = changes.get(done.line.key).after;
+    const delta = text.length - (done.end - done.start);
+    for (const hit of hits) {
+      if (hit.line !== done.line) continue;
+      if (hit.start >= done.end) { hit.start += delta; hit.end += delta; }
+      positionHit(hit);
+    }
+    displayHits(current % hits.length);
+  }
+
   async function find(backwards = false) {
     reset();
     const query = input.value.trim(), request = serial;
@@ -130,21 +250,17 @@ window.createReaderTools = function ({ state, apiGet, apiPost, setCenterView, se
     busy = true;
     try {
       const result = await apiPost("/api/doc/find", {
-        query, expected_tab_id: state.activeTabId, revision: state.doc.revision,
+        query, editable_lines: replacing(), expected_tab_id: state.activeTabId, revision: state.doc.revision,
       });
       if (request !== serial) return;
       truncated = result.truncated;
-      hits = result.matches;
-      addScanResults(query);
+      if (replacing()) hits = editableHits(result.matches, query);
+      else {
+        hits = result.matches;
+        addScanResults(query);
+      }
       if (!hits.length) return status("找不到文字");
-      hits.forEach((hit, i) => {
-        const uid = state.doc.pages[hit.page_index].uid;
-        if (!byPage.has(uid)) byPage.set(uid, []);
-        byPage.get(uid).push(i);
-      });
-      stack.querySelectorAll("img[data-loaded]").forEach(img => paint(img.parentElement));
-      if (backwards) current = 0;
-      move(backwards ? -1 : 1);
+      displayHits(backwards ? hits.length - 1 : 0);
     } catch {
       if (request === serial) status("搜尋失敗，請重試");
     } finally {
@@ -152,16 +268,19 @@ window.createReaderTools = function ({ state, apiGet, apiPost, setCenterView, se
     }
   }
 
-  function show() {
+  function show(withReplace = false) {
     if (state.centerView !== "reader") setCenterView("reader");
     bar.classList.remove("hidden");
+    if (replacing() !== withReplace) setReplaceMode(withReplace);
     input.focus();
     input.select();
   }
 
   function handleKey(ev) {
     if (ev.isComposing || !state.doc.has_document) return false;
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") show();
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "h") show(true);
+    else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "f") show();
+    else if (ev.target === value && ev.key === "Enter") replace(false);
     else if (ev.key === "F3" && (bar.classList.contains("hidden") || state.centerView !== "reader")) show();
     else if (bar.classList.contains("hidden") || state.centerView !== "reader") return false;
     else if (ev.key === "Escape" && !document.querySelector(".modal-backdrop:not(.hidden)")) close();
@@ -185,7 +304,17 @@ window.createReaderTools = function ({ state, apiGet, apiPost, setCenterView, se
     if (input.value) find();
   });
 
-  $("btn-find").onclick = show;
+  window.addEventListener("foldpdf-history", () => {
+    if (replacing() && input.value.trim()) find();
+  });
+  $("find-replace").onclick = () => {
+    setReplaceMode(!replacing());
+    (replacing() && input.value ? value : input).focus();
+  };
+  value.oninput = showPreview;
+  $("replace-one").onclick = () => replace(false);
+  $("replace-all").onclick = () => replace(true);
+  $("btn-find").onclick = () => show();
   $("find-close").onclick = close;
   $("find-next").onclick = () => move(1);
   $("find-prev").onclick = () => move(-1);
