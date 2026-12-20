@@ -1242,6 +1242,7 @@ def test_reader_find_copy_style_and_tabs(tmp_path, monkeypatch):
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(server.start())
             loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
             first = loc(".reader-text span").first
             first.hover()
             expect(first).to_have_text("帳號聯絡資料 1")
