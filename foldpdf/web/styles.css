@@ -649,6 +649,26 @@ html, body {
   margin: 0 auto;
 }
 
+.reader-pages-stack.two-page {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  justify-content: center;
+  align-items: start;
+  gap: 18px 18px;
+}
+
+.reader-pages-stack.two-page.cover-alone > .reader-page-item:first-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+
+#btn-two-page[aria-pressed="true"],
+#btn-cover-page[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--brand-primary);
+}
+
 .reader-page-item {
   display: flex;
   flex-direction: column;
@@ -705,12 +725,47 @@ html, body {
   flex-shrink: 0;
 }
 
+.org-zoom-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.org-zoom-bar input[type="range"] {
+  width: 88px;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+
+.org-zoom-val {
+  min-width: 44px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  text-align: center;
+  padding: 2px 5px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.org-zoom-val:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 .organize-grid {
   flex: 1;
   overflow-y: auto;
   padding: 20px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--org-card-min, 175px), 1fr));
   gap: 16px;
   align-content: start;
 }
@@ -735,7 +790,7 @@ html, body {
   background: #FFFFFF;
   border: 1px solid var(--border);
   border-radius: 4px;
-  height: 190px;
+  height: var(--org-thumb-h, 190px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3225,6 +3280,7 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 .compare-pane-head.old { border-top: 2px solid #dc2626; }
 .compare-pane-head.new { border-top: 2px solid #059669; }
 .compare-scroll {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;

@@ -158,6 +158,9 @@
     selectedUids: new Set(),
     zoomMode: "fit-width", // fit-width | fit-page | custom
     zoom: 1.0,
+    twoPageMode: localStorage.getItem("foldpdf.twoPage") === "1",
+    twoPageCover: localStorage.getItem("foldpdf.twoPageCover") === "1",
+    orgZoom: Math.max(60, Math.min(200, Number(localStorage.getItem("foldpdf.orgZoom")) || 100)),
     lastEventSeq: 0,
     lastAutoMergedSeq: 0,
     autoMergeTimer: null,
@@ -925,7 +928,10 @@
     if (!page) return 1.0;
     const container = $("reader-scroll");
     if (!container || container.clientWidth < 120) return state.zoom;
-    const availW = Math.max(240, container.clientWidth - 48);
+    const isTwoPage = state.twoPageMode && (state.doc?.page_count || 0) >= 2;
+    const availW = isTwoPage
+      ? Math.max(180, (container.clientWidth - 48 - 18) / 2)
+      : Math.max(240, container.clientWidth - 48);
     const availH = Math.max(240, container.clientHeight - 48);
     if (state.zoomMode === "fit-width") {
       return Math.max(0.4, Math.min(2.2, availW / page.width));
@@ -934,6 +940,26 @@
       return Math.max(0.4, Math.min(2.2, Math.min(availW / page.width, availH / page.height)));
     }
     return state.zoom;
+  }
+
+  function syncTwoPageUI() {
+    const active = Boolean(state.twoPageMode);
+    const canSpread = active && (state.doc?.page_count || 0) >= 2;
+    const btnTwo = $("btn-two-page");
+    const btnCover = $("btn-cover-page");
+    if (btnTwo) {
+      btnTwo.setAttribute("aria-pressed", String(active));
+      btnTwo.title = active ? "雙頁閱讀已開啟（點此切回單頁）" : "雙頁閱讀模式（左右並排）";
+    }
+    if (btnCover) {
+      btnCover.classList.toggle("hidden", !active);
+      btnCover.setAttribute("aria-pressed", String(Boolean(state.twoPageCover)));
+    }
+    const stack = $("reader-pages-stack");
+    if (stack) {
+      stack.classList.toggle("two-page", canSpread);
+      stack.classList.toggle("cover-alone", canSpread && Boolean(state.twoPageCover));
+    }
   }
 
   function syncEditControls() {
@@ -1065,6 +1091,9 @@
     $("btn-zoom-out").disabled = !hasDoc;
     $("btn-fit-page").disabled = !hasDoc;
     $("btn-fit-width").disabled = !hasDoc;
+    if ($("btn-two-page")) $("btn-two-page").disabled = !hasDoc;
+    if ($("btn-cover-page")) $("btn-cover-page").disabled = !hasDoc;
+    syncTwoPageUI();
     $("btn-rotate-left").disabled = !hasDoc;
     $("btn-rotate-right").disabled = !hasDoc;
     $("btn-insert-blank").disabled = !hasDoc;
@@ -1247,11 +1276,56 @@
     syncGridSelection(state.selectedUids.has(uid) ? uid : lastSelection());
   }
 
+  function orgRenderScale(pct) {
+    if (pct >= 150) return 1.0;
+    if (pct >= 115) return 0.72;
+    return 0.45;
+  }
+
+  let orgZoomRefreshTimer = null;
+  function applyOrganizeZoom(pct, { persist = true, refreshImages = true } = {}) {
+    const raw = Number(pct);
+    const clamped = Math.max(60, Math.min(200, Math.round((Number.isFinite(raw) ? raw : 100) / 10) * 10));
+    const prevScale = orgRenderScale(state.orgZoom);
+    state.orgZoom = clamped;
+    const grid = $("organize-grid");
+    if (grid) {
+      grid.style.setProperty("--org-card-min", `${Math.round(175 * clamped / 100)}px`);
+      grid.style.setProperty("--org-thumb-h", `${Math.round(190 * clamped / 100)}px`);
+    }
+    const slider = $("org-zoom-slider");
+    if (slider) slider.value = String(clamped);
+    const val = $("org-zoom-val");
+    if (val) val.textContent = `${clamped}%`;
+    const outBtn = $("org-zoom-out");
+    if (outBtn) outBtn.disabled = clamped <= 60;
+    const inBtn = $("org-zoom-in");
+    if (inBtn) inBtn.disabled = clamped >= 200;
+    if (persist) {
+      try { localStorage.setItem("foldpdf.orgZoom", String(clamped)); } catch {}
+    }
+    const nextScale = orgRenderScale(clamped);
+    if (refreshImages && nextScale !== prevScale && grid && state.doc?.pages?.length) {
+      clearTimeout(orgZoomRefreshTimer);
+      orgZoomRefreshTimer = setTimeout(() => {
+        const scale = orgRenderScale(state.orgZoom);
+        const byUid = new Map(state.doc.pages.map((p) => [p.uid, p]));
+        grid.querySelectorAll(".org-card").forEach((card) => {
+          const page = byUid.get(card.dataset.uid);
+          const img = card.querySelector(".org-thumb img");
+          if (page && img) img.src = pageRenderUrl(page.uid, scale, page.rotation);
+        });
+      }, 140);
+    }
+  }
+
   function renderOrganizeGrid() {
     const grid = $("organize-grid");
     const scroll = grid.scrollTop;
     const fragment = document.createDocumentFragment();
+    applyOrganizeZoom(state.orgZoom, { persist: false, refreshImages: false });
     if (!state.doc.pages.length) return;
+    const thumbScale = orgRenderScale(state.orgZoom);
 
     state.doc.pages.forEach((page) => {
       const card = document.createElement("div");
@@ -1262,7 +1336,7 @@
       card.dataset.uid = page.uid;
       card.innerHTML = `
         <button class="org-thumb" type="button" title="點選此頁，Ctrl 加選，拖曳排序或拖至其他分頁複製">
-          <img draggable="false" loading="lazy" src="${pageRenderUrl(page.uid, 0.45, page.rotation)}" alt="第 ${page.page_number} 頁" />
+          <img draggable="false" loading="lazy" src="${pageRenderUrl(page.uid, thumbScale, page.rotation)}" alt="第 ${page.page_number} 頁" />
         </button>
         <div class="org-foot">
           <label><input type="checkbox" class="org-check" ${checked} /> <span class="org-label">${cardLabel(page)}</span></label>
@@ -1831,6 +1905,7 @@
     }
 
     if (Editor) Editor.onDocumentChanged();
+    syncTwoPageUI();
 
     const activePage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
     state.currentUid = activePage.uid;
@@ -1903,7 +1978,9 @@
         activeWrapEl = wrap;
       }
 
-      if (idx === activeIdx) loadReaderPageImage(img);
+      if (idx === activeIdx || (state.twoPageMode && Math.abs(idx - activeIdx) <= 1)) {
+        loadReaderPageImage(img);
+      }
 
       frag.appendChild(item);
     });
@@ -2958,25 +3035,43 @@
     const newScroll = $("cmp-scroll-new");
     const oldSlot = oldScroll?.querySelector(`.compare-page-slot[data-page-index="${target}"]`);
     const newSlot = newScroll?.querySelector(`.compare-page-slot[data-page-index="${target}"]`);
+
+    const scrollPaneToSlot = (scrollEl, slot) => {
+      if (!scrollEl || !slot) return;
+      const sRect = scrollEl.getBoundingClientRect();
+      const slotRect = slot.getBoundingClientRect();
+      const targetTop = Math.max(0, Math.round(scrollEl.scrollTop + (slotRect.top - sRect.top) - 12));
+      scrollEl.scrollTop = targetTop;
+    };
+
+    if (compareState.syncScrollTimer) {
+      clearTimeout(compareState.syncScrollTimer);
+      compareState.syncScrollTimer = null;
+    }
     compareState.syncingScroll = true;
-    const behavior = smooth && !prefersReducedMotion() ? "smooth" : "auto";
-    if (oldScroll && oldSlot) oldScroll.scrollTo({ top: Math.max(0, oldSlot.offsetTop - 12), behavior });
-    if (newScroll && newSlot) newScroll.scrollTo({ top: Math.max(0, newSlot.offsetTop - 12), behavior });
-    requestAnimationFrame(() => {
-      setTimeout(() => { compareState.syncingScroll = false; }, behavior === "smooth" ? 260 : 40);
-    });
+    try {
+      scrollPaneToSlot(oldScroll, oldSlot);
+      scrollPaneToSlot(newScroll, newSlot);
+    } finally {
+      compareState.syncScrollTimer = setTimeout(() => {
+        compareState.syncingScroll = false;
+        compareState.syncScrollTimer = null;
+      }, 60);
+    }
   }
 
   function updateVisibleComparePageFromScroll(scrollEl) {
     if (!scrollEl || !compareState.result?.pages?.length) return;
     const slots = scrollEl.querySelectorAll(".compare-page-slot");
     if (!slots.length) return;
-    const probeY = scrollEl.scrollTop + Math.min(180, scrollEl.clientHeight * 0.3);
+    const sRect = scrollEl.getBoundingClientRect();
+    const probeY = Math.min(180, scrollEl.clientHeight * 0.3);
     let bestIdx = 0;
     let bestDist = Infinity;
     for (const slot of slots) {
-      const top = slot.offsetTop;
-      const bottom = top + slot.offsetHeight;
+      const r = slot.getBoundingClientRect();
+      const top = r.top - sRect.top;
+      const bottom = r.bottom - sRect.top;
       if (probeY >= top && probeY <= bottom) {
         bestIdx = Number(slot.dataset.pageIndex || 0);
         break;
@@ -4339,8 +4434,26 @@
       focusCard(page.uid);
     };
     const stepPage = (delta) => {
+      if (state.centerView === "compare" && compareState.result?.pages?.length) {
+        scrollToComparePage(compareState.pageIndex + delta, { smooth: true });
+        return;
+      }
       const idx = state.doc.pages.findIndex((p) => p.uid === state.currentUid);
-      const next = idx + delta;
+      if (idx < 0) return;
+      let next;
+      if (state.centerView === "reader" && state.twoPageMode && state.doc.pages.length >= 2) {
+        if (state.twoPageCover) {
+          if (delta > 0) next = idx === 0 ? 1 : (idx % 2 === 1 ? idx + 2 : idx + 1);
+          else next = idx <= 2 ? 0 : (idx % 2 === 1 ? idx - 2 : idx - 3);
+        } else {
+          if (delta > 0) next = idx % 2 === 0 ? idx + 2 : idx + 1;
+          else next = idx % 2 === 0 ? idx - 2 : idx - 3;
+        }
+        next = Math.max(0, Math.min(state.doc.pages.length - 1, next));
+        if (next === idx) return;
+      } else {
+        next = idx + delta;
+      }
       if (next >= 0 && next < state.doc.pages.length) {
         navigate(state.doc.pages[next]);
       }
@@ -4350,6 +4463,14 @@
     $("input-page-jump").addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter") return;
       const num = Number(ev.target.value);
+      if (state.centerView === "compare" && compareState.result?.pages?.length) {
+        if (Number.isInteger(num) && num >= 1 && num <= compareState.result.pages.length) {
+          scrollToComparePage(num - 1, { smooth: false });
+        } else {
+          ev.target.value = String(compareState.pageIndex + 1);
+        }
+        return;
+      }
       if (Number.isInteger(num) && num >= 1 && num <= state.doc.page_count) {
         navigate(state.doc.pages[num - 1]);
       } else {
@@ -4380,7 +4501,7 @@
       }, { passive: false });
     }
 
-    // Zoom controls
+    // Zoom controls & Two-page reading mode
     $("zoom-select").addEventListener("change", (ev) => {
       const v = ev.target.value;
       if (v === "fit-width" || v === "fit-page") {
@@ -4393,6 +4514,23 @@
     });
     $("btn-fit-page").addEventListener("click", () => { state.zoomMode = "fit-page"; renderMainPreview(false, { scrollToCurrent: true }); });
     $("btn-fit-width").addEventListener("click", () => { state.zoomMode = "fit-width"; renderMainPreview(false, { scrollToCurrent: true }); });
+    $("btn-two-page")?.addEventListener("click", () => {
+      state.twoPageMode = !state.twoPageMode;
+      try { localStorage.setItem("foldpdf.twoPage", state.twoPageMode ? "1" : "0"); } catch {}
+      syncTwoPageUI();
+      if (state.doc.has_document) {
+        renderMainPreview(false, { scrollToCurrent: true });
+        pageFeedback(state.twoPageMode ? "已切換為雙頁閱讀模式" : "已切回單頁閱讀模式");
+      }
+    });
+    $("btn-cover-page")?.addEventListener("click", () => {
+      state.twoPageCover = !state.twoPageCover;
+      try { localStorage.setItem("foldpdf.twoPageCover", state.twoPageCover ? "1" : "0"); } catch {}
+      syncTwoPageUI();
+      if (state.doc.has_document) {
+        pageFeedback(state.twoPageCover ? "已開啟封面單獨顯示（第 1 頁獨立置中）" : "已關閉封面單獨顯示");
+      }
+    });
     $("btn-zoom-in").addEventListener("click", () => {
       state.zoomMode = "custom";
       state.zoom = Math.min(2.2, +(state.zoom + 0.15).toFixed(2));
@@ -4418,6 +4556,16 @@
     $("btn-toggle-organize").addEventListener("click", () => {
       setCenterView(state.centerView === "organize" ? "reader" : "organize");
     });
+
+    $("org-zoom-slider")?.addEventListener("input", (ev) => applyOrganizeZoom(ev.target.value));
+    $("org-zoom-out")?.addEventListener("click", () => applyOrganizeZoom(state.orgZoom - 10));
+    $("org-zoom-in")?.addEventListener("click", () => applyOrganizeZoom(state.orgZoom + 10));
+    $("org-zoom-val")?.addEventListener("click", () => applyOrganizeZoom(100));
+    $("organize-grid")?.addEventListener("wheel", (ev) => {
+      if (!ev.ctrlKey) return;
+      ev.preventDefault();
+      applyOrganizeZoom(state.orgZoom + (ev.deltaY < 0 ? 10 : -10));
+    }, { passive: false });
 
     $("org-select-all").addEventListener("click", () => {
       state.doc.pages.forEach((p) => state.selectedUids.add(p.uid));
@@ -5439,7 +5587,8 @@
       } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
         ev.preventDefault();
         if (!$("btn-redo").disabled) doRedo();
-      } else if (state.centerView === "reader" && state.doc.has_document) {
+      } else if ((state.centerView === "reader" && state.doc.has_document) ||
+          (state.centerView === "compare" && compareState.result?.pages?.length)) {
         if (ev.key === "ArrowLeft" || ev.key === "PageUp") stepPage(-1);
         else if (ev.key === "ArrowRight" || ev.key === "PageDown") stepPage(1);
       }
@@ -5493,6 +5642,8 @@
   applyRightPaneWidth();
   applyAdvancedRuntime();
   syncThemeControls();
+  syncTwoPageUI();
+  applyOrganizeZoom(state.orgZoom, { persist: false, refreshImages: false });
   syncCloseConfirmCheckbox();
   sendHeartbeat();
   setInterval(sendHeartbeat, 3000);

@@ -159,6 +159,10 @@
         <button class="btn btn-ghost btn-icon" id="btn-fit-width" disabled title="適合頁寬">
           <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="8 9 5 12 8 15"/><polyline points="16 9 19 12 16 15"/></svg>
         </button>
+        <button class="btn btn-ghost btn-icon" id="btn-two-page" disabled aria-pressed="false" title="切換雙頁並排閱讀">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="8.5" height="16" rx="1.5"/><rect x="13" y="4" width="8.5" height="16" rx="1.5"/></svg>
+        </button>
+        <button class="btn btn-ghost btn-xs hidden" id="btn-cover-page" disabled aria-pressed="false" title="雙頁模式中第 1 頁單獨置中作為封面">封面單頁</button>
       </div>
 
       <!-- Right Quick Edit & Primary Export -->
@@ -577,6 +581,13 @@
               <span class="muted" id="org-selection" aria-live="polite"></span>
             </div>
             <div class="btn-row">
+              <div class="org-zoom-bar" title="調整頁面縮圖顯示比例（也可按住 Ctrl + 滾輪縮放）">
+                <span class="muted">縮圖</span>
+                <button type="button" class="btn-icon" id="org-zoom-out" title="縮小縮圖" aria-label="縮小縮圖">−</button>
+                <input type="range" id="org-zoom-slider" min="60" max="200" step="10" value="100" aria-label="組織頁面縮圖比例" />
+                <button type="button" class="btn-icon" id="org-zoom-in" title="放大縮圖" aria-label="放大縮圖">＋</button>
+                <button type="button" class="org-zoom-val" id="org-zoom-val" title="點此重設為 100%">100%</button>
+              </div>
               <button class="btn btn-secondary" id="org-select-all">全選</button>
               <button class="btn btn-secondary" id="org-clear-select">取消選取</button>
               <button class="btn btn-secondary" id="org-rot-l">↺ 左轉</button>
