@@ -1723,6 +1723,21 @@
     </div>
   </div>
 
+  <!-- Merge Clear Queue Confirmation Modal (when merged preview PDF is open) -->
+  <div class="modal-backdrop hidden" id="merge-clear-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="merge-clear-confirm-title">
+    <div class="modal-card" style="max-width:460px;">
+      <h3 id="merge-clear-confirm-title" style="margin:0 0 8px;">已清空右側合併清單</h3>
+      <p class="muted" id="merge-clear-confirm-desc" style="margin:0 0 16px;">目前畫面仍有合併後的預覽檔案，請問要如何處理這份預覽檔？</p>
+      <div class="modal-actions modal-actions-split">
+        <button type="button" class="btn btn-secondary btn-danger-text" id="btn-merge-clear-close-doc">離開並關閉預覽檔</button>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary" id="btn-merge-clear-keep">繼續瀏覽</button>
+          <button type="button" class="btn btn-primary" id="btn-merge-clear-save">儲存此檔</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Loading Overlay -->
   <div class="loading-overlay hidden" id="loading-overlay">
     <div class="loading-box">
