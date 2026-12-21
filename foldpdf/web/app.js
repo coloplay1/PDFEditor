@@ -2006,11 +2006,16 @@
     if (prepRunBtn) prepRunBtn.disabled = qState.count === 0;
   }
 
+  function resetMergeFilename() {
+    if ($("merge-filename")) $("merge-filename").value = "";
+    if ($("prep-merge-filename")) $("prep-merge-filename").value = "";
+  }
+
   function openMergePrepModal() {
     closeMergeConfirmModal();
     const modal = $("merge-prep-modal");
     if (!modal) return;
-    $("prep-merge-filename").value = $("merge-filename").value || "FoldPDF_合併結果.pdf";
+    $("prep-merge-filename").value = $("merge-filename").value || "";
     $("prep-merge-image-mode").value = $("merge-image-mode").value || "a4";
     $("prep-merge-bookmarks").checked = $("merge-add-bookmarks").checked;
     applyMergeQueue(state.mergeQueue);
@@ -2024,7 +2029,7 @@
 
   function syncPrepSettingsToDrawer() {
     if ($("prep-merge-filename")) {
-      $("merge-filename").value = $("prep-merge-filename").value.trim() || "FoldPDF_合併結果.pdf";
+      $("merge-filename").value = $("prep-merge-filename").value.trim();
     }
     if ($("prep-merge-image-mode")) {
       $("merge-image-mode").value = $("prep-merge-image-mode").value;
