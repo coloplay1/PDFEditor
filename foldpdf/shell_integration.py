@@ -206,3 +206,32 @@ def uninstall_context_menu() -> dict[str, Any]:
         return {"ok": False, "message": f"移除右鍵選單失敗：{exc}"}
 
     return {"ok": True, "message": "已移除 FoldPDF 檔案總管右鍵選單。", **get_shell_integration_status()}
+
+
+def open_default_apps_settings() -> dict[str, Any]:
+    """Open Windows Default Apps settings directly to FoldPDF so the user can set .pdf default safely."""
+    if sys.platform != "win32":
+        return {"ok": False, "message": "此功能僅支援 Windows 10／11。"}
+    import winreg  # type: ignore
+
+    uri = "ms-settings:defaultapps"
+    for root, param in (
+        (winreg.HKEY_CURRENT_USER, "registeredAppUser=FoldPDF"),
+        (winreg.HKEY_LOCAL_MACHINE, "registeredAppMachine=FoldPDF"),
+    ):
+        try:
+            with winreg.OpenKey(root, r"Software\RegisteredApplications") as key:
+                winreg.QueryValueEx(key, "FoldPDF")
+                uri = f"ms-settings:defaultapps?{param}"
+                break
+        except OSError:
+            continue
+    try:
+        os.startfile(uri)  # type: ignore[attr-defined]
+    except Exception as exc:
+        return {"ok": False, "message": f"無法開啟 Windows 預設應用程式設定：{exc}"}
+    return {
+        "ok": True,
+        "uri": uri,
+        "message": "已開啟 Windows 預設應用程式設定，請點選「設為預設值」完成 .pdf 關聯。",
+    }

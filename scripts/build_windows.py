@@ -89,6 +89,7 @@ DisableProgramGroupPage=yes
 Name: "desktopicon"; Description: "建立桌面捷徑（FoldPDF）"; GroupDescription: "捷徑與系統整合："
 Name: "contextmenu"; Description: "加入檔案總管右鍵選單（「使用 FoldPDF 開啟與編輯」、「在 FoldPDF 中合併檔案...」）"; GroupDescription: "捷徑與系統整合："
 Name: "sendto"; Description: "加入右鍵「傳送到 → FoldPDF 合併成 PDF」（支援一次合併超過 15 個檔案）"; GroupDescription: "捷徑與系統整合："
+Name: "defaultpdf"; Description: "安裝完成後開啟 Windows「預設應用程式」設定（將 FoldPDF 設為預設 PDF 程式）"; GroupDescription: "捷徑與系統整合："; Flags: unchecked
 
 [Files]
 Source: "{ROOT / 'build' / 'currentuser'}"; DestDir: "{{app}}"; DestName: "FoldPDF.install"; Flags: ignoreversion; Check: not IsAdminInstallMode
@@ -134,6 +135,8 @@ Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge"; ValueT
 Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge\\command"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\{APP_NAME}.exe"" --merge ""%1"""; Tasks: contextmenu
 
 [Run]
+Filename: "ms-settings:defaultapps?registeredAppUser={APP_NAME}"; Flags: shellexec nowait skipifsilent; Tasks: defaultpdf; Check: not IsAdminInstallMode
+Filename: "ms-settings:defaultapps?registeredAppMachine={APP_NAME}"; Flags: shellexec nowait skipifsilent; Tasks: defaultpdf; Check: IsAdminInstallMode
 Filename: "{{app}}\\{APP_NAME}.exe"; Description: "安裝完成後立即啟動 {APP_NAME}"; Flags: nowait postinstall skipifsilent
 
 [Code]

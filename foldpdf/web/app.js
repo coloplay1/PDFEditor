@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.17",
+    version: "0.9.18",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -744,6 +744,8 @@
     $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
     $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
     $("banner-btn-undo").disabled = $("btn-undo").disabled;
+    const crUndoBtn = $("btn-cr-undo");
+    if (crUndoBtn) crUndoBtn.disabled = !state.doc.can_undo;
     $("btn-history").disabled = !state.doc.has_document;
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
@@ -2244,8 +2246,9 @@
       $("shell-note").textContent = sh.note || "";
       $("status-sendto").textContent = sh.supported ? (sh.sendto_installed ? "狀態：已啟用" : "狀態：尚未啟用") : "非 Windows 環境";
       $("status-ctx").textContent = sh.supported ? (sh.context_menu_installed ? "狀態：已啟用" : "狀態：尚未啟用") : "非 Windows 環境";
-      ["btn-install-sendto", "btn-uninstall-sendto", "btn-install-ctx", "btn-uninstall-ctx"].forEach((id) => {
-        $(id).disabled = !sh.supported;
+      ["btn-install-sendto", "btn-uninstall-sendto", "btn-install-ctx", "btn-uninstall-ctx", "btn-open-default-apps"].forEach((id) => {
+        const el = $(id);
+        if (el) el.disabled = !sh.supported;
       });
     } catch (err) {
       toast(err.message, "error");
@@ -3614,8 +3617,12 @@
     // Open / Save / Print
     $("btn-top-open").addEventListener("click", openNativeOrBrowserFile);
     $("btn-home-open").addEventListener("click", openNativeOrBrowserFile);
+    $("btn-home-empty-open")?.addEventListener("click", openNativeOrBrowserFile);
     $("btn-drawer-create-open").addEventListener("click", openNativeOrBrowserFile);
     $("btn-home-merge").addEventListener("click", () => openRightDrawer("merge"));
+    $("btn-home-empty-merge")?.addEventListener("click", () => openRightDrawer("merge"));
+    $("btn-home-all-tools")?.addEventListener("click", () => setCenterView("tools"));
+    $("btn-home-new-blank")?.addEventListener("click", () => $("btn-new-tab")?.click());
     $("input-open-pdf").addEventListener("change", (ev) => {
       const f = ev.target.files[0];
       if (f) openUploadedFile(f);
@@ -3640,6 +3647,8 @@
         hidePreviewBanner();
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
+        const crBox = $("cr-result-box");
+        if (crBox) crBox.classList.add("hidden");
         applyDocState(res.document);
         pageFeedback("已復原上一步變更。");
       } catch (err) {
@@ -3653,6 +3662,8 @@
         hidePreviewBanner();
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
+        const crBox = $("cr-result-box");
+        if (crBox) crBox.classList.add("hidden");
         applyDocState(res.document);
         pageFeedback("已重做變更。");
       } catch (err) {
@@ -3661,6 +3672,7 @@
     };
     $("btn-undo").addEventListener("click", doUndo);
     $("banner-btn-undo").addEventListener("click", doUndo);
+    $("btn-cr-undo")?.addEventListener("click", doUndo);
     $("btn-redo").addEventListener("click", doRedo);
 
     // Page navigation & jump (smooth continuous scrolling)
@@ -3805,26 +3817,42 @@
       }
     });
 
-    // Center drag & drop
+    // Window-wide external file drag & drop (prevents WebView2/Chrome from hijacking
+    // files dropped onto the Bookmarks/Thumbnails sidebar, toolbar, or edges).
     const stage = $("center-stage");
-    stage.addEventListener("dragover", (ev) => {
-      if (ev.dataTransfer.types.includes("Files")) {
-        ev.preventDefault();
-        stage.classList.add("drag-active");
+    const isExternalFileDrag = (ev) => {
+      const types = ev.dataTransfer?.types;
+      return Boolean(types && Array.from(types).includes("Files"));
+    };
+    const isInsideMergeDrop = (target) => Boolean(target?.closest?.("#merge-dropzone, #drawer-merge .merge-list"));
+
+    document.body.addEventListener("dragover", (ev) => {
+      if (!isExternalFileDrag(ev)) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+      stage.classList.toggle("drag-active", !isInsideMergeDrop(ev.target));
+    });
+    document.body.addEventListener("dragleave", (ev) => {
+      if (ev.relatedTarget === null || !document.body.contains(ev.relatedTarget)) {
+        stage.classList.remove("drag-active");
       }
     });
-    stage.addEventListener("dragleave", () => stage.classList.remove("drag-active"));
     // Stamp the event before pywebview serializes it in the bubble phase.
     // Retain the File only until its native path arrives or we fall back to bytes.
-    stage.addEventListener("drop", (ev) => {
-      if (stage.dataset.nativeDrop && ev.dataTransfer.files.length === 1) {
+    document.body.addEventListener("drop", (ev) => {
+      const hasNative = Boolean(document.body.dataset.nativeDrop || stage.dataset.nativeDrop);
+      if (hasNative && ev.dataTransfer?.files?.length === 1 && !isInsideMergeDrop(ev.target)) {
         ev.foldpdfDropId = crypto.randomUUID();
       }
     }, true);
-    stage.addEventListener("drop", (ev) => {
+    document.body.addEventListener("drop", (ev) => {
       stage.classList.remove("drag-active");
-      if (!ev.dataTransfer.files || !ev.dataTransfer.files.length) return;
+      if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
+      if (isInsideMergeDrop(ev.target)) {
+        uploadFilesToMergeQueue(ev.dataTransfer.files);
+        return;
+      }
       if (ev.dataTransfer.files.length > 1) {
         uploadFilesToMergeQueue(ev.dataTransfer.files);
       } else if (ev.foldpdfDropId) {
@@ -3874,6 +3902,8 @@
     mergeDrop.addEventListener("dragover", (ev) => { ev.preventDefault(); });
     mergeDrop.addEventListener("drop", (ev) => {
       ev.preventDefault();
+      ev.stopPropagation();
+      stage.classList.remove("drag-active");
       if (ev.dataTransfer.files && ev.dataTransfer.files.length) uploadFilesToMergeQueue(ev.dataTransfer.files);
     });
     $("btn-merge-sort-name").addEventListener("click", async () => {
@@ -4431,6 +4461,14 @@
     bindShellBtn("btn-uninstall-sendto", "/api/shell/uninstall_sendto");
     bindShellBtn("btn-install-ctx", "/api/shell/install_context_menu");
     bindShellBtn("btn-uninstall-ctx", "/api/shell/uninstall_context_menu");
+    $("btn-open-default-apps")?.addEventListener("click", async () => {
+      try {
+        const res = await apiPost("/api/shell/default_apps", {});
+        toast(res.message || "已開啟 Windows 預設應用程式設定。", res.ok ? "success" : "error");
+      } catch (err) {
+        toast(err.message || "開啟 Windows 預設應用程式設定失敗。", "error");
+      }
+    });
 
     // Password modal
     $("btn-pw-cancel").addEventListener("click", closePasswordModal);

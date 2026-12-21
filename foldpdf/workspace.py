@@ -10,6 +10,7 @@ import re
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -44,6 +45,8 @@ def _preferences(data):
             clean[key] = data[key]
     if type(data.get("historyLimit")) is int and data["historyLimit"] in (1, 10, 40):
         clean["historyLimit"] = data["historyLimit"]
+    if data.get("editRailPosition") in ("top", "left"):
+        clean["editRailPosition"] = data["editRailPosition"]
     for key, low, high in (("railWidth", 150, 360), ("drawerWidth", 260, 560)):
         if type(data.get(key)) is int:
             clean[key] = max(low, min(high, data[key]))
@@ -136,13 +139,33 @@ class Workspace:
                 return
             try:
                 key = os.path.abspath(path)
+                now = int(time.time())
                 matches = [r for r in self.recent if os.path.normcase(r["path"]) == os.path.normcase(key)]
-                item = matches[0] if matches else {"id": uuid.uuid4().hex, "path": key, "pinned": False}
+                if matches:
+                    item = dict(matches[0], opened_at=now)
+                else:
+                    item = {"id": uuid.uuid4().hex, "path": key, "pinned": False, "opened_at": now}
                 rows = [item] + [r for r in self.recent if r not in matches]
                 pinned = [r for r in rows if r["pinned"]]
                 self._recent(pinned + [r for r in rows if not r["pinned"]][:12])
             except (OSError, ValueError, KeyError, TypeError):
                 logging.warning("Could not record recent document")
+
+    def recent_entries(self):
+        with self.lock:
+            enriched = []
+            for row in self.recent:
+                item = dict(row)
+                p = Path(item.get("path", ""))
+                try:
+                    st = p.stat()
+                    item["size_bytes"] = int(st.st_size)
+                    if not item.get("opened_at"):
+                        item["opened_at"] = int(st.st_mtime)
+                except OSError:
+                    item["size_bytes"] = None
+                enriched.append(item)
+            return enriched
 
     def reading_view(self, path):
         with self.lock:

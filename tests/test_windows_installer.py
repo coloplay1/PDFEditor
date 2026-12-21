@@ -57,6 +57,12 @@ def test_pdf_document_icon_registration(tmp_path, monkeypatch):
         assert "IsAdminInstallMode and MatchesExistingFoldPDFKeyIn(HKEY_CURRENT_USER, 'Software\\Classes\\Applications\\FoldPDF.exe')" in script
         assert "IsAdminInstallMode and MatchesExistingFoldPDFKeyIn(HKEY_CURRENT_USER, 'Software\\Classes\\pdf_auto_file')" in script
         assert not any(r"Applications\FoldPDF.exe\shell" in line or r"pdf_auto_file\shell" in line for line in entries)
+        tasks_block = script.split("[Tasks]", 1)[1].split("[Files]", 1)[0]
+        assert 'Name: "defaultpdf"' in tasks_block and "Flags: unchecked" in tasks_block
+        run_block = script.split("[Run]", 1)[1].split("[Code]", 1)[0]
+        assert 'ms-settings:defaultapps?registeredAppUser=FoldPDF' in run_block
+        assert 'ms-settings:defaultapps?registeredAppMachine=FoldPDF' in run_block
+        assert "shellexec nowait skipifsilent; Tasks: defaultpdf" in run_block
         (dist / "FoldPDF-Setup.exe").touch()
 
     monkeypatch.setattr(build_windows.subprocess, "run", compile_script)

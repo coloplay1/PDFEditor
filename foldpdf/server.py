@@ -70,6 +70,7 @@ from .shell_integration import (
     get_shell_integration_status,
     install_context_menu,
     install_sendto,
+    open_default_apps_settings,
     uninstall_context_menu,
     uninstall_sendto,
 )
@@ -923,7 +924,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                                 ws.reading_page(target.origin_path, number, body.get("view"))
                 return {"ok": True}
             if path == "/api/workspace/recent":
-                return {"recent": ws.update_recent(body.get("action"), body.get("id")) if body else ws.recent}
+                if body:
+                    ws.update_recent(body.get("action"), body.get("id"))
+                return {"recent": ws.recent_entries()}
             if path == "/api/workspace/recoveries":
                 return {"recoveries": ws.available()}
             if path == "/api/workspace/checkpoint":
@@ -1598,6 +1601,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return install_context_menu()
         if path == "/api/shell/uninstall_context_menu":
             return uninstall_context_menu()
+        if path == "/api/shell/default_apps":
+            return open_default_apps_settings()
 
         if path.startswith("/api/tools/"):
             # Inputs and intermediates are private to this request. Downloadable
