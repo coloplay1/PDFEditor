@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-21（台灣）。前一版為 [v1.0.1](releases/RELEASE-1.0.1.md)，本次版本為 **[v1.0.2](releases/RELEASE-1.0.2.md)**。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-21（台灣）。前一版為 [v1.0.2](releases/RELEASE-1.0.2.md)，本次版本為 **[v1.0.3](releases/RELEASE-1.0.3.md)**。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.0.2) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.0.2 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.2) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.0.3) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.0.3 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.3) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -34,11 +34,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v0.9.24](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.24) 已由 [PR #30](https://github.com/coloplay1/PDFEditor/pull/30) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50781795524)。
 - [v0.9.25](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.25) 已由 [PR #31](https://github.com/coloplay1/PDFEditor/pull/31) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50793928626)。
 - [v1.0.0](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.0) 已由 [PR #32](https://github.com/coloplay1/PDFEditor/pull/32) 合併發布，Windows 建置（[run #50808163181](https://github.com/coloplay1/PDFEditor/actions/runs/50808163181)）與三份下載檔案均已完成驗證。
-- [v1.0.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.1) 已由 [PR #33](https://github.com/coloplay1/PDFEditor/pull/33) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50817761533)。本輪推出 **[v1.0.2](releases/RELEASE-1.0.2.md)**。
+- [v1.0.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.1) 已由 [PR #33](https://github.com/coloplay1/PDFEditor/pull/33) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50817761533)。
+- [v1.0.2](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.2) 已由 [PR #34](https://github.com/coloplay1/PDFEditor/pull/34) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50825778838)。本輪推出 **[v1.0.3](releases/RELEASE-1.0.3.md)**。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.0.2`：測試「兩份不同 PDF 左右並排同時編輯」（左右各自直接改字、畫螢光筆、獨立存檔、左右互換、同步捲動、拖曳分隔線及從右側開啟第二份 PDF），以及組織頁面縮至 `60%–80%` 時的眼睛圖示排版與雙擊縮圖檢視。
+1. 在 Windows 實機驗收 `v1.0.3`：確認右側並排窗已無重複頂部與獨立編輯列、點一次左側編輯列即可同步於兩份 PDF 改字／畫螢光筆、首頁「雙文件並排編輯…」進入空白雙頁拖放區（含一次拖兩檔），以及從頂部分頁列直接拖曳分頁進左／右視窗。
 2. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 
 ## 程式位置與限制
@@ -46,7 +47,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 工作 | 入口及注意事項 |
 | --- | --- |
 | 桌面與工作區 | `foldpdf/main.py`、`ipc.py`、`server.py`（含 `_resolve_tab_and_session` 依 `X-FoldPDF-Tab`／`?tab=` 分頁隔離）、`workspace.py`。Windows 使用者資料位於 `%LOCALAPPDATA%\FoldPDF`，工作副本在系統暫存。 |
-| 閱讀器與分頁 | `foldpdf/web/app.js`（含 `#app-confirm-dialog`、`syncTwoPageUI`、`openSplitView`/`swapSplitPanes` 雙文件並排編輯、`applyOrganizeZoom`）、`workspace.js`、`editor_tools.js`（含 `exportTabDraft`/`importTabDraft`）、`reader.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
+| 閱讀器與分頁 | `foldpdf/web/app.js`（含 `#app-confirm-dialog`、`syncTwoPageUI`、`openSplitView`/`swapSplitPanes`/`handleSplitDropTab` 雙文件並排編輯與分頁拖放、`applyOrganizeZoom`）、`workspace.js`、`editor_tools.js`（含 `onModeChanged` 共用左側工具列同步、`exportTabDraft`/`importTabDraft`）、`reader.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
 | 書籤與裁切縮放 | `foldpdf/pdf_engine.py`（`_write_bookmarks`、`merge_files`、`crop_pdf_pages`、`normalize_page_sizes`、`ensure_pdfium_readable`、`read_pdf_metadata`、`update_pdf_metadata`）、`foldpdf/session.py`（`page_uid` 書籤錨定與歷史快照）、`foldpdf/server.py`（`/api/doc/bookmarks`、`/api/doc/metadata`、`/api/tools/crop_resize`）。 |
 | PDF 差異比對 | `foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare` 連續多頁捲動與等比例鎖定、`scrollToComparePage`、`#drawer-compare` 一鍵清空、`file_menu.js`）。 |
 | 多檔批次處理 | `foldpdf/batch_ops.py`（`BatchManager`、`PIPELINE_ORDER` 含首步 `unlock`、`normalize_batch_steps`、`process_batch_pipeline_file`、`process_single_batch_file`）、`foldpdf/workspace.py`（`batch_presets` 無密碼範本持久化）、`foldpdf/server.py`（`/api/batch/*`、`/api/batch/presets`、`/api/dialogs/pick_batch_*`）、`foldpdf/web/batch_center.js`、`foldpdf/web/batch_preview.js`、`#stage-batch`、`#drawer-batch`。使用獨立 `batch_work_dir`（與 `export_dir` 分離），逐檔依序串接並在單檔完成後清理中間暫存，絕不覆蓋原檔。 |
@@ -55,6 +56,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 暫存與匯出 | `foldpdf/temp_cleanup.py`（`make_owned_temp_dir` 於前綴編碼 PID、`scan_orphan_temp_dirs`、`cleanup_orphan_temp_dirs`）於啟動背景與 `檔案 → 進階…` 回收已結束程序殘留的 FoldPDF 暫存目錄；`foldpdf/server.py` 的 `_file_tool` 用個別暫存目錄，`_send_file` 分段傳輸。下載成品與工具輸入分開保存，閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。 |
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v1.0.3 並排編輯共用左側工具列、首頁空白雙頁入口與分頁拖入
+
+- **右側並排窗移除重複頂部／編輯列 ＋ 共用左側工具列**：修正 `foldpdf/web/styles.css` 以 `header.tabstrip` 與 `#edit-rail` 隱藏右側並排窗重複 chrome，僅保留 34px 精簡 `.actionbar`；`foldpdf/web/editor_tools.js` 新增 `onModeChanged` 廣播與 `getMode()`，`app.js` 透過 `window.__foldpdfSplitChild.setMode()` 讓主畫面左側工具列同步驅動左右兩份 PDF。
+- **首頁「雙文件並排編輯…」空白雙頁入口**：`foldpdf/web/index.html` 首頁「本機操作」新增 `#btn-home-split`，`#stage-reader` 加入 `#split-left-empty` 並解除 `#btn-split-view` 停用限制，未開檔時即可進入左右雙空白拖放畫布（且支援一次拖進兩份 PDF 自動分放左右兩側）。
+- **頂部分頁與本機檔案直接拖曳進左右並排視窗**：新增 `#split-drop-left` 與 `#split-drop-right` 拖放遮罩（覆蓋 iframe 避免吞掉事件），拖曳頂部分頁或本機 PDF 即可直接載入左側或右側視窗。
+- **驗證**：`git diff --check`、`node --check`、104 項後端 Python 測試與 4 項 Chrome Playwright E2E 測試（含更新後的 `test_dual_pane_split_live_editing`）全數通過。
 
 ## v1.0.2 兩份不同 PDF 左右並排同時編輯與組織頁面眼睛圖示
 
