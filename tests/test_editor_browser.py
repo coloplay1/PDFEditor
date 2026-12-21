@@ -577,6 +577,25 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             expect(frame.locator("body")).to_have_attribute("data-printed", "yes")
             assert frame.locator("img").evaluate_all("a => a.map(i => i.alt)") == ["第 1 頁", "第 2 頁", "第 3 頁", "第 4 頁"]
             assert server.app_state.printing_active.is_set()
+            # Verify direct print HTML adapts cleanly to BOTH Portrait and Landscape orientation
+            # without locking @page size or producing extra blank pages.
+            from foldpdf.pdf_engine import inspect_pdf
+            direct_src = loc("#print-frame").evaluate("f => f.src")
+            orient_page = browser.new_page()
+            orient_page.add_init_script("window.print = () => {}")
+            orient_page.goto(direct_src)
+            out_land = tmp_path / "direct_landscape.pdf"
+            out_port = tmp_path / "direct_portrait.pdf"
+            orient_page.pdf(path=out_land, format="A4", landscape=True, prefer_css_page_size=True)
+            orient_page.pdf(path=out_port, format="A4", landscape=False, prefer_css_page_size=True)
+            orient_page.close()
+            land_info = inspect_pdf(out_land)
+            port_info = inspect_pdf(out_port)
+            assert land_info["page_count"] == 4
+            assert port_info["page_count"] == 4
+            assert all(pg["width"] > pg["height"] for pg in land_info["pages"])
+            assert all(pg["height"] > pg["width"] for pg in port_info["pages"])
+
             server.app_state.close_requested.set()
             # Simulate system print closing (onafterprint -> done): clears printing_active & stray close_requested.
             with page.expect_response("**/api/doc/print_release"):
@@ -2647,6 +2666,64 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#cmp-summary-card")).to_be_hidden()
             expect(loc("#stage-reader")).to_be_visible()
             assert server.app_state.compare_state is None
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_tools_hub_long_press_reorder_and_persistence(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 820})
+            page.set_default_timeout(9000)
+            url = server.start()
+            page.goto(url)
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            page.click("#tab-tools")
+            expect(loc("#stage-tools")).to_be_visible()
+            expect(loc("#tools-hub-grid .quick-card")).to_have_count(16)
+            expect(loc("#btn-reset-tools-hub")).to_be_hidden()
+
+            first_card = loc("#tools-hub-grid .quick-card").first
+            compare_card = loc('#tools-hub-grid .quick-card[data-open-drawer="compare"]')
+            first_box = first_card.bounding_box()
+            cmp_box = compare_card.bounding_box()
+            assert first_box and cmp_box
+
+            # Long-press (>220ms) compare card, drag onto left side of first card, and release.
+            page.mouse.move(cmp_box["x"] + cmp_box["width"] / 2, cmp_box["y"] + cmp_box["height"] / 2)
+            page.mouse.down()
+            page.wait_for_timeout(300)
+            page.mouse.move(first_box["x"] + 16, first_box["y"] + first_box["height"] / 2, steps=8)
+            with page.expect_response("**/api/workspace/settings"):
+                page.mouse.up()
+
+            # Compare card is now first, right drawer did NOT accidentally open, and reset button appears.
+            expect(loc("#tools-hub-grid .quick-card").first).to_have_attribute("data-open-drawer", "compare")
+            expect(loc("#drawer-compare")).to_be_hidden()
+            expect(loc("#btn-reset-tools-hub")).to_be_visible()
+            assert server.app_state.workspace.prefs.get("hubOrder", [])[0] == "compare"
+
+            # Reloading the app preserves the custom Tools Hub order from workspace.json.
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click("#tab-tools")
+            expect(loc("#tools-hub-grid .quick-card").first).to_have_attribute("data-open-drawer", "compare")
+            expect(loc("#btn-reset-tools-hub")).to_be_visible()
+
+            # Reset restores default order and persists.
+            with page.expect_response("**/api/workspace/settings"):
+                page.click("#btn-reset-tools-hub")
+            expect(loc("#tools-hub-grid .quick-card").first).to_have_attribute("data-open-drawer", "annotate")
+            expect(loc("#btn-reset-tools-hub")).to_be_hidden()
             browser.close()
     finally:
         server.stop()

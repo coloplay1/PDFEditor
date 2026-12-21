@@ -3153,3 +3153,34 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+
+/* Tools Hub header & long-press card drag-reorder */
+.tools-hub-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+#tools-hub-grid.hub-reordering {
+  user-select: none;
+  cursor: grabbing;
+}
+#tools-hub-grid .quick-card {
+  position: relative;
+  touch-action: none;
+}
+#tools-hub-grid .quick-card.hub-card-dragging {
+  opacity: 0.42;
+  transform: scale(0.98);
+  border-style: dashed;
+  border-color: var(--brand-primary);
+}
+#tools-hub-grid .quick-card.hub-drop-before {
+  box-shadow: inset 3px 0 0 var(--brand-primary), 0 0 0 2px var(--accent-soft);
+  border-color: var(--brand-primary);
+}
+#tools-hub-grid .quick-card.hub-drop-after {
+  box-shadow: inset -3px 0 0 var(--brand-primary), 0 0 0 2px var(--accent-soft);
+  border-color: var(--brand-primary);
+}

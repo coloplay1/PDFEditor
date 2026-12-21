@@ -69,25 +69,49 @@ def print_html(queue, token, params):
     ident = params["job"]
     _, name, pages = queue.get(ident)
     indices = parse_page_ranges(params.get("pages") or f"1-{len(pages)}", len(pages))
-    paper = params.get("paper", "a4")
-    if paper not in {"a4", "letter", "actual"}:
+    paper = params.get("paper", "auto")
+    if paper not in {"auto", "a4", "letter", "actual"}:
         raise PDFEngineError("無效的列印尺寸。")
     styles, sheets = [], []
-    for i in indices:
-        page = pages[i]
-        w, h = page["width"], page["height"]
-        if paper != "actual":
-            pw, ph = (612, 792) if paper == "letter" else (595.28, 841.89)
-            w, h = (ph, pw) if w > h else (pw, ph)
-        styles.append(f"@page p{i} {{size:{w}pt {h}pt; margin:0;}}")
-        query = urlencode({"job": ident, "page": i+1, "token": token})
-        sheets.append(f'<div style="page:p{i};width:{w}pt;height:{h}pt"><img alt="第 {i+1} 頁" '
-                      f'src="/api/doc/print_image?{html.escape(query)}"></div>')
+    if paper == "auto":
+        # Omit @page size so the OS / WebView2 print dialog controls portrait/landscape
+        # orientation and paper size dynamically without locking the preview.
+        styles.append("@page {margin:0;}")
+        for i in indices:
+            query = urlencode({"job": ident, "page": i + 1, "token": token})
+            sheets.append(
+                f'<div class="sheet"><img alt="第 {i+1} 頁" '
+                f'src="/api/doc/print_image?{html.escape(query)}"></div>'
+            )
+        extra_css = (
+            "html, body {margin:0; padding:0;} "
+            ".sheet {width:100vw; height:99.8vh; box-sizing:border-box; overflow:hidden; "
+            "display:flex; align-items:center; justify-content:center; "
+            "break-inside:avoid; page-break-inside:avoid; break-after:page; page-break-after:always;} "
+            ".sheet:last-child {break-after:auto; page-break-after:auto;} "
+            ".sheet img {width:100%; height:100%; object-fit:contain; display:block;}"
+        )
+    else:
+        for i in indices:
+            page = pages[i]
+            w, h = page["width"], page["height"]
+            if paper != "actual":
+                pw, ph = (612, 792) if paper == "letter" else (595.28, 841.89)
+                w, h = (ph, pw) if w > h else (pw, ph)
+            styles.append(f"@page p{i} {{size:{w}pt {h}pt; margin:0;}}")
+            query = urlencode({"job": ident, "page": i + 1, "token": token})
+            sheets.append(
+                f'<div style="page:p{i};width:{w}pt;height:{h}pt"><img alt="第 {i+1} 頁" '
+                f'src="/api/doc/print_image?{html.escape(query)}"></div>'
+            )
+        extra_css = (
+            "body {margin:0} div {overflow:hidden; break-inside:avoid; break-after:page} "
+            "div:last-child {break-after:auto} img {width:100%; height:100%; object-fit:contain; display:block}"
+        )
     return f"""<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
 <title>{html.escape(name)}</title><style>
 {''.join(styles)}
-body {{margin:0}} div {{overflow:hidden; break-inside:avoid;break-after:page}}
-div:last-child {{break-after:auto}} img {{width:100%;height:100%;object-fit:contain;display:block}}
+{extra_css}
 </style><body>{''.join(sheets)}
 <script>
 function notify(status) {{

@@ -184,6 +184,178 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     });
   }
 
+  // Long-press drag-to-reorder on the "所有工具" Tools Hub cards, persisted locally per PC.
+  const hubGrid = $("tools-hub-grid");
+  const hubResetBtn = $("btn-reset-tools-hub");
+  if (hubGrid?.querySelectorAll) {
+    const hubCards = new Map(
+      Array.from(hubGrid.querySelectorAll(".quick-card"), card => [
+        card.dataset.openDrawer || card.dataset.action,
+        card,
+      ]).filter(([k]) => Boolean(k))
+    );
+    const hubDefaults = [...hubCards.keys()];
+    const hubOrdered = order =>
+      [...new Set([...(order || []), ...hubDefaults])].filter(key => hubCards.has(key));
+
+    const isCustomHubOrder = () => {
+      const cur = hubOrdered(prefs.hubOrder);
+      return cur.some((k, i) => k !== hubDefaults[i]);
+    };
+
+    const layoutHub = () => {
+      for (const key of hubOrdered(prefs.hubOrder)) {
+        const card = hubCards.get(key);
+        if (card) hubGrid.append(card);
+      }
+      if (hubResetBtn) hubResetBtn.classList.toggle("hidden", !isCustomHubOrder());
+    };
+    layoutHub();
+
+    if (hubResetBtn?.addEventListener) {
+      hubResetBtn.addEventListener("click", () => {
+        savePrefs({ hubOrder: [] });
+        layoutHub();
+        toast("已還原所有工具預設順序。", "info");
+      });
+    }
+
+    if (hubGrid.addEventListener) {
+      let hubDrag = null;
+      let suppressHubClickUntil = 0;
+
+      const clearHubDrop = () => {
+        hubGrid.querySelectorAll(".hub-drop-before, .hub-drop-after").forEach(el => {
+          el.classList.remove("hub-drop-before", "hub-drop-after");
+        });
+      };
+
+      const updateHubDropTarget = (clientX, clientY) => {
+        if (!hubDrag || !hubDrag.active) return;
+        clearHubDrop();
+        const others = Array.from(hubGrid.querySelectorAll(".quick-card")).filter(el => el !== hubDrag.card);
+        if (!others.length) return;
+        let target = null;
+        let bestDist = Infinity;
+        for (const el of others) {
+          const r = el.getBoundingClientRect();
+          if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+            target = el;
+            bestDist = 0;
+            break;
+          }
+          const cx = Math.max(r.left, Math.min(clientX, r.right));
+          const cy = Math.max(r.top, Math.min(clientY, r.bottom));
+          const dist = Math.hypot(clientX - cx, clientY - cy);
+          if (dist < bestDist) {
+            bestDist = dist;
+            target = el;
+          }
+        }
+        if (!target) return;
+        const rect = target.getBoundingClientRect();
+        const after = clientX >= rect.left + rect.width / 2;
+        target.classList.add(after ? "hub-drop-after" : "hub-drop-before");
+        hubDrag.targetKey = target.dataset.openDrawer || target.dataset.action;
+        hubDrag.placeAfter = after;
+      };
+
+      const endHubDrag = (commit) => {
+        if (!hubDrag) return;
+        const d = hubDrag;
+        hubDrag = null;
+        if (d.timer) clearTimeout(d.timer);
+        clearHubDrop();
+        d.card.classList.remove("hub-card-dragging");
+        hubGrid.classList.remove("hub-reordering");
+        try {
+          if (d.active && d.card.hasPointerCapture?.(d.pointerId)) {
+            d.card.releasePointerCapture(d.pointerId);
+          }
+        } catch (_e) {}
+        if (!d.active) return;
+        suppressHubClickUntil = Date.now() + 450;
+        if (!commit || !d.targetKey || d.targetKey === d.key) return;
+        const nextOrder = hubOrdered(prefs.hubOrder).filter(k => k !== d.key);
+        let insertAt = nextOrder.indexOf(d.targetKey);
+        if (insertAt < 0) return;
+        if (d.placeAfter) insertAt += 1;
+        nextOrder.splice(insertAt, 0, d.key);
+        savePrefs({ hubOrder: nextOrder });
+        layoutHub();
+        toast("已儲存工具排列順序。", "info");
+      };
+
+      hubGrid.addEventListener("pointerdown", ev => {
+        if (ev.button !== 0 || ev.isPrimary === false) return;
+        const card = ev.target?.closest?.(".quick-card");
+        if (!card || !hubGrid.contains(card)) return;
+        const key = card.dataset.openDrawer || card.dataset.action;
+        if (!key || !hubCards.has(key)) return;
+        const d = {
+          card,
+          key,
+          pointerId: ev.pointerId,
+          startX: ev.clientX,
+          startY: ev.clientY,
+          lastX: ev.clientX,
+          lastY: ev.clientY,
+          active: false,
+          targetKey: null,
+          placeAfter: false,
+          timer: null,
+        };
+        d.timer = setTimeout(() => {
+          if (hubDrag !== d) return;
+          d.active = true;
+          card.classList.add("hub-card-dragging");
+          hubGrid.classList.add("hub-reordering");
+          try { card.setPointerCapture?.(d.pointerId); } catch (_e) {}
+          updateHubDropTarget(d.lastX, d.lastY);
+        }, 220);
+        hubDrag = d;
+      });
+
+      hubGrid.addEventListener("pointermove", ev => {
+        if (!hubDrag || ev.pointerId !== hubDrag.pointerId) return;
+        hubDrag.lastX = ev.clientX;
+        hubDrag.lastY = ev.clientY;
+        if (!hubDrag.active) {
+          if (Math.hypot(ev.clientX - hubDrag.startX, ev.clientY - hubDrag.startY) > 10) {
+            endHubDrag(false);
+          }
+          return;
+        }
+        ev.preventDefault();
+        updateHubDropTarget(ev.clientX, ev.clientY);
+      });
+
+      hubGrid.addEventListener("pointerup", ev => {
+        if (!hubDrag || ev.pointerId !== hubDrag.pointerId) return;
+        endHubDrag(true);
+      });
+
+      hubGrid.addEventListener("pointercancel", ev => {
+        if (!hubDrag || ev.pointerId !== hubDrag.pointerId) return;
+        endHubDrag(false);
+      });
+
+      hubGrid.addEventListener("click", ev => {
+        if (Date.now() < suppressHubClickUntil) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        }
+      }, true);
+
+      window.addEventListener?.("keydown", ev => {
+        if (ev.key === "Escape" && hubDrag?.active) {
+          ev.preventDefault();
+          endHubDrag(false);
+        }
+      });
+    }
+  }
+
   let config;
   function renderTools(focus) {
     const box = $("custom-tools-list");

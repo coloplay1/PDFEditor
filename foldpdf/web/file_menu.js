@@ -491,7 +491,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
         token: BOOT.token,
         job: job.id,
         pages: pageList,
-        paper: "actual",
+        paper: "auto",
       });
     } catch (err) {
       if (request === serial) {
