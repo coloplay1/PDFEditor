@@ -2004,6 +2004,35 @@
     }
     const prepRunBtn = $("btn-prep-run");
     if (prepRunBtn) prepRunBtn.disabled = qState.count === 0;
+    const hint = buildAutoMergePlaceholder(qState.items);
+    if ($("merge-filename")) $("merge-filename").placeholder = hint;
+    if ($("prep-merge-filename")) $("prep-merge-filename").placeholder = hint;
+  }
+
+  function mergeFilenameStem(items = state.mergeQueue?.items || []) {
+    const first = items[0]?.filename || items[0]?.name || "";
+    return first
+      .replace(/\.[^.]+$/, "")
+      .replace(/[\\/:*?"<>|]/g, "_")
+      .trim()
+      .slice(0, 32);
+  }
+
+  function buildAutoMergePlaceholder(items = state.mergeQueue?.items || []) {
+    const stem = mergeFilenameStem(items);
+    if (!stem) return "留空自動以首檔名＋合併時間命名";
+    const suffix = items.length > 1 ? `_等${items.length}檔` : "";
+    return `留空自動命名：${stem}${suffix}_合併_時間.pdf`;
+  }
+
+  function buildAutoMergeFilename(items = state.mergeQueue?.items || []) {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const stem = mergeFilenameStem(items);
+    if (!stem) return `FoldPDF_合併_${stamp}.pdf`;
+    const suffix = items.length > 1 ? `_等${items.length}檔` : "";
+    return `${stem}${suffix}_合併_${stamp}.pdf`;
   }
 
   function resetMergeFilename() {
@@ -2094,7 +2123,7 @@
     let mergedRes = null;
     try {
       const res = await apiPost("/api/merge/execute", {
-        filename: $("merge-filename").value.trim() || "FoldPDF_合併結果.pdf",
+        filename: $("merge-filename").value.trim() || buildAutoMergeFilename(itemsSnapshot),
         image_page_mode: $("merge-image-mode").value,
         add_bookmarks: $("merge-add-bookmarks").checked,
         skip_errors: $("merge-skip-errors").checked,
