@@ -1258,8 +1258,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 )
                 out = {"cancelled": False, "document": state}
                 if keep_active and state.get("tab_id"):
+                    out["split_tab_id"] = state["tab_id"]
                     out["tab_id"] = state["tab_id"]
-                    out["active_tab_id"] = state["tab_id"]
+                    out["active_tab_id"] = self.app_state.active_tab_id
                 return out
             except PasswordRequiredError:
                 return {"cancelled": False, "password_required": True, "path": str(p)}
@@ -1672,8 +1673,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     doc = self.app_state.open_in_new_tab(body["path"], password=password, activate=not keep_active)
                     out = {"document": doc}
                     if keep_active and doc.get("tab_id"):
+                        out["split_tab_id"] = doc["tab_id"]
                         out["tab_id"] = doc["tab_id"]
-                        out["active_tab_id"] = doc["tab_id"]
+                        out["active_tab_id"] = self.app_state.active_tab_id
                     return out
                 return {"document": session.open_path(body["path"], password=password)}
             if body.get("data_base64"):
@@ -1683,8 +1685,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     doc = self.app_state.open_bytes_in_new_tab(raw, name, password=password, activate=not keep_active)
                     out = {"document": doc}
                     if keep_active and doc.get("tab_id"):
+                        out["split_tab_id"] = doc["tab_id"]
                         out["tab_id"] = doc["tab_id"]
-                        out["active_tab_id"] = doc["tab_id"]
+                        out["active_tab_id"] = self.app_state.active_tab_id
                     return out
                 return {"document": session.open_bytes(raw, name, password=password)}
             raise PDFEngineError("請提供要開啟的檔案。")

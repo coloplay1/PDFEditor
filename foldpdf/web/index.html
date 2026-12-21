@@ -589,13 +589,32 @@
             </div>
             <div class="split-divider hidden" id="split-divider" title="左右拖曳調整並排寬度"></div>
             <div class="split-pane-host hidden" id="split-pane-host">
-              <div class="split-pane-header">
-                <span class="split-pane-badge">右側編輯</span>
+              <div class="split-pane-header" id="split-pane-header">
                 <select id="split-tab-select" class="split-tab-select" aria-label="選擇右側並排編輯的 PDF 分頁"></select>
-                <button type="button" class="btn btn-ghost btn-xs" id="btn-split-open" title="開啟另一份本機 PDF 至右側並排編輯">＋ 開檔</button>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-split-open" title="匯入另一份本機 PDF 至右側並排編輯">＋開檔</button>
                 <input type="file" id="input-split-open" accept=".pdf,application/pdf" class="hidden" />
-                <button type="button" class="btn btn-ghost btn-xs" id="btn-split-swap" title="左右互換兩份 PDF">⇄ 互換</button>
-                <label class="split-sync-label" title="同步上下捲動左右兩份 PDF"><input type="checkbox" id="chk-split-sync-scroll" /> 同步捲動</label>
+                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-swap" title="左右互換兩份 PDF" aria-label="左右互換兩份 PDF">⇄</button>
+                <label class="split-sync-label" title="同步上下捲動左右兩份 PDF"><input type="checkbox" id="chk-split-sync-scroll" /> 同步</label>
+                <span class="split-hdr-sep"></span>
+                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-save" disabled title="儲存右側 PDF" aria-label="儲存右側 PDF"><svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg></button>
+                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-undo" disabled title="復原右側操作" aria-label="復原右側操作"><svg class="ico" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></button>
+                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-redo" disabled title="重做右側操作" aria-label="重做右側操作"><svg class="ico" viewBox="0 0 24 24"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg></button>
+                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-find" disabled title="搜尋右側 PDF" aria-label="搜尋右側 PDF"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
+                <span class="split-hdr-sep"></span>
+                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-prev" disabled title="右側上一頁" aria-label="右側上一頁"><svg class="ico" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg></button>
+                <input type="text" id="input-split-page" class="split-page-input" value="0" disabled aria-label="右側目前頁碼" />
+                <span class="split-page-total">/ <span id="split-page-total">0</span></span>
+                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-next" disabled title="右側下一頁" aria-label="右側下一頁"><svg class="ico" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></button>
+                <select id="split-zoom-select" class="split-zoom-select" disabled aria-label="右側縮放比例">
+                  <option value="fit-width" selected>頁寬</option>
+                  <option value="fit-page">整頁</option>
+                  <option value="50">50%</option>
+                  <option value="75">75%</option>
+                  <option value="100">100%</option>
+                  <option value="125">125%</option>
+                  <option value="150">150%</option>
+                  <option value="200">200%</option>
+                </select>
                 <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-close" title="關閉並排編輯" aria-label="關閉並排編輯">✕</button>
               </div>
               <div class="split-empty-state hidden" id="split-empty-state">

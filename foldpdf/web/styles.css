@@ -4627,33 +4627,90 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  flex-wrap: nowrap;
+  gap: 3px;
+  padding: 4px 6px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   border-top: 2px solid var(--brand-primary);
+  height: 36px;
   min-height: 36px;
   overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.split-pane-badge {
+.split-pane-header::-webkit-scrollbar {
+  display: none;
+}
+
+.split-pane-header .btn {
   flex: 0 0 auto;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  padding: 2px 7px;
-  border-radius: 999px;
+  white-space: nowrap;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+
+.split-pane-header .btn-icon {
+  width: 26px;
+  min-width: 26px;
+  padding: 0;
+}
+
+.split-pane-header .ico {
+  width: 14px;
+  height: 14px;
+}
+
+.split-hdr-sep {
+  flex: 0 0 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 1px;
 }
 
 .split-tab-select {
-  flex: 1 1 120px;
-  min-width: 100px;
-  max-width: 280px;
+  flex: 1 1 92px;
+  min-width: 78px;
+  max-width: 220px;
   height: 26px;
   font-size: 12px;
-  padding: 0 8px;
+  padding: 0 5px;
   border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.split-page-input {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 24px;
+  padding: 0 3px;
+  font-size: 11.5px;
+  text-align: center;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.split-page-total {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.split-zoom-select {
+  flex: 0 0 auto;
+  height: 24px;
+  font-size: 11.5px;
+  padding: 0 3px;
+  border-radius: 5px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--text);
@@ -4663,7 +4720,7 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   font-size: 11.5px;
   color: var(--muted);
   cursor: pointer;
@@ -4752,40 +4809,16 @@ body.is-split-dragging .reader-split-body.is-split .split-drop-shield {
   pointer-events: none;
 }
 
-/* Compact Embedded Split Child Window (?split=1): share parent's left/right toolbars! */
+/* Compact Embedded Split Child Window (?split=1): single-bar parent header + shared left edit rail! */
 body.is-split-pane header.tabstrip,
+body.is-split-pane .actionbar,
 body.is-split-pane #splash-overlay,
 body.is-split-pane #edit-rail,
 body.is-split-pane #left-pane,
 body.is-split-pane #btn-toggle-left,
 body.is-split-pane #right-pane,
-body.is-split-pane #btn-toggle-right,
-body.is-split-pane #btn-top-open,
-body.is-split-pane #btn-top-print,
-body.is-split-pane #btn-doc-star,
-body.is-split-pane #btn-two-page,
-body.is-split-pane #btn-cover-page,
-body.is-split-pane #btn-split-view,
-body.is-split-pane #btn-rotate-left,
-body.is-split-pane #btn-rotate-right,
-body.is-split-pane #btn-insert-blank,
-body.is-split-pane #btn-insert-file,
-body.is-split-pane #btn-history,
-body.is-split-pane #btn-toggle-organize,
-body.is-split-pane #btn-primary-cta,
-body.is-split-pane .actionbar .bar-group:last-child,
-body.is-split-pane .actionbar .bar-sep {
+body.is-split-pane #btn-toggle-right {
   display: none !important;
-}
-
-body.is-split-pane .actionbar {
-  padding: 2px 8px;
-  gap: 4px;
-  min-height: 34px;
-  height: 34px;
-  justify-content: space-between;
-  overflow-x: auto;
-  background: var(--surface-subtle);
 }
 
 body.is-split-pane .center-stage {

@@ -666,9 +666,14 @@
     el.addEventListener("dragstart", ev => {
       ev.dataTransfer.effectAllowed = "copyMove";
       ev.dataTransfer.setData(type, id);
+      ev.dataTransfer.setData("text/plain", "foldpdf-tab:" + id);
       state.draggingTabId = id;
-      if (!IS_SPLIT_PANE && state.splitOpen) {
-        document.body.classList.add("is-split-dragging");
+      if (!IS_SPLIT_PANE) {
+        requestAnimationFrame(() => {
+          if (state.draggingTabId === id && state.splitOpen) {
+            document.body.classList.add("is-split-dragging");
+          }
+        });
       }
     });
     el.addEventListener("dragend", () => {
@@ -843,7 +848,7 @@
   }
 
   async function switchDocTab(tabId, { fromSwap = false } = {}) {
-    if (!fromSwap && !IS_SPLIT_PANE && state.splitOpen && tabId && tabId === state.splitTabId) {
+    if (!fromSwap && !IS_SPLIT_PANE && state.splitOpen && state.doc.has_document && tabId && tabId === state.splitTabId) {
       await swapSplitPanes();
       return;
     }
@@ -1020,11 +1025,7 @@
     const current = document.querySelector(".doc-tab.active .dirty-dot");
     if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
     if (IS_SPLIT_PANE && splitPinnedTabId) {
-      window.parent?.__foldpdfSplitHost?.onChildUpdate?.(splitPinnedTabId, {
-        dirty: Boolean(state.doc.dirty),
-        pending,
-        tabs: state.tabs,
-      });
+      notifySplitParentState();
     }
   }
 
@@ -1855,6 +1856,7 @@
       }
     });
     syncActiveBookmarkHighlight(page.page_number);
+    if (IS_SPLIT_PANE && splitPinnedTabId) notifySplitParentState();
   }
 
   function loadReaderPageImage(img) {
@@ -1977,6 +1979,7 @@
       );
       $("zoom-select").value = String(nearest);
     }
+    if (IS_SPLIT_PANE && splitPinnedTabId) notifySplitParentState();
 
     const lowMem = Boolean(state.advanced?.lowMemoryPreview);
     const dpr = lowMem ? 1 : Math.min(2, window.devicePixelRatio || 1);
@@ -3384,6 +3387,60 @@
     }
   }
 
+  function notifySplitParentState() {
+    if (!IS_SPLIT_PANE || !splitPinnedTabId) return;
+    const history = Editor?.historyState?.();
+    const pending = Editor?.pending?.().total || 0;
+    const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
+    const pageNum = curPage ? curPage.page_number : (state.doc.page_count > 0 ? 1 : 0);
+    window.parent?.__foldpdfSplitHost?.onChildUpdate?.(splitPinnedTabId, {
+      dirty: Boolean(state.doc.dirty),
+      pending,
+      tabs: state.tabs,
+      hasDoc: Boolean(state.doc.has_document),
+      page: pageNum,
+      total: Number(state.doc.page_count || 0),
+      canUndo: Boolean(history?.canUndo || (!pending && state.doc.can_undo)),
+      canRedo: Boolean(history?.canRedo || (!pending && state.doc.can_redo)),
+      zoomValue: $("zoom-select")?.value || "fit-width",
+    });
+  }
+
+  function syncSplitHeaderControls(info) {
+    if (IS_SPLIT_PANE) return;
+    const hasDoc = Boolean(info && info.hasDoc && state.splitTabId);
+    const page = hasDoc ? Number(info.page || 1) : 0;
+    const total = hasDoc ? Number(info.total || 0) : 0;
+    const saveBtn = $("btn-split-save");
+    const undoBtn = $("btn-split-undo");
+    const redoBtn = $("btn-split-redo");
+    const findBtn = $("btn-split-find");
+    const prevBtn = $("btn-split-prev");
+    const nextBtn = $("btn-split-next");
+    const pageInput = $("input-split-page");
+    const totalEl = $("split-page-total");
+    const zoomSel = $("split-zoom-select");
+    if (saveBtn) saveBtn.disabled = !hasDoc;
+    if (undoBtn) undoBtn.disabled = !(hasDoc && info.canUndo);
+    if (redoBtn) redoBtn.disabled = !(hasDoc && info.canRedo);
+    if (findBtn) findBtn.disabled = !hasDoc;
+    if (prevBtn) prevBtn.disabled = !hasDoc || page <= 1;
+    if (nextBtn) nextBtn.disabled = !hasDoc || page >= total;
+    if (pageInput) {
+      pageInput.disabled = !hasDoc;
+      if (document.activeElement !== pageInput) pageInput.value = String(page);
+    }
+    if (totalEl) totalEl.textContent = String(total);
+    if (zoomSel) {
+      zoomSel.disabled = !hasDoc;
+      if (hasDoc && info.zoomValue && zoomSel.value !== info.zoomValue) {
+        zoomSel.value = info.zoomValue;
+      } else if (!hasDoc) {
+        zoomSel.value = "fit-width";
+      }
+    }
+  }
+
   function pullSplitDraftToParent() {
     if (IS_SPLIT_PANE || !state.splitOpen || !state.splitTabId) return;
     const child = getSplitChild();
@@ -3425,6 +3482,7 @@
         if (frame.src && frame.src !== "about:blank") frame.src = "about:blank";
       }
       if (swapBtn) swapBtn.disabled = true;
+      syncSplitHeaderControls(null);
       return;
     }
     sel.disabled = false;
@@ -3440,7 +3498,7 @@
       loadSplitTabInFrame(state.splitTabId);
     }
     sel.value = state.splitTabId;
-    if (swapBtn) swapBtn.disabled = !state.splitTabId;
+    if (swapBtn) swapBtn.disabled = !state.splitTabId || !state.doc.has_document;
   }
 
   function loadSplitTabInFrame(tabId, explicitDraft = undefined) {
@@ -3547,6 +3605,7 @@
     state.splitOpen = false;
     state.splitTabId = "";
     pendingSplitDraftForChild = null;
+    syncSplitHeaderControls(null);
     const body = $("reader-split-body");
     const divider = $("split-divider");
     const host = $("split-pane-host");
@@ -3569,7 +3628,7 @@
   }
 
   async function swapSplitPanes() {
-    if (IS_SPLIT_PANE || !state.splitOpen || !state.splitTabId || !state.activeTabId) return;
+    if (IS_SPLIT_PANE || !state.splitOpen || !state.splitTabId || !state.activeTabId || !state.doc.has_document) return;
     const leftId = state.activeTabId;
     const rightId = state.splitTabId;
     if (leftId === rightId) return;
@@ -3592,7 +3651,7 @@
         res = await apiPost("/api/doc/open", { path: pathOverride, password, new_tab: true, keep_active: true });
       } else if (fileObj) {
         setLoading(true, `正在載入「${fileObj.name}」至右側並排…`);
-        const b64 = await readFileAsBase64(fileObj);
+        const b64 = await fileToBase64(fileObj);
         res = await apiPost("/api/doc/open", {
           filename: fileObj.name,
           data_base64: b64,
@@ -3619,17 +3678,22 @@
         state.tabs = res.tabs;
         renderDocTabs();
       }
-      const newTid = res?.tab_id || res?.document?.tab_id || "";
+      const newTid = res?.split_tab_id || res?.tab_id || res?.document?.tab_id || "";
       if (!newTid) return;
       if (newTid === state.activeTabId && state.doc.has_document) {
         toast("這份 PDF 目前已在左側開啟。", "info");
         return;
       }
-      if (!state.splitOpen) openSplitView(newTid);
-      else {
+      if (!state.splitOpen) {
+        openSplitView(newTid);
+      } else {
+        pullSplitDraftToParent();
         state.splitTabId = newTid;
         syncSplitSelector();
         loadSplitTabInFrame(newTid);
+      }
+      if (res?.document?.doc_name) {
+        pageFeedback(`已將「${res.document.doc_name}」載入右側並排編輯`);
       }
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
@@ -3640,6 +3704,11 @@
     } finally {
       setLoading(false);
     }
+  }
+
+  function tabsSignature(tabs) {
+    if (!Array.isArray(tabs)) return "";
+    return tabs.map((t) => `${t.tab_id}:${t.doc_name}:${t.page_count}:${t.dirty ? 1 : 0}:${t.active ? 1 : 0}`).join("|");
   }
 
   if (!IS_SPLIT_PANE) {
@@ -3656,13 +3725,26 @@
         if (activeMode) getSplitChild()?.setMode?.(activeMode);
       },
       onChildUpdate(tabId, info) {
-        if (Array.isArray(info?.tabs)) {
+        const tabsChanged = Array.isArray(info?.tabs) && tabsSignature(info.tabs) !== tabsSignature(state.tabs);
+        if (tabsChanged) {
           state.tabs = info.tabs;
           renderDocTabs();
         }
         const dot = document.querySelector(`.doc-tab[data-tab-id="${tabId}"] .dirty-dot`);
         if (dot) dot.classList.toggle("hidden", !info?.dirty && !info?.pending);
-        if (state.splitOpen) syncSplitSelector();
+        if (state.splitOpen && tabId === state.splitTabId) {
+          syncSplitHeaderControls(info);
+          if (tabsChanged) syncSplitSelector();
+          else {
+            const sel = $("split-tab-select");
+            const opt = sel?.querySelector(`option[value="${tabId}"]`);
+            const tab = (state.tabs || []).find((t) => t.tab_id === tabId);
+            if (opt && tab) {
+              const dirtyMark = info?.dirty || info?.pending ? "● " : "";
+              opt.textContent = `${dirtyMark}${tab.doc_name}（${tab.page_count} 頁）`;
+            }
+          }
+        }
       },
       onChildScroll(ratio) {
         if (!state.splitOpen || !state.splitSyncScroll || state.splitSyncing) return;
@@ -3695,6 +3777,7 @@
         }
         if (IS_SPLIT_PANE) {
           window.parent?.__foldpdfSplitHost?.onChildReady?.(splitPinnedTabId);
+          notifySplitParentState();
         }
         return;
       }
@@ -4928,6 +5011,21 @@
     $("chk-split-sync-scroll")?.addEventListener("change", (ev) => {
       state.splitSyncScroll = Boolean(ev.target.checked);
     });
+    $("btn-split-save")?.addEventListener("click", () => getSplitChild()?.exec?.("save"));
+    $("btn-split-undo")?.addEventListener("click", () => getSplitChild()?.exec?.("undo"));
+    $("btn-split-redo")?.addEventListener("click", () => getSplitChild()?.exec?.("redo"));
+    $("btn-split-find")?.addEventListener("click", () => getSplitChild()?.exec?.("find"));
+    $("btn-split-prev")?.addEventListener("click", () => getSplitChild()?.exec?.("prev"));
+    $("btn-split-next")?.addEventListener("click", () => getSplitChild()?.exec?.("next"));
+    $("input-split-page")?.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter") return;
+      ev.preventDefault();
+      getSplitChild()?.exec?.("jump", ev.target.value);
+      ev.target.blur();
+    });
+    $("split-zoom-select")?.addEventListener("change", (ev) => {
+      getSplitChild()?.exec?.("zoom", ev.target.value);
+    });
     $("btn-split-close")?.addEventListener("click", () => closeSplitView());
 
     // Draggable vertical divider between left and right live PDF editors
@@ -5056,26 +5154,45 @@
       return Boolean(types && Array.from(types).includes("Files"));
     };
     const isInsideMergeDrop = (target) => Boolean(target?.closest?.("#merge-dropzone, #drawer-merge .merge-list"));
-    const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right"));
+    const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right, #split-empty-state"));
     const isTabDragEvent = (ev) => {
       const types = ev.dataTransfer?.types;
       return Boolean(state.draggingTabId || (types && Array.from(types).includes("application/x-foldpdf-tab")));
     };
+    const extractDraggedTabId = (ev) => {
+      if (state.draggingTabId) return state.draggingTabId;
+      try {
+        const custom = ev.dataTransfer?.getData("application/x-foldpdf-tab");
+        if (custom) return custom;
+        const plain = ev.dataTransfer?.getData("text/plain") || "";
+        if (plain.startsWith("foldpdf-tab:")) return plain.slice("foldpdf-tab:".length);
+      } catch {}
+      return "";
+    };
 
-    const bindSplitDropShield = (shieldEl, side) => {
-      if (!shieldEl || IS_SPLIT_PANE) return;
-      shieldEl.addEventListener("dragover", (ev) => {
-        if (!isTabDragEvent(ev) && !isExternalFileDrag(ev)) return;
+    const bindSplitDropTarget = (targetEl, sideOrFn, isShield = false) => {
+      if (!targetEl || IS_SPLIT_PANE) return;
+      targetEl.addEventListener("dragover", (ev) => {
+        const tabDrag = isTabDragEvent(ev);
+        const fileDrag = isExternalFileDrag(ev);
+        if (!tabDrag && !fileDrag) return;
+        if (!isShield && !tabDrag) return;
+        if (!state.splitOpen && (!tabDrag || state.centerView !== "reader")) return;
         ev.preventDefault();
-        ev.stopPropagation();
+        if (isShield) ev.stopPropagation();
         if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
-        shieldEl.classList.add("is-over");
+        if (isShield) targetEl.classList.add("is-over");
+        if (state.splitOpen) document.body.classList.add("is-split-dragging");
       });
-      shieldEl.addEventListener("dragleave", () => shieldEl.classList.remove("is-over"));
-      shieldEl.addEventListener("drop", async (ev) => {
-        shieldEl.classList.remove("is-over");
-        const tabId = ev.dataTransfer?.getData("application/x-foldpdf-tab") || state.draggingTabId;
+      if (isShield) {
+        targetEl.addEventListener("dragleave", () => targetEl.classList.remove("is-over"));
+      }
+      targetEl.addEventListener("drop", async (ev) => {
+        if (isShield) targetEl.classList.remove("is-over");
+        const tabId = extractDraggedTabId(ev);
         if (tabId) {
+          const side = typeof sideOrFn === "function" ? sideOrFn(ev, targetEl) : sideOrFn;
+          if (!side) return;
           ev.preventDefault();
           ev.stopPropagation();
           state.draggingTabId = "";
@@ -5086,13 +5203,26 @@
         // Let external file drops bubble to document.body where pywebview native drop IDs are captured.
       });
     };
-    bindSplitDropShield($("split-drop-left"), "left");
-    bindSplitDropShield($("split-drop-right"), "right");
+    bindSplitDropTarget($("split-drop-left"), "left", true);
+    bindSplitDropTarget($("split-drop-right"), "right", true);
+    bindSplitDropTarget($("split-left-empty"), "left", false);
+    bindSplitDropTarget($("split-empty-state"), "right", false);
+    bindSplitDropTarget($("split-pane-host"), "right", false);
+    bindSplitDropTarget($("reader-main-col"), (ev, el) => {
+      if (state.splitOpen) return "left";
+      if (state.centerView !== "reader") return "";
+      const rect = el.getBoundingClientRect();
+      return ev.clientX >= rect.left + rect.width * 0.5 ? "right" : "";
+    }, false);
 
     document.body.addEventListener("dragover", (ev) => {
       if (isTabDragEvent(ev)) {
         if (!IS_SPLIT_PANE && state.splitOpen) {
           document.body.classList.add("is-split-dragging");
+          if (ev.target?.closest?.("#reader-split-body")) {
+            ev.preventDefault();
+            if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+          }
         }
         return;
       }
@@ -5109,7 +5239,7 @@
     document.body.addEventListener("dragleave", (ev) => {
       if (ev.relatedTarget === null || !document.body.contains(ev.relatedTarget)) {
         stage.classList.remove("drag-active");
-        clearSplitDropState();
+        if (!state.draggingTabId) clearSplitDropState();
       }
     });
     // Stamp the event before pywebview serializes it in the bubble phase.
@@ -5122,6 +5252,17 @@
     }, true);
     document.body.addEventListener("drop", async (ev) => {
       stage.classList.remove("drag-active");
+      const draggedTab = !IS_SPLIT_PANE ? extractDraggedTabId(ev) : "";
+      if (draggedTab && ev.target?.closest?.("#reader-split-body")) {
+        ev.preventDefault();
+        state.draggingTabId = "";
+        clearSplitDropState();
+        const side = state.splitOpen
+          ? (isInsideRightSplit(ev.target) ? "right" : "left")
+          : "right";
+        await handleSplitDropTab(side, draggedTab);
+        return;
+      }
       const droppedInRight = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target);
       const droppedInBlankSplit = !IS_SPLIT_PANE && state.splitOpen && !state.doc.has_document && !state.splitTabId;
       clearSplitDropState();
@@ -6151,9 +6292,44 @@
         if (restoredDraft && Editor?.importTabDraft) {
           Editor.importTabDraft(newTabId, restoredDraft);
         }
+        notifySplitParentState();
       },
       setMode(mode) {
         Editor?.setMode?.(mode || "");
+      },
+      exec(cmd, val) {
+        if (!state.doc.has_document) return;
+        if (cmd === "save") {
+          saveCurrentDocument();
+        } else if (cmd === "undo") {
+          if (!$("btn-undo")?.disabled) doUndo();
+        } else if (cmd === "redo") {
+          if (!$("btn-redo")?.disabled) doRedo();
+        } else if (cmd === "find") {
+          $("btn-find")?.click();
+        } else if (cmd === "prev") {
+          $("btn-prev-page")?.click();
+        } else if (cmd === "next") {
+          $("btn-next-page")?.click();
+        } else if (cmd === "jump") {
+          const num = Number(val);
+          if (Number.isInteger(num) && num >= 1 && num <= state.doc.page_count) {
+            scrollToPageUid(state.doc.pages[num - 1].uid, { smooth: false });
+            setActivePageIndicator(state.doc.pages[num - 1].uid, { scrollThumb: false });
+          } else {
+            notifySplitParentState();
+          }
+        } else if (cmd === "zoom") {
+          const v = String(val || "fit-width");
+          if (v === "fit-width" || v === "fit-page") {
+            state.zoomMode = v;
+          } else {
+            state.zoomMode = "custom";
+            state.zoom = Math.max(0.45, Math.min(2.2, Number(v) / 100));
+          }
+          renderMainPreview(false, { scrollToCurrent: true });
+          notifySplitParentState();
+        }
       },
       exportDraft: () => (splitPinnedTabId ? Editor?.exportTabDraft?.(splitPinnedTabId) || null : null),
       importDraft: (tabId, snap) => {
