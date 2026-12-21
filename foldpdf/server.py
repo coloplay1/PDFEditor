@@ -43,6 +43,7 @@ from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_av
 from .ipc import get_runtime_dir
 from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
+from .batch_ops import BATCH_OPERATIONS, BatchManager
 from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
     PDFEngineError,
@@ -163,6 +164,12 @@ class FoldPDFAppState:
         self.exit_allowed = threading.Event()
         self.destroy_window = None
         self.compare_state: Optional[dict[str, Any]] = None
+        self.batch_work_dir = Path(tempfile.mkdtemp(prefix="foldpdf_batch_"))
+        self.batch_manager = BatchManager(
+            work_dir=self.batch_work_dir,
+            export_dir=self.export_dir,
+            register_download=lambda p, name, mime: f"/api/download/{self.register_download(p, name, mime)}?token={urllib.parse.quote(self.token)}",
+        )
 
     def is_ocr_enabled(self) -> bool:
         return self.workspace.prefs.get("ocrEnabled", True) is not False
@@ -377,6 +384,8 @@ class FoldPDFAppState:
             self.tabs.clear()
         self.updates.close()
         self.merge_queue.close()
+        self.batch_manager.cleanup()
+        shutil.rmtree(self.batch_work_dir, ignore_errors=True)
         shutil.rmtree(self.export_dir, ignore_errors=True)
 
     def prune_downloads(self) -> None:
@@ -754,6 +763,21 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self._send_bytes(doc.encode("utf-8"), "text/html; charset=utf-8")
                 return
 
+            if path == "/api/batch/queue":
+                self._send_json(
+                    {
+                        "queue": self.app_state.batch_manager.get_queue(),
+                        "active_job": self.app_state.batch_manager.get_active_job(),
+                        "operations": BATCH_OPERATIONS,
+                    }
+                )
+                return
+
+            if path.startswith("/api/batch/jobs/"):
+                job_id = path.split("/api/batch/jobs/", 1)[1].strip("/")
+                self._send_json({"job": self.app_state.batch_manager.get_job(job_id)})
+                return
+
             if path.startswith("/api/download/"):
                 dl_id = path.split("/api/download/", 1)[1].strip("/")
                 with self.app_state.use_download(dl_id) as entry:
@@ -1123,6 +1147,93 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if p.suffix.lower() != ".pdf":
                 raise PDFEngineError("檔案比對目前僅支援 PDF 檔案。")
             return {"cancelled": False, "path": str(p), "filename": p.name}
+
+        if path == "/api/dialogs/pick_batch_files":
+            picker = self.app_state.native_dialogs.get("open_batch_pdfs") or self.app_state.native_dialogs.get("open_merge_files")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請直接使用檔案選擇器或拖放 PDF。")
+            selected = picker()
+            if not selected:
+                return {"cancelled": True}
+            res = self.app_state.batch_manager.add_paths(list(selected), recursive=False)
+            return {"cancelled": False, **res}
+
+        if path == "/api/dialogs/pick_batch_folder":
+            picker = self.app_state.native_dialogs.get("open_folder")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請直接使用資料夾選擇器或拖放 PDF。")
+            folder = picker()
+            if not folder:
+                return {"cancelled": True}
+            f_path = folder[0] if isinstance(folder, (list, tuple)) else folder
+            res = self.app_state.batch_manager.add_paths(
+                folder=f_path,
+                recursive=bool(body.get("recursive", False)),
+            )
+            return {"cancelled": False, "folder": str(f_path), **res}
+
+        if path == "/api/dialogs/pick_batch_output_dir":
+            picker = self.app_state.native_dialogs.get("open_output_folder") or self.app_state.native_dialogs.get("open_folder")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，結果將自動打包為 ZIP 供下載。")
+            folder = picker()
+            if not folder:
+                return {"cancelled": True}
+            f_path = folder[0] if isinstance(folder, (list, tuple)) else folder
+            return {"cancelled": False, "output_dir": str(f_path)}
+
+        if path == "/api/batch/queue/add_paths":
+            return self.app_state.batch_manager.add_paths(
+                paths=body.get("paths") or [],
+                folder=body.get("folder") or None,
+                recursive=bool(body.get("recursive", False)),
+            )
+
+        if path == "/api/batch/queue/upload":
+            files = body.get("files") or []
+            if not isinstance(files, list) or not files:
+                raise PDFEngineError("請選擇至少一個 PDF 檔案。")
+            return self.app_state.batch_manager.add_uploaded_files(files)
+
+        if path == "/api/batch/queue/remove":
+            item_id = str(body.get("id") or "")
+            return {"queue": self.app_state.batch_manager.remove_item(item_id)}
+
+        if path == "/api/batch/queue/clear":
+            return {"queue": self.app_state.batch_manager.clear_queue()}
+
+        if path == "/api/batch/start":
+            job = self.app_state.batch_manager.start_job(
+                operation=str(body.get("operation") or ""),
+                options=body.get("options") or {},
+                output_dir=str(body.get("output_dir") or ""),
+                suffix=body.get("suffix"),
+                item_ids=body.get("item_ids") or None,
+            )
+            return {"job": job}
+
+        if path.startswith("/api/batch/jobs/") and path.endswith("/cancel"):
+            job_id = path[len("/api/batch/jobs/"):-len("/cancel")].strip("/")
+            return {"job": self.app_state.batch_manager.cancel_job(job_id)}
+
+        if path == "/api/batch/save_zip":
+            job_id = str(body.get("job_id") or "")
+            zip_path, zip_name = self.app_state.batch_manager.get_job_zip(job_id)
+            return self._save_or_download(
+                zip_path,
+                zip_name,
+                target_path=body.get("target_path"),
+                mime="application/zip",
+                use_native_save_dialog=bool(body.get("use_dialog", True)),
+            )
+
+        if path == "/api/batch/open_output_dir":
+            target = Path(str(body.get("output_dir") or ""))
+            if not target.is_dir():
+                raise PDFEngineError("找不到輸出資料夾。")
+            if sys.platform == "win32":
+                os.startfile(str(target))
+            return {"ok": True, "output_dir": str(target)}
 
         if path == "/api/compare/clear":
             self.app_state.clear_compare()

@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-21（台灣）。前一版為 [v0.9.19](releases/RELEASE-0.9.19.md)，本次版本為 [v0.9.20](releases/RELEASE-0.9.20.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-21（台灣）。前一版為 [v0.9.20](releases/RELEASE-0.9.20.md)，本次版本為 [v0.9.21](releases/RELEASE-0.9.21.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.20) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.20 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.20) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.21) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.21 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.21) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -26,14 +26,14 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v0.9.16](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.16) 已由 [PR #22](https://github.com/coloplay1/PDFEditor/pull/22) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50704145317)。
 - [v0.9.17](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.17) 已由 [PR #23](https://github.com/coloplay1/PDFEditor/pull/23) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50706527204)。
 - [v0.9.18](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.18) 已由 [PR #24](https://github.com/coloplay1/PDFEditor/pull/24) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50712599662)。
-- [v0.9.19](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.19) 已由 [PR #25](https://github.com/coloplay1/PDFEditor/pull/25) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50719726092)。本輪推出 [v0.9.20](releases/RELEASE-0.9.20.md)。
+- [v0.9.19](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.19) 已由 [PR #25](https://github.com/coloplay1/PDFEditor/pull/25) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50719726092)。
+- [v0.9.20](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.20) 已由 [PR #26](https://github.com/coloplay1/PDFEditor/pull/26) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50727195771)。本輪推出 [v0.9.21](releases/RELEASE-0.9.21.md)。
 
 ## 接下來怎麼做
 
-1. 先查上方 v0.9.20 下載頁與 Windows 建置最後一步，確認兩個檔案均通過回下載驗證；若已成功，不要再次推送同版本。
-2. 在 Windows 10／11 實機驗證 v0.9.20：浮水印拉條即時調整深淺大小角度、九宮格與頁面點擊／拖曳改位置、90% 調降 15% 不疊加與取消／還原；中英混排襯線字型 PDF 框選陰影不切半字；文字框先於頁面拖曳拉出後原地打字與即時套用字型／粗體／顏色，以及雙擊原地編修。
-3. 下一階段功能開發：**多檔批次處理中心**（一次選取多份 PDF 或整個資料夾，批次加浮水印、頁碼、壓縮、密碼保護、統一紙張尺寸與匯出圖片）。
-4. 以同一台電腦和相同測試 PDF，持續追查長時間使用的記憶體、安裝檔案、更新下載、工作暫存與復原草稿佔用。
+1. 先查上方 v0.9.21 下載頁與 Windows 建置最後一步，確認兩個檔案均通過回下載驗證；若已成功，不要再次推送同版本。
+2. 在 Windows 10／11 實機驗證 v0.9.21：由首頁／所有工具／右側工具列開啟「多檔批次處理中心」，測試多選檔案、選擇資料夾（含子資料夾）、指定本機輸出資料夾與 ZIP 打包，以及浮水印「取消並清空」重開空白與先套文字再疊圖片共存。
+3. 以同一台電腦和相同測試 PDF，持續追查長時間使用的記憶體、安裝檔案、更新下載、工作暫存與復原草稿佔用，朝 v1.0 穩定版驗收邁進。
 
 ## 程式位置與限制
 
@@ -43,12 +43,21 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 閱讀器與分頁 | `foldpdf/web/app.js`、`workspace.js`、`editor_tools.js`、`reader.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
 | 書籤與裁切縮放 | `foldpdf/pdf_engine.py`（`_write_bookmarks`、`merge_files`、`crop_pdf_pages`、`normalize_page_sizes`）、`foldpdf/session.py`（`page_uid` 書籤錨定與歷史快照）、`foldpdf/server.py`（`/api/doc/bookmarks`、`/api/tools/crop_resize`）。 |
 | PDF 差異比對 | `foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare` 連續多頁捲動與等比例鎖定、`#drawer-compare` 一鍵清空、`file_menu.js`）。 |
+| 多檔批次處理 | `foldpdf/batch_ops.py`（`BatchManager`、`collect_pdfs_from_folder`、`process_single_batch_file`）、`foldpdf/server.py`（`/api/batch/*`、`/api/dialogs/pick_batch_*`）、`foldpdf/web/batch_center.js`、`#stage-batch`、`#drawer-batch`。使用獨立 `batch_work_dir`（與 `export_dir` 分離），絕不覆蓋原檔。 |
 | 行內改字與文字框 | 前端 `openSingleBlockEditor`、`openInlineTextBoxEditor`、`finishInline`、`fitLineRoom` 及後端 `foldpdf/editor_ops.py`。原始 nw、nh 用於遮蓋與重新辨識，line_width、line_height 是調整後的頁面比例。 |
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程（預設 40 步，可在進階調整 40／10／1）及 PNG 快取（預設 80 張／64 MiB，省記憶體模式 20 張／16 MiB），切換時清前一分頁快取；`editor_ops.py` 提供 `unload_ocr_engine()` 釋放 OCR 模型。 |
 | 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。異常退出殘留仍待評估。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
+## v0.9.21 多檔批次處理中心與浮水印清空／疊加修正
+
+- **多檔批次處理中心**：新增 `foldpdf/batch_ops.py`（支援 `watermark`、`header_footer`、`compress`、`protect`、`resize`、`to_images` 6 種作業、自然檔名排序掃描資料夾與遞迴選項、背景執行緒逐檔回報進度、單檔錯誤隔離、防碰撞輸出命名保護原檔、指定輸出資料夾或 ZIP 打包）；`foldpdf/server.py` 與 `win_dialogs.py`／`main.py` 新增 `/api/batch/*` 與原生多選 PDF／資料夾／輸出目錄視窗；前端新增 `foldpdf/web/batch_center.js`、`#stage-batch` 與 `#drawer-batch`，掛載至首頁、所有工具、右側工具列及檔案選單，並支援視窗拖放 PDF 直接進入佇列。
+- **浮水印取消清空與文字／圖片疊加共存**：`foldpdf/web/app.js` 新增 `resetWatermarkForm()`，點擊 `#btn-wm-cancel`（「取消並清空浮水印」）會徹底清空文字、圖片、滑桿／位置並自動復原剛套用的浮水印，重開抽屜不再殘留舊內容；點擊 `#btn-wm-undo` 後不再重現即時預覽；切換 `wm-type`（文字 ↔ 圖片）若剛套用完另一類型，改為開啟新層疊加而不覆蓋既有浮水印。
+- **回歸測試**：新增 `tests/test_batch_ops.py`（覆蓋 6 大批次作業、遞迴自然排序、密碼檔容錯隔離與 HTTP API）及 `tests/test_editor_browser.py` 的 `test_batch_processing_center_browser_workflow`，擴充 `test_live_watermark_sliders_position_replace_and_undo` 驗證取消清空與文字＋圖片共存，並同步更新工具列數量斷言通過 44 項非瀏覽器測試與瀏覽器驗證。
+
 ## v0.9.20 浮水印即時定位、中英混排選取對齊、文字框拖曳原地編輯與紀錄整併
+
+已由 [PR #26](https://github.com/coloplay1/PDFEditor/pull/26) 合併並正式發布（[v0.9.20 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.20)、[Windows 建置 #50727195771](https://github.com/coloplay1/PDFEditor/actions/runs/50727195771)）。
 
 - **即時互動浮水印工作室**：`foldpdf/pdf_engine.py` 於 `_build_watermark_overlay` 與 `apply_watermark` 新增 `pos_x`、`pos_y` 定位參數並垂直置中文字；`foldpdf/server.py` 的 `/api/tools/watermark` 支援 `replace_previous` 原子還原前一次「套用浮水印」再寫入（改以 `session.export_assembled_pdf` 輸出快照）；前端 `index.html`、`styles.css`、`app.js` 改為不透明度／字級／圖片比例／角度／位置即時滑桿、九宮格定位、頁面點擊與拖曳移動即時預覽層，重新微調拉桿時自動復原前一次浮水印回到即時預覽，並補齊「取消」與「還原浮水印」鈕。
 - **中英混排／襯線字型閱讀選取層逐段對齊**：`foldpdf/editor_ops.py` 的 `_visual_lines(..., reader=True)` 新增 `_build_reader_segments()` 依空白、語系切換（ASCII／CJK／其他）與較大間距切出精準 PDF 水平邊界 `segs`（尾隨空白併入前段避免交界重疊）；`foldpdf/web/reader.js` 與 `styles.css` 以 `<span class="reader-line">` 內嵌逐段 `<i class="rseg">` 精準縮放並縮緊行高與基線，消除混排切半字。

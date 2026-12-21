@@ -329,7 +329,7 @@ def test_default_tool_rail_and_search():
             search = loc("#tool-search-input")
             expect(loc("#splash-overlay")).to_be_hidden()
             expect(pane).to_have_css("width", "54px")
-            expect(cards).to_have_count(15)
+            expect(cards).to_have_count(16)
             expect(search).to_be_hidden()
             assert cards.evaluate_all("items => items.every(b => b.title && b.getAttribute('aria-label') === b.title)")
             if os.environ.get("FOLDPDF_UI_SHOTS"):
@@ -339,7 +339,7 @@ def test_default_tool_rail_and_search():
             expect(cards).to_have_count(1)
             page.click("#btn-right-compact")
             expect(search).to_be_hidden()
-            expect(cards).to_have_count(15)
+            expect(cards).to_have_count(16)
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             expect(loc("#drawer-merge")).to_be_visible()
             page.click("#btn-drawer-back")
@@ -504,7 +504,7 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.goto(second.start())
             loc = page.locator
             expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
-            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(14)
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(15)
             expect(loc("#recent-list")).to_contain_text("test.pdf")
             page.click('#recover-list [aria-label="復原草稿"]')
             expect(loc("#status-save")).to_have_text("尚未儲存")
@@ -2722,7 +2722,7 @@ def test_tools_hub_long_press_reorder_and_persistence(tmp_path, monkeypatch):
 
             page.click("#tab-tools")
             expect(loc("#stage-tools")).to_be_visible()
-            expect(loc("#tools-hub-grid .quick-card")).to_have_count(16)
+            expect(loc("#tools-hub-grid .quick-card")).to_have_count(17)
             expect(loc("#btn-reset-tools-hub")).to_be_hidden()
 
             first_card = loc("#tools-hub-grid .quick-card").first
@@ -2961,10 +2961,10 @@ def test_live_watermark_sliders_position_replace_and_undo(tmp_path, monkeypatch)
             # 2. Sliders update opacity readout & live CSS opacity immediately.
             loc("#wm-opacity").fill("0.85")
             expect(loc("#wm-opacity-val")).to_have_text("85%")
-            assert float(live_item.evaluate("el => getComputedStyle(el).opacity")) == pytest.approx(0.85, abs=0.03)
+            expect(live_item).to_have_css("opacity", "0.85")
             loc("#wm-opacity").fill("0.2")
             expect(loc("#wm-opacity-val")).to_have_text("20%")
-            assert float(live_item.evaluate("el => getComputedStyle(el).opacity")) == pytest.approx(0.2, abs=0.03)
+            expect(live_item).to_have_css("opacity", "0.2")
 
             # 3. 9-grid button and direct page click reposition watermark cleanly.
             page.click('#wm-pos-grid [data-wm-pos="0.82,0.84"]')
@@ -3016,17 +3016,56 @@ def test_live_watermark_sliders_position_replace_and_undo(tmp_path, monkeypatch)
             img_low2 = Image.open(io.BytesIO(server.app_state.session.render_page(uid_low2, 1.0))).convert("RGB")
             assert abs(img_low2.getpixel((sx, sy))[1] - g_low) <= 4
 
-            # 5. Inline undo button restores clean white background; cancel button closes preview & drawer.
+            # 5. Inline undo button restores clean white background without resurrecting live overlay.
             expect(loc("#btn-wm-undo")).to_be_enabled()
             with page.expect_response("**/api/doc/undo"):
                 page.click("#btn-wm-undo")
             uid_clean = server.app_state.session.pages[0]["uid"]
             img_clean = Image.open(io.BytesIO(server.app_state.session.render_page(uid_clean, 1.0))).convert("RGB")
             assert img_clean.getpixel((sx, sy))[1] >= 250
+            expect(loc(".wm-live-overlay")).to_have_count(0)
 
-            page.click("#btn-wm-cancel")
+            # 6. Re-apply image watermark, then click Cancel: must undo baked watermark, clear BOTH
+            #    image and text inputs, reset sliders, and remain completely empty upon reopening!
+            with page.expect_response("**/api/tools/watermark"):
+                page.click("#btn-run-watermark")
+            with page.expect_response("**/api/doc/undo"):
+                page.click("#btn-wm-cancel")
             expect(loc("#drawer-watermark")).to_be_hidden()
             expect(loc(".wm-live-overlay")).to_have_count(0)
+            uid_after_cancel = server.app_state.session.pages[0]["uid"]
+            img_after_cancel = Image.open(io.BytesIO(server.app_state.session.render_page(uid_after_cancel, 1.0))).convert("RGB")
+            assert img_after_cancel.getpixel((sx, sy))[1] >= 250
+
+            # Reopen watermark drawer -> image, text, and live preview must ALL be cleared!
+            page.click('#tool-rail-list [data-open-drawer="watermark"]')
+            expect(loc("#drawer-watermark")).to_be_visible()
+            expect(loc("#wm-image-label")).to_have_text("尚未選擇圖片")
+            expect(loc("#wm-text")).to_have_value("")
+            expect(loc("#wm-opacity-val")).to_have_text("25%")
+            expect(loc(".wm-live-overlay")).to_have_count(0)
+            page.click('input[name="wm-type"][value="text"]')
+            expect(loc("#wm-text")).to_have_value("")
+            expect(loc(".wm-live-overlay")).to_have_count(0)
+
+            # 7. Stacking Text + Image watermark: apply text first, switch to image and apply -> BOTH coexist!
+            loc("#wm-text").fill("機密共存")
+            with page.expect_response("**/api/tools/watermark"):
+                page.click("#btn-run-watermark")
+            page.click('input[name="wm-type"][value="image"]')
+            loc("#input-wm-image").set_input_files(str(wm_png))
+            loc("#wm-opacity").fill("0.85")
+            page.click('#wm-pos-grid [data-wm-pos="0.18,0.16"]')
+            with page.expect_response("**/api/tools/watermark"):
+                page.click("#btn-run-watermark")
+            stacked_pdf = tmp_path / "stacked_wm.pdf"
+            server.app_state.session.export_assembled_pdf(stacked_pdf, mark_clean=False)
+            import pypdf
+            stacked_text = pypdf.PdfReader(str(stacked_pdf)).pages[0].extract_text() or ""
+            assert "機密共存" in stacked_text
+            uid_stacked = server.app_state.session.pages[0]["uid"]
+            img_stacked = Image.open(io.BytesIO(server.app_state.session.render_page(uid_stacked, 1.0))).convert("RGB")
+            assert img_stacked.getpixel((int(img_stacked.width * 0.18), int(img_stacked.height * 0.16)))[1] < 120
             browser.close()
     finally:
         server.stop()
@@ -3166,6 +3205,73 @@ def test_drag_draw_inline_textbox_and_mixed_selection_alignment(tmp_path, monkey
             from foldpdf.editor_ops import extract_page_text_blocks
             saved_texts = " ".join(b["text"] for b in extract_page_text_blocks(exported, 0)["blocks"])
             assert "審核通過 2026" in saved_texts
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    pdf_a = tmp_path / "合約A.pdf"
+    c1 = Canvas(str(pdf_a), pagesize=(420, 560))
+    c1.drawString(50, 500, "Contract A")
+    c1.save()
+
+    pdf_b = tmp_path / "報價B.pdf"
+    c2 = Canvas(str(pdf_b), pagesize=(700, 440))
+    c2.drawString(50, 380, "Quote B")
+    c2.showPage()
+    c2.drawString(50, 380, "Quote B Page 2")
+    c2.save()
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            # 1. Launch Batch Processing Center directly from Home left nav (no PDF open required).
+            page.click('#stage-home [data-open-drawer="batch"]')
+            expect(loc("#stage-batch")).to_be_visible()
+            expect(loc("#drawer-batch")).to_be_visible()
+            expect(loc("#btn-batch-run")).to_be_disabled()
+
+            # 2. Upload two PDFs via hidden file input and verify queue table + counters.
+            with page.expect_response("**/api/batch/queue/upload"):
+                loc("#input-batch-files").set_input_files([str(pdf_a), str(pdf_b)])
+            expect(loc("#batch-file-tbody tr")).to_have_count(2)
+            expect(loc("#batch-stage-meta")).to_contain_text("共 2 份 PDF")
+            expect(loc("#btn-batch-run")).to_be_enabled()
+            expect(loc("#btn-batch-run")).to_contain_text("共 2 份")
+
+            # 3. Switch operation to Uniform Page Size (A4) -> suffix auto-updates & panel switches.
+            loc("#batch-op-select").select_option("resize")
+            expect(loc("#batch-suffix")).to_have_value("_統一尺寸")
+            expect(loc('.batch-op-panel[data-batch-op="resize"]')).to_be_visible()
+            expect(loc('.batch-op-panel[data-batch-op="watermark"]')).to_be_hidden()
+
+            # 4. Run batch job -> progress card completes, both rows show 已完成 & ZIP button appears.
+            with page.expect_response("**/api/batch/start"):
+                page.click("#btn-batch-run")
+            expect(loc("#batch-progress-card")).to_be_visible()
+            expect(loc("#batch-progress-title")).to_contain_text("完成", timeout=15000)
+            expect(loc("#batch-file-tbody .batch-status-pill.is-done")).to_have_count(2)
+            expect(loc("#btn-batch-download-zip")).to_be_visible()
+
+            # 5. Clear queue resets table back to empty state; exit returns cleanly to Home.
+            with page.expect_response("**/api/batch/queue/clear"):
+                page.click("#btn-batch-clear-queue")
+            expect(loc("#batch-empty-state")).to_be_visible()
+            expect(loc("#batch-progress-card")).to_be_hidden()
+            page.click("#btn-batch-exit")
+            expect(loc("#stage-home")).to_be_visible()
             browser.close()
     finally:
         server.stop()

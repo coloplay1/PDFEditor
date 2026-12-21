@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.20",
+    version: "0.9.21",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -20,6 +20,7 @@
     split: "拆分與抽取",
     "crop-resize": "裁切與頁面尺寸",
     compare: "比對兩份 PDF",
+    batch: "多檔批次處理中心",
     watermark: "浮水印",
     "header-footer": "頁碼與頁首頁尾",
     compress: "壓縮最佳化",
@@ -446,6 +447,8 @@
       renderDocHistory();
     } else if (drawerName === "compare") {
       refreshCompareSources();
+    } else if (drawerName === "batch") {
+      batchCenter?.onOpened();
     }
     onWatermarkDrawerStateChanged();
     if (Editor && drawerName) {
@@ -659,14 +662,14 @@
       viewName = "home";
     }
     if (viewName === "home") workspace.recent();
-    if (viewName === "organize" || viewName === "compare") {
+    if (viewName === "organize" || viewName === "compare" || viewName === "batch") {
       Editor?.finishInline();
       hidePreviewBanner();
       state.readerObserver?.disconnect();
     }
     state.centerView = viewName;
-    ["home", "tools", "reader", "organize", "compare"].forEach((v) => {
-      $(`stage-${v}`).classList.toggle("active", v === viewName);
+    ["home", "tools", "reader", "organize", "compare", "batch"].forEach((v) => {
+      $(`stage-${v}`)?.classList.toggle("active", v === viewName);
     });
     $("tab-home").classList.toggle("active", viewName === "home");
     $("tab-tools").classList.toggle("active", viewName === "tools");
@@ -4179,7 +4182,7 @@
     // Retain the File only until its native path arrives or we fall back to bytes.
     document.body.addEventListener("drop", (ev) => {
       const hasNative = Boolean(document.body.dataset.nativeDrop || stage.dataset.nativeDrop);
-      if (hasNative && ev.dataTransfer?.files?.length === 1 && !isInsideMergeDrop(ev.target)) {
+      if (hasNative && ev.dataTransfer?.files?.length === 1 && !isInsideMergeDrop(ev.target) && state.centerView !== "batch") {
         ev.foldpdfDropId = crypto.randomUUID();
       }
     }, true);
@@ -4187,6 +4190,10 @@
       stage.classList.remove("drag-active");
       if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
+      if (state.centerView === "batch") {
+        batchCenter?.uploadFiles(ev.dataTransfer.files);
+        return;
+      }
       if (isInsideMergeDrop(ev.target)) {
         uploadFilesToMergeQueue(ev.dataTransfer.files);
         return;
@@ -4541,6 +4548,15 @@
         const isImg = document.querySelector('input[name="wm-type"]:checked').value === "image";
         $("wm-text-fields").classList.toggle("hidden", isImg);
         $("wm-image-fields").classList.toggle("hidden", !isImg);
+        if (state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision) {
+          // Switching Text <-> Image after applying preserves the baked watermark so both can coexist.
+          state.wmBakedTabId = null;
+          state.wmBakedRev = -1;
+          state.wmPreviewActive = true;
+          syncWatermarkControlsUI();
+          renderWatermarkLivePreview();
+          return;
+        }
         onWatermarkInputChanged();
       });
     });
@@ -4577,10 +4593,34 @@
     });
     syncWatermarkControlsUI();
 
+    function resetWatermarkForm() {
+      state.wmImageBase64 = null;
+      state.wmImageDataUrl = "";
+      state.wmPosX = 0.5;
+      state.wmPosY = 0.5;
+      state.wmBakedTabId = null;
+      state.wmBakedRev = -1;
+      state.wmPreviewActive = false;
+      clearWatermarkLivePreview();
+      if ($("wm-text")) $("wm-text").value = "";
+      if ($("input-wm-image")) $("input-wm-image").value = "";
+      if ($("wm-image-label")) $("wm-image-label").textContent = "尚未選擇圖片";
+      if ($("wm-fontsize")) $("wm-fontsize").value = "36";
+      if ($("wm-angle")) $("wm-angle").value = "35";
+      if ($("wm-img-scale")) $("wm-img-scale").value = "0.35";
+      if ($("wm-img-angle")) $("wm-img-angle").value = "0";
+      if ($("wm-opacity")) $("wm-opacity").value = "0.25";
+      if ($("wm-color")) $("wm-color").value = "#00695F";
+      if ($("wm-ranges")) $("wm-ranges").value = "";
+      if ($("wm-tiled")) $("wm-tiled").checked = false;
+      syncWatermarkControlsUI();
+    }
+
     $("btn-run-watermark").addEventListener("click", async () => {
       if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。", "error");
       const isImg = document.querySelector('input[name="wm-type"]:checked').value === "image";
       if (isImg && !state.wmImageBase64) return toast("請先選擇浮水印圖片。", "error");
+      if (!isImg && !$("wm-text").value.trim()) return toast("請先輸入浮水印文字。", "error");
       const replacePrevious = state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision;
       setLoading(true, "正在套用浮水印至預覽…");
       try {
@@ -4615,18 +4655,24 @@
       }
     });
 
-    $("btn-wm-cancel")?.addEventListener("click", () => {
-      state.wmPreviewActive = false;
-      clearWatermarkLivePreview();
+    $("btn-wm-cancel")?.addEventListener("click", async () => {
+      const hadBaked = state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision;
+      resetWatermarkForm();
       openRightDrawer(null);
-      toast("已取消浮水印預覽。", "info");
+      if (hadBaked && state.doc.can_undo) {
+        await doUndo();
+      }
+      toast("已取消並清空浮水印設定。", "info");
     });
 
     $("btn-wm-undo")?.addEventListener("click", async () => {
+      state.wmBakedTabId = null;
       state.wmBakedRev = -1;
       state.wmPreviewActive = false;
       clearWatermarkLivePreview();
       await doUndo();
+      state.wmPreviewActive = false;
+      clearWatermarkLivePreview();
     });
 
     // Header & Footer drawer (PREVIEW FIRST!)
@@ -5097,7 +5143,11 @@
     });
   }
   const reader = window.createReaderTools({ state, Editor, apiGet, apiPost, toast, setCenterView, setActivePageIndicator });
+  const batchCenter = window.createBatchCenter
+    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state })
+    : null;
   bindEvents();
+  batchCenter?.init();
   const workspace = window.createWorkspace({
     state, Editor, prefs, apiPost, toast, openRecent, applyDocState, filterToolRail,
     saveCurrentDocument, switchDocTab,

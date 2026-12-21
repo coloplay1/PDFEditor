@@ -1,0 +1,712 @@
+"""FoldPDF Multi-File & Folder Batch Processing Center Engine.
+
+100% offline, commercial-safe batch orchestration built on foldpdf.pdf_engine.
+Never overwrites original source files; isolates per-file errors so one damaged
+or password-locked PDF never aborts the rest of the batch.
+"""
+
+from __future__ import annotations
+
+import base64
+import re
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import pikepdf
+
+from .pdf_engine import (
+    PDFEngineError,
+    PasswordRequiredError,
+    apply_header_footer,
+    apply_watermark,
+    compress_pdf,
+    normalize_page_sizes,
+    pdf_to_images,
+    protect_pdf,
+)
+
+BATCH_OPERATIONS: dict[str, dict[str, str]] = {
+    "watermark": {"label": "批次加浮水印", "default_suffix": "_浮水印"},
+    "header_footer": {"label": "批次加頁碼／頁首頁尾", "default_suffix": "_頁碼"},
+    "compress": {"label": "批次壓縮最佳化", "default_suffix": "_壓縮"},
+    "protect": {"label": "批次密碼保護", "default_suffix": "_加密"},
+    "resize": {"label": "批次統一紙張尺寸", "default_suffix": "_統一尺寸"},
+    "to_images": {"label": "批次轉存圖片", "default_suffix": "_圖片"},
+}
+
+_SIZE_LABELS = {
+    "a4": "A4",
+    "a3": "A3",
+    "letter": "Letter",
+    "b5": "B5",
+    "16x9": "16:9",
+}
+
+
+def _natural_sort_key(text: str) -> list[Any]:
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", text)]
+
+
+def _sanitize_name(name: str, fallback: str = "document") -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", (name or "").strip()).strip(". ")
+    return cleaned or fallback
+
+
+def _fmt_size(num_bytes: int) -> str:
+    val = float(max(0, num_bytes))
+    for unit in ("B", "KB", "MB", "GB"):
+        if val < 1024.0 or unit == "GB":
+            return f"{int(val)} {unit}" if unit == "B" else f"{val:.1f} {unit}"
+        val /= 1024.0
+    return f"{val:.1f} GB"
+
+
+def _probe_pdf_meta(pdf_path: Path) -> tuple[Optional[int], bool]:
+    """Return (page_count, encrypted) without raising on password-locked or broken files."""
+    try:
+        with pikepdf.open(str(pdf_path)) as pdf:
+            return len(pdf.pages), False
+    except pikepdf.PasswordError:
+        return None, True
+    except Exception:
+        return None, False
+
+
+def _unique_output_path(target_dir: Path, stem: str, suffix: str, ext: str, source_path: Optional[Path] = None) -> Path:
+    """Choose a collision-free output path that never overwrites source_path or an existing file."""
+    safe_stem = _sanitize_name(stem, "document")
+    safe_suffix = _sanitize_name(suffix, "") if suffix else ""
+    src_resolved = None
+    if source_path is not None:
+        try:
+            src_resolved = source_path.resolve()
+        except Exception:
+            src_resolved = None
+
+    for idx in range(1, 10000):
+        extra = "" if idx == 1 else f"_{idx}"
+        candidate = target_dir / f"{safe_stem}{safe_suffix}{extra}{ext}"
+        try:
+            cand_resolved = candidate.resolve()
+        except Exception:
+            cand_resolved = candidate
+        if src_resolved is not None and cand_resolved == src_resolved:
+            continue
+        if not candidate.exists():
+            return candidate
+    return target_dir / f"{safe_stem}_{uuid.uuid4().hex[:6]}{ext}"
+
+
+def _unique_output_dir(target_dir: Path, stem: str, suffix: str) -> Path:
+    safe_stem = _sanitize_name(stem, "document")
+    safe_suffix = _sanitize_name(suffix, "") if suffix else ""
+    for idx in range(1, 10000):
+        extra = "" if idx == 1 else f"_{idx}"
+        candidate = target_dir / f"{safe_stem}{safe_suffix}{extra}"
+        if not candidate.exists():
+            candidate.mkdir(parents=True, exist_ok=True)
+            return candidate
+    fallback = target_dir / f"{safe_stem}_{uuid.uuid4().hex[:6]}"
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+def collect_pdfs_from_folder(folder_path: str | Path, *, recursive: bool = False) -> list[Path]:
+    """Scan a folder for .pdf files in natural filename order."""
+    root = Path(folder_path)
+    if not root.exists() or not root.is_dir():
+        raise PDFEngineError(f"找不到資料夾：{folder_path}")
+    iterator = root.rglob("*") if recursive else root.iterdir()
+    found = [p for p in iterator if p.is_file() and p.suffix.lower() == ".pdf"]
+    found.sort(key=lambda p: _natural_sort_key(str(p.relative_to(root))))
+    return found
+
+
+def validate_batch_request(operation: str, options: dict[str, Any]) -> None:
+    """Validate batch operation parameters before launching the worker thread."""
+    if operation not in BATCH_OPERATIONS:
+        raise PDFEngineError(f"不支援的批次作業類型：{operation}")
+    if operation == "watermark":
+        wm_type = str(options.get("wm_type") or ("image" if options.get("image_base64") else "text")).lower()
+        if wm_type == "image":
+            if not str(options.get("image_base64") or "").strip():
+                raise PDFEngineError("請先選擇一張浮水印圖片。")
+        else:
+            if not str(options.get("text") or "").strip():
+                raise PDFEngineError("請先輸入浮水印文字。")
+    elif operation == "header_footer":
+        fields = (
+            options.get("header_left", ""),
+            options.get("header_center", ""),
+            options.get("header_right", ""),
+            options.get("footer_left", ""),
+            options.get("footer_center", ""),
+            options.get("footer_right", ""),
+        )
+        if not any(str(f or "").strip() for f in fields):
+            raise PDFEngineError("請至少填寫一項頁首、頁尾或頁碼內容。")
+    elif operation == "protect":
+        if not str(options.get("user_password") or "") and not str(options.get("owner_password") or ""):
+            raise PDFEngineError("請至少設定「開啟密碼」或「權限密碼」。")
+
+
+def process_single_batch_file(
+    src_path: Path,
+    dest_root: Path,
+    *,
+    operation: str,
+    options: dict[str, Any],
+    suffix: str,
+    display_stem: str,
+    scratch_dir: Path,
+    wm_image_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Execute one batch operation on one PDF file and return a per-file result summary."""
+    input_bytes = src_path.stat().st_size if src_path.exists() else 0
+
+    if operation == "watermark":
+        out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
+        wm_type = str(options.get("wm_type") or ("image" if wm_image_path else "text")).lower()
+        res = apply_watermark(
+            src_path,
+            out_path,
+            text="" if wm_type == "image" else str(options.get("text", "")),
+            image_path=wm_image_path if wm_type == "image" else None,
+            font_size=float(options.get("font_size", 36)),
+            opacity=float(options.get("opacity", 0.25)),
+            angle=float(options.get("angle", 35 if wm_type != "image" else 0)),
+            color=str(options.get("color", "#00695F")),
+            tiled=bool(options.get("tiled", False)),
+            image_scale=float(options.get("image_scale", 0.35)),
+            font_id=options.get("font_id") or None,
+            pos_x=float(options.get("pos_x", 0.5)),
+            pos_y=float(options.get("pos_y", 0.5)),
+        )
+        out_bytes = int(res.get("size_bytes") or out_path.stat().st_size)
+        return {
+            "output_path": str(out_path),
+            "output_name": out_path.name,
+            "input_bytes": input_bytes,
+            "output_bytes": out_bytes,
+            "detail": f"已套用浮水印（{res.get('pages', 0)} 頁）",
+        }
+
+    if operation == "header_footer":
+        out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
+        res = apply_header_footer(
+            src_path,
+            out_path,
+            header_left=str(options.get("header_left", "")),
+            header_center=str(options.get("header_center", "")),
+            header_right=str(options.get("header_right", "")),
+            footer_left=str(options.get("footer_left", "")),
+            footer_center=str(options.get("footer_center", "")),
+            footer_right=str(options.get("footer_right", "")),
+            start_number=int(options.get("start_number", 1)),
+            font_size=float(options.get("font_size", 10)),
+            margin_pt=float(options.get("margin_pt", 28)),
+            color=str(options.get("color", "#202124")),
+            font_id=options.get("font_id") or None,
+        )
+        out_bytes = int(res.get("size_bytes") or out_path.stat().st_size)
+        return {
+            "output_path": str(out_path),
+            "output_name": out_path.name,
+            "input_bytes": input_bytes,
+            "output_bytes": out_bytes,
+            "detail": f"已加入頁碼／頁首頁尾（{res.get('pages', 0)} 頁）",
+        }
+
+    if operation == "compress":
+        out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
+        level = str(options.get("level") or "balanced").lower()
+        res = compress_pdf(src_path, out_path, level=level)
+        out_bytes = int(res.get("compressed_bytes") or out_path.stat().st_size)
+        pct = float(res.get("saved_percent") or 0.0)
+        if pct > 0:
+            detail = f"{_fmt_size(input_bytes)} → {_fmt_size(out_bytes)}（瘦身 {pct:.1f}%）"
+        else:
+            detail = f"{_fmt_size(input_bytes)} → {_fmt_size(out_bytes)}（已是最佳體積）"
+        return {
+            "output_path": str(out_path),
+            "output_name": out_path.name,
+            "input_bytes": input_bytes,
+            "output_bytes": out_bytes,
+            "detail": detail,
+        }
+
+    if operation == "protect":
+        out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
+        res = protect_pdf(
+            src_path,
+            out_path,
+            user_password=str(options.get("user_password", "")),
+            owner_password=str(options.get("owner_password", "")),
+            allow_print=bool(options.get("allow_print", True)),
+            allow_copy=bool(options.get("allow_copy", True)),
+            allow_modify=bool(options.get("allow_modify", False)),
+        )
+        out_bytes = int(res.get("size_bytes") or out_path.stat().st_size)
+        return {
+            "output_path": str(out_path),
+            "output_name": out_path.name,
+            "input_bytes": input_bytes,
+            "output_bytes": out_bytes,
+            "detail": "已套用 AES-256 密碼保護",
+        }
+
+    if operation == "resize":
+        out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
+        target_size = str(options.get("target_size") or "a4").lower()
+        orientation = str(options.get("orientation") or "auto").lower()
+        margin_mm = float(options.get("margin_mm", 0.0) or 0.0)
+        res = normalize_page_sizes(
+            src_path,
+            out_path,
+            target_size=target_size,
+            orientation=orientation,
+            margin_mm=margin_mm,
+        )
+        out_bytes = int(res.get("size_bytes") or out_path.stat().st_size)
+        size_lbl = _SIZE_LABELS.get(target_size, target_size.upper())
+        return {
+            "output_path": str(out_path),
+            "output_name": out_path.name,
+            "input_bytes": input_bytes,
+            "output_bytes": out_bytes,
+            "detail": f"統一為 {size_lbl}（{res.get('affected_pages', 0)} 頁）",
+        }
+
+    if operation == "to_images":
+        fmt = str(options.get("format") or "png").lower()
+        dpi = int(options.get("dpi", 150) or 150)
+        img_folder = _unique_output_dir(dest_root, display_stem, suffix)
+        res = pdf_to_images(
+            src_path,
+            img_folder,
+            fmt=fmt,
+            dpi=dpi,
+            base_name=_sanitize_name(display_stem, "page"),
+        )
+        files = [Path(f) for f in res.get("files", [])]
+        out_bytes = sum(f.stat().st_size for f in files if f.exists())
+        return {
+            "output_path": str(img_folder),
+            "output_name": img_folder.name,
+            "input_bytes": input_bytes,
+            "output_bytes": out_bytes,
+            "detail": f"已匯出 {len(files)} 張 {fmt.upper()}（{dpi} DPI）",
+            "is_dir": True,
+        }
+
+    raise PDFEngineError(f"不支援的批次作業：{operation}")
+
+
+class BatchManager:
+    """Thread-safe queue and background job runner for FoldPDF's Batch Processing Center."""
+
+    def __init__(self, work_dir: Path, export_dir: Path, register_download: Callable[[Path, str, str], str]):
+        self.work_dir = Path(work_dir)
+        self.upload_dir = self.work_dir / "batch_uploads"
+        self.upload_dir.mkdir(parents=True, exist_ok=True)
+        self.export_dir = Path(export_dir)
+        self.export_dir.mkdir(parents=True, exist_ok=True)
+        self._register_download = register_download
+        self._lock = threading.RLock()
+        self._queue: list[dict[str, Any]] = []
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._cancel_events: dict[str, threading.Event] = {}
+        self._active_job_id: Optional[str] = None
+
+    def get_queue(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "source_dir": item["source_dir"],
+                    "size_bytes": item["size_bytes"],
+                    "page_count": item["page_count"],
+                    "encrypted": item["encrypted"],
+                }
+                for item in self._queue
+            ]
+
+    def add_paths(
+        self,
+        paths: Optional[list[str | Path]] = None,
+        *,
+        folder: Optional[str | Path] = None,
+        recursive: bool = False,
+    ) -> dict[str, Any]:
+        candidates: list[Path] = []
+        if folder:
+            candidates.extend(collect_pdfs_from_folder(folder, recursive=recursive))
+        for raw in paths or []:
+            p = Path(raw)
+            if p.is_dir():
+                candidates.extend(collect_pdfs_from_folder(p, recursive=recursive))
+            elif p.is_file() and p.suffix.lower() == ".pdf":
+                candidates.append(p)
+
+        added = 0
+        skipped_dup = 0
+        with self._lock:
+            existing = {item["resolved_path"] for item in self._queue}
+            for p in candidates:
+                try:
+                    resolved = str(p.resolve())
+                except Exception:
+                    resolved = str(p)
+                if resolved in existing:
+                    skipped_dup += 1
+                    continue
+                pages, encrypted = _probe_pdf_meta(p)
+                self._queue.append(
+                    {
+                        "id": uuid.uuid4().hex[:10],
+                        "path": str(p),
+                        "resolved_path": resolved,
+                        "name": p.name,
+                        "source_dir": p.parent.name or str(p.parent),
+                        "size_bytes": p.stat().st_size,
+                        "page_count": pages,
+                        "encrypted": encrypted,
+                        "uploaded": False,
+                    }
+                )
+                existing.add(resolved)
+                added += 1
+        return {
+            "added": added,
+            "skipped_duplicates": skipped_dup,
+            "queue": self.get_queue(),
+        }
+
+    def add_uploaded_files(self, files: list[dict[str, Any]]) -> dict[str, Any]:
+        added = 0
+        with self._lock:
+            for entry in files:
+                orig_name = Path(str(entry.get("name") or "file.pdf")).name
+                if not orig_name.lower().endswith(".pdf"):
+                    continue
+                data = entry.get("data")
+                if not isinstance(data, (bytes, bytearray)):
+                    b64 = str(entry.get("base64") or "")
+                    if not b64:
+                        continue
+                    data = base64.b64decode(b64)
+                uid = uuid.uuid4().hex[:10]
+                stored = self.upload_dir / f"{uid}_{_sanitize_name(Path(orig_name).stem)}.pdf"
+                stored.write_bytes(data)
+                pages, encrypted = _probe_pdf_meta(stored)
+                self._queue.append(
+                    {
+                        "id": uid,
+                        "path": str(stored),
+                        "resolved_path": str(stored.resolve()),
+                        "name": orig_name,
+                        "source_dir": str(entry.get("source_dir") or "本機檔案"),
+                        "size_bytes": len(data),
+                        "page_count": pages,
+                        "encrypted": encrypted,
+                        "uploaded": True,
+                    }
+                )
+                added += 1
+        return {"added": added, "queue": self.get_queue()}
+
+    def remove_item(self, item_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            kept: list[dict[str, Any]] = []
+            for item in self._queue:
+                if item["id"] == item_id:
+                    if item.get("uploaded"):
+                        try:
+                            Path(item["path"]).unlink(missing_ok=True)
+                        except Exception:
+                            pass
+                else:
+                    kept.append(item)
+            self._queue = kept
+        return self.get_queue()
+
+    def clear_queue(self) -> list[dict[str, Any]]:
+        with self._lock:
+            for item in self._queue:
+                if item.get("uploaded"):
+                    try:
+                        Path(item["path"]).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+            self._queue = []
+        return []
+
+    def start_job(
+        self,
+        *,
+        operation: str,
+        options: Optional[dict[str, Any]] = None,
+        output_dir: str = "",
+        suffix: Optional[str] = None,
+        item_ids: Optional[list[str]] = None,
+    ) -> dict[str, Any]:
+        opts = dict(options or {})
+        validate_batch_request(operation, opts)
+
+        with self._lock:
+            if self._active_job_id:
+                active = self._jobs.get(self._active_job_id)
+                if active and active.get("status") == "running":
+                    raise PDFEngineError("已有批次作業正在執行中，請稍候或先中止目前作業。")
+            selected = list(self._queue)
+            if item_ids:
+                want = set(item_ids)
+                selected = [it for it in selected if it["id"] in want]
+            if not selected:
+                raise PDFEngineError("批次清單目前是空的，請先加入 PDF 檔案或資料夾。")
+
+            job_id = uuid.uuid4().hex[:10]
+            op_meta = BATCH_OPERATIONS[operation]
+            eff_suffix = op_meta["default_suffix"] if suffix is None else str(suffix).strip()
+            clean_out_dir = str(output_dir or "").strip()
+            if clean_out_dir:
+                out_dir_path = Path(clean_out_dir)
+                out_dir_path.mkdir(parents=True, exist_ok=True)
+                clean_out_dir = str(out_dir_path.resolve())
+
+            job_items = [
+                {
+                    "id": it["id"],
+                    "name": it["name"],
+                    "source_path": it["path"],
+                    "size_bytes": it["size_bytes"],
+                    "page_count": it["page_count"],
+                    "status": "queued",
+                    "detail": "等待處理",
+                    "output_name": "",
+                    "output_path": "",
+                    "output_bytes": 0,
+                }
+                for it in selected
+            ]
+            job = {
+                "job_id": job_id,
+                "operation": operation,
+                "operation_label": op_meta["label"],
+                "suffix": eff_suffix,
+                "output_dir": clean_out_dir,
+                "status": "running",
+                "total": len(job_items),
+                "completed": 0,
+                "succeeded": 0,
+                "failed": 0,
+                "cancelled_count": 0,
+                "percent": 0,
+                "current_file": "",
+                "total_input_bytes": sum(int(it["size_bytes"]) for it in job_items),
+                "total_output_bytes": 0,
+                "download_url": "",
+                "zip_filename": "",
+                "_zip_path": "",
+                "error": "",
+                "started_at": time.time(),
+                "finished_at": None,
+                "items": job_items,
+            }
+            self._jobs[job_id] = job
+            cancel_ev = threading.Event()
+            self._cancel_events[job_id] = cancel_ev
+            self._active_job_id = job_id
+
+        worker = threading.Thread(
+            target=self._run_job_worker,
+            args=(job_id, operation, opts, clean_out_dir, eff_suffix, cancel_ev),
+            daemon=True,
+            name=f"foldpdf-batch-{job_id}",
+        )
+        worker.start()
+        return self.get_job(job_id)
+
+    def _run_job_worker(
+        self,
+        job_id: str,
+        operation: str,
+        options: dict[str, Any],
+        output_dir: str,
+        suffix: str,
+        cancel_ev: threading.Event,
+    ) -> None:
+        scratch = Path(tempfile.mkdtemp(prefix=f"foldpdf_batch_{job_id}_", dir=str(self.work_dir)))
+        try:
+            wm_image_path: Optional[Path] = None
+            if operation == "watermark" and options.get("image_base64"):
+                wm_image_path = scratch / "wm_image.png"
+                wm_image_path.write_bytes(base64.b64decode(str(options["image_base64"])))
+
+            dest_root = Path(output_dir) if output_dir else (scratch / "outputs")
+            dest_root.mkdir(parents=True, exist_ok=True)
+            produced: list[tuple[Path, bool]] = []
+
+            with self._lock:
+                items_snapshot = list(self._jobs[job_id]["items"])
+                total = len(items_snapshot)
+
+            for idx, item in enumerate(items_snapshot):
+                if cancel_ev.is_set():
+                    with self._lock:
+                        for rest in self._jobs[job_id]["items"][idx:]:
+                            rest["status"] = "cancelled"
+                            rest["detail"] = "已中止"
+                            self._jobs[job_id]["cancelled_count"] += 1
+                    break
+
+                with self._lock:
+                    row = self._jobs[job_id]["items"][idx]
+                    row["status"] = "running"
+                    row["detail"] = "處理中…"
+                    self._jobs[job_id]["current_file"] = row["name"]
+
+                src_path = Path(item["source_path"])
+                display_stem = Path(item["name"]).stem
+                try:
+                    res = process_single_batch_file(
+                        src_path,
+                        dest_root,
+                        operation=operation,
+                        options=options,
+                        suffix=suffix,
+                        display_stem=display_stem,
+                        scratch_dir=scratch,
+                        wm_image_path=wm_image_path,
+                    )
+                    out_p = Path(res["output_path"])
+                    produced.append((out_p, bool(res.get("is_dir"))))
+                    with self._lock:
+                        row = self._jobs[job_id]["items"][idx]
+                        row["status"] = "done"
+                        row["detail"] = res["detail"]
+                        row["output_name"] = res["output_name"]
+                        row["output_path"] = res["output_path"]
+                        row["output_bytes"] = int(res["output_bytes"])
+                        self._jobs[job_id]["succeeded"] += 1
+                        self._jobs[job_id]["total_output_bytes"] += int(res["output_bytes"])
+                except PasswordRequiredError as exc:
+                    with self._lock:
+                        row = self._jobs[job_id]["items"][idx]
+                        row["status"] = "error"
+                        row["detail"] = f"受密碼保護無法處理：{exc}"
+                        self._jobs[job_id]["failed"] += 1
+                except Exception as exc:
+                    with self._lock:
+                        row = self._jobs[job_id]["items"][idx]
+                        row["status"] = "error"
+                        row["detail"] = str(exc) or "處理失敗"
+                        self._jobs[job_id]["failed"] += 1
+                finally:
+                    with self._lock:
+                        self._jobs[job_id]["completed"] += 1
+                        self._jobs[job_id]["percent"] = int(round((self._jobs[job_id]["completed"] / max(1, total)) * 100))
+
+            download_url = ""
+            zip_filename = ""
+            zip_path_str = ""
+            if produced and not output_dir:
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                op_short = BATCH_OPERATIONS[operation]["default_suffix"].lstrip("_") or operation
+                zip_filename = f"FoldPDF_批次_{op_short}_{stamp}.zip"
+                zip_path = self.export_dir / f"batch_{job_id}_{uuid.uuid4().hex[:6]}.zip"
+                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for out_p, is_dir in produced:
+                        if is_dir and out_p.is_dir():
+                            for child in sorted(out_p.rglob("*")):
+                                if child.is_file():
+                                    arc = str(child.relative_to(dest_root)).replace("\\", "/")
+                                    zf.write(child, arcname=arc)
+                        elif out_p.is_file():
+                            zf.write(out_p, arcname=out_p.name)
+                zip_path_str = str(zip_path)
+                download_url = self._register_download(zip_path, zip_filename, "application/zip")
+
+            with self._lock:
+                job = self._jobs[job_id]
+                job["current_file"] = ""
+                job["download_url"] = download_url
+                job["zip_filename"] = zip_filename
+                job["_zip_path"] = zip_path_str
+                job["finished_at"] = time.time()
+                if cancel_ev.is_set():
+                    job["status"] = "cancelled"
+                elif job["succeeded"] == 0 and job["failed"] > 0:
+                    job["status"] = "failed"
+                else:
+                    job["status"] = "completed"
+                job["percent"] = 100 if job["status"] in ("completed", "failed") else job["percent"]
+        except Exception as exc:
+            with self._lock:
+                job = self._jobs[job_id]
+                job["status"] = "failed"
+                job["error"] = str(exc)
+                job["finished_at"] = time.time()
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def get_job(self, job_id: str) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                raise PDFEngineError("找不到指定的批次處理作業。")
+            return {
+                **{k: v for k, v in job.items() if k != "items" and not k.startswith("_")},
+                "items": [
+                    {
+                        "id": it["id"],
+                        "name": it["name"],
+                        "size_bytes": it["size_bytes"],
+                        "page_count": it["page_count"],
+                        "status": it["status"],
+                        "detail": it["detail"],
+                        "output_name": it["output_name"],
+                        "output_bytes": it["output_bytes"],
+                    }
+                    for it in job["items"]
+                ],
+            }
+
+    def get_job_zip(self, job_id: str) -> tuple[Path, str]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job or not job.get("_zip_path"):
+                raise PDFEngineError("此批次作業沒有可下載的結果壓縮包。")
+            p = Path(job["_zip_path"])
+            if not p.is_file():
+                raise PDFEngineError("結果壓縮包已不存在，請重新執行批次處理。")
+            return p, str(job.get("zip_filename") or "FoldPDF_批次結果.zip")
+
+    def get_active_job(self) -> Optional[dict[str, Any]]:
+        with self._lock:
+            if not self._active_job_id or self._active_job_id not in self._jobs:
+                return None
+            return self.get_job(self._active_job_id)
+
+    def cancel_job(self, job_id: str) -> dict[str, Any]:
+        with self._lock:
+            ev = self._cancel_events.get(job_id)
+            if not ev:
+                raise PDFEngineError("找不到指定的批次處理作業。")
+            ev.set()
+        return self.get_job(job_id)
+
+    def cleanup(self) -> None:
+        with self._lock:
+            for ev in self._cancel_events.values():
+                ev.set()
+            self._queue.clear()
+        shutil.rmtree(self.upload_dir, ignore_errors=True)

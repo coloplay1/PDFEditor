@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.20</span>
+        <span class="muted" id="app-version">v0.9.21</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -269,6 +269,10 @@
                   <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
                   <span>比對兩份 PDF…</span>
                 </button>
+                <button type="button" class="home-nav-btn" data-open-drawer="batch">
+                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><path d="M7 9h6M7 13h4"/></svg>
+                  <span>多檔批次處理中心…</span>
+                </button>
                 <button type="button" class="home-nav-btn" id="btn-home-new-blank">
                   <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
                   <span>新增空白 PDF</span>
@@ -409,6 +413,10 @@
               <button class="quick-card" data-open-drawer="compare">
                 <span class="quick-card-head"><span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg></span><strong>比對兩份 PDF 差異</strong></span>
                 <span class="quick-card-desc">100% 離線並排對照舊版與新版，高亮文字增刪與影像變動並匯出報告</span>
+              </button>
+              <button class="quick-card" data-open-drawer="batch">
+                <span class="quick-card-head"><span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><path d="M7 9h6M7 13h4"/></svg></span><strong>多檔批次處理中心</strong></span>
+                <span class="quick-card-desc">一次選取多份 PDF 或整個資料夾，批次加浮水印、頁碼、壓縮、加密、統一尺寸或轉圖片</span>
               </button>
               <button class="quick-card" data-open-drawer="watermark">
                 <span class="quick-card-head"><span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg></span><strong>浮水印</strong></span>
@@ -605,6 +613,68 @@
             </div>
           </div>
         </section>
+
+        <!-- Stage 6: Multi-File & Folder Batch Processing Center -->
+        <section class="stage-view batch-stage" id="stage-batch" aria-label="多檔批次處理中心">
+          <div class="batch-stage-bar">
+            <div class="batch-stage-title-wrap">
+              <strong>多檔批次處理中心</strong>
+              <span class="muted" id="batch-stage-meta">尚未加入檔案</span>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-xs" id="btn-batch-add-files">＋ 選擇多個 PDF</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-add-folder">＋ 選擇資料夾</button>
+              <label class="check-row" style="margin:0; font-size:12px;"><input type="checkbox" id="chk-batch-recursive" /> 包含子資料夾</label>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-batch-clear-queue" disabled>清空清單</button>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-exit">結束批次</button>
+            </div>
+          </div>
+
+          <div class="batch-stage-body">
+            <!-- Live Progress & Result Card -->
+            <div class="batch-progress-card hidden" id="batch-progress-card" role="status">
+              <div class="batch-progress-head">
+                <div>
+                  <strong id="batch-progress-title">批次處理準備中…</strong>
+                  <div class="muted" id="batch-progress-meta">—</div>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-secondary btn-xs btn-danger-text hidden" id="btn-batch-cancel-job">中止剩餘檔案</button>
+                  <button type="button" class="btn btn-secondary btn-xs hidden" id="btn-batch-open-out">開啟輸出資料夾</button>
+                  <button type="button" class="btn btn-primary btn-xs hidden" id="btn-batch-download-zip">下載結果壓縮包 (.zip)</button>
+                </div>
+              </div>
+              <div class="batch-progress-track">
+                <div class="batch-progress-fill" id="batch-progress-fill" style="width:0%"></div>
+              </div>
+            </div>
+
+            <!-- Drag & Drop Zone -->
+            <div class="batch-dropzone" id="batch-dropzone">
+              <div class="batch-empty-state" id="batch-empty-state">
+                <svg class="ico" style="width:36px;height:36px;color:var(--brand-primary);" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><path d="M7 9h6M7 13h4"/></svg>
+                <h3>將多份 PDF 拖曳至此，或按上方按鈕加入檔案／資料夾</h3>
+                <p class="muted">100% 本機離線處理：支援批次加浮水印、加頁碼、壓縮瘦身、密碼保護、統一紙張尺寸（如 A4）與轉存圖片，絕不覆蓋原始 PDF。</p>
+              </div>
+              <div class="batch-table-wrap hidden" id="batch-table-wrap">
+                <table class="batch-table">
+                  <thead>
+                    <tr>
+                      <th class="batch-col-idx">#</th>
+                      <th class="batch-col-name">PDF 檔案</th>
+                      <th class="batch-col-num">頁數</th>
+                      <th class="batch-col-num">大小</th>
+                      <th class="batch-col-status">狀態</th>
+                      <th class="batch-col-detail">處理結果</th>
+                      <th class="batch-col-act"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="batch-file-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
 
       <!-- Right Resizable & Collapsible Vertical Tool Rail & Action Drawer -->
@@ -658,6 +728,11 @@
             <button class="rail-item" data-open-drawer="compare" data-keywords="比對 比較 差異 對照 舊版 新版 合約 compare diff">
               <span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg></span>
               <span>比對 PDF 差異</span>
+            </button>
+            <button class="rail-item" data-open-drawer="batch" data-keywords="批次 批量 多檔 資料夾 浮水印 頁碼 壓縮 加密 尺寸 圖片 batch">
+              <span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><path d="M7 9h6M7 13h4"/></svg></span>
+              <span>批次處理中心</span>
+              <span class="rail-badge hidden" id="batch-count-badge">0</span>
             </button>
             <button class="rail-item" data-open-drawer="watermark" data-keywords="浮水印 文字 圖片 機密">
               <span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg></span>
@@ -895,16 +970,224 @@
               </div>
             </div>
 
+            <!-- Drawer: Multi-File Batch Processing Center -->
+            <div class="drawer-section" id="drawer-batch">
+              <div class="sub-card">
+                <h4>1. 選擇批次作業</h4>
+                <div class="form-field" style="margin-bottom:0;">
+                  <label for="batch-op-select">處理項目</label>
+                  <select id="batch-op-select">
+                    <option value="watermark" selected>批次加浮水印（文字／圖片）</option>
+                    <option value="header_footer">批次加頁碼／頁首頁尾</option>
+                    <option value="compress">批次壓縮最佳化</option>
+                    <option value="protect">批次密碼保護（AES-256）</option>
+                    <option value="resize">批次統一紙張尺寸（A4／A3／Letter）</option>
+                    <option value="to_images">批次轉存圖片（PNG／JPG）</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Op 1: Watermark -->
+              <div class="sub-card batch-op-panel" data-batch-op="watermark">
+                <h4>2. 浮水印設定</h4>
+                <div class="radio-row">
+                  <label class="radio-pill"><input type="radio" name="batch-wm-type" value="text" checked /> 文字</label>
+                  <label class="radio-pill"><input type="radio" name="batch-wm-type" value="image" /> 圖片</label>
+                </div>
+                <div id="batch-wm-text-fields">
+                  <div class="form-field">
+                    <label for="batch-wm-text">浮水印文字</label>
+                    <input type="text" id="batch-wm-text" value="內部文件 僅供參考" placeholder="請輸入浮水印文字" />
+                  </div>
+                  <div class="form-grid-2">
+                    <div class="form-field">
+                      <label for="batch-wm-font-id">字型</label>
+                      <select id="batch-wm-font-id" data-font-picker></select>
+                    </div>
+                    <div class="form-field">
+                      <label for="batch-wm-color">顏色</label>
+                      <input type="color" id="batch-wm-color" value="#00695F" />
+                    </div>
+                  </div>
+                  <div class="form-field wm-slider-field">
+                    <div class="wm-slider-head"><label for="batch-wm-fontsize">字級大小</label><strong id="batch-wm-fontsize-val">36 pt</strong></div>
+                    <input type="range" id="batch-wm-fontsize" value="36" min="10" max="140" step="1" />
+                  </div>
+                </div>
+                <div id="batch-wm-image-fields" class="hidden">
+                  <div class="form-field">
+                    <button type="button" class="btn btn-secondary btn-block" id="btn-batch-pick-wm-img">選擇 PNG / JPG 浮水印圖片</button>
+                    <span class="muted" id="batch-wm-img-label">尚未選擇圖片</span>
+                  </div>
+                  <div class="form-field wm-slider-field">
+                    <div class="wm-slider-head"><label for="batch-wm-img-scale">寬度比例</label><strong id="batch-wm-img-scale-val">35%</strong></div>
+                    <input type="range" id="batch-wm-img-scale" value="0.35" step="0.01" min="0.08" max="0.90" />
+                  </div>
+                </div>
+                <div class="form-field wm-slider-field">
+                  <div class="wm-slider-head"><label for="batch-wm-opacity">不透明度</label><strong id="batch-wm-opacity-val">25%</strong></div>
+                  <input type="range" id="batch-wm-opacity" value="0.25" step="0.01" min="0.05" max="1.0" />
+                </div>
+                <div class="form-field wm-slider-field">
+                  <div class="wm-slider-head"><label for="batch-wm-angle">旋轉角度</label><strong id="batch-wm-angle-val">35°</strong></div>
+                  <input type="range" id="batch-wm-angle" value="35" min="-180" max="180" step="1" />
+                </div>
+                <div class="wm-pos-grid" id="batch-wm-pos-grid" role="group" aria-label="批次浮水印九宮格位置" style="margin-bottom:8px;">
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.18,0.16" title="左上">↖</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.50,0.16" title="中上">↑</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.82,0.16" title="右上">↗</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.18,0.50" title="左中">←</button>
+                  <button type="button" class="wm-pos-btn active" data-wm-pos="0.50,0.50" title="置中">●</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.82,0.50" title="右中">→</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.18,0.84" title="左下">↙</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.50,0.84" title="中下">↓</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.82,0.84" title="右下">↘</button>
+                </div>
+                <label class="check-row" style="margin-bottom:0;"><input type="checkbox" id="batch-wm-tiled" /> 全頁平鋪浮水印</label>
+              </div>
+
+              <!-- Op 2: Header & Footer -->
+              <div class="sub-card batch-op-panel hidden" data-batch-op="header_footer">
+                <h4>2. 頁碼與頁首頁尾設定</h4>
+                <p class="muted" style="margin:0 0 6px;font-size:11px;">變數：<code>{n}</code> 目前頁碼、<code>{total}</code> 該檔總頁數</p>
+                <div class="btn-row" style="margin-bottom:8px;">
+                  <button type="button" class="btn btn-xs" data-batch-hf-preset="第 {n} 頁 / 共 {total} 頁">第 n / total 頁</button>
+                  <button type="button" class="btn btn-xs" data-batch-hf-preset="- {n} -">- n -</button>
+                  <button type="button" class="btn btn-xs" data-batch-hf-preset="P.{n}">P.n</button>
+                </div>
+                <div class="inline-field-row"><label for="batch-hf-hl">頁首左</label><input type="text" id="batch-hf-hl" placeholder="選填" /></div>
+                <div class="inline-field-row"><label for="batch-hf-hc">頁首中</label><input type="text" id="batch-hf-hc" placeholder="選填" /></div>
+                <div class="inline-field-row"><label for="batch-hf-hr">頁首右</label><input type="text" id="batch-hf-hr" placeholder="選填" /></div>
+                <div class="inline-field-row"><label for="batch-hf-fl">頁尾左</label><input type="text" id="batch-hf-fl" placeholder="選填" /></div>
+                <div class="inline-field-row"><label for="batch-hf-fc">頁尾中</label><input type="text" id="batch-hf-fc" value="第 {n} 頁 / 共 {total} 頁" /></div>
+                <div class="inline-field-row"><label for="batch-hf-fr">頁尾右</label><input type="text" id="batch-hf-fr" placeholder="選填" /></div>
+                <div class="form-field" style="margin-top:6px;">
+                  <label for="batch-hf-font-id">字型</label>
+                  <select id="batch-hf-font-id" data-font-picker></select>
+                </div>
+                <div class="form-grid-3">
+                  <div class="form-field"><label for="batch-hf-start">起始頁碼</label><input type="number" id="batch-hf-start" value="1" min="0" /></div>
+                  <div class="form-field"><label for="batch-hf-size">字級</label><input type="number" id="batch-hf-size" value="10" min="6" max="36" /></div>
+                  <div class="form-field"><label for="batch-hf-margin">邊距</label><input type="number" id="batch-hf-margin" value="28" min="8" max="100" /></div>
+                </div>
+                <div class="form-field" style="margin-bottom:0;">
+                  <label for="batch-hf-color">文字顏色</label>
+                  <input type="color" id="batch-hf-color" value="#202124" />
+                </div>
+              </div>
+
+              <!-- Op 3: Compress -->
+              <div class="sub-card batch-op-panel hidden" data-batch-op="compress">
+                <h4>2. 壓縮方案</h4>
+                <div class="form-field" style="margin-bottom:0;">
+                  <label for="batch-cmp-level">最佳化等級</label>
+                  <select id="batch-cmp-level">
+                    <option value="lossless">無損最佳化（不降畫質，清理冗餘）</option>
+                    <option value="balanced" selected>辦公均衡（推薦：150 DPI、品質 76%）</option>
+                    <option value="email">Email 精簡（120 DPI、品質 62%、清中繼資料）</option>
+                    <option value="extreme">極致掃描瘦身（100 DPI、灰階、全頁重繪）</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Op 4: Protect -->
+              <div class="sub-card batch-op-panel hidden" data-batch-op="protect">
+                <h4>2. AES-256 密碼保護設定</h4>
+                <div class="form-field">
+                  <label for="batch-sec-user-pw">開啟密碼</label>
+                  <input type="text" class="secret-input" id="batch-sec-user-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
+                </div>
+                <div class="form-field">
+                  <label for="batch-sec-owner-pw">權限密碼（選填）</label>
+                  <input type="text" class="secret-input" id="batch-sec-owner-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
+                </div>
+                <label class="check-row"><input type="checkbox" id="batch-sec-allow-print" checked /> 允許列印</label>
+                <label class="check-row"><input type="checkbox" id="batch-sec-allow-copy" checked /> 允許複製文字</label>
+                <label class="check-row" style="margin-bottom:0;"><input type="checkbox" id="batch-sec-allow-modify" /> 允許修改</label>
+              </div>
+
+              <!-- Op 5: Normalize Page Sizes -->
+              <div class="sub-card batch-op-panel hidden" data-batch-op="resize">
+                <h4>2. 統一紙張尺寸設定</h4>
+                <div class="form-field">
+                  <label for="batch-rs-size">目標紙張大小</label>
+                  <select id="batch-rs-size">
+                    <option value="a4" selected>A4（210 × 297 mm）</option>
+                    <option value="a3">A3（297 × 420 mm）</option>
+                    <option value="letter">Letter（216 × 279 mm）</option>
+                    <option value="b5">B5（176 × 250 mm）</option>
+                    <option value="16x9">16:9 簡報寬螢幕</option>
+                  </select>
+                </div>
+                <div class="form-grid-2">
+                  <div class="form-field" style="margin-bottom:0;">
+                    <label for="batch-rs-orient">紙張方向</label>
+                    <select id="batch-rs-orient">
+                      <option value="auto" selected>自動跟隨原頁</option>
+                      <option value="portrait">統一為直向</option>
+                      <option value="landscape">統一為橫向</option>
+                    </select>
+                  </div>
+                  <div class="form-field" style="margin-bottom:0;">
+                    <label for="batch-rs-margin">留白（mm）</label>
+                    <input type="number" id="batch-rs-margin" value="0" min="0" max="40" step="1" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Op 6: Export to Images -->
+              <div class="sub-card batch-op-panel hidden" data-batch-op="to_images">
+                <h4>2. 轉存圖片設定</h4>
+                <div class="form-grid-2">
+                  <div class="form-field" style="margin-bottom:0;">
+                    <label for="batch-img-format">圖片格式</label>
+                    <select id="batch-img-format">
+                      <option value="png" selected>PNG（無損清晰）</option>
+                      <option value="jpg">JPG（體積較小）</option>
+                    </select>
+                  </div>
+                  <div class="form-field" style="margin-bottom:0;">
+                    <label for="batch-img-dpi">解析度</label>
+                    <select id="batch-img-dpi">
+                      <option value="150" selected>150 DPI</option>
+                      <option value="200">200 DPI</option>
+                      <option value="300">300 DPI</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 3: Output Controls -->
+              <div class="sub-card">
+                <h4>3. 輸出設定（絕不覆蓋原檔）</h4>
+                <div class="form-field">
+                  <label for="batch-suffix">輸出檔名後綴</label>
+                  <input type="text" id="batch-suffix" value="_浮水印" placeholder="例如：_壓縮" />
+                </div>
+                <div class="form-field" style="margin-bottom:0;">
+                  <label>輸出位置</label>
+                  <div class="btn-row" style="margin-bottom:6px;">
+                    <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-pick-out" style="flex:1;">指定輸出資料夾…</button>
+                    <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-batch-clear-out">改回 ZIP</button>
+                  </div>
+                  <div class="muted" id="batch-out-dir-label" style="font-size:11px;word-break:break-all;">預設打包為單一 ZIP 壓縮檔下載（不覆蓋原檔）</div>
+                </div>
+              </div>
+
+              <button type="button" class="btn btn-primary btn-block" id="btn-batch-run" disabled>開始批次處理（共 0 份）</button>
+            </div>
+
             <!-- Drawer: Watermark -->
             <div class="drawer-section" id="drawer-watermark">
               <div class="radio-row">
                 <label class="radio-pill"><input type="radio" name="wm-type" value="text" checked /> 文字浮水印</label>
                 <label class="radio-pill"><input type="radio" name="wm-type" value="image" /> 圖片浮水印</label>
               </div>
+              <p class="muted" style="margin:-4px 0 8px;font-size:11px;">先套用文字再切換圖片（或反之）可同時疊加兩者；同類型微調拉條會自動替換不重複疊加。</p>
               <div id="wm-text-fields">
                 <div class="form-field">
                   <label for="wm-text">浮水印文字（支援繁中）</label>
-                  <input type="text" id="wm-text" value="內部文件 僅供參考" />
+                  <input type="text" id="wm-text" value="內部文件 僅供參考" placeholder="請輸入浮水印文字（例如：內部文件 僅供參考）" />
                 </div>
                 <div class="form-grid-2">
                   <div class="form-field">
@@ -980,7 +1263,7 @@
               <label class="check-row"><input type="checkbox" id="wm-tiled" /> 全頁平鋪浮水印</label>
               <button type="button" class="btn btn-primary btn-block" id="btn-run-watermark">套用並寫入 PDF 預覽</button>
               <div class="btn-row" style="margin-top:8px;">
-                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-cancel">取消浮水印預覽</button>
+                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-cancel">取消並清空浮水印</button>
                 <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-undo" disabled>復原已套用浮水印</button>
               </div>
             </div>
@@ -1910,10 +2193,16 @@
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack"></div>
 
+  <!-- Hidden file inputs for Batch Processing Center -->
+  <input type="file" id="input-batch-files" accept=".pdf,application/pdf" multiple hidden />
+  <input type="file" id="input-batch-folder" webkitdirectory directory multiple hidden />
+  <input type="file" id="input-batch-wm-image" accept="image/png,image/jpeg,image/webp" hidden />
+
   <script src="/editor_tools.js"></script>
   <script src="/workspace.js"></script>
   <script src="/file_menu.js"></script>
   <script src="/reader.js"></script>
+  <script src="/batch_center.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
