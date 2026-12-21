@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-21（台灣）。前一版為 [v0.9.15](RELEASE-0.9.15.md)，本次版本為 [v0.9.16](RELEASE-0.9.16.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-21（台灣）。前一版為 [v0.9.16](RELEASE-0.9.16.md)，本次版本為 [v0.9.17](RELEASE-0.9.17.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.16 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.16) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.17) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.17 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.17) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -22,12 +22,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v0.9.12](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.12) 已由 [PR #18](https://github.com/coloplay1/PDFEditor/pull/18) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50627797500)。
 - [v0.9.13](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.13) 已由 [PR #19](https://github.com/coloplay1/PDFEditor/pull/19) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50632107420)，使用者實機測試正常。
 - [v0.9.14](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.14) 已由 [PR #20](https://github.com/coloplay1/PDFEditor/pull/20) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50636273236)。
-- [v0.9.15](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.15) 已由 [PR #21](https://github.com/coloplay1/PDFEditor/pull/21) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50689291933)。本輪依據實機回饋推出 [v0.9.16](RELEASE-0.9.16.md)。
+- [v0.9.15](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.15) 已由 [PR #21](https://github.com/coloplay1/PDFEditor/pull/21) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50689291933)。
+- [v0.9.16](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.16) 已由 [PR #22](https://github.com/coloplay1/PDFEditor/pull/22) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50704145317)。本輪推出 [v0.9.17](RELEASE-0.9.17.md)。
 
 ## 接下來怎麼做
 
-1. 先查上方 v0.9.16 下載頁與 Windows 建置最後一步，確認兩個檔案均通過回下載驗證；若已成功，不要再次推送同版本。
-2. 在 Windows 10／11 實機驗證 v0.9.16：開啟「比對兩份 PDF」確認多頁 A4 文件標示框與文字對齊無偏移、滑鼠滾輪可直接上下滑動翻頁並左右同步、按「清空兩個比對檔案」可一鍵清空舊版與新版選取與結果。
+1. 先查上方 v0.9.17 下載頁與 Windows 建置最後一步，確認兩個檔案均通過回下載驗證；若已成功，不要再次推送同版本。
+2. 在 Windows 10／11 實機驗證 v0.9.17：按 `Ctrl+P` 或列印圖示，在系統列印視窗切換「直向／橫向」確認預覽立即旋轉且無空白頁；切到「工具」分頁長按卡片拖曳交換位置，關閉重開 FoldPDF 確認順序仍保留，並測試「還原預設順序」。
 3. 下一階段功能開發：**多檔批次處理中心**（一次選取多份 PDF 或整個資料夾，批次加浮水印、頁碼、壓縮、密碼保護、統一紙張尺寸與匯出圖片）。
 4. 以同一台電腦和相同測試 PDF，持續追查長時間使用的記憶體、安裝檔案、更新下載、工作暫存與復原草稿佔用。
 
@@ -44,7 +45,15 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。異常退出殘留仍待評估。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
+## v0.9.17 系統列印橫向自適應與「所有工具」長按拖曳排序
+
+- **系統列印直向／橫向即時切換**：`foldpdf/printing.py` 新增 `paper="auto"` 模式（省略 `@page size`、改用 `@page {margin:0;}` 與 `.sheet {width:100vw; height:99.8vh;}` 搭配 `object-fit: contain`），`foldpdf/web/file_menu.js` 的 `printDirect()` 改傳 `paper: "auto"`，使 Windows／Edge 系統列印視窗切換直向／橫向與紙張尺寸立即反映於預覽且不產生多餘空白頁（進階列印選項的 `a4`／`letter`／`actual` 仍完整保留）。
+- **「所有工具」頁面長按拖曳排序與本機持久化**：`foldpdf/workspace.py` 於 `_preferences` 擴充驗證並持久化 `hubOrder` 至 `%LOCALAPPDATA%\FoldPDF\workspace.json`；`foldpdf/web/index.html`、`styles.css` 與 `workspace.js` 為 `#tools-hub-grid` 全部 16 張卡片實作 2D 長按（220ms）拖曳排序、放置框線提示、放開防誤點與「還原預設順序」按鈕（`#btn-reset-tools-hub`）。
+- **回歸測試**：擴充 `test_file_menu_and_print_preview` 以真實 Chromium 列印驗證 `paper="auto"` 在橫向與直向皆輸出精準頁數與對應方向，並新增 `test_tools_hub_long_press_reorder_and_persistence` 驗證長按拖曳、重整後持久化與還原預設順序。
+
 ## v0.9.16 並排比對修正、極簡書籤面板與一步直達系統列印
+
+已由 [PR #22](https://github.com/coloplay1/PDFEditor/pull/22) 合併並正式發布（[v0.9.16 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.16)、[Windows 建置 #50704145317](https://github.com/coloplay1/PDFEditor/actions/runs/50704145317)）。
 
 - **修正並排比對差異標示框偏移與頁尾裁切**：`.compare-scroll` 為直向 Flexbox，先前 `.compare-canvas-wrap` 未設 `flex: 0 0 auto` 導致較高的 A4 頁面容器被壓縮而圖片保持原比例被裁切，使 `.compare-overlay` 高度小於實際影像、標示框由上往下越來越往上偏移。改於 `foldpdf/web/styles.css` 與 `app.js` 設定 `flex: 0 0 auto`、`aspect-ratio`（圖片載入後同步 `naturalWidth / naturalHeight`）與 `img { width: 100%; height: 100% }`，徹底鎖定標示框與頁面 1:1 對齊。
 - **升級並排比對連續多頁滑鼠上下捲動翻頁與一鍵清空**：於 `foldpdf/web/app.js` 實作 `renderAllComparePages`、`buildComparePageSlot`（左右等高 `.compare-page-slot` 與每頁差異徽章）、`IntersectionObserver` 延遲載入與 `updateVisibleComparePageFromScroll`；於 `index.html` 與 `app.js` 新增 `#btn-cmp-clear-files` 與 `#btn-cmp-stage-clear-files`（`clearCompareFiles()`）。

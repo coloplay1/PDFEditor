@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.16</span>
+        <span class="muted" id="app-version">v0.9.17</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -279,9 +279,14 @@
         <!-- Center View 2: Tools Hub -->
         <section class="stage-view" id="stage-tools">
           <div class="tools-hub-container">
-            <h2 style="margin: 0 0 6px; font-size: 18px;">FoldPDF 所有工具</h2>
-            <p class="muted" style="margin: 0 0 18px;">點選任意工具將於右側展開設定面板，套用後直接在中央畫布預覽結果，滿意後再列印或儲存。</p>
-            <div class="quick-grid">
+            <div class="tools-hub-head">
+              <div>
+                <h2 style="margin: 0 0 6px; font-size: 18px;">FoldPDF 所有工具</h2>
+                <p class="muted" style="margin: 0;">點選任意工具將於右側展開設定面板；長按卡片可拖曳調整位置，變更會自動儲存在這台電腦。</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-reset-tools-hub" title="將所有工具卡片還原為預設排列順序">還原預設順序</button>
+            </div>
+            <div class="quick-grid" id="tools-hub-grid">
               <button class="quick-card" data-open-drawer="annotate">
                 <span class="quick-card-head"><span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14a2 2 0 0 1 2 2v2H3v-2a2 2 0 0 1 2-2Zm5 0v-2c0-2-2-3-2-6a4 4 0 0 1 8 0c0 3-2 4-2 6v2M5 21h14"/></svg></span><strong>印章與簽核</strong></span>
                 <span class="quick-card-desc">快速蓋章、自訂日期、匯入印章圖、管理常用章和手寫簽名</span>

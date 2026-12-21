@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.16",
+    version: "0.9.17",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};

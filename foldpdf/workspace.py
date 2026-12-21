@@ -47,7 +47,7 @@ def _preferences(data):
     for key, low, high in (("railWidth", 150, 360), ("drawerWidth", 260, 560)):
         if type(data.get(key)) is int:
             clean[key] = max(low, min(high, data[key]))
-    for key in ("order", "hidden", "favorites"):
+    for key in ("order", "hidden", "favorites", "hubOrder"):
         if isinstance(data.get(key), list):
             clean[key] = list(dict.fromkeys(x for x in data[key][:40]
                                             if isinstance(x, str) and re.fullmatch("[a-z-]{1,32}", x)))
