@@ -210,8 +210,19 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     if (dlZipBtn) dlZipBtn.classList.toggle("hidden", running || !job.download_url || job.succeeded === 0);
   }
 
+  function resetBatchWatermark() {
+    $("batch-wm-text").value = "";
+    $("input-batch-wm-image").value = "";
+    $("batch-wm-img-label").textContent = "尚未選擇圖片";
+    bState.wmImageBase64 = "";
+    const textMode = document.querySelector('input[name="batch-wm-type"][value="text"]');
+    textMode.checked = true;
+    textMode.dispatchEvent(new Event("change"));
+  }
+
   function syncOperationUI() {
     const op = $("batch-op-select")?.value || "watermark";
+    if (op === "watermark" && bState.operation !== op) resetBatchWatermark();
     bState.operation = op;
     document.querySelectorAll(".batch-op-panel").forEach((el) => {
       el.classList.toggle("hidden", el.dataset.batchOp !== op);
@@ -542,7 +553,9 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     $("input-batch-wm-image")?.addEventListener("change", async (ev) => {
       const f = ev.target.files?.[0];
       if (!f) return;
-      bState.wmImageBase64 = await fileToBase64(f);
+      const encoded = await fileToBase64(f);
+      if (ev.target.files[0] !== f) return;
+      bState.wmImageBase64 = encoded;
       if ($("batch-wm-img-label")) $("batch-wm-img-label").textContent = f.name;
     });
     ["batch-wm-opacity", "batch-wm-fontsize", "batch-wm-angle", "batch-wm-img-scale"].forEach((id) => {
@@ -640,6 +653,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     },
     onOpened() {
       bindEvents();
+      resetBatchWatermark();
       setCenterView("batch");
       refreshQueue();
     },

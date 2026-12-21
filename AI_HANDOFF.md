@@ -52,6 +52,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 ## v0.9.21 多檔批次處理中心與浮水印清空／疊加修正
 
 - **多檔批次處理中心**：新增 `foldpdf/batch_ops.py`（支援 `watermark`、`header_footer`、`compress`、`protect`、`resize`、`to_images` 6 種作業、自然檔名排序掃描資料夾與遞迴選項、背景執行緒逐檔回報進度、單檔錯誤隔離、防碰撞輸出命名保護原檔、指定輸出資料夾或 ZIP 打包）；`foldpdf/server.py` 與 `win_dialogs.py`／`main.py` 新增 `/api/batch/*` 與原生多選 PDF／資料夾／輸出目錄視窗；前端新增 `foldpdf/web/batch_center.js`、`#stage-batch` 與 `#drawer-batch`，掛載至首頁、所有工具、右側工具列及檔案選單，並支援視窗拖放 PDF 直接進入佇列。
+- **浮水印預設留空**　單檔和批次工具移除範例預填。切換文件、收合或離開單檔面板時，`resetWatermarkForm()` 只清除表單、未套用的預覽與上次操作的關聯。重開批次中心或重新選擇批次浮水印也清除舊文字及圖片。保留同次操作內的圖文切換。已在 Chromium 重現原本的預填問題，並確認修正後重新開啟、跨分頁及取消新草稿不會改動先前已套用的圖文。Windows 安裝版仍待實測。
 - **圖文浮水印**　`#wm-combine` 控制是否同時套用兩種浮水印，`wm-type` 選擇目前編輯的圖層。單檔各自保存位置、角度與透明度，共用頁碼與平鋪。預覽與輸出都先畫圖片再畫文字，一次寫入與復原。批次 `wm_type=both` 可分別指定位置。批次清單忽略上傳完成後才抵達的舊讀取結果。
 - **加密檔開啟**　`main.py` 和 `/api/ipc/enqueue` 共用 `open_external_file`。需要密碼時先保留路徑，由前端透過 `/api/ipc/next-unlock` 逐一取出，沿用原本的密碼視窗與 `/api/doc/open`。佇列只存路徑，不存密碼。
 - **驗證**　[PR #27](https://github.com/coloplay1/PDFEditor/pull/27) 延續 v0.9.21。合成文件測試涵蓋雙層預覽、讀回輸出、修改後無重複、取消、批次 ZIP、程式啟動和執行中開檔、錯密碼重試及取消保留分頁。Linux 另以 `--serve-only` 測過 `--open` 和直接傳入路徑。本機完整 OCR 測試因執行環境擋下可能的遙測而未驗完。發布前核對 PR 最新檢查，在 Windows 實機測試首次與已啟動時的雙擊、右鍵開啟及圖文浮水印存檔重開。

@@ -2952,10 +2952,20 @@ def test_live_watermark_sliders_position_replace_and_undo(tmp_path, monkeypatch)
             loc = page.locator
             expect(loc("#splash-overlay")).to_be_hidden()
 
-            # 1. Open Watermark drawer -> live text watermark preview appears immediately.
-            page.click('#tool-rail-list [data-open-drawer="watermark"]')
+            # Opening the tool never marks a document or reuses a discarded draft.
+            tool = loc('#tool-rail-list [data-open-drawer="watermark"]')
+            tool.click()
             expect(loc("#drawer-watermark")).to_be_visible()
+            expect(loc("#wm-text")).to_have_value("")
+            expect(loc(".wm-live-overlay")).to_have_count(0)
+            loc("#wm-text").fill("Discard this draft")
             live_item = loc(".wm-live-overlay .wm-live-item").first
+            expect(live_item).to_have_text("Discard this draft")
+            page.click("#btn-drawer-back")
+            tool.click()
+            expect(loc("#wm-text")).to_have_value("")
+            expect(loc(".wm-live-overlay")).to_have_count(0)
+            loc("#wm-text").fill("Test watermark")
             expect(live_item).to_be_visible()
 
             # 2. Sliders update opacity readout & live CSS opacity immediately.
@@ -3113,6 +3123,37 @@ def test_live_watermark_sliders_position_replace_and_undo(tmp_path, monkeypatch)
             rendered = Image.open(io.BytesIO(server.app_state.session.render_page(uid, 1.0))).convert("RGB")
             assert rendered.getpixel((int(rendered.width * 0.82), int(rendered.height * 0.16)))[1] < 110
             assert rendered.getpixel((int(rendered.width * 0.18), int(rendered.height * 0.16)))[1] >= 250
+
+            # Leaving and reopening starts a new draft, never auto-undo the applied pair.
+            revision = server.app_state.session.revision
+            page.click("#btn-drawer-back")
+            tool.click()
+            expect(loc("#wm-text")).to_have_value("")
+            expect(loc("#wm-image-label")).to_have_text("尚未選擇圖片")
+            expect(loc("#wm-combine")).not_to_be_checked()
+            expect(loc("#btn-wm-undo")).to_be_disabled()
+            expect(loc(".wm-live-overlay")).to_have_count(0)
+            page.click('input[name="wm-type"][value="image"]')
+            loc("#input-wm-image").set_input_files(str(wm_png))
+            expect(loc(".wm-live-item img")).to_have_count(1)
+            expect(loc('[data-layer="text"]')).to_have_count(0)
+            page.click("#btn-wm-cancel")
+            expect(loc("#drawer-watermark")).to_be_hidden()
+            assert server.app_state.session.revision == revision
+            server.app_state.session.export_assembled_pdf(stacked_pdf, mark_clean=False)
+            result = pypdf.PdfReader(str(stacked_pdf)).pages[0]
+            assert result.extract_text().count("同時套用") == 1
+            assert len(result.images) == 1
+
+            # Keep the drawer open while switching documents.
+            page.click("#btn-new-tab")
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(2)
+            tool.click()
+            loc("#wm-text").fill("Only on this tab")
+            expect(live_item).to_have_text("Only on this tab")
+            loc("#doc-tabs-strip .doc-tab").filter(has_text=source.name).click()
+            expect(loc("#wm-text")).to_have_value("")
+            expect(loc(".wm-live-overlay")).to_have_count(0)
             browser.close()
     finally:
         server.stop()
@@ -3289,6 +3330,11 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#stage-batch")).to_be_visible()
             expect(loc("#drawer-batch")).to_be_visible()
             expect(loc("#btn-batch-run")).to_be_disabled()
+            expect(loc("#batch-wm-text")).to_have_value("")
+            loc("#batch-wm-text").fill("Previous batch")
+            page.click("#btn-batch-exit")
+            page.click('#stage-home [data-open-drawer="batch"]')
+            expect(loc("#batch-wm-text")).to_have_value("")
 
             # 2. Upload two PDFs via hidden file input and verify queue table + counters.
             with page.expect_response("**/api/batch/queue/upload"):
@@ -3302,6 +3348,11 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#batch-wm-text")).to_be_visible()
             expect(loc("#btn-batch-pick-wm-img")).to_be_visible()
             expect(loc("#batch-wm-image-position")).to_be_visible()
+            loc("#batch-wm-text").fill("Do not reuse")
+            loc("#batch-op-select").select_option("resize")
+            loc("#batch-op-select").select_option("watermark")
+            expect(loc("#batch-wm-text")).to_have_value("")
+            expect(loc("#btn-batch-pick-wm-img")).to_be_hidden()
 
             # 3. Switch operation to Uniform Page Size (A4) -> suffix auto-updates & panel switches.
             loc("#batch-op-select").select_option("resize")
