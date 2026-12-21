@@ -80,7 +80,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.25</span>
+        <span class="muted" id="app-version">v1.0.0</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -1863,6 +1863,17 @@
       </div>
     </div>
   </dialog>
+  <dialog id="app-confirm-dialog" class="modal-card app-confirm-modal" aria-labelledby="app-confirm-title">
+    <h3 id="app-confirm-title">確認操作</h3>
+    <p id="app-confirm-message" class="app-confirm-message"></p>
+    <div class="form-field hidden" id="app-confirm-input-wrap">
+      <input type="text" id="app-confirm-input" autocomplete="off" />
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" id="app-confirm-cancel">取消</button>
+      <button type="button" class="btn btn-primary" id="app-confirm-ok">確定</button>
+    </div>
+  </dialog>
   <dialog id="advanced-dialog" class="modal-card advanced-modal" aria-labelledby="advanced-title">
     <header class="adv-header">
       <div>
@@ -2070,6 +2081,16 @@
       </button>
     </header>
     <p>FoldPDF 是由 <strong>Colo</strong> 規劃、委託 AI 開發的離線 PDF 編輯工具。你可以在電腦上編輯文字、加入批註、整理頁面及合併檔案，無需上傳文件。</p>
+    <section class="about-manual-panel" aria-label="完整使用手冊">
+      <div class="about-manual-copy">
+        <strong>完整圖文使用手冊（100% 離線）</strong>
+        <span>含 6 大辦公情境教學、標號介面圖解、資安說明與 FAQ</span>
+      </div>
+      <div class="about-manual-actions">
+        <button type="button" id="btn-open-manual" class="btn btn-primary btn-xs">開啟完整使用手冊</button>
+        <button type="button" id="btn-open-manual-pdf" class="btn btn-secondary btn-xs">用 FoldPDF 開啟手冊 PDF</button>
+      </div>
+    </section>
     <section class="update-panel" aria-label="版本更新">
       <div class="update-row">
         <strong id="update-title">版本更新</strong>
@@ -2157,6 +2178,21 @@
         <li>改字會遮蓋原文，原文仍可能被搜尋或複製。移除機密內容請用「永久塗黑」。</li>
       </ul>
     </details>
+  </dialog>
+
+  <dialog id="manual-dialog" class="manual-dialog" aria-labelledby="manual-dialog-title">
+    <header class="manual-dialog-head">
+      <div class="manual-dialog-title" id="manual-dialog-title">
+        <img src="/brand/Logo.svg" width="22" height="22" alt="" />
+        <span>FoldPDF 完整使用手冊（離線版）</span>
+      </div>
+      <div class="manual-dialog-actions">
+        <button type="button" class="btn btn-secondary btn-xs" id="btn-manual-open-pdf">用 FoldPDF 開啟手冊 PDF</button>
+        <button type="button" class="btn btn-secondary btn-xs" id="btn-manual-open-tab">在瀏覽器另開分頁</button>
+        <button type="button" class="btn btn-primary btn-xs" id="btn-manual-close">關閉</button>
+      </div>
+    </header>
+    <iframe id="manual-dialog-frame" class="manual-dialog-frame" title="FoldPDF 使用手冊"></iframe>
   </dialog>
 
   <dialog id="tools-dialog" class="modal-card" aria-labelledby="tools-title">

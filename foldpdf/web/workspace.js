@@ -845,12 +845,14 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       } catch (err) { report(err); }
     });
   }
-  $("clear-recent").onclick = () => {
-    if (confirm("清除所有開啟紀錄，包含釘選項目？原始檔案會保留。")) recent("clear");
+  $("clear-recent").onclick = async () => {
+    if (await window.foldpdfConfirm("清除所有開啟紀錄，包含釘選項目？原始檔案會保留。", { title: "清除開啟紀錄", okText: "確定清除", danger: true })) {
+      recent("clear");
+    }
   };
 
   async function recover(id, discard) {
-    if (discard && !confirm("確定永久刪除這份復原草稿？")) return;
+    if (discard && !await window.foldpdfConfirm("確定永久刪除這份復原草稿？", { title: "刪除復原草稿", okText: "永久刪除", danger: true })) return;
     try {
       const res = await send("recover", { id, discard });
       if (!discard) {
@@ -917,10 +919,19 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     const box = $(id);
     box.checked = prefs[key] !== false;
     box.onchange = async () => {
-      if (!box.checked && !confirm(key === "remember" ? "關閉並清除開啟紀錄與釘選？" :
-        "關閉並移除目前分頁的復原備份？意外退出時將無法復原。")) {
-        box.checked = true;
-        return;
+      if (!box.checked) {
+        const msg = key === "remember"
+          ? "關閉並清除開啟紀錄與釘選？"
+          : "關閉並移除目前分頁的復原備份？意外退出時將無法復原。";
+        const ok = await window.foldpdfConfirm(msg, {
+          title: key === "remember" ? "停用最近開啟紀錄" : "停用自動復原草稿",
+          okText: "確定關閉",
+          danger: true,
+        });
+        if (!ok) {
+          box.checked = true;
+          return;
+        }
       }
       await savePrefs({ [key]: box.checked });
       if (key === "remember") recent();

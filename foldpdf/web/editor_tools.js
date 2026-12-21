@@ -842,12 +842,15 @@
         row.querySelector("img").src = sig.dataUrl;
         row.querySelector("span").textContent = sig.name;
         row.querySelector(".use-sig").onclick = () => armImagePlacement("signature", sig.dataUrl, sig.aspect, sig.name);
-        row.querySelector(".rename-sig").onclick = () => {
-          const name = window.prompt("簽名名稱", sig.name)?.trim();
+        row.querySelector(".rename-sig").onclick = async () => {
+          const raw = await window.foldpdfPrompt("重新命名簽名", sig.name, { message: "請輸入新的簽名名稱：", placeholder: "例如：主管核准簽名" });
+          const name = raw?.trim();
           if (name) renderSavedSignatures({ action: "rename", id: sig.id, name });
         };
-        row.querySelector(".btn-del-sig").onclick = () => {
-          if (window.confirm("從本機刪除「" + sig.name + "」？")) renderSavedSignatures({ action: "delete", id: sig.id });
+        row.querySelector(".btn-del-sig").onclick = async () => {
+          if (await window.foldpdfConfirm("從本機刪除「" + sig.name + "」？", { title: "刪除已儲存簽名", okText: "確定刪除", danger: true })) {
+            renderSavedSignatures({ action: "delete", id: sig.id });
+          }
         };
         box.appendChild(row);
       }
@@ -2509,7 +2512,11 @@
 
   async function commitRedactions() {
     if (!ed.redactions.length) return;
-    if (!window.confirm("確定永久塗黑 " + ed.redactions.length + " 處？這些區域的底層文字將會移除。")) return;
+    const ok = await window.foldpdfConfirm(
+      "確定永久塗黑 " + ed.redactions.length + " 處？這些區域的底層文字將會移除。",
+      { title: "確認永久塗黑", okText: "確定塗黑", danger: true },
+    );
+    if (!ok) return;
     if (ed.drafts.length && !await commitAnnotations()) return;
     const tab = activeTab;
     host.setLoading(true, `正在永久塗黑 ${ed.redactions.length} 處敏感資料並清除底層文字…`);
@@ -3018,8 +3025,10 @@
       loadStampForm(stamp);
       prepareStamp(stamp.text, stamp.color, stamp.shape);
     };
-    $("stamp-delete").onclick = () => {
-      if (window.confirm("從本機刪除這個常用章？")) updatePresets({ action: "delete", id: list.value });
+    $("stamp-delete").onclick = async () => {
+      if (await window.foldpdfConfirm("從本機刪除這個常用章？", { title: "刪除常用章", okText: "確定刪除", danger: true })) {
+        updatePresets({ action: "delete", id: list.value });
+      }
     };
     function prepareStamp(text, color, shape) {
       if (stampDate() === null) return;

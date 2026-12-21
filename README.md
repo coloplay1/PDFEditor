@@ -22,6 +22,7 @@
 | :--- | :--- | :--- |
 | **安裝版（推薦）** | 一般同仁使用：安裝精靈自動固定路徑、建立桌面捷徑，並**自動啟用檔案總管右鍵選單**（不需管理員權限） | **[下載 FoldPDF-Setup.exe](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Setup.exe)** |
 | **免安裝綠色版** | 習慣免安裝或 IT 備用：解壓縮後直接雙擊 `FoldPDF.exe` 即可開啟獨立桌面視窗 | **[下載 FoldPDF-win64-portable.zip](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-win64-portable.zip)** |
+| **完整使用手冊** | 6 大辦公情境教學、實機標號圖解、資安說明與快捷鍵總表（軟體內按 `F1` 亦可離線開啟） | **[線上閱讀手冊](https://coloplay1.github.io/PDFEditor/)** · **[下載 PDF 手冊](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-%E4%BD%BF%E7%94%A8%E6%89%8B%E5%86%8A.pdf)** |
 
 * **[查看所有歷史版本與更新紀錄（Releases）](https://github.com/coloplay1/PDFEditor/releases)** · **[各版本下載次數統計](https://somsubhra.github.io/github-release-stats/?username=coloplay1&repository=PDFEditor)**
 
@@ -32,6 +33,14 @@
 * 一次選取超過 15 個檔案時，按右鍵 → **傳送到 → FoldPDF 合併成 PDF**，或直接對整個資料夾按右鍵 → **在 FoldPDF 中合併資料夾內檔案...**
 
 ---
+
+## v1.0.0 正式版更新重點
+
+**[v1.0.0 正式版：完整離線／線上／書籤 PDF 使用手冊三件組 ＋ 全面主題式確認視窗](releases/RELEASE-1.0.0.md)**
+
+- **完整圖文使用手冊（三種形式同步維護）**：包含軟體內按 `F1` 即可離線開啟的互動檢視窗（左側目錄＋關鍵字即時搜尋）、可直接用 FoldPDF 開啟閱讀的 14 頁書籤版 `FoldPDF-使用手冊.pdf`，以及 [GitHub Pages 線上版手冊](https://coloplay1.github.io/PDFEditor/)，附 7 張最新實機標號圖解。
+- **全面汰換瀏覽器原生確認框**：刪除常用章、手寫簽名改名／刪除、永久塗黑、搜尋全部取代、編輯歷史回復與清除紀錄等 9 處操作全面升級為 FoldPDF 主題式確認視窗，徹底消除 `127.0.0.1:xxxx 說` 提示。
+- **v1.0 穩定里程碑達成**：整合右鍵混排合併、行內改字與格式刷、印章簽核與表單、永久塗黑與一鍵清除個資、7 步驟批次串接與無密碼常用範本、並排差異比對、離線繁中 OCR、免 Office 匯出 Word 與啟動自動清理殘留暫存。
 
 ## v0.9.25 更新重點
 
