@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.15</span>
+        <span class="muted" id="app-version">v0.9.16</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -496,6 +496,7 @@
             <div class="btn-row">
               <label class="check-row" style="margin:0; font-size:12px;"><input type="checkbox" id="chk-cmp-sync-scroll" checked /> 同步捲動</label>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-cmp-stage-export">匯出報告</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-cmp-stage-clear-files" title="一鍵清空舊版與新版比對檔案">清空檔案</button>
               <button type="button" class="btn btn-primary btn-xs" id="btn-cmp-exit">結束比對</button>
             </div>
           </div>
@@ -790,6 +791,7 @@
                 <label class="check-row"><input type="checkbox" id="cmp-ignore-ws" checked /> 忽略空白與換行差異</label>
                 <label class="check-row"><input type="checkbox" id="cmp-visual-diff" checked /> 同時偵測影像／印章視覺差異</label>
                 <button type="button" class="btn btn-primary btn-block" id="btn-run-compare">開始離線並排比對</button>
+                <button type="button" class="btn btn-secondary btn-block btn-xs" id="btn-cmp-clear-files" style="margin-top:6px;">清空兩個比對檔案</button>
               </div>
 
               <div class="sub-card hidden" id="cmp-summary-card">

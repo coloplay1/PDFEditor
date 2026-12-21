@@ -2487,18 +2487,20 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
     from playwright.sync_api import expect, sync_playwright
 
     monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    # Use full A4 pages (595 x 842) in a 720px-tall viewport so any flexbox vertical
+    # shrinkage of .compare-canvas-wrap would immediately break alignment and scrolling.
     old_pdf = tmp_path / "報價單_v1.pdf"
-    c1 = Canvas(str(old_pdf), pagesize=(500, 620))
-    c1.drawString(50, 540, "Subtotal: 1000")
-    c1.drawString(50, 500, "Delivery: 5 days")
+    c1 = Canvas(str(old_pdf), pagesize=(595, 842))
+    c1.drawString(50, 760, "Header Keep Line")
+    c1.drawString(50, 110, "Footer Amount: 1000")
     c1.save()
 
     new_pdf = tmp_path / "報價單_v2.pdf"
-    c2 = Canvas(str(new_pdf), pagesize=(500, 620))
-    c2.drawString(50, 540, "Subtotal: 2500")
-    c2.drawString(50, 500, "Delivery: 5 days")
+    c2 = Canvas(str(new_pdf), pagesize=(595, 842))
+    c2.drawString(50, 760, "Header Keep Line")
+    c2.drawString(50, 110, "Footer Amount: 2500")
     c2.showPage()
-    c2.drawString(50, 540, "Extra Terms Page")
+    c2.drawString(50, 740, "Extra Terms Page")
     c2.save()
 
     server = FoldPDFServer()
@@ -2507,7 +2509,7 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome")
-            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
             page.set_default_timeout(9000)
             page.goto(server.start())
             loc = page.locator
@@ -2526,12 +2528,55 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#stage-compare")).to_be_visible()
             expect(loc("#cmp-summary-card")).to_be_visible()
             expect(loc("#cmp-diff-list .cmp-diff-item")).to_have_count(2)
-            expect(loc("#cmp-pane-old .diff-box")).to_have_count(1)
-            expect(loc("#cmp-pane-new .diff-box")).to_have_count(1)
+            expect(loc("#cmp-scroll-old .compare-page-slot")).to_have_count(2)
+            expect(loc("#cmp-scroll-new .compare-page-slot")).to_have_count(2)
+            expect(loc('#cmp-scroll-old .compare-page-slot[data-page-index="0"] .diff-box')).to_have_count(1)
+            expect(loc('#cmp-scroll-new .compare-page-slot[data-page-index="0"] .diff-box')).to_have_count(1)
 
-            # Jump to next diff -> page 2 (added page placeholder on left pane).
-            page.click("#btn-cmp-next-diff")
+            # Wait for page 1 image to finish loading and verify overlay & diff-box alignment.
+            page.wait_for_function(
+                """() => {
+                    const img = document.querySelector('#cmp-scroll-old .compare-page-slot[data-page-index="0"] img');
+                    return !!(img && img.complete && img.naturalWidth > 0);
+                }"""
+            )
+            geom = page.evaluate(
+                """() => {
+                    const slot = document.querySelector('#cmp-scroll-old .compare-page-slot[data-page-index="0"]');
+                    const wrap = slot.querySelector('.compare-canvas-wrap').getBoundingClientRect();
+                    const img = slot.querySelector('img').getBoundingClientRect();
+                    const ov = slot.querySelector('.compare-overlay').getBoundingClientRect();
+                    const box = slot.querySelector('.diff-box').getBoundingClientRect();
+                    return {
+                        wrapH: wrap.height,
+                        imgH: img.height,
+                        ovH: ov.height,
+                        ovTopDiff: Math.abs(ov.top - img.top),
+                        boxRelY: (box.top - img.top) / img.height,
+                    };
+                }"""
+            )
+            assert geom["wrapH"] > 560, f"Compare page wrap was squashed: {geom}"
+            assert abs(geom["wrapH"] - geom["imgH"]) <= 2.0, geom
+            assert abs(geom["ovH"] - geom["imgH"]) <= 2.0, geom
+            assert geom["ovTopDiff"] <= 1.5, geom
+            # ReportLab y=110 on height=842 is ~86% down from top; verify zero vertical drift.
+            assert 0.80 <= geom["boxRelY"] <= 0.90, f"Diff box vertically misaligned: {geom}"
+
+            # Real mouse wheel over left compare pane scrolls vertically to page 2 and syncs right pane.
+            scroll_box = loc("#cmp-scroll-old").bounding_box()
+            assert scroll_box is not None
+            page.mouse.move(scroll_box["x"] + scroll_box["width"] / 2, scroll_box["y"] + scroll_box["height"] / 2)
+            page.mouse.wheel(0, 1200)
             expect(loc("#cmp-page-indicator")).to_have_text("第 2 / 2 頁")
+            scroll_tops = page.evaluate(
+                """() => [
+                    document.getElementById('cmp-scroll-old').scrollTop,
+                    document.getElementById('cmp-scroll-new').scrollTop,
+                ]"""
+            )
+            assert scroll_tops[0] > 400, scroll_tops
+            assert abs(scroll_tops[0] - scroll_tops[1]) <= 4, scroll_tops
             expect(loc("#cmp-scroll-old .compare-empty-page")).to_be_visible()
 
             # Export HTML report succeeds cleanly.
@@ -2539,9 +2584,21 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
                 page.click("#btn-cmp-export-report")
             assert rep.value.ok
 
-            # Exit compare returns to reader stage and clears server compare state.
+            # One-click clear both compare files resets selections, file badges, and comparison stage.
+            loc("#cmp-old-source").select_option("file")
+            loc("#cmp-new-source").select_option("file")
+            loc("#input-cmp-old").set_input_files(str(old_pdf))
+            loc("#input-cmp-new").set_input_files(str(new_pdf))
+            expect(loc("#cmp-old-file-name")).to_have_text("報價單_v1.pdf")
+            expect(loc("#cmp-new-file-name")).to_have_text("報價單_v2.pdf")
+
             with page.expect_response("**/api/compare/clear"):
-                page.click("#btn-cmp-exit")
+                page.click("#btn-cmp-clear-files")
+            expect(loc("#cmp-old-source")).to_have_value("file")
+            expect(loc("#cmp-new-source")).to_have_value("file")
+            expect(loc("#cmp-old-file-name")).to_have_text("尚未選擇檔案")
+            expect(loc("#cmp-new-file-name")).to_have_text("尚未選擇檔案")
+            expect(loc("#cmp-summary-card")).to_be_hidden()
             expect(loc("#stage-reader")).to_be_visible()
             assert server.app_state.compare_state is None
             browser.close()

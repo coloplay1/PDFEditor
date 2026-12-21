@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.15",
+    version: "0.9.16",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -2138,13 +2138,22 @@
   const compareState = {
     oldFile: null, // { kind: "path", path, name } | { kind: "blob", file, name }
     newFile: null,
+    clearedByUser: false,
     compareId: "",
     result: null,
     pageIndex: 0,
     flatChanges: [],
     activeChangeId: "",
     syncingScroll: false,
+    observers: [],
   };
+
+  function disconnectCompareObservers() {
+    for (const obs of compareState.observers || []) {
+      try { obs.disconnect(); } catch (_) {}
+    }
+    compareState.observers = [];
+  }
 
   function toggleCompareFileRow(side) {
     const sel = $(`cmp-${side}-source`);
@@ -2176,8 +2185,12 @@
       sel.value = valid ? fallback : "file";
     };
 
-    const defaultOld = openTabs.length ? `tab:${openTabs[0].tab_id}` : "file";
-    const defaultNew = openTabs.length >= 2 ? `tab:${openTabs[1].tab_id}` : "file";
+    const defaultOld = compareState.clearedByUser || compareState.oldFile
+      ? "file"
+      : (openTabs.length ? `tab:${openTabs[0].tab_id}` : "file");
+    const defaultNew = compareState.clearedByUser || compareState.newFile
+      ? "file"
+      : (openTabs.length >= 2 ? `tab:${openTabs[1].tab_id}` : "file");
     fill(oldSel, prevOld && prevOld !== "file" ? prevOld : defaultOld);
     fill(newSel, prevNew && prevNew !== "file" ? prevNew : defaultNew);
     toggleCompareFileRow("old");
@@ -2189,6 +2202,7 @@
       try {
         const res = await apiPost("/api/dialogs/pick_compare_file", {});
         if (res.cancelled) return;
+        compareState.clearedByUser = false;
         compareState[`${side}File`] = { kind: "path", path: res.path, name: res.filename };
         const badge = $(`cmp-${side}-file-name`);
         if (badge) badge.textContent = res.filename;
@@ -2209,41 +2223,120 @@
     return `/api/compare/render?id=${encodeURIComponent(compareState.compareId)}&side=${side}&page=${pageIndex}&scale=${scale}&token=${encodeURIComponent(BOOT.token)}`;
   }
 
-  function renderCompareSidePane(side, pageInfo) {
-    const scrollEl = $(`cmp-scroll-${side}`);
-    const metaEl = $(`cmp-${side}-page-meta`);
-    if (!scrollEl) return;
-    scrollEl.replaceChildren();
+  function loadCompareImage(img) {
+    if (!img || !img.dataset.src || img.dataset.loaded === "1") return;
+    img.dataset.loaded = "1";
+    img.src = img.dataset.src;
+  }
+
+  function loadComparePageImages(centerPageIndex) {
+    const targets = [centerPageIndex - 1, centerPageIndex, centerPageIndex + 1];
+    for (const side of ["old", "new"]) {
+      const scrollEl = $(`cmp-scroll-${side}`);
+      if (!scrollEl) continue;
+      for (const idx of targets) {
+        if (idx < 0) continue;
+        const img = scrollEl.querySelector(`.compare-page-slot[data-page-index="${idx}"] img`);
+        if (img) loadCompareImage(img);
+      }
+    }
+  }
+
+  function updateCompareHeaderForPage(pageIndex) {
+    const res = compareState.result;
+    if (!res || !res.pages?.length) return;
+    const total = res.pages.length;
+    const clamped = Math.max(0, Math.min(total - 1, pageIndex));
+    compareState.pageIndex = clamped;
+    const pageInfo = res.pages[clamped];
+
+    $("cmp-old-label").textContent = res.old_name || "舊版.pdf";
+    $("cmp-new-label").textContent = res.new_name || "新版.pdf";
+    $("cmp-page-indicator").textContent = `第 ${pageInfo.page_number} / ${total} 頁`;
+    $("btn-cmp-prev-page").disabled = clamped <= 0;
+    $("btn-cmp-next-page").disabled = clamped >= total - 1;
+    const hasChanges = compareState.flatChanges.length > 0;
+    $("btn-cmp-prev-diff").disabled = !hasChanges;
+    $("btn-cmp-next-diff").disabled = !hasChanges;
+
+    const setSideMeta = (side) => {
+      const metaEl = $(`cmp-${side}-page-meta`);
+      if (!metaEl) return;
+      const pIdx = side === "old" ? pageInfo.old_page_index : pageInfo.new_page_index;
+      if (pIdx === null || pIdx === undefined) {
+        metaEl.textContent = side === "old" ? "舊版無此頁" : "新版已刪除";
+        return;
+      }
+      const w = side === "old" ? pageInfo.old_width : pageInfo.new_width;
+      const h = side === "old" ? pageInfo.old_height : pageInfo.new_height;
+      const mmW = Math.round((w || 595) * 25.4 / 72);
+      const mmH = Math.round((h || 842) * 25.4 / 72);
+      metaEl.textContent = `第 ${pIdx + 1} 頁 · ${mmW} × ${mmH} mm`;
+    };
+    setSideMeta("old");
+    setSideMeta("new");
+  }
+
+  function buildComparePageSlot(side, pageInfo, pageIndex, dispW, slotInnerH, eagerLoad) {
+    const slot = document.createElement("div");
+    slot.className = "compare-page-slot";
+    slot.dataset.pageIndex = String(pageIndex);
+    slot.style.minHeight = `${slotInnerH + 28}px`;
+
+    const tag = document.createElement("div");
+    tag.className = "compare-page-tag";
+    const numSpan = document.createElement("span");
+    numSpan.textContent = `第 ${pageInfo.page_number} 頁`;
+    tag.appendChild(numSpan);
+
+    const badge = document.createElement("span");
+    const changeCount = (pageInfo.changes || []).length;
+    if (pageInfo.status === "added") {
+      badge.className = "cmp-page-badge has-diff";
+      badge.textContent = "新版新增頁";
+    } else if (pageInfo.status === "removed") {
+      badge.className = "cmp-page-badge has-diff";
+      badge.textContent = "舊版已刪頁";
+    } else if (changeCount > 0) {
+      badge.className = "cmp-page-badge has-diff";
+      badge.textContent = `${changeCount} 處差異`;
+    } else {
+      badge.className = "cmp-page-badge";
+      badge.textContent = "無差異";
+    }
+    tag.appendChild(badge);
+    slot.appendChild(tag);
+
     const pageIdx = side === "old" ? pageInfo.old_page_index : pageInfo.new_page_index;
     const w = side === "old" ? pageInfo.old_width : pageInfo.new_width;
     const h = side === "old" ? pageInfo.old_height : pageInfo.new_height;
 
     if (pageIdx === null || pageIdx === undefined) {
-      if (metaEl) metaEl.textContent = side === "old" ? "舊版無此頁" : "新版已刪除";
       const empty = document.createElement("div");
       empty.className = "compare-empty-page";
+      empty.style.width = `${dispW}px`;
+      empty.style.minHeight = `${slotInnerH}px`;
       empty.textContent = side === "old"
         ? `第 ${pageInfo.page_number} 頁於舊版不存在（新版新增頁面）`
         : `第 ${pageInfo.page_number} 頁已於新版刪除`;
-      scrollEl.appendChild(empty);
-      return;
+      slot.appendChild(empty);
+      return slot;
     }
-
-    const mmW = Math.round((w || 595) * 25.4 / 72);
-    const mmH = Math.round((h || 842) * 25.4 / 72);
-    if (metaEl) metaEl.textContent = `第 ${pageIdx + 1} 頁 · ${mmW} × ${mmH} mm`;
 
     const wrap = document.createElement("div");
     wrap.className = "compare-canvas-wrap";
-    const availW = Math.max(260, scrollEl.clientWidth - 36);
-    const dispW = Math.min(availW, Math.max(280, Math.round((w || 595) * 0.95)));
-    const dispH = Math.max(160, Math.round(dispW * ((h || 842) / (w || 595))));
     wrap.style.width = `${dispW}px`;
-    wrap.style.height = `${dispH}px`;
+    wrap.style.aspectRatio = `${w || 595} / ${h || 842}`;
 
     const img = document.createElement("img");
     img.alt = `${side === "old" ? "舊版" : "新版"}第 ${pageIdx + 1} 頁`;
-    img.src = compareRenderUrl(side, pageIdx);
+    img.dataset.src = compareRenderUrl(side, pageIdx);
+    img.addEventListener("load", () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        wrap.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+      }
+    });
+    if (eagerLoad) loadCompareImage(img);
     wrap.appendChild(img);
 
     const overlay = document.createElement("div");
@@ -2274,27 +2367,121 @@
       }
     }
     wrap.appendChild(overlay);
-    scrollEl.appendChild(wrap);
+    slot.appendChild(wrap);
+    return slot;
+  }
+
+  function renderAllComparePages(initialPage = 0) {
+    const res = compareState.result;
+    const oldScroll = $("cmp-scroll-old");
+    const newScroll = $("cmp-scroll-new");
+    if (!res || !res.pages?.length || !oldScroll || !newScroll) return;
+
+    disconnectCompareObservers();
+    oldScroll.replaceChildren();
+    newScroll.replaceChildren();
+
+    const availW = Math.max(
+      240,
+      Math.min(oldScroll.clientWidth || 560, newScroll.clientWidth || 560) - 36
+    );
+    const clampedInit = Math.max(0, Math.min(res.pages.length - 1, initialPage));
+
+    const oldFrag = document.createDocumentFragment();
+    const newFrag = document.createDocumentFragment();
+    res.pages.forEach((pageInfo, idx) => {
+      const oldW = pageInfo.old_width || pageInfo.new_width || 595;
+      const oldH = pageInfo.old_height || pageInfo.new_height || 842;
+      const newW = pageInfo.new_width || pageInfo.old_width || 595;
+      const newH = pageInfo.new_height || pageInfo.old_height || 842;
+
+      const oldDispW = Math.min(availW, Math.max(260, Math.round(oldW * 0.95)));
+      const oldDispH = Math.max(160, Math.round(oldDispW * (oldH / oldW)));
+      const newDispW = Math.min(availW, Math.max(260, Math.round(newW * 0.95)));
+      const newDispH = Math.max(160, Math.round(newDispW * (newH / newW)));
+      const slotInnerH = Math.max(oldDispH, newDispH);
+      const eager = Math.abs(idx - clampedInit) <= 1;
+
+      oldFrag.appendChild(buildComparePageSlot("old", pageInfo, idx, oldDispW, slotInnerH, eager));
+      newFrag.appendChild(buildComparePageSlot("new", pageInfo, idx, newDispW, slotInnerH, eager));
+    });
+    oldScroll.appendChild(oldFrag);
+    newScroll.appendChild(newFrag);
+
+    if (typeof IntersectionObserver !== "undefined") {
+      [oldScroll, newScroll].forEach((scrollEl) => {
+        const obs = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              const img = entry.target.querySelector("img");
+              if (img) loadCompareImage(img);
+            }
+          },
+          { root: scrollEl, rootMargin: "700px 0px" }
+        );
+        scrollEl.querySelectorAll(".compare-page-slot").forEach((slot) => obs.observe(slot));
+        compareState.observers.push(obs);
+      });
+    }
+
+    updateCompareHeaderForPage(clampedInit);
+    if (clampedInit > 0) {
+      scrollToComparePage(clampedInit, { smooth: false });
+    } else {
+      oldScroll.scrollTop = 0;
+      newScroll.scrollTop = 0;
+    }
+  }
+
+  function scrollToComparePage(pageIndex, { smooth = false } = {}) {
+    const res = compareState.result;
+    if (!res || !res.pages?.length) return;
+    const target = Math.max(0, Math.min(res.pages.length - 1, pageIndex));
+    loadComparePageImages(target);
+    updateCompareHeaderForPage(target);
+
+    const oldScroll = $("cmp-scroll-old");
+    const newScroll = $("cmp-scroll-new");
+    const oldSlot = oldScroll?.querySelector(`.compare-page-slot[data-page-index="${target}"]`);
+    const newSlot = newScroll?.querySelector(`.compare-page-slot[data-page-index="${target}"]`);
+    compareState.syncingScroll = true;
+    const behavior = smooth && !prefersReducedMotion() ? "smooth" : "auto";
+    if (oldScroll && oldSlot) oldScroll.scrollTo({ top: Math.max(0, oldSlot.offsetTop - 12), behavior });
+    if (newScroll && newSlot) newScroll.scrollTo({ top: Math.max(0, newSlot.offsetTop - 12), behavior });
+    requestAnimationFrame(() => {
+      setTimeout(() => { compareState.syncingScroll = false; }, behavior === "smooth" ? 260 : 40);
+    });
+  }
+
+  function updateVisibleComparePageFromScroll(scrollEl) {
+    if (!scrollEl || !compareState.result?.pages?.length) return;
+    const slots = scrollEl.querySelectorAll(".compare-page-slot");
+    if (!slots.length) return;
+    const probeY = scrollEl.scrollTop + Math.min(180, scrollEl.clientHeight * 0.3);
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (const slot of slots) {
+      const top = slot.offsetTop;
+      const bottom = top + slot.offsetHeight;
+      if (probeY >= top && probeY <= bottom) {
+        bestIdx = Number(slot.dataset.pageIndex || 0);
+        break;
+      }
+      const dist = Math.min(Math.abs(probeY - top), Math.abs(probeY - bottom));
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = Number(slot.dataset.pageIndex || 0);
+      }
+    }
+    if (bestIdx !== compareState.pageIndex) {
+      updateCompareHeaderForPage(bestIdx);
+      loadComparePageImages(bestIdx);
+    }
   }
 
   function renderComparePage(pageIndex = compareState.pageIndex) {
-    const res = compareState.result;
-    if (!res || !res.pages?.length) return;
-    const total = res.pages.length;
-    compareState.pageIndex = Math.max(0, Math.min(total - 1, pageIndex));
-    const pageInfo = res.pages[compareState.pageIndex];
-
-    $("cmp-old-label").textContent = res.old_name || "舊版.pdf";
-    $("cmp-new-label").textContent = res.new_name || "新版.pdf";
-    $("cmp-page-indicator").textContent = `第 ${pageInfo.page_number} / ${total} 頁`;
-    $("btn-cmp-prev-page").disabled = compareState.pageIndex <= 0;
-    $("btn-cmp-next-page").disabled = compareState.pageIndex >= total - 1;
-    const hasChanges = compareState.flatChanges.length > 0;
-    $("btn-cmp-prev-diff").disabled = !hasChanges;
-    $("btn-cmp-next-diff").disabled = !hasChanges;
-
-    renderCompareSidePane("old", pageInfo);
-    renderCompareSidePane("new", pageInfo);
+    scrollToComparePage(pageIndex, { smooth: false });
   }
 
   function focusCompareChange(changeId, { scrollDiffList = false } = {}) {
@@ -2302,20 +2489,38 @@
     if (!item) return;
     compareState.activeChangeId = changeId;
     const targetIdx = item.page_number - 1;
-    if (targetIdx !== compareState.pageIndex) {
-      renderComparePage(targetIdx);
-    } else {
-      document.querySelectorAll("#stage-compare .diff-box").forEach((el) => {
-        el.classList.toggle("is-focused", el.dataset.changeId === changeId);
-      });
-    }
+    loadComparePageImages(targetIdx);
+    updateCompareHeaderForPage(targetIdx);
+
+    document.querySelectorAll("#stage-compare .diff-box").forEach((el) => {
+      el.classList.toggle("is-focused", el.dataset.changeId === changeId);
+    });
     document.querySelectorAll("#cmp-diff-list .cmp-diff-item").forEach((el) => {
       const act = el.dataset.changeId === changeId;
       el.classList.toggle("active", act);
       if (act && scrollDiffList) el.scrollIntoView({ block: "nearest" });
     });
-    const focused = document.querySelector(`#stage-compare .diff-box[data-change-id="${changeId}"]`);
-    if (focused) focused.scrollIntoView({ block: "center", inline: "nearest" });
+
+    const oldScroll = $("cmp-scroll-old");
+    const newScroll = $("cmp-scroll-new");
+    const oldBox = oldScroll?.querySelector(`.diff-box[data-change-id="${changeId}"]`);
+    const newBox = newScroll?.querySelector(`.diff-box[data-change-id="${changeId}"]`);
+    const refBox = oldBox || newBox;
+    const refScroll = oldBox ? oldScroll : newScroll;
+    if (refBox && refScroll) {
+      const scrollRect = refScroll.getBoundingClientRect();
+      const boxRect = refBox.getBoundingClientRect();
+      const targetTop = Math.max(
+        0,
+        refScroll.scrollTop + (boxRect.top - scrollRect.top) - Math.max(40, refScroll.clientHeight * 0.35)
+      );
+      compareState.syncingScroll = true;
+      if (oldScroll) oldScroll.scrollTop = targetTop;
+      if (newScroll) newScroll.scrollTop = targetTop;
+      requestAnimationFrame(() => { compareState.syncingScroll = false; });
+    } else {
+      scrollToComparePage(targetIdx, { smooth: false });
+    }
   }
 
   function stepCompareDiff(delta) {
@@ -2407,7 +2612,7 @@
       const firstPage = compareState.flatChanges[0] ? compareState.flatChanges[0].page_number - 1 : 0;
       setCenterView("compare");
       renderCompareDiffList();
-      renderComparePage(firstPage);
+      renderAllComparePages(firstPage);
       toast(
         res.summary?.identical ? "比對完成：兩份文件內容一致。" : `比對完成：共發現 ${res.summary.total_changes} 處差異。`,
         "success"
@@ -2435,11 +2640,59 @@
     }
   }
 
-  async function exitCompareMode() {
+  function clearCompareFiles() {
+    compareState.oldFile = null;
+    compareState.newFile = null;
+    compareState.clearedByUser = true;
+    const oldInp = $("input-cmp-old");
+    const newInp = $("input-cmp-new");
+    if (oldInp) oldInp.value = "";
+    if (newInp) newInp.value = "";
+    const oldBadge = $("cmp-old-file-name");
+    const newBadge = $("cmp-new-file-name");
+    if (oldBadge) oldBadge.textContent = "尚未選擇檔案";
+    if (newBadge) newBadge.textContent = "尚未選擇檔案";
+    const oldSel = $("cmp-old-source");
+    const newSel = $("cmp-new-source");
+    if (oldSel) oldSel.value = "file";
+    if (newSel) newSel.value = "file";
+    toggleCompareFileRow("old");
+    toggleCompareFileRow("new");
+
+    const hadResult = Boolean(compareState.result || compareState.compareId);
+    disconnectCompareObservers();
     compareState.compareId = "";
     compareState.result = null;
     compareState.flatChanges = [];
     compareState.activeChangeId = "";
+    compareState.pageIndex = 0;
+    $("cmp-scroll-old")?.replaceChildren();
+    $("cmp-scroll-new")?.replaceChildren();
+    $("cmp-summary-card")?.classList.add("hidden");
+    if (hadResult) {
+      apiPost("/api/compare/clear", {}).catch(() => {});
+    }
+    const clearText = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+    clearText("cmp-old-label", "—");
+    clearText("cmp-new-label", "—");
+    clearText("cmp-old-page-meta", "");
+    clearText("cmp-new-page-meta", "");
+    clearText("cmp-stage-meta", "");
+    if (state.centerView === "compare") {
+      setCenterView(state.doc.has_document ? "reader" : "home");
+    }
+    toast("已清空兩份比對檔案。", "info");
+  }
+
+  async function exitCompareMode() {
+    disconnectCompareObservers();
+    compareState.compareId = "";
+    compareState.result = null;
+    compareState.flatChanges = [];
+    compareState.activeChangeId = "";
+    compareState.pageIndex = 0;
+    $("cmp-scroll-old")?.replaceChildren();
+    $("cmp-scroll-new")?.replaceChildren();
     $("cmp-summary-card")?.classList.add("hidden");
     apiPost("/api/compare/clear", {}).catch(() => {});
     setCenterView(state.doc.has_document ? "reader" : "home");
@@ -3544,13 +3797,20 @@
     });
 
     // Compare two PDFs drawer & side-by-side stage
-    $("cmp-old-source")?.addEventListener("change", () => toggleCompareFileRow("old"));
-    $("cmp-new-source")?.addEventListener("change", () => toggleCompareFileRow("new"));
+    $("cmp-old-source")?.addEventListener("change", () => {
+      compareState.clearedByUser = false;
+      toggleCompareFileRow("old");
+    });
+    $("cmp-new-source")?.addEventListener("change", () => {
+      compareState.clearedByUser = false;
+      toggleCompareFileRow("new");
+    });
     $("btn-cmp-pick-old")?.addEventListener("click", () => pickCompareFile("old"));
     $("btn-cmp-pick-new")?.addEventListener("click", () => pickCompareFile("new"));
     $("input-cmp-old")?.addEventListener("change", (ev) => {
       const f = ev.target.files?.[0];
       if (!f) return;
+      compareState.clearedByUser = false;
       compareState.oldFile = { kind: "blob", file: f, name: f.name };
       const badge = $("cmp-old-file-name");
       if (badge) badge.textContent = f.name;
@@ -3558,13 +3818,16 @@
     $("input-cmp-new")?.addEventListener("change", (ev) => {
       const f = ev.target.files?.[0];
       if (!f) return;
+      compareState.clearedByUser = false;
       compareState.newFile = { kind: "blob", file: f, name: f.name };
       const badge = $("cmp-new-file-name");
       if (badge) badge.textContent = f.name;
     });
     $("btn-run-compare")?.addEventListener("click", runComparePdfs);
-    $("btn-cmp-prev-page")?.addEventListener("click", () => renderComparePage(compareState.pageIndex - 1));
-    $("btn-cmp-next-page")?.addEventListener("click", () => renderComparePage(compareState.pageIndex + 1));
+    $("btn-cmp-clear-files")?.addEventListener("click", clearCompareFiles);
+    $("btn-cmp-stage-clear-files")?.addEventListener("click", clearCompareFiles);
+    $("btn-cmp-prev-page")?.addEventListener("click", () => scrollToComparePage(compareState.pageIndex - 1, { smooth: true }));
+    $("btn-cmp-next-page")?.addEventListener("click", () => scrollToComparePage(compareState.pageIndex + 1, { smooth: true }));
     $("btn-cmp-prev-diff")?.addEventListener("click", () => stepCompareDiff(-1));
     $("btn-cmp-next-diff")?.addEventListener("click", () => stepCompareDiff(1));
     $("btn-cmp-export-report")?.addEventListener("click", exportCompareReport);
@@ -3575,7 +3838,9 @@
     const bindSyncScroll = (srcEl, dstEl) => {
       if (!srcEl || !dstEl) return;
       srcEl.addEventListener("scroll", () => {
-        if (!$("chk-cmp-sync-scroll")?.checked || compareState.syncingScroll) return;
+        if (compareState.syncingScroll) return;
+        updateVisibleComparePageFromScroll(srcEl);
+        if (!$("chk-cmp-sync-scroll")?.checked) return;
         compareState.syncingScroll = true;
         dstEl.scrollTop = srcEl.scrollTop;
         dstEl.scrollLeft = srcEl.scrollLeft;
