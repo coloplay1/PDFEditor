@@ -101,6 +101,24 @@ def _get_brand_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "brand"
 
 
+def _get_manual_pdf_path() -> Optional[Path]:
+    """Locate the bundled offline PDF user manual across frozen and source layouts."""
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "FoldPDF-使用手冊.pdf")
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "docs" / "FoldPDF-使用手冊.pdf")
+            candidates.append(Path(meipass) / "FoldPDF-使用手冊.pdf")
+    root = Path(__file__).resolve().parent.parent
+    candidates.append(root / "docs" / "FoldPDF-使用手冊.pdf")
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
 _THEME_MODES = ("system", "light", "dark")
 
 
@@ -1027,6 +1045,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path in ("/api/update/check", "/api/update/download", "/api/update/progress", "/api/update/cancel"):
             return self.app_state.updates.request(path.rsplit("/", 1)[1], body.get("id"),
                                                   bool(self.app_state.destroy_window))
+
+        if path == "/api/help/open_manual_pdf":
+            manual_pdf = _get_manual_pdf_path()
+            if not manual_pdf:
+                raise PDFEngineError("找不到隨附的離線 PDF 使用手冊，請先使用內建網頁版使用手冊。")
+            doc = self.app_state.open_in_new_tab(manual_pdf, display_name="FoldPDF-使用手冊.pdf")
+            return {"document": doc}
 
         if path.startswith("/api/workspace/"):
             app = self.app_state

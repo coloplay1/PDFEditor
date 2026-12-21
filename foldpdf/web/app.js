@@ -2,12 +2,83 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.25",
+    version: "1.0.0",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
   const Anim = window.FoldAnimations;
   const Editor = window.FoldPDFEditor;
+
+  function _openAppDialog({ title = "確認操作", message = "", okText = "確定", cancelText = "取消", danger = false, promptMode = false, defaultValue = "", placeholder = "" }) {
+    const dlg = document.getElementById("app-confirm-dialog");
+    if (!dlg) return Promise.resolve(promptMode ? null : false);
+    const titleEl = document.getElementById("app-confirm-title");
+    const msgEl = document.getElementById("app-confirm-message");
+    const inputWrap = document.getElementById("app-confirm-input-wrap");
+    const inputEl = document.getElementById("app-confirm-input");
+    const okBtn = document.getElementById("app-confirm-ok");
+    const cancelBtn = document.getElementById("app-confirm-cancel");
+    if (titleEl) titleEl.textContent = title;
+    if (msgEl) {
+      msgEl.textContent = message;
+      msgEl.classList.toggle("hidden", !message);
+    }
+    if (inputWrap && inputEl) {
+      inputWrap.classList.toggle("hidden", !promptMode);
+      inputEl.value = promptMode ? String(defaultValue ?? "") : "";
+      inputEl.placeholder = placeholder || "";
+    }
+    if (okBtn) {
+      okBtn.textContent = okText;
+      okBtn.classList.toggle("btn-danger", Boolean(danger));
+      okBtn.classList.toggle("btn-primary", !danger);
+    }
+    if (cancelBtn) cancelBtn.textContent = cancelText;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (dlg.open) dlg.close();
+        resolve(val);
+      };
+      const onOk = () => finish(promptMode ? (inputEl ? inputEl.value : "") : true);
+      const onCancel = () => finish(promptMode ? null : false);
+      const onKeyDown = (ev) => {
+        if (ev.key === "Enter" && promptMode && document.activeElement === inputEl) {
+          ev.preventDefault();
+          onOk();
+        }
+      };
+      const onClose = () => finish(promptMode ? null : false);
+      const cleanup = () => {
+        okBtn?.removeEventListener("click", onOk);
+        cancelBtn?.removeEventListener("click", onCancel);
+        dlg.removeEventListener("cancel", onCancel);
+        dlg.removeEventListener("close", onClose);
+        inputEl?.removeEventListener("keydown", onKeyDown);
+      };
+      okBtn?.addEventListener("click", onOk);
+      cancelBtn?.addEventListener("click", onCancel);
+      dlg.addEventListener("cancel", onCancel);
+      dlg.addEventListener("close", onClose);
+      inputEl?.addEventListener("keydown", onKeyDown);
+      if (dlg.open) dlg.close();
+      dlg.showModal();
+      if (promptMode && inputEl) {
+        inputEl.focus();
+        inputEl.select();
+      } else {
+        okBtn?.focus();
+      }
+    });
+  }
+
+  window.foldpdfConfirm = (message, opts = {}) => _openAppDialog({ ...opts, message, promptMode: false });
+  window.foldpdfPrompt = (title, defaultValue = "", opts = {}) =>
+    _openAppDialog({ ...opts, title, defaultValue, promptMode: true });
 
   const DRAWER_TITLES = {
     annotate: "印章與簽核",
@@ -887,7 +958,10 @@
   async function jumpDocHistory(entry) {
     if (!entry || entry.current || state.busy) return;
     if (Editor?.pending().total) {
-      const ok = window.confirm("目前有尚未套用的改字或批註草稿，回復到先前的頁面狀態會先清除這些草稿，確定要繼續嗎？");
+      const ok = await window.foldpdfConfirm(
+        "目前有尚未套用的改字或批註草稿，回復到先前的頁面狀態會先清除這些草稿，確定要繼續嗎？",
+        { title: "回復歷史紀錄", okText: "清除草稿並回復", danger: true },
+      );
       if (!ok) return;
       Editor.clearEdits();
     }
@@ -4109,12 +4183,43 @@
       encodeURIComponent("FoldPDF v" + BOOT.version + " 使用回饋");
     $("btn-help").addEventListener("click", () => {
       $("copy-feedback").textContent = "";
-      about.querySelectorAll("details").forEach(section => { section.open = false; });
+      about.querySelectorAll("details").forEach(section => {
+        section.open = section.id === "about-shortcuts-details";
+      });
       $("about-environment").appendChild(environment);
       about.showModal();
       about.scrollTop = 0;
     });
     $("about-close").addEventListener("click", () => about.close());
+    const manualDlg = $("manual-dialog");
+    const manualFrame = $("manual-dialog-frame");
+    const openManualViewer = () => {
+      if (!manualDlg || !manualFrame) {
+        window.open("/manual.html", "_blank", "noopener");
+        return;
+      }
+      if (about.open) about.close();
+      if (!manualFrame.getAttribute("src")) manualFrame.src = "/manual.html";
+      if (!manualDlg.open) manualDlg.showModal();
+    };
+    const openManualPdfTab = async () => {
+      try {
+        if (about.open) about.close();
+        if (manualDlg?.open) manualDlg.close();
+        const res = await apiPost("/api/help/open_manual_pdf", {});
+        if (res.document) {
+          applyDocState(res.document, { switchToReader: true });
+          toast("已開啟《FoldPDF 使用手冊.pdf》，可點左側「書籤」快速跳轉章節。", "success");
+        }
+      } catch (err) {
+        toast(err.message || "找不到離線 PDF 手冊，請先使用網頁版使用手冊。", "error");
+      }
+    };
+    $("btn-open-manual")?.addEventListener("click", openManualViewer);
+    $("btn-open-manual-pdf")?.addEventListener("click", openManualPdfTab);
+    $("btn-manual-open-pdf")?.addEventListener("click", openManualPdfTab);
+    $("btn-manual-open-tab")?.addEventListener("click", () => window.open("/manual.html", "_blank", "noopener"));
+    $("btn-manual-close")?.addEventListener("click", () => manualDlg?.close());
     about.addEventListener("keydown", ev => {
       ev.stopPropagation();
       if (ev.key === "F1") ev.preventDefault();

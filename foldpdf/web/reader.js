@@ -268,11 +268,17 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     move(0);
   }
 
-  function replace(all) {
+  async function replace(all) {
     if (!replacing() || !hits.length || (all && truncated)) return;
     const text = value.value, selected = all ? hits : [hits[current]];
-    if ((all || !text) && !confirm("確定要" + (text ? "取代" : "清除") + "這 " + selected.length +
-        " 筆文字嗎？可用 Ctrl+Z 復原。原文仍可能被搜尋或複製。")) return;
+    if (all || !text) {
+      const ok = await window.foldpdfConfirm(
+        "確定要" + (text ? "取代" : "清除") + "這 " + selected.length +
+          " 筆文字嗎？可用 Ctrl+Z 復原。原文仍可能被搜尋或複製。",
+        { title: text ? "確認取代文字" : "確認清除文字", okText: text ? "確定取代" : "確定清除" },
+      );
+      if (!ok) return;
+    }
     const changes = new Map();
     let count = 0;
     // Walk backwards so multiple hits on one line keep their original offsets.

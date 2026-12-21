@@ -1,0 +1,1025 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>FoldPDF v{{VERSION}} 完整使用手冊（離線版）</title>
+  <style>
+    :root {
+      --brand-dark: #0B2239;
+      --brand-primary: #00695F;
+      --brand-accent: #00B8A5;
+      --brand-soft: #E6F4F1;
+      --bg: #F6F8FA;
+      --surface: #FFFFFF;
+      --border: #E2E8F0;
+      --text: #1E293B;
+      --muted: #52637A;
+      --tip-bg: #ECFDF5;
+      --tip-border: #10B981;
+      --warn-bg: #FFF7ED;
+      --warn-border: #EA580C;
+      --safe-bg: #EFF6FF;
+      --safe-border: #2563EB;
+      --badge-red: #DC2626;
+      --radius: 12px;
+      --shadow: 0 4px 20px rgba(11, 34, 57, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei UI", "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+      line-height: 1.72;
+      font-size: 15px;
+    }
+
+    /* Layout Shell */
+    .manual-layout {
+      display: grid;
+      grid-template-columns: 276px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    /* Sticky Sidebar TOC */
+    .toc-rail {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--brand-dark);
+      color: #E2E8F0;
+      padding: 20px 16px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .toc-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .toc-logo {
+      width: 34px;
+      height: 34px;
+      flex: none;
+    }
+    .toc-logo svg { width: 100%; height: 100%; display: block; }
+    .toc-brand-title {
+      font-size: 17px;
+      font-weight: 800;
+      color: #FFFFFF;
+      letter-spacing: 0.02em;
+      line-height: 1.2;
+    }
+    .toc-brand-sub {
+      font-size: 11.5px;
+      color: #7DD3C9;
+    }
+    .toc-search {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: #FFFFFF;
+      font-size: 13px;
+      outline: none;
+    }
+    .toc-search::placeholder { color: #94A3B8; }
+    .toc-search:focus { border-color: var(--brand-accent); background: rgba(255, 255, 255, 0.12); }
+
+    .toc-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex: 1;
+    }
+    .toc-link {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      color: #CBD5E1;
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .toc-link:hover, .toc-link.active {
+      background: rgba(0, 184, 165, 0.22);
+      color: #FFFFFF;
+    }
+    .toc-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.1);
+      color: #7DD3C9;
+      font-size: 11.5px;
+      font-weight: 700;
+      flex: none;
+    }
+    .toc-sub {
+      padding: 4px 10px 4px 38px;
+      font-size: 12.5px;
+      color: #94A3B8;
+      text-decoration: none;
+      border-radius: 6px;
+    }
+    .toc-sub:hover { color: #FFFFFF; background: rgba(255, 255, 255, 0.06); }
+
+    .toc-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .toc-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(0, 184, 165, 0.45);
+      background: rgba(0, 184, 165, 0.18);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .toc-btn:hover { background: rgba(0, 184, 165, 0.32); }
+
+    /* Main Content */
+    .manual-main {
+      max-width: 980px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 32px 36px 72px;
+    }
+
+    /* Cover Hero */
+    .cover-hero {
+      background: linear-gradient(135deg, #0B2239 0%, #004E47 58%, #00695F 100%);
+      color: #FFFFFF;
+      border-radius: 16px;
+      padding: 34px 36px;
+      margin-bottom: 28px;
+      box-shadow: 0 14px 36px rgba(11, 34, 57, 0.18);
+      position: relative;
+      overflow: hidden;
+    }
+    .cover-hero::after {
+      content: "";
+      position: absolute;
+      right: -40px;
+      top: -40px;
+      width: 240px;
+      height: 240px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(0, 184, 165, 0.28) 0%, transparent 70%);
+      pointer-events: none;
+    }
+    .cover-top {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .cover-logo { width: 48px; height: 48px; flex: none; }
+    .cover-logo svg { width: 100%; height: 100%; display: block; }
+    .cover-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(0, 184, 165, 0.24);
+      border: 1px solid rgba(125, 211, 201, 0.45);
+      color: #CCFBF1;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .cover-hero h1 {
+      margin: 0 0 8px;
+      font-size: 30px;
+      line-height: 1.25;
+      letter-spacing: 0.01em;
+    }
+    .cover-lead {
+      margin: 0 0 18px;
+      font-size: 15.5px;
+      color: #D9F2EE;
+      max-width: 720px;
+    }
+    .cover-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .cover-pill {
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      font-size: 12.5px;
+      color: #F1F5F9;
+      font-weight: 500;
+    }
+
+    /* Quick Start Cards */
+    .quick-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 28px;
+    }
+    .quick-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      box-shadow: var(--shadow);
+    }
+    .quick-card h3 {
+      margin: 0 0 6px;
+      font-size: 14.5px;
+      color: var(--brand-primary);
+    }
+    .quick-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* Chapter Blocks */
+    .chapter {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 26px 28px 28px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow);
+    }
+    .chapter-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 12px;
+      margin-bottom: 18px;
+      border-bottom: 2px solid var(--brand-soft);
+    }
+    .chapter-tag {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 4px 12px;
+      border-radius: 8px;
+      background: var(--brand-primary);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .chapter h2 {
+      margin: 0;
+      font-size: 22px;
+      color: var(--brand-dark);
+    }
+    .chapter h3 {
+      margin: 22px 0 8px;
+      font-size: 16.5px;
+      color: var(--brand-primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .chapter p { margin: 0 0 10px; }
+
+    /* Step Lists */
+    .steps {
+      counter-reset: step;
+      list-style: none;
+      padding: 0;
+      margin: 10px 0 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .steps li {
+      position: relative;
+      padding: 9px 12px 9px 40px;
+      background: #F8FAFC;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 14px;
+    }
+    .steps li::before {
+      counter-increment: step;
+      content: counter(step);
+      position: absolute;
+      left: 11px;
+      top: 9px;
+      width: 21px;
+      height: 21px;
+      border-radius: 50%;
+      background: var(--brand-primary);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Callouts */
+    .callout {
+      border-radius: 10px;
+      padding: 12px 15px;
+      margin: 14px 0;
+      border-left: 4px solid;
+      font-size: 13.8px;
+    }
+    .callout strong.callout-title {
+      display: block;
+      margin-bottom: 3px;
+      font-size: 14px;
+    }
+    .callout-tip { background: var(--tip-bg); border-color: var(--tip-border); }
+    .callout-warn { background: var(--warn-bg); border-color: var(--warn-border); }
+    .callout-safe { background: var(--safe-bg); border-color: var(--safe-border); }
+
+    /* Annotated Figures */
+    .figure-card {
+      margin: 16px 0 20px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: #FFFFFF;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .figure-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-bottom: 1px solid var(--border);
+    }
+    .figure-caption {
+      padding: 12px 15px;
+      background: #F8FAFC;
+      font-size: 13.2px;
+    }
+    .figure-title {
+      font-weight: 700;
+      color: var(--brand-dark);
+      margin-bottom: 6px;
+    }
+    .legend-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 14px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .legend-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      color: #334155;
+      line-height: 1.5;
+    }
+    .num-dot {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--badge-red);
+      color: #FFFFFF;
+      font-size: 11.5px;
+      font-weight: 800;
+      flex: none;
+      margin-top: 1px;
+    }
+
+    /* Tables */
+    table.info-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0 16px;
+      font-size: 13.6px;
+      break-inside: avoid;
+    }
+    table.info-table th, table.info-table td {
+      border: 1px solid var(--border);
+      padding: 9px 11px;
+      text-align: left;
+      vertical-align: top;
+    }
+    table.info-table th {
+      background: var(--brand-soft);
+      color: var(--brand-dark);
+      font-weight: 700;
+    }
+    table.info-table tr:nth-child(even) td { background: #FAFCFC; }
+
+    /* Shortcut Grid */
+    .shortcut-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin: 12px 0 16px;
+    }
+    .shortcut-box {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 13px;
+      background: #F8FAFC;
+      break-inside: avoid;
+    }
+    .shortcut-box h4 {
+      margin: 0 0 8px;
+      font-size: 13.5px;
+      color: var(--brand-primary);
+    }
+    .shortcut-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 0;
+      border-top: 1px dashed var(--border);
+      font-size: 12.8px;
+    }
+    .shortcut-row:first-of-type { border-top: 0; }
+    kbd {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 5px;
+      border: 1px solid #CBD5E1;
+      background: #FFFFFF;
+      color: var(--brand-dark);
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      box-shadow: 0 1px 0 #CBD5E1;
+    }
+
+    /* FAQ */
+    .faq-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 15px;
+      margin-bottom: 10px;
+      background: #FAFBFD;
+      break-inside: avoid;
+    }
+    .faq-q {
+      font-weight: 700;
+      color: var(--brand-dark);
+      margin-bottom: 4px;
+    }
+    .faq-a {
+      margin: 0;
+      color: #334155;
+      font-size: 13.8px;
+    }
+
+    .search-empty {
+      display: none;
+      text-align: center;
+      padding: 28px;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      margin-bottom: 20px;
+    }
+    .chapter.is-filtered-out { display: none; }
+
+    .manual-footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 12.5px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    @media (max-width: 960px) {
+      .manual-layout { grid-template-columns: 1fr; }
+      .toc-rail { position: static; height: auto; }
+      .manual-main { padding: 20px 16px 48px; }
+      .quick-grid, .shortcut-grid, .legend-list { grid-template-columns: 1fr; }
+    }
+
+    @media print {
+      @page {
+        size: A4;
+        margin: 14mm 13mm 15mm 13mm;
+      }
+      body {
+        background: #FFFFFF;
+        font-size: 11pt;
+        line-height: 1.55;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .toc-rail { display: none !important; }
+      .manual-layout { display: block; }
+      .manual-main {
+        max-width: none;
+        padding: 0;
+      }
+      .cover-hero {
+        box-shadow: none;
+        padding: 24px 26px;
+        margin-bottom: 16px;
+      }
+      .quick-grid {
+        grid-template-columns: repeat(3, 1fr);
+        margin-bottom: 16px;
+      }
+      .chapter {
+        box-shadow: none;
+        border: 1px solid #D8E2EC;
+        padding: 18px 20px;
+        margin-bottom: 16px;
+        page-break-before: always;
+        break-before: page;
+      }
+      .chapter.first-chapter {
+        page-break-before: auto;
+        break-before: auto;
+      }
+      .figure-card, .callout, .faq-item, .shortcut-box {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      .legend-list { grid-template-columns: repeat(2, 1fr); }
+      .shortcut-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <div class="manual-layout">
+    <aside class="toc-rail" aria-label="手冊目錄">
+      <div class="toc-brand">
+        <div class="toc-logo">{{LOGO_SVG}}</div>
+        <div>
+          <div class="toc-brand-title">FoldPDF 使用手冊</div>
+          <div class="toc-brand-sub">v{{VERSION}} · 離線辦公指南</div>
+        </div>
+      </div>
+
+      <input type="search" id="manual-search" class="toc-search" placeholder="搜尋功能或關鍵字（如：塗黑、批次）…" aria-label="搜尋手冊內容" />
+
+      <nav class="toc-nav" id="toc-nav">
+        <a class="toc-link" href="#ch1"><span class="toc-num">1</span>3 分鐘快速上手</a>
+        <a class="toc-sub" href="#ch1-install">安裝版與免安裝版</a>
+        <a class="toc-sub" href="#ch1-rightclick">檔案總管右鍵合併</a>
+        <a class="toc-link" href="#ch2"><span class="toc-num">2</span>閱讀與頁面整理</a>
+        <a class="toc-sub" href="#ch2-organize">縮圖、書籤與組織頁面</a>
+        <a class="toc-sub" href="#ch2-print">搜尋、裁切與列印</a>
+        <a class="toc-link" href="#ch3"><span class="toc-num">3</span>改字、批註與簽核</a>
+        <a class="toc-sub" href="#ch3-textedit">行內改字與格式刷</a>
+        <a class="toc-sub" href="#ch3-stamp">公司章、手寫簽名與表單</a>
+        <a class="toc-link" href="#ch4"><span class="toc-num">4</span>資安與分享前檢查</a>
+        <a class="toc-sub" href="#ch4-redact">永久塗黑 vs 改字遮蓋</a>
+        <a class="toc-sub" href="#ch4-pii">一鍵清除個資與加密</a>
+        <a class="toc-link" href="#ch5"><span class="toc-num">5</span>批次處理與進階神器</a>
+        <a class="toc-sub" href="#ch5-batch">7 步驟批次串接與範本</a>
+        <a class="toc-sub" href="#ch5-compare">並排比對、OCR 與 Word</a>
+        <a class="toc-link" href="#ch6"><span class="toc-num">6</span>快捷鍵、維護與 FAQ</a>
+        <a class="toc-sub" href="#ch6-maintenance">進階效能與暫存清理</a>
+        <a class="toc-sub" href="#ch6-shortcuts">完整快捷鍵速查表</a>
+      </nav>
+
+      <div class="toc-actions">
+        <button type="button" class="toc-btn" onclick="window.print()">列印或另存 PDF</button>
+      </div>
+    </aside>
+
+    <main class="manual-main" id="manual-content">
+      <header class="cover-hero">
+        <div class="cover-top">
+          <div class="cover-logo">{{LOGO_SVG}}</div>
+          <span class="cover-badge">FoldPDF v{{VERSION}} · 100% 本機離線</span>
+        </div>
+        <h1>FoldPDF 完整使用與導入手冊</h1>
+        <p class="cover-lead">
+          專為 Windows 10／11 辦公人員與 IT 團隊打造的輕量離線 PDF 編輯器。從資料夾右鍵合併、行內改字、公司核准章、永久塗黑與一鍵清除個資，到多檔批次處理中心與並排差異比對，所有檔案均於本機完成，絕不上傳雲端。
+        </p>
+        <div class="cover-pills">
+          <span class="cover-pill">繁體中文介面與四套內建中文字型</span>
+          <span class="cover-pill">免管理員權限安裝</span>
+          <span class="cover-pill">商用安全開源授權</span>
+          <span class="cover-pill">更新日期：{{BUILD_DATE}}</span>
+        </div>
+      </header>
+
+      <section class="quick-grid" aria-label="核心優勢">
+        <div class="quick-card">
+          <h3>零雲端外傳・原生不覆蓋</h3>
+          <p>編輯、OCR、比對與批次作業皆在電腦離線執行；存檔與批次輸出均建立新檔，保護原始文件不被誤覆寫。</p>
+        </div>
+        <div class="quick-card">
+          <h3>檔案總管右鍵即合即開</h3>
+          <p>支援 PDF、圖片、Word／Excel／PPT 混合多選，按右鍵即可於 FoldPDF 排序並一鍵合併為含書籤的 PDF。</p>
+        </div>
+        <div class="quick-card">
+          <h3>重度辦公全工具整合</h3>
+          <p>內建 7 步驟批次處理＋常用範本、兩份 PDF 差異比對、掃描檔離線繁中 OCR、永久塗黑與個資清除。</p>
+        </div>
+      </section>
+
+      <div class="search-empty" id="search-empty">找不到符合關鍵字的章節，請嘗試較短的詞彙（例如：浮水印、塗黑、批次、右鍵）。</div>
+
+      <!-- Chapter 1 -->
+      <article class="chapter first-chapter" id="ch1">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 1 章</span>
+          <h2>3 分鐘快速上手：安裝、首頁與右鍵合併</h2>
+        </div>
+
+        <h3 id="ch1-install">1.1 安裝版 vs 免安裝綠色版怎麼選？</h3>
+        <table class="info-table">
+          <thead>
+            <tr>
+              <th style="width:22%;">版本類型</th>
+              <th style="width:40%;">適用對象與特色</th>
+              <th style="width:38%;">安裝與更新方式</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>安裝版（推薦）</strong><br /><code>FoldPDF-Setup.exe</code></td>
+              <td>一般辦公同仁首選。自動固定程式路徑、建立桌面捷徑，並自動啟用檔案總管右鍵選單與「傳送到」。</td>
+              <td>雙擊安裝精靈即可（<strong>不需管理員權限</strong>）。安裝時可勾選「開啟預設應用程式」將 FoldPDF 設為預設 PDF 檢視器。</td>
+            </tr>
+            <tr>
+              <td><strong>免安裝綠色版</strong><br /><code>FoldPDF-win64-portable.zip</code></td>
+              <td>習慣免安裝或 IT 備用測試。解壓縮至固定資料夾後，雙擊 <code>FoldPDF.exe</code> 即開啟獨立視窗。</td>
+              <td>啟動後點右上角「設定（齒輪）」可一鍵啟用／移除檔案總管右鍵選單；按 <kbd>F1</kbd> 可手動檢查並自動更新。</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="callout callout-warn">
+          <strong class="callout-title">⚠️ 首次執行看到 Windows SmartScreen「保護您的電腦」藍框怎麼辦？</strong>
+          FoldPDF 為獨立開源免費軟體，未購買商業程式碼簽章憑證，因此首次下載執行時 Windows 會跳出提醒。請點選視窗內的<strong>「其他資訊」→「仍要執行」</strong>即可正常安裝或啟動。
+        </div>
+
+        <figure class="figure-card">
+          <img src="{{IMG:01-home-overview}}" alt="FoldPDF 首頁與主導覽區塊圖解" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 1-1：FoldPDF 首頁與常用入口總覽</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span><strong>檔案選單（Alt+F）</strong>：集中所有開檔、存檔、匯出 Word、列印、文件個資與進階維護功能。</span></li>
+              <li><span class="num-dot">2</span><span><strong>左側快速導覽</strong>：切換「最近開啟／已加星號」，並提供開檔、多檔合併、比對與批次中心入口。</span></li>
+              <li><span class="num-dot">3</span><span><strong>最近開啟與星號清單</strong>：支援檔名篩選、星號釘選常用文件；拖曳任何 PDF／圖片／Office 檔案到視窗即可直接開啟。</span></li>
+              <li><span class="num-dot">4</span><span><strong>說明（F1）與外觀設定</strong>：查閱本手冊、快捷鍵速查表、手動檢查更新與切換深淺色模式。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+
+        <h3 id="ch1-rightclick">1.2 檔案總管右鍵一鍵合併（PDF ＋ 圖片 ＋ Office 混排）</h3>
+        <ol class="steps">
+          <li>在 Windows 檔案總管中，框選 2 個以上要合併的檔案（可混合 <code>.pdf</code>、<code>.jpg/.png</code>、<code>.docx/.xlsx/.pptx</code>）。</li>
+          <li>按下滑鼠右鍵，點選<strong>「在 FoldPDF 中合併檔案…」</strong>；若一次選取<strong>超過 15 個檔案</strong>，請改選<strong>「傳送到 → FoldPDF 合併成 PDF」</strong>，或直接對整個資料夾按右鍵選擇<strong>「在 FoldPDF 中合併資料夾內檔案…」</strong>。</li>
+          <li>FoldPDF 會自動將視窗帶到最前景並彈出合併確認視窗，您可上下調整檔案順序或移除不需要的項目，確認後按「開始合併」，合併結果會直接在新分頁預覽並自動為每份來源檔案建立書籤。</li>
+        </ol>
+
+        <div class="callout callout-tip">
+          <strong class="callout-title">💡 效率技巧：直接拖曳整批檔案進視窗</strong>
+          不需透過檔案總管右鍵，直接從桌面或資料夾把多份檔案拖進 FoldPDF 視窗任意位置，單檔會直接開啟，多檔會自動加入合併清單！
+        </div>
+      </article>
+
+      <!-- Chapter 2 -->
+      <article class="chapter" id="ch2">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 2 章</span>
+          <h2>日常閱讀、多分頁與頁面整理</h2>
+        </div>
+
+        <figure class="figure-card">
+          <img src="{{IMG:02-reader-workspace}}" alt="FoldPDF 閱讀器主工作區標號圖解" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 2-1：閱讀與整理工作區五大區塊</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span><strong>編輯工具列</strong>：選取、改字、文字框、螢光筆、筆刷、形狀、圖片與簽名；<strong>長按頂端握把（⋮⋮）可拖曳停靠至左、右、上、下四邊</strong>。</span></li>
+              <li><span class="num-dot">2</span><span><strong>左側縮圖與書籤面板</strong>：勾選多頁批次旋轉／刪除／拖曳排序，或切換至「書籤」直接跳轉與編輯目錄。</span></li>
+              <li><span class="num-dot">3</span><span><strong>頁碼、縮放與快速工具列</strong>：跳頁、適合頁寬／整頁、左右旋轉、插入空白頁、開啟歷史時間軸與「組織頁面」。</span></li>
+              <li><span class="num-dot">4</span><span><strong>右側工具列</strong>：所有進階工具集中於此；<strong>長按任一圖示可上下拖曳自訂排序</strong>，按頂端 ⇔ 可展開完整名稱與搜尋。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+
+        <h3 id="ch2-organize">2.1 分頁管理、跨檔案複製頁面與書籤編輯</h3>
+        <ol class="steps">
+          <li><strong>多分頁快速切換</strong>：支援拖曳分頁重新排序、滑鼠中鍵關閉分頁；開啟大量檔案時，按 <kbd>Ctrl+Shift+A</kbd> 或點分頁列「＋」旁的下拉箭頭即可用檔名秒搜分頁。重複開啟同一份本機檔案時會直接切回既有分頁，不重複開啟。</li>
+          <li><strong>頁面拖曳排序與跨檔複製</strong>：展開左側「縮圖」或按上方「組織頁面」，即可勾選多頁進行左轉／右轉／刪除／擷取另存為新分頁；將選取的頁面<strong>直接拖到頂部另一個分頁標題上</strong>，就能依原頁序複製到該文件末端。</li>
+          <li><strong>極簡書籤目錄管理</strong>：切換至左側「書籤」頁籤，點「＋ 新增書籤」輸入名稱與頁碼即可建立書籤，長按拖曳即可調整順序，不需複雜操作。</li>
+        </ol>
+
+        <h3 id="ch2-print">2.2 全文搜尋、右鍵快捷操作、頁面裁切與列印</h3>
+        <ol class="steps">
+          <li><strong>搜尋與複製文字</strong>：按 <kbd>Ctrl+F</kbd> 進行全文搜尋（<kbd>Enter</kbd> 下一筆、<kbd>Shift+Enter</kbd> 上一筆）；拖選頁面文字後按 <kbd>Ctrl+C</kbd> 或右鍵「複製文字」即可精準複製，在內嵌圖片上按右鍵亦可單獨複製或另存為 PNG／JPG。</li>
+          <li><strong>頁面裁切與統一尺寸</strong>：於右側開啟「裁切與頁面尺寸」，可拖曳四邊邊界裁切掃描黑邊（隨時提供「還原裁切」回復），或將不同大小頁面統一縮放為 A4／A3／Letter／16:9。</li>
+          <li><strong>一步直達系統列印</strong>：按 <kbd>Ctrl+P</kbd> 直接呼叫 Windows 系統列印視窗並即時同步直向／橫向預覽；若需自訂奇偶頁或指定頁碼區間，請改選「檔案 → 進階列印選項…」。</li>
+        </ol>
+      </article>
+
+      <!-- Chapter 3 -->
+      <article class="chapter" id="ch3">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 3 章</span>
+          <h2>行內改字、批註、公司章與手寫簽名</h2>
+        </div>
+
+        <figure class="figure-card">
+          <img src="{{IMG:03-edit-stamp-sign}}" alt="FoldPDF 行內改字與印章簽核工作區" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 3-1：改字工具列、手寫簽名與公司章／職章面板</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span><strong>行內改字</strong>：點選後單擊頁面任一行文字即可直接原地修改，上方隨即展開字型（含 4 套免費繁中字型與電腦本機字型）、字級、對齊與格式刷。</span></li>
+              <li><span class="num-dot">2</span><span><strong>快速插入圖片與手寫簽名</strong>：從左側編輯列一鍵開啟手寫簽名板或匯入圖檔放置於頁面任意位置。</span></li>
+              <li><span class="num-dot">3</span><span><strong>印章與簽核面板</strong>：內建核准／機密／已審核／副本／已收件／作廢章，支援民國／西元日期自訂，並可將自訂樣式存為「常用章」重複蓋印。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+
+        <h3 id="ch3-textedit">3.1 行內改字、格式刷與文字框操作技巧</h3>
+        <ol class="steps">
+          <li><strong>原地改字與字級微調</strong>：點左側「改字」後單擊要修改的文字行，直接修改內容按 <kbd>Enter</kbd> 確認。拖曳改字框右下角小方塊可即時調整字級（上下）與字寬（左右），滑鼠移到框上按 <kbd>Ctrl+滾輪</kbd> 可每次微調 <code>0.5 pt</code>。</li>
+          <li><strong>格式刷與整頁統一換字型</strong>：點選來源文字行 → 按工具列「格式刷」→ 點目標行即可複製字型、字級、顏色與粗斜體（按住 <kbd>Ctrl</kbd> 可連續刷多行）。按住 <kbd>Ctrl</kbd> 點選多段或按 <kbd>Ctrl+A</kbd> 全選本頁，可一次統一更換字型。</li>
+          <li><strong>搜尋取代（Ctrl+H）</strong>：按 <kbd>Ctrl+H</kbd> 輸入尋找與替代文字，預覽確認後可逐筆或一次全部取代，支援 <kbd>Ctrl+Z</kbd> 復原。</li>
+          <li><strong>文字框（先拉框再打字）</strong>：選取左側「文字框」後，先在頁面上拖曳拉出文字框範圍，放開後直接原地輸入文字並設定字型顏色，點框外或按 <kbd>Ctrl+Enter</kbd> 完成。</li>
+        </ol>
+
+        <div class="callout callout-tip">
+          <strong class="callout-title">💡 掃描檔改字若抓錯字，善用「重新辨識此行」</strong>
+          開啟掃描 PDF 改字時，若偵測文字與畫面不同，可按編輯列上的「重新辨識此行」，FoldPDF 會使用本機離線 OCR 重新辨識原圖，核對後一鍵套用。
+        </div>
+
+        <h3 id="ch3-stamp">3.2 公司章／職章、常用章、手寫簽名與表單填寫</h3>
+        <ol class="steps">
+          <li><strong>客製公司章與常用章</strong>：展開右側「印章與簽核」，選擇「今天／自訂日期／不顯示日期」與民國／西元格式，輸入自訂文字與章型（方章／圓章／橢圓章）後按「放置印章」點選頁面即可蓋上；按「儲存目前設定」可存成常用章，下次一鍵套用。</li>
+          <li><strong>手寫簽名管理</strong>：按左側「簽名」開啟簽名板直接手寫或匯入簽名圖檔，最多可儲存 12 組常用簽名於本機，並可隨時於面板內重新命名或刪除。</li>
+          <li><strong>互動式 PDF 表單填寫</strong>：點右側「表單填寫」，FoldPDF 會自動偵測文件中的文字欄、勾選框、單選鈕與下拉選單，完整支援繁體中文填寫；對外寄出前可勾選<strong>「平面化表單」</strong>鎖定內容防止遭到竄改。</li>
+        </ol>
+      </article>
+
+      <!-- Chapter 4 -->
+      <article class="chapter" id="ch4">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 4 章</span>
+          <h2>資安防護：永久塗黑、一鍵清除個資與加密</h2>
+        </div>
+
+        <h3 id="ch4-redact">4.1 重要觀念：「改字遮蓋」與「永久塗黑」的差異</h3>
+        <table class="info-table">
+          <thead>
+            <tr>
+              <th style="width:24%;">功能</th>
+              <th style="width:38%;">運作原理</th>
+              <th style="width:38%;">適用情境</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>改字／文字框遮蓋</strong></td>
+              <td>於原文上方覆蓋白底與新文字，底層原始文字結構仍可能被搜尋或複製。</td>
+              <td>一般文字修正、排版微調、報表數字更新等非機密用途。</td>
+            </tr>
+            <tr>
+              <td><strong>敏感資料塗黑（Redaction）</strong></td>
+              <td>徹底重繪受影響頁面並<strong>永久移除底層文字與原始物件</strong>，確保無法反查或複製。</td>
+              <td>遮蔽身分證字號、電話、住址、薪資、個資與合約機密條款。</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <ol class="steps">
+          <li>開啟右側<strong>「敏感資料塗黑」</strong>，可點「在頁面上框選塗黑區域」手動框選，或在下方輸入敏感關鍵字按<strong>「搜尋全文件並加入塗黑清單」</strong>一次批次標記。</li>
+          <li>確認待塗黑清單無誤後，按<strong>「永久執行塗黑（清除底層文字）」</strong>並於確認視窗核可，最後另存新檔即可安全對外提供。</li>
+        </ol>
+
+        <figure class="figure-card">
+          <img src="{{IMG:04-security-pii}}" alt="FoldPDF Ctrl+D 文件資訊與一鍵清除個資視窗" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 4-1：對外分享前的隱私健檢（Ctrl+D 文件資訊與屬性）</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span><strong>隱藏 XMP 個資偵測標籤</strong>：自動掃描檔案是否夾帶隱藏的 XMP 中繼資料（常含公司內部帳號與編修歷程）。</span></li>
+              <li><span class="num-dot">2</span><span><strong>六項可編輯文件屬性</strong>：可直接檢視或改寫標題、作者、主旨、關鍵字、建立工具（Creator）與產生器（Producer）。</span></li>
+              <li><span class="num-dot">3</span><span><strong>一鍵清除全部個資</strong>：一次徹底清空所有 DocInfo 屬性與隱藏 XMP 串流（可復原，按儲存時才寫入檔案）。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+
+        <h3 id="ch4-pii">4.2 分享前清除個資（Ctrl+D）與 AES-256 密碼保護</h3>
+        <ol class="steps">
+          <li><strong>一鍵清除個資</strong>：按 <kbd>Ctrl+D</kbd>（或「檔案 → 文件資訊」），查看右側狀態標籤是否出現橘色「含隱藏 XMP 中繼資料」提示；若要匿名寄出文件，直接按左下角<strong>「一鍵清除全部個資」</strong>，確認標籤變成綠色「已清空個資與中繼資料」後存檔即可。</li>
+          <li><strong>AES-256 加密與權限控管</strong>：開啟右側「保護與解密」，設定開啟密碼（輸入密碼時 Windows 桌面版會自動優先切為英數輸入）與列印／複製／修改權限，產出加密 PDF。</li>
+          <li><strong>開啟受密碼保護的檔案</strong>：從檔案總管雙擊或右鍵開啟加密 PDF，FoldPDF 會提示檔名並要求輸入開啟密碼；密碼僅於開啟當下使用，絕不寫入磁碟或復原草稿。</li>
+        </ol>
+      </article>
+
+      <!-- Chapter 5 -->
+      <article class="chapter" id="ch5">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 5 章</span>
+          <h2>重度效率神器：多檔批次處理、並排比對與離線 OCR</h2>
+        </div>
+
+        <figure class="figure-card">
+          <img src="{{IMG:05-batch-center}}" alt="FoldPDF 多檔批次處理中心 7 步驟手風琴與常用範本" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 5-1：多檔批次處理中心（7 步驟依序串接 ＋ 即時疊加預覽 ＋ 常用範本）</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span><strong>批次檔案清單</strong>：一次加入多個 PDF 或整個資料夾（支援包含子資料夾與拖曳加入）；點選任一檔案可即時切換中央預覽。</span></li>
+              <li><span class="num-dot">2</span><span><strong>中央即時預覽與成品檢查</strong>：直接於預覽畫面拖曳調整文字／圖片浮水印位置，處理完成後可切至「成品」逐頁檢視實際輸出結果。</span></li>
+              <li><span class="num-dot">3</span><span><strong>批次常用範本</strong>：將常用的多步驟設定與公司 Logo 圖片存成範本（最多 20 組），下次一鍵套用；<strong>基於資安考量永不儲存密碼</strong>。</span></li>
+              <li><span class="num-dot">4</span><span><strong>7 步驟手風琴勾選清單</strong>：依序自動串接（解除密碼 → 統一尺寸 → 浮水印 → 頁碼 → 壓縮 → 加密／轉圖片），其他已勾選項目自動收合並顯示單行摘要。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+
+        <h3 id="ch5-batch">5.1 實戰範例：一次處理整包客戶報價單並存為範本</h3>
+        <ol class="steps">
+          <li>點右側「批次處理中心」（或「檔案 → 多檔批次處理中心…」），按「＋ 選擇資料夾」匯入整包 PDF（包含加密檔案也完全沒問題）。</li>
+          <li>依需求勾選多個步驟（例如：先勾<strong>「1 解除密碼」</strong>填入開啟密碼 → 再勾<strong>「2 統一紙張尺寸（A4）」</strong> → 勾<strong>「3 浮水印」</strong>填入文字或選擇公司 Logo → 勾<strong>「5 壓縮最佳化（辦公均衡）」</strong>）。圖片浮水印採頁面短邊等比例計算，直向與橫向頁面皆維持一致大小。</li>
+          <li>點上方「存範本」命名為「公司報價單對外流程」保存；下次只需選擇範本按「套用」即可瞬間還原全部步驟（密碼欄位會自動留空，保障資安）。</li>
+          <li>選擇「指定輸出資料夾…」或維持預設打包為單一 ZIP，按<strong>「開始批次串接」</strong>；單檔異常會自動隔離不中斷其他檔案，完成後可直接按「成品」檢視解密與套用後的真實輸出頁面。</li>
+        </ol>
+
+        <div class="callout callout-safe">
+          <strong class="callout-title">✅ 絕不覆蓋原檔保證</strong>
+          批次處理會自動為每份輸出加上檔名後綴（如 <code>_對外版</code>）並偵測同名防碰撞，原始資料夾內的 PDF 永遠維持原封不動。
+        </div>
+
+        <figure class="figure-card">
+          <img src="{{IMG:06-compare-diff}}" alt="FoldPDF 兩份 PDF 並排差異比對畫面" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 5-2：兩份 PDF 並排比對差異與 HTML 報告匯出</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span><strong>左右並排同步捲動與高亮標示</strong>：自動比對文字增刪改與印章／影像視覺變動，滑鼠滾輪可連續上下翻頁對照。</span></li>
+              <li><span class="num-dot">2</span><span><strong>差異清單一鍵跳轉</strong>：點選右側任一差異項目，畫面立即定位至對應頁碼與修改段落。</span></li>
+              <li><span class="num-dot">3</span><span><strong>匯出 HTML 差異報告</strong>：一鍵匯出離線差異報告供主管審閱或專案存查，結束時可按「清空兩個比對檔案」快速切換下一組文件。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+
+        <h3 id="ch5-compare">5.2 掃描檔離線繁中 OCR 與匯出 Word（.docx）</h3>
+        <ol class="steps">
+          <li><strong>掃描檔離線 OCR</strong>：開啟純圖片掃描 PDF 後點右側「掃描檔 OCR」（可選 150／180／220 DPI 與頁碼範圍），FoldPDF 使用內建 RapidOCR 在本機辨識繁體中文與英文，結果會於<strong>新分頁</strong>開啟，完整保留原畫面並加上可搜尋、可複製的透明文字層。</li>
+          <li><strong>匯出為 Word（.docx）</strong>：點選「檔案 → 匯出為 → Word 文件（.docx）」，無須安裝 Microsoft Office 即可將文字段落轉為可編輯 Word，或選擇以原頁圖片保留複雜版面，亦可指定只匯出部分頁碼。</li>
+        </ol>
+      </article>
+
+      <!-- Chapter 6 -->
+      <article class="chapter" id="ch6">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 6 章</span>
+          <h2>快捷鍵速查表、效能維護與常見問題（FAQ）</h2>
+        </div>
+
+        <figure class="figure-card">
+          <img src="{{IMG:07-advanced-maintenance}}" alt="FoldPDF 檔案進階選項與殘留暫存即時維護視窗" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 6-1：Office 風格「檔案 → 進階…」效能、記憶體與暫存維護中心</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span><strong>即時資源儀表板</strong>：一目了然掌握頁面預覽快取、離線 OCR 引擎載入狀態與本機復原草稿空間。</span></li>
+              <li><span class="num-dot">2</span><span><strong>殘留系統暫存監控</strong>：FoldPDF 每次啟動會在背景自動安全清理異常中斷遺留的系統暫存資料夾，不影響執行中的視窗與復原草稿。</span></li>
+              <li><span class="num-dot">3</span><span><strong>一鍵釋放記憶體與清理暫存</strong>：處理完上百頁大檔或 OCR 後，點一下即可立即卸載 OCR 模型、清空快取並回收殘留暫存。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+
+        <h3 id="ch6-maintenance">6.1 歷史時間軸、當機草稿復原與手動更新</h3>
+        <ol class="steps">
+          <li><strong>編輯歷史時間軸</strong>：點選工具列時鐘圖示（歷史紀錄），可清楚看見每次插頁、刪頁、旋轉、改字與壓縮的時間點，點選任一紀錄即可快速回復至當時狀態。</li>
+          <li><strong>意外當機自動復原</strong>：編輯未加密的本機 PDF 時，FoldPDF 會於本機安全備份復原草稿；若不幸斷電或異常關閉，下次重開時首頁頂端會出現「可復原的編輯草稿」，按「復原」即可救回進度。</li>
+          <li><strong>手動檢查更新（絕不背景偷連網）</strong>：按 <kbd>F1</kbd> 開啟說明視窗並點選「檢查更新」，確認有新版後可一鍵下載、自動通過 SHA-256 安全驗證，由您決定何時重新啟動套用。IT 部門亦可於「設定」或系統環境變數停用線上更新。</li>
+        </ol>
+
+        <h3 id="ch6-shortcuts">6.2 完整快捷鍵速查表</h3>
+        <div class="shortcut-grid">
+          <div class="shortcut-box">
+            <h4>檔案與存檔</h4>
+            <div class="shortcut-row"><span>檔案選單</span><kbd>Alt+F</kbd></div>
+            <div class="shortcut-row"><span>新增空白 PDF</span><kbd>Ctrl+N</kbd></div>
+            <div class="shortcut-row"><span>開啟檔案</span><kbd>Ctrl+O</kbd></div>
+            <div class="shortcut-row"><span>儲存</span><kbd>Ctrl+S</kbd></div>
+            <div class="shortcut-row"><span>另存新檔</span><kbd>Ctrl+Shift+S</kbd></div>
+            <div class="shortcut-row"><span>全部儲存</span><kbd>Ctrl+Alt+S</kbd></div>
+            <div class="shortcut-row"><span>列印</span><kbd>Ctrl+P</kbd></div>
+            <div class="shortcut-row"><span>文件資訊與個資</span><kbd>Ctrl+D</kbd></div>
+          </div>
+          <div class="shortcut-box">
+            <h4>分頁與瀏覽</h4>
+            <div class="shortcut-row"><span>全文搜尋</span><kbd>Ctrl+F</kbd></div>
+            <div class="shortcut-row"><span>搜尋取代</span><kbd>Ctrl+H</kbd></div>
+            <div class="shortcut-row"><span>搜尋已開分頁</span><kbd>Ctrl+Shift+A</kbd></div>
+            <div class="shortcut-row"><span>切換下個分頁</span><kbd>Ctrl+Tab</kbd></div>
+            <div class="shortcut-row"><span>切換上個分頁</span><kbd>Ctrl+Shift+Tab</kbd></div>
+            <div class="shortcut-row"><span>關閉目前分頁</span><kbd>Ctrl+W</kbd></div>
+            <div class="shortcut-row"><span>重開已關分頁</span><kbd>Ctrl+Shift+T</kbd></div>
+            <div class="shortcut-row"><span>縮放頁面／字級</span><kbd>Ctrl+滾輪</kbd></div>
+          </div>
+          <div class="shortcut-box">
+            <h4>編輯與說明</h4>
+            <div class="shortcut-row"><span>復原</span><kbd>Ctrl+Z</kbd></div>
+            <div class="shortcut-row"><span>重做</span><kbd>Ctrl+Y</kbd></div>
+            <div class="shortcut-row"><span>複製選取文字</span><kbd>Ctrl+C</kbd></div>
+            <div class="shortcut-row"><span>全選本頁段落</span><kbd>Ctrl+A</kbd></div>
+            <div class="shortcut-row"><span>確認改字／完成框</span><kbd>Enter / Ctrl+Enter</kbd></div>
+            <div class="shortcut-row"><span>取消目前工具</span><kbd>Esc</kbd></div>
+            <div class="shortcut-row"><span>開啟說明與更新</span><kbd>F1</kbd></div>
+          </div>
+        </div>
+
+        <h3>6.3 常見問題（FAQ）與 IT 導入資訊</h3>
+        <div class="faq-item">
+          <div class="faq-q">Q1：FoldPDF 會上傳我的 PDF 或資料到網際網路嗎？</div>
+          <p class="faq-a">不會。所有閱讀、改字、OCR 辨識、合併、比對、壓縮與塗黑皆 100% 在本機執行；只有當您主動按下「F1 → 檢查更新」時才會向 GitHub 查詢是否有新版，且絕不傳送任何文件或檔名。</p>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">Q2：公司電腦沒有系統管理員權限，可以安裝並使用右鍵選單嗎？</div>
+          <p class="faq-a">可以！安裝版預設以目前使用者模式安裝，不需管理員密碼即可完成安裝並寫入個人帳戶的檔案總管右鍵選單與「傳送到」捷徑。</p>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">Q3：電腦記憶體較小（4 GB～8 GB）或需要遠端桌面（RDP）操作，怎麼調整最流暢？</div>
+          <p class="faq-a">請開啟「檔案 → 進階…」，勾選<strong>「省記憶體預覽模式」</strong>、<strong>「減少動畫效果」</strong>與<strong>「跳過啟動展開動畫」</strong>，並可將編輯歷史步數改為 10 步；平時沒用 OCR 時也可關閉離線 OCR 引擎以節省約 150～300 MB 記憶體。</p>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">Q4：如果遇到部分損壞或下載不完整的 PDF 打得開嗎？</div>
+          <p class="faq-a">若 PDF 結構輕微受損或尾端截斷，FoldPDF 開檔時會自動以修復後的工作副本供您閱讀與另存成完全正常的檔案，且不會修改您原本的受損檔案。</p>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">Q5：遇到問題或有功能建議要怎麼回報？</div>
+          <p class="faq-a">歡迎來信給規劃者 Colo（<code>lookcolo@gmail.com</code>）或於 GitHub 專案頁回報。回報時請附上版本號（按 <kbd>F1</kbd> 可查看）與操作步驟；若附截圖請先遮蔽機密與個人資料。</p>
+        </div>
+      </article>
+
+      <footer class="manual-footer">
+        FoldPDF v{{VERSION}} 離線使用手冊 · 本手冊所有示範畫面皆使用虛構範例文件產生 · 最後建置日期：{{BUILD_DATE}}
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (() => {
+      const search = document.getElementById("manual-search");
+      const chapters = Array.from(document.querySelectorAll(".chapter"));
+      const emptyBox = document.getElementById("search-empty");
+      if (search) {
+        search.addEventListener("input", () => {
+          const q = search.value.trim().toLowerCase();
+          let visible = 0;
+          chapters.forEach((ch) => {
+            const hit = !q || ch.textContent.toLowerCase().includes(q);
+            ch.classList.toggle("is-filtered-out", !hit);
+            if (hit) visible += 1;
+          });
+          if (emptyBox) emptyBox.style.display = visible === 0 ? "block" : "none";
+        });
+      }
+
+      // Highlight current chapter in left TOC while scrolling
+      const links = Array.from(document.querySelectorAll(".toc-link"));
+      const byId = new Map(links.map((a) => [a.getAttribute("href")?.slice(1), a]));
+      if ("IntersectionObserver" in window && links.length) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                links.forEach((l) => l.classList.remove("active"));
+                byId.get(entry.target.id)?.classList.add("active");
+              }
+            }
+          },
+          { rootMargin: "-15% 0px -70% 0px" },
+        );
+        chapters.forEach((ch) => observer.observe(ch));
+      }
+    })();
+  </script>
+</body>
+</html>

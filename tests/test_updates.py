@@ -13,9 +13,10 @@ from foldpdf.server import FoldPDFServer
 from scripts.update_runner import portable_update
 
 DATA = b"example bytes"
+NEXT_TAG = f"v{int(u.APP_VERSION.split('.')[0]) + 1}.0.0"
 
 
-def release(name=u.SETUP, tag="v0.10.0"):
+def release(name=u.SETUP, tag=NEXT_TAG):
     return {"tag_name": tag, "body": "<b>Release</b>", "assets": [{
         "name": name, "size": len(DATA), "state": "uploaded",
         "digest": "sha256:" + hashlib.sha256(DATA).hexdigest(),
@@ -127,7 +128,7 @@ def test_manual_update_and_unsaved_document(monkeypatch, tmp_path, choice):
             expect(loc("#check-update")).to_be_visible()
             fetch.assert_not_called()
             page.click("#check-update")
-            expect(loc("#update-title")).to_contain_text("v0.10.0")
+            expect(loc("#update-title")).to_contain_text(NEXT_TAG)
             expect(loc("#update-notes div")).to_have_text("<b>Release</b>")
             page.click("#get-update")
             expect(loc("#get-update")).to_have_text("重新啟動並更新")

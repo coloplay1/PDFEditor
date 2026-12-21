@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-21（台灣）。前一版為 [v0.9.24](releases/RELEASE-0.9.24.md)，本次版本為 [v0.9.25](releases/RELEASE-0.9.25.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-21（台灣）。前一版為 [v0.9.25](releases/RELEASE-0.9.25.md)，本次版本為 **[v1.0.0 正式版](releases/RELEASE-1.0.0.md)**。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.25) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.25 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.25) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.0.0) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.0.0 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.0) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -31,26 +31,35 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v0.9.21](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.21) 已由 [PR #27](https://github.com/coloplay1/PDFEditor/pull/27) 合併發布，Windows 建置及回下載驗證通過。
 - [v0.9.22](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.22) 已由 [PR #28](https://github.com/coloplay1/PDFEditor/pull/28) 合併發布，Windows 建置及回下載驗證通過。
 - [v0.9.23](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.23) 已由 [PR #29](https://github.com/coloplay1/PDFEditor/pull/29) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50762723276)。
-- [v0.9.24](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.24) 已由 [PR #30](https://github.com/coloplay1/PDFEditor/pull/30) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50781795524)，使用者實機測試正常。本輪推出 [v0.9.25](releases/RELEASE-0.9.25.md)。
+- [v0.9.24](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.24) 已由 [PR #30](https://github.com/coloplay1/PDFEditor/pull/30) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50781795524)。
+- [v0.9.25](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.25) 已由 [PR #31](https://github.com/coloplay1/PDFEditor/pull/31) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50793928626)。本輪正式推出 **[v1.0.0](releases/RELEASE-1.0.0.md)**。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 v0.9.25：測試啟動背景清理異常殘留 `%TEMP%` 與 `檔案 → 進階…` 殘留暫存卡、`Ctrl+D` 文件屬性修改與一鍵清除個資（含 XMP）、批次處理「1 解除密碼」與常用範本儲存／套用／刪除（確認不存密碼），以及 `F1` 快捷鍵速查表。
-2. 確認上述四項強化實測正常後，即可進行 `v1.0.0` 正式版全流程驗收（安裝／更新／復原／列印／移除與長期記憶體／磁碟佔用確認）。
+1. 在 Windows 實機驗收 `v1.0.0` 正式版：確認安裝／更新流程、`F1` 開啟離線手冊檢視窗與直接以 FoldPDF 分頁開啟《FoldPDF-使用手冊.pdf》、刪除常用章／簽名／永久塗黑等 9 處主題式確認框（不再出現 `127.0.0.1`），以及線上 GitHub Pages 手冊瀏覽。
+2. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 
 ## 程式位置與限制
 
 | 工作 | 入口及注意事項 |
 | --- | --- |
 | 桌面與工作區 | `foldpdf/main.py`、`ipc.py`、`server.py`、`workspace.py`。Windows 使用者資料位於 `%LOCALAPPDATA%\FoldPDF`，工作副本在系統暫存。 |
-| 閱讀器與分頁 | `foldpdf/web/app.js`、`workspace.js`、`editor_tools.js`、`reader.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
+| 閱讀器與分頁 | `foldpdf/web/app.js`（含 `#app-confirm-dialog` / `foldpdfConfirm` / `foldpdfPrompt` 統一確認框）、`workspace.js`、`editor_tools.js`、`reader.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
 | 書籤與裁切縮放 | `foldpdf/pdf_engine.py`（`_write_bookmarks`、`merge_files`、`crop_pdf_pages`、`normalize_page_sizes`、`ensure_pdfium_readable`、`read_pdf_metadata`、`update_pdf_metadata`）、`foldpdf/session.py`（`page_uid` 書籤錨定與歷史快照）、`foldpdf/server.py`（`/api/doc/bookmarks`、`/api/doc/metadata`、`/api/tools/crop_resize`）。 |
 | PDF 差異比對 | `foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare` 連續多頁捲動與等比例鎖定、`#drawer-compare` 一鍵清空、`file_menu.js`）。 |
 | 多檔批次處理 | `foldpdf/batch_ops.py`（`BatchManager`、`PIPELINE_ORDER` 含首步 `unlock`、`normalize_batch_steps`、`process_batch_pipeline_file`、`process_single_batch_file`）、`foldpdf/workspace.py`（`batch_presets` 無密碼範本持久化）、`foldpdf/server.py`（`/api/batch/*`、`/api/batch/presets`、`/api/dialogs/pick_batch_*`）、`foldpdf/web/batch_center.js`、`foldpdf/web/batch_preview.js`、`#stage-batch`、`#drawer-batch`。使用獨立 `batch_work_dir`（與 `export_dir` 分離），逐檔依序串接並在單檔完成後清理中間暫存，絕不覆蓋原檔。 |
 | 行內改字與文字框 | 前端 `openSingleBlockEditor`、`openInlineTextBoxEditor`、`finishInline`、`fitLineRoom` 及後端 `foldpdf/editor_ops.py`。原始 nw、nh 用於遮蓋與重新辨識，line_width、line_height 是調整後的頁面比例。 |
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程（預設 40 步，可在進階調整 40／10／1）及 PNG 快取（預設 80 張／64 MiB，省記憶體模式 20 張／16 MiB），切換時清前一分頁快取；`editor_ops.py` 提供 `unload_ocr_engine()` 釋放 OCR 模型。 |
 | 暫存與匯出 | `foldpdf/temp_cleanup.py`（`make_owned_temp_dir` 於前綴編碼 PID、`scan_orphan_temp_dirs`、`cleanup_orphan_temp_dirs`）於啟動背景與 `檔案 → 進階…` 回收已結束程序殘留的 FoldPDF 暫存目錄；`foldpdf/server.py` 的 `_file_tool` 用個別暫存目錄，`_send_file` 分段傳輸。下載成品與工具輸入分開保存，閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。 |
+| 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v1.0.0 正式版：完整離線／線上／書籤 PDF 手冊與全面主題式確認框
+
+- **單一來源完整使用手冊系統**：新增 `scripts/capture_manual_screenshots.py`（以虛構商業報價單 PDF 自動截取 7 張最新實機畫面並依 DOM 座標疊加紅框編號）、`docs/manual.src.html`（6 大辦公情境章節、左側固定目錄＋即時關鍵字搜尋、提示／資安／保證卡片、快捷鍵總表與 FAQ）及 `scripts/build_manual.py`，一次同步產出 `foldpdf/web/manual.html`（軟體內建離線版）、`docs/index.html`（GitHub Pages 線上版）與 14 頁含 7 組章節書籤的 `docs/FoldPDF-使用手冊.pdf`。
+- **軟體內雙入口與打包整合**：`F1` 說明視窗新增「開啟完整使用手冊」（大尺寸內建 `#manual-dialog` 檢視窗）與「用 FoldPDF 開啟手冊 PDF」（`POST /api/help/open_manual_pdf` 直接在閱讀器新分頁開啟並保留書籤）；`scripts/build_windows.py` 隨安裝版與免安裝版附帶 `FoldPDF-使用手冊.pdf`，`.github/workflows/build-windows.yml` 一併上傳並 SHA-256 驗證三份發行檔案。
+- **全面消除 `127.0.0.1:xxxx 說` 原生彈窗**：新增 `#app-confirm-dialog`、`window.foldpdfConfirm` 與 `window.foldpdfPrompt`，取代 `editor_tools.js`、`reader.js`、`workspace.js` 與 `app.js` 全站 9 處原生 `confirm`/`prompt`（刪除常用章、手寫簽名改名／刪除、永久塗黑、全部取代、歷史時間軸、清除紀錄與復原草稿）。
+- **驗證**：Linux 合成文件驗證涵蓋 `git diff --check`、`py_compile`、`node --check`、JS 測試、74 項後端單元／API／更新測試與 7 項 Chrome Playwright E2E 測試（含主題式確認框與離線手冊檢視／PDF 書籤分頁）全數通過。
 
 ## v0.9.25 異常暫存自動清理、文件個資清除、批次解密與範本、F1 速查表
 

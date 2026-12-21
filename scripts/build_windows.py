@@ -310,10 +310,13 @@ def main() -> int:
     bundled_ttfs = sorted(bundle_dir.rglob("*.ttf"))
     print(f"Bundled TTF fonts in package ({len(bundled_ttfs)}): {[p.name for p in bundled_ttfs]}")
 
-    # Ship brand file icon, licenses & quick-start guide inside the portable folder
+    # Ship brand file icon, licenses, offline PDF manual & quick-start guide inside the portable folder
     shutil.copy2(pdf_file_icon, bundle_dir / "PDF-FileIcon.ico")
     shutil.copy2(ROOT / "LICENSE", bundle_dir / "LICENSE")
     shutil.copy2(ROOT / "THIRD_PARTY_LICENSES.md", bundle_dir / "THIRD_PARTY_LICENSES.md")
+    manual_pdf = ROOT / "docs" / "FoldPDF-使用手冊.pdf"
+    if manual_pdf.is_file():
+        shutil.copy2(manual_pdf, bundle_dir / "FoldPDF-使用手冊.pdf")
     from importlib.metadata import distribution
     rapid = distribution("rapidocr")
     for name in ("LICENSE", "MODEL_LICENSES.md"):
