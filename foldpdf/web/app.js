@@ -3361,6 +3361,9 @@
       menu.appendChild(btn);
     });
 
+    const rs = $("reader-scroll");
+    state.ctxMenuScrollTop = rs ? rs.scrollTop : 0;
+    state.ctxMenuScrollLeft = rs ? rs.scrollLeft : 0;
     menu.classList.remove("hidden");
     menu.style.left = "0px";
     menu.style.top = "0px";
@@ -4619,6 +4622,10 @@
     document.addEventListener("scroll", (ev) => {
       if (ev.target === $("pdf-context-menu")) return;
       if (Date.now() < state.suppressScrollSyncUntil) return;
+      const rs = $("reader-scroll");
+      if (ev.target === rs && Math.abs(rs.scrollTop - (state.ctxMenuScrollTop || 0)) < 1 && Math.abs(rs.scrollLeft - (state.ctxMenuScrollLeft || 0)) < 1) {
+        return;
+      }
       closePageContextMenu();
     }, true);
 
