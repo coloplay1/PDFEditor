@@ -4014,9 +4014,16 @@ def test_dark_banner_text_edit_two_page_org_zoom_and_compare_jump(tmp_path):
 
             page.click("#org-zoom-out")
             expect(loc("#org-zoom-val")).to_have_text("150%")
+            loc("#org-zoom-slider").fill("60")
+            loc("#org-zoom-slider").dispatch_event("input")
+            expect(loc("#org-zoom-val")).to_have_text("60%")
+            expect(loc("#organize-grid")).to_have_class(re.compile(r"\bis-compact\b"))
+            vbtn = loc(".org-view-btn").first.bounding_box()
+            assert vbtn["width"] <= 26 and vbtn["height"] <= 26, f"Compact eye icon should stay square: {vbtn}"
             page.click("#org-zoom-val")
             expect(loc("#org-zoom-val")).to_have_text("100%")
-            page.click("#org-done")
+            loc(".org-thumb").nth(1).dblclick()
+            expect(loc("#stage-reader")).to_have_class(re.compile(r"\bactive\b"))
 
             # 4. Compare PDF page navigation scrolls both panes cleanly without errors
             page.click('#tool-rail-list [data-open-drawer="compare"]')
@@ -4050,6 +4057,114 @@ def test_dark_banner_text_edit_two_page_org_zoom_and_compare_jump(tmp_path):
             page.wait_for_function(
                 "() => document.getElementById('cmp-scroll-old').scrollTop > 400"
             )
+
+            assert not errors, f"Unexpected page errors: {errors}"
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_dual_pane_split_live_editing(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    doc_a = tmp_path / "alpha_contract.pdf"
+    doc_b = tmp_path / "beta_quote.pdf"
+    for target, label in ((doc_a, "Alpha Contract"), (doc_b, "Beta Quote")):
+        c = Canvas(str(target), pagesize=(500, 680))
+        for pno in range(1, 4):
+            c.setFont("Helvetica-Bold", 20)
+            c.drawString(48, 600, f"{label} Page {pno}")
+            c.setFont("Helvetica", 14)
+            c.drawString(48, 520, f"Details line for {label}")
+            c.showPage()
+        c.save()
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(doc_a)
+    server.app_state.open_in_new_tab(doc_b)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 880})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("beta_quote.pdf")
+            expect(loc("#btn-split-view")).to_be_enabled()
+
+            # Open Split View: Left = beta_quote.pdf, Right = alpha_contract.pdf
+            page.click("#btn-split-view")
+            expect(loc("#reader-split-body")).to_have_class(re.compile(r"\bis-split\b"))
+            expect(loc("#split-pane-host")).to_be_visible()
+            expect(loc("#split-tab-select")).to_contain_text("alpha_contract.pdf")
+
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+            expect(right.locator("#edit-rail [data-canvas-tool='text_edit']")).to_be_visible()
+            expect(right.locator("#edit-rail [data-canvas-tool='highlight']")).to_be_visible()
+
+            # 1. Edit text directly on Left PDF (beta_quote.pdf)
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc(".overlay-text-block").first.click()
+            expect(loc(".inline-pdf-text")).to_be_focused()
+            loc(".inline-pdf-text").fill("BETA EDITED LEFT")
+            page.keyboard.press("Enter")
+            expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
+
+            # 2. Immediately edit text directly on Right PDF (alpha_contract.pdf) — NO focus-switch loss!
+            right.locator('#edit-rail [data-canvas-tool="text_edit"]').click()
+            right.locator(".overlay-text-block").first.click()
+            expect(right.locator(".inline-pdf-text")).to_be_focused()
+            right.locator(".inline-pdf-text").fill("ALPHA EDITED RIGHT")
+            right.locator(".inline-pdf-text").press("Enter")
+            expect(right.locator(".source-edit")).to_have_text("ALPHA EDITED RIGHT")
+
+            # 3. Draw highlights simultaneously on BOTH Left and Right PDFs
+            page.click('#edit-rail [data-canvas-tool="highlight"]')
+            lbox = loc(".preview-canvas-wrap").first.bounding_box()
+            page.mouse.move(lbox["x"] + 50, lbox["y"] + 150)
+            page.mouse.down()
+            page.mouse.move(lbox["x"] + 210, lbox["y"] + 185, steps=4)
+            page.mouse.up()
+            assert page.evaluate("() => window.FoldPDFEditor.pending().edits") == 2
+
+            right.locator('#edit-rail [data-canvas-tool="highlight"]').click()
+            rbox = right.locator(".preview-canvas-wrap").first.bounding_box()
+            page.mouse.move(rbox["x"] + 50, rbox["y"] + 150)
+            page.mouse.down()
+            page.mouse.move(rbox["x"] + 210, rbox["y"] + 185, steps=4)
+            page.mouse.up()
+            assert page.evaluate(
+                "() => document.getElementById('split-pane-frame').contentWindow.FoldPDFEditor.pending().edits"
+            ) == 2
+
+            # 4. Save Right PDF directly from Right pane -> verify saved PDF has Right's edit, NOT Left's
+            with page.expect_download() as dl_info:
+                right.locator("#btn-top-save").click()
+            saved_blocks = extract_page_text_blocks(dl_info.value.path(), 0)["blocks"]
+            saved_texts = " ".join(b["text"] for b in saved_blocks)
+            assert "ALPHA EDITED RIGHT" in saved_texts, f"Expected Right edit in saved PDF: {saved_texts}"
+            assert "BETA EDITED LEFT" not in saved_texts
+
+            # Left PDF still has its unapplied edits intact!
+            expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
+
+            # 5. Swap Left <-> Right: Left's unapplied draft transfers cleanly to Right pane!
+            page.click("#btn-split-swap")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("alpha_contract.pdf")
+            expect(loc("#split-tab-select")).to_contain_text("beta_quote.pdf")
+            expect(right.locator(".source-edit")).to_have_text("BETA EDITED LEFT")
+
+            # 6. Close Split View and switch to beta_quote.pdf -> draft STILL preserved!
+            page.click("#btn-split-close")
+            expect(loc("#split-pane-host")).to_be_hidden()
+            loc('.doc-tab', has_text="beta_quote.pdf").click()
+            expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
 
             assert not errors, f"Unexpected page errors: {errors}"
             browser.close()

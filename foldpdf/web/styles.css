@@ -803,11 +803,79 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
   font-size: 12px;
 }
 
-.org-foot label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 600; }
-.org-foot input { accent-color: var(--brand-primary); }
+.org-foot label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  cursor: pointer;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.org-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-foot input {
+  flex: 0 0 auto;
+  accent-color: var(--brand-primary);
+}
+
+.org-view-btn {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.org-view-btn .ico {
+  width: 15px;
+  height: 15px;
+}
+
+.org-view-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.organize-grid.is-compact {
+  gap: 10px;
+  padding: 14px;
+}
+
+.organize-grid.is-compact .org-card {
+  padding: 6px;
+  gap: 5px;
+}
+
+.organize-grid.is-compact .org-foot {
+  font-size: 11px;
+}
+
+.organize-grid.is-compact .org-view-btn {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+}
+
+.organize-grid.is-compact .org-view-btn .ico {
+  width: 14px;
+  height: 14px;
+}
 
 /* Home & Tools Overview Views */
 .home-container,
@@ -4480,4 +4548,247 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Dual-Pane Live Split Editor (Two Different PDFs Side-by-Side) */
+#btn-split-view[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--brand-primary);
+}
+
+.reader-split-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.reader-main-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.reader-split-body.is-split > .reader-main-col {
+  flex: 0 0 var(--split-left, 50%);
+}
+
+.split-divider {
+  flex: 0 0 6px;
+  background: var(--border);
+  cursor: ew-resize;
+  position: relative;
+  transition: background 120ms ease;
+  user-select: none;
+}
+
+.split-divider::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 36px;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: var(--muted);
+  opacity: 0.45;
+}
+
+.split-divider:hover,
+.split-divider.dragging {
+  background: var(--brand-primary);
+}
+
+.split-divider:hover::after,
+.split-divider.dragging::after {
+  background: #ffffff;
+  opacity: 0.9;
+}
+
+.split-pane-host {
+  flex: 1 1 auto;
+  min-width: 240px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.split-pane-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  border-top: 2px solid var(--brand-primary);
+  min-height: 36px;
+  overflow-x: auto;
+}
+
+.split-pane-badge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.split-tab-select {
+  flex: 1 1 120px;
+  min-width: 100px;
+  max-width: 280px;
+  height: 26px;
+  font-size: 12px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.split-sync-label {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.split-empty-state {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px;
+  text-align: center;
+  background: var(--bg);
+}
+
+.split-empty-state p {
+  margin: 0;
+  max-width: 340px;
+  line-height: 1.5;
+}
+
+.split-pane-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: var(--bg);
+  display: block;
+}
+
+.reader-split-body.resizing .split-pane-frame {
+  pointer-events: none;
+}
+
+/* Compact Embedded Split Child Window (?split=1) */
+body.is-split-pane .topbar,
+body.is-split-pane #splash-overlay,
+body.is-split-pane #left-pane,
+body.is-split-pane #btn-toggle-left,
+body.is-split-pane #right-pane,
+body.is-split-pane #btn-toggle-right,
+body.is-split-pane #btn-open-file,
+body.is-split-pane #btn-top-print,
+body.is-split-pane #btn-doc-star,
+body.is-split-pane #btn-two-page,
+body.is-split-pane #btn-cover-page,
+body.is-split-pane #btn-split-view,
+body.is-split-pane #btn-rotate-left,
+body.is-split-pane #btn-rotate-right,
+body.is-split-pane #btn-insert-blank,
+body.is-split-pane #btn-insert-file,
+body.is-split-pane #btn-history,
+body.is-split-pane #btn-toggle-organize,
+body.is-split-pane #btn-primary-cta,
+body.is-split-pane .reader-toolbar .bar-group:last-child,
+body.is-split-pane .edit-rail-grip,
+body.is-split-pane .reader-toolbar .bar-sep {
+  display: none !important;
+}
+
+body.is-split-pane .reader-toolbar {
+  padding: 4px 8px;
+  gap: 4px;
+  min-height: 36px;
+  justify-content: space-between;
+  overflow-x: auto;
+}
+
+body.is-split-pane .workspace {
+  flex-direction: column !important;
+}
+
+body.is-split-pane #edit-rail {
+  width: 100% !important;
+  height: auto !important;
+  flex: 0 0 auto !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center;
+  justify-content: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-right: none !important;
+  border-left: none !important;
+  border-top: none !important;
+  border-bottom: 1px solid var(--border) !important;
+  padding: 3px 6px !important;
+  gap: 2px !important;
+  order: -1 !important;
+}
+
+body.is-split-pane #edit-rail button {
+  flex: 0 0 auto;
+  width: auto !important;
+  min-width: 0 !important;
+  height: 28px !important;
+  flex-direction: row !important;
+  gap: 4px !important;
+  padding: 0 7px !important;
+  font-size: 11.5px !important;
+  white-space: nowrap;
+}
+
+body.is-split-pane #edit-rail button .ico {
+  width: 14px;
+  height: 14px;
+}
+
+body.is-split-pane #edit-rail .tool-divider {
+  width: 1px !important;
+  height: 16px !important;
+  margin: 0 3px !important;
+}
+
+body.is-split-pane .center-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+body.is-split-pane #edit-status {
+  padding: 3px 10px;
+  font-size: 11px;
 }
