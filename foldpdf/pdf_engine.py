@@ -725,7 +725,7 @@ def _build_watermark_overlay(
             png_buf.seek(0)
             reader = ImageReader(png_buf)
 
-        target_w = width * max(0.08, min(float(image_scale), 0.9))
+        target_w = min(width, height) * max(0.08, min(float(image_scale), 0.9))
         target_h = target_w * (ih / iw)
         positions = (
             [(x, y) for x in (width * 0.25, width * 0.75) for y in (height * 0.25, height * 0.75)]

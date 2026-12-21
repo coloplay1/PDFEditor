@@ -290,3 +290,161 @@ def test_batch_preview_access_dimensions_and_results(tmp_path):
             preview(src)
     finally:
         server.stop()
+
+
+def test_image_watermark_uses_short_edge_consistently_for_portrait_and_landscape(tmp_path: Path):
+    import pypdfium2 as pdfium
+    from foldpdf.pdf_engine import apply_watermark
+
+    portrait_src = _make_pdf(tmp_path / "portrait_a4.pdf", "Portrait", pagesize=(595.28, 841.89))
+    landscape_src = _make_pdf(tmp_path / "landscape_a4.pdf", "Landscape", pagesize=(841.89, 595.28))
+    logo = tmp_path / "brand_mark.png"
+    Image.new("RGBA", (160, 80), (0, 184, 165, 255)).save(logo)
+
+    portrait_out = tmp_path / "portrait_wm.pdf"
+    landscape_out = tmp_path / "landscape_wm.pdf"
+    apply_watermark(portrait_src, portrait_out, text="", image_path=logo, image_scale=0.35, opacity=1.0, angle=0, pos_x=0.5, pos_y=0.5)
+    apply_watermark(landscape_src, landscape_out, text="", image_path=logo, image_scale=0.35, opacity=1.0, angle=0, pos_x=0.5, pos_y=0.5)
+
+    def teal_bbox_width(pdf_path: Path) -> int:
+        doc = pdfium.PdfDocument(str(pdf_path))
+        try:
+            img = doc[0].render(scale=1.0).to_pil().convert("RGB")
+        finally:
+            doc.close()
+        w, h = img.size
+        px = img.load()
+        xs = [x for y in range(h) for x in range(w) if px[x, y][0] < 40 and px[x, y][1] > 140 and px[x, y][2] > 120]
+        assert xs, f"Expected teal watermark pixels in {pdf_path.name}"
+        return max(xs) - min(xs) + 1
+
+    pw = teal_bbox_width(portrait_out)
+    lw = teal_bbox_width(landscape_out)
+    expected = 595.28 * 0.35
+    assert pw == pytest.approx(expected, abs=4)
+    assert lw == pytest.approx(expected, abs=4)
+    assert abs(pw - lw) <= 3
+
+
+def test_batch_multi_step_pipeline_and_conflict_validation(tmp_path: Path):
+    from urllib.error import HTTPError
+    import pypdf
+
+    p_wide = _make_pdf(tmp_path / "slides.pdf", "Wide Slide", pages=2, pagesize=(720, 450))
+    p_small = _make_pdf(tmp_path / "memo.pdf", "Small Memo", pages=1, pagesize=(400, 520))
+
+    server = FoldPDFServer()
+    base = server.start()
+    token = server.app_state.token
+    headers = {"X-FoldPDF-Token": token, "Content-Type": "application/json"}
+
+    def post(path: str, payload: dict) -> dict:
+        req = urllib.request.Request(
+            f"{base}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def get(path: str) -> dict:
+        req = urllib.request.Request(f"{base}{path}", headers={"X-FoldPDF-Token": token})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        items = server.app_state.batch_manager.add_paths([p_wide, p_small])["queue"]
+        wide_id = next(it["id"] for it in items if it["name"] == "slides.pdf")
+
+        # Conflicting steps (protect + to_images) must be rejected with HTTP 400.
+        with pytest.raises(HTTPError) as conflict_err:
+            post(
+                "/api/batch/start",
+                {
+                    "operation": "pipeline",
+                    "steps": [
+                        {"operation": "protect", "options": {"user_password": "secret"}},
+                        {"operation": "to_images", "options": {"format": "png", "dpi": 100}},
+                    ],
+                },
+            )
+        assert conflict_err.value.code == 400
+
+        # Submit 4 steps intentionally out of order; engine must normalize to canonical order.
+        out_dir = tmp_path / "pipeline_out"
+        started = post(
+            "/api/batch/start",
+            {
+                "operation": "pipeline",
+                "steps": [
+                    {"operation": "compress", "options": {"level": "lossless"}},
+                    {"operation": "header_footer", "options": {"footer_center": "PAGE-{n}/{total}"}},
+                    {"operation": "watermark", "options": {"wm_type": "text", "text": "PIPELINE-MARK"}},
+                    {"operation": "resize", "options": {"target_size": "a4", "orientation": "portrait", "margin_mm": 0}},
+                ],
+                "output_dir": str(out_dir),
+                "suffix": "_批次處理",
+            },
+        )
+        job = started["job"]
+        assert job["operation"] == "pipeline"
+        assert job["operations"] == ["resize", "watermark", "header_footer", "compress"]
+        assert job["has_pdf_result"] is True
+
+        deadline = time.time() + 20
+        while job["status"] == "running" and time.time() < deadline:
+            time.sleep(0.05)
+            job = get(f"/api/batch/jobs/{job['job_id']}")["job"]
+
+        assert job["status"] == "completed"
+        assert job["succeeded"] == 2 and job["failed"] == 0
+
+        out_pdf = out_dir / "slides_批次處理.pdf"
+        assert out_pdf.is_file()
+        with pikepdf.open(str(out_pdf)) as pdf:
+            box = pdf.pages[0].mediabox
+            assert float(box[2]) == pytest.approx(595.28, abs=1.5)
+            assert float(box[3]) == pytest.approx(841.89, abs=1.5)
+        extracted = pypdf.PdfReader(str(out_pdf)).pages[0].extract_text() or ""
+        assert "PIPELINE-MARK" in extracted
+        assert "PAGE-1/2" in extracted
+
+        # Result preview must work for completed pipeline PDF jobs.
+        prev_req = urllib.request.Request(
+            f"{base}api/batch/preview?id={wide_id}&page=1&job={job['job_id']}",
+            headers={"X-FoldPDF-Token": token},
+        )
+        with urllib.request.urlopen(prev_req, timeout=10) as resp:
+            assert float(resp.headers["X-Page-Width"]) == pytest.approx(595.28, abs=1.5)
+            assert float(resp.headers["X-Page-Height"]) == pytest.approx(841.89, abs=1.5)
+
+        # Pipeline ending in to_images produces PNG folders and marks has_pdf_result=False.
+        img_started = post(
+            "/api/batch/start",
+            {
+                "operation": "pipeline",
+                "steps": [
+                    {"operation": "resize", "options": {"target_size": "a4", "orientation": "portrait"}},
+                    {"operation": "to_images", "options": {"format": "png", "dpi": 100}},
+                ],
+            },
+        )
+        img_job = img_started["job"]
+        assert img_job["has_pdf_result"] is False
+        deadline = time.time() + 20
+        while img_job["status"] == "running" and time.time() < deadline:
+            time.sleep(0.05)
+            img_job = get(f"/api/batch/jobs/{img_job['job_id']}")["job"]
+        assert img_job["status"] == "completed" and img_job["succeeded"] == 2
+        with pytest.raises(HTTPError) as no_pdf_prev:
+            urllib.request.urlopen(
+                urllib.request.Request(
+                    f"{base}api/batch/preview?id={wide_id}&page=1&job={img_job['job_id']}",
+                    headers={"X-FoldPDF-Token": token},
+                ),
+                timeout=10,
+            )
+        assert no_pdf_prev.value.code == 400
+    finally:
+        server.stop()

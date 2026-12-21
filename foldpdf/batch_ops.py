@@ -42,6 +42,24 @@ BATCH_OPERATIONS: dict[str, dict[str, str]] = {
     "to_images": {"label": "批次轉存圖片", "default_suffix": "_圖片"},
 }
 
+PIPELINE_ORDER: tuple[str, ...] = (
+    "resize",
+    "watermark",
+    "header_footer",
+    "compress",
+    "protect",
+    "to_images",
+)
+
+PIPELINE_SHORT_LABELS: dict[str, str] = {
+    "resize": "統一尺寸",
+    "watermark": "浮水印",
+    "header_footer": "頁碼頁首尾",
+    "compress": "壓縮",
+    "protect": "密碼保護",
+    "to_images": "轉存圖片",
+}
+
 _SIZE_LABELS = {
     "a4": "A4",
     "a3": "A3",
@@ -158,6 +176,38 @@ def validate_batch_request(operation: str, options: dict[str, Any]) -> None:
             raise PDFEngineError("請至少設定「開啟密碼」或「權限密碼」。")
 
 
+def normalize_batch_steps(
+    operation: str = "",
+    options: Optional[dict[str, Any]] = None,
+    steps: Optional[list[dict[str, Any]]] = None,
+) -> list[tuple[str, dict[str, Any]]]:
+    """Normalize a single-operation or multi-step batch request into canonical execution order."""
+    if steps is not None:
+        if not isinstance(steps, list) or not steps:
+            raise PDFEngineError("請先勾選至少一項批次作業。")
+        normalized: list[tuple[str, dict[str, Any]]] = []
+        seen: set[str] = set()
+        for entry in steps:
+            if not isinstance(entry, dict):
+                raise PDFEngineError("批次步驟格式無效。")
+            op = str(entry.get("operation") or "").strip()
+            opts = dict(entry.get("options") or {})
+            validate_batch_request(op, opts)
+            if op in seen:
+                raise PDFEngineError(f"批次步驟包含重複項目：{PIPELINE_SHORT_LABELS.get(op, op)}")
+            seen.add(op)
+            normalized.append((op, opts))
+        if "protect" in seen and "to_images" in seen:
+            raise PDFEngineError("「密碼保護」與「轉存圖片」無法同時執行，請擇一勾選。")
+        order_idx = {op: idx for idx, op in enumerate(PIPELINE_ORDER)}
+        normalized.sort(key=lambda pair: order_idx.get(pair[0], len(PIPELINE_ORDER)))
+        return normalized
+
+    opts = dict(options or {})
+    validate_batch_request(operation, opts)
+    return [(operation, opts)]
+
+
 def process_single_batch_file(
     src_path: Path,
     dest_root: Path,
@@ -175,6 +225,8 @@ def process_single_batch_file(
     if operation == "watermark":
         out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
         wm_type = str(options.get("wm_type") or ("image" if wm_image_path else "text")).lower()
+        raw_angle = options.get("angle")
+        angle_val = 0.0 if raw_angle is None or raw_angle == "" else float(raw_angle)
         res = apply_watermark(
             src_path,
             out_path,
@@ -184,7 +236,7 @@ def process_single_batch_file(
             image_pos_y=options.get("image_pos_y"),
             font_size=float(options.get("font_size", 36)),
             opacity=float(options.get("opacity", 0.25)),
-            angle=float(options.get("angle", 35 if wm_type != "image" else 0)),
+            angle=angle_val,
             color=str(options.get("color", "#00695F")),
             tiled=bool(options.get("tiled", False)),
             image_scale=float(options.get("image_scale", 0.35)),
@@ -312,6 +364,61 @@ def process_single_batch_file(
     raise PDFEngineError(f"不支援的批次作業：{operation}")
 
 
+def process_batch_pipeline_file(
+    src_path: Path,
+    dest_root: Path,
+    *,
+    steps: list[tuple[str, dict[str, Any]]],
+    suffix: str,
+    display_stem: str,
+    scratch_dir: Path,
+    wm_image_path: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Execute one or more batch operations sequentially on a single PDF file."""
+    if len(steps) == 1:
+        op, opts = steps[0]
+        return process_single_batch_file(
+            src_path,
+            dest_root,
+            operation=op,
+            options=opts,
+            suffix=suffix,
+            display_stem=display_stem,
+            scratch_dir=scratch_dir,
+            wm_image_path=wm_image_path if op == "watermark" else None,
+        )
+
+    input_bytes = src_path.stat().st_size if src_path.exists() else 0
+    stage_dir = Path(tempfile.mkdtemp(prefix="pipe_", dir=str(scratch_dir)))
+    current_src = src_path
+    details: list[str] = []
+    try:
+        for idx, (op, opts) in enumerate(steps):
+            is_last = idx == len(steps) - 1
+            res = process_single_batch_file(
+                current_src,
+                dest_root if is_last else stage_dir,
+                operation=op,
+                options=opts,
+                suffix=suffix if is_last else f"_step{idx + 1}",
+                display_stem=display_stem,
+                scratch_dir=scratch_dir,
+                wm_image_path=wm_image_path if op == "watermark" else None,
+            )
+            details.append(str(res.get("detail") or PIPELINE_SHORT_LABELS.get(op, op)))
+            if is_last:
+                return {
+                    **res,
+                    "input_bytes": input_bytes,
+                    "detail": " → ".join(details),
+                }
+            current_src = Path(res["output_path"])
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+    raise PDFEngineError("批次串接步驟為空。")
+
+
 class BatchManager:
     """Thread-safe queue and background job runner for FoldPDF's Batch Processing Center."""
 
@@ -356,7 +463,8 @@ class BatchManager:
             archive = None
             if job_id:
                 job = self._jobs.get(job_id)
-                if not job or job["status"] == "running" or job["operation"] in ("protect", "to_images"):
+                has_pdf_result = bool(job.get("has_pdf_result", job["operation"] not in ("protect", "to_images"))) if job else False
+                if not job or job["status"] == "running" or not has_pdf_result:
                     raise PDFEngineError("此項目沒有可預覽的輸出 PDF。")
                 row = next((it for it in job["items"] if it["id"] == item_id and it["status"] == "done"), None)
                 if not row:
@@ -488,14 +596,24 @@ class BatchManager:
     def start_job(
         self,
         *,
-        operation: str,
+        operation: str = "",
         options: Optional[dict[str, Any]] = None,
+        steps: Optional[list[dict[str, Any]]] = None,
         output_dir: str = "",
         suffix: Optional[str] = None,
         item_ids: Optional[list[str]] = None,
     ) -> dict[str, Any]:
-        opts = dict(options or {})
-        validate_batch_request(operation, opts)
+        normalized_steps = normalize_batch_steps(operation, options, steps)
+        operations = [op for op, _ in normalized_steps]
+        if len(normalized_steps) == 1:
+            eff_operation = operations[0]
+            op_label = BATCH_OPERATIONS[eff_operation]["label"]
+            default_suffix = BATCH_OPERATIONS[eff_operation]["default_suffix"]
+        else:
+            eff_operation = "pipeline"
+            op_label = "批次串接（" + " → ".join(PIPELINE_SHORT_LABELS.get(op, op) for op in operations) + "）"
+            default_suffix = "_批次處理"
+        has_pdf_result = not any(op in ("protect", "to_images") for op in operations)
 
         with self._lock:
             if self._active_job_id:
@@ -510,8 +628,7 @@ class BatchManager:
                 raise PDFEngineError("批次清單目前是空的，請先加入 PDF 檔案或資料夾。")
 
             job_id = uuid.uuid4().hex[:10]
-            op_meta = BATCH_OPERATIONS[operation]
-            eff_suffix = op_meta["default_suffix"] if suffix is None else str(suffix).strip()
+            eff_suffix = default_suffix if suffix is None else str(suffix).strip()
             clean_out_dir = str(output_dir or "").strip()
             if clean_out_dir:
                 out_dir_path = Path(clean_out_dir)
@@ -535,8 +652,10 @@ class BatchManager:
             ]
             job = {
                 "job_id": job_id,
-                "operation": operation,
-                "operation_label": op_meta["label"],
+                "operation": eff_operation,
+                "operations": operations,
+                "operation_label": op_label,
+                "has_pdf_result": has_pdf_result,
                 "suffix": eff_suffix,
                 "output_dir": clean_out_dir,
                 "status": "running",
@@ -564,7 +683,7 @@ class BatchManager:
 
         worker = threading.Thread(
             target=self._run_job_worker,
-            args=(job_id, operation, opts, clean_out_dir, eff_suffix, cancel_ev),
+            args=(job_id, normalized_steps, clean_out_dir, eff_suffix, cancel_ev),
             daemon=True,
             name=f"foldpdf-batch-{job_id}",
         )
@@ -574,8 +693,7 @@ class BatchManager:
     def _run_job_worker(
         self,
         job_id: str,
-        operation: str,
-        options: dict[str, Any],
+        steps: list[tuple[str, dict[str, Any]]],
         output_dir: str,
         suffix: str,
         cancel_ev: threading.Event,
@@ -583,9 +701,11 @@ class BatchManager:
         scratch = Path(tempfile.mkdtemp(prefix=f"foldpdf_batch_{job_id}_", dir=str(self.work_dir)))
         try:
             wm_image_path: Optional[Path] = None
-            if operation == "watermark" and options.get("image_base64"):
-                wm_image_path = scratch / "wm_image.png"
-                wm_image_path.write_bytes(base64.b64decode(str(options["image_base64"])))
+            for step_op, step_opts in steps:
+                if step_op == "watermark" and step_opts.get("image_base64"):
+                    wm_image_path = scratch / "wm_image.png"
+                    wm_image_path.write_bytes(base64.b64decode(str(step_opts["image_base64"])))
+                    break
 
             dest_root = Path(output_dir) if output_dir else (scratch / "outputs")
             dest_root.mkdir(parents=True, exist_ok=True)
@@ -613,11 +733,10 @@ class BatchManager:
                 src_path = Path(item["source_path"])
                 display_stem = Path(item["name"]).stem
                 try:
-                    res = process_single_batch_file(
+                    res = process_batch_pipeline_file(
                         src_path,
                         dest_root,
-                        operation=operation,
-                        options=options,
+                        steps=steps,
                         suffix=suffix,
                         display_stem=display_stem,
                         scratch_dir=scratch,
@@ -656,7 +775,11 @@ class BatchManager:
             zip_path_str = ""
             if produced and not output_dir:
                 stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                op_short = BATCH_OPERATIONS[operation]["default_suffix"].lstrip("_") or operation
+                if len(steps) == 1:
+                    only_op = steps[0][0]
+                    op_short = BATCH_OPERATIONS[only_op]["default_suffix"].lstrip("_") or only_op
+                else:
+                    op_short = "多步驟"
                 zip_filename = f"FoldPDF_批次_{op_short}_{stamp}.zip"
                 zip_path = self.export_dir / f"batch_{job_id}_{uuid.uuid4().hex[:6]}.zip"
                 with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:

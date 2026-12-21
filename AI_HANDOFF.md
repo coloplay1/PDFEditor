@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-21（台灣）。前一版為 [v0.9.21](releases/RELEASE-0.9.21.md)，本次版本為 [v0.9.22](releases/RELEASE-0.9.22.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-21（台灣）。前一版為 [v0.9.22](releases/RELEASE-0.9.22.md)，本次版本為 [v0.9.23](releases/RELEASE-0.9.23.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.22) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.22 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.22) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.23) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.23 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.23) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -27,14 +27,14 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v0.9.17](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.17) 已由 [PR #23](https://github.com/coloplay1/PDFEditor/pull/23) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50706527204)。
 - [v0.9.18](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.18) 已由 [PR #24](https://github.com/coloplay1/PDFEditor/pull/24) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50712599662)。
 - [v0.9.19](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.19) 已由 [PR #25](https://github.com/coloplay1/PDFEditor/pull/25) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50719726092)。
-- [v0.9.20](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.20) 已由 [PR #26](https://github.com/coloplay1/PDFEditor/pull/26) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50727195771)。本輪推出 [v0.9.21](releases/RELEASE-0.9.21.md)。
-
-- [v0.9.21](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.21) 已經由 [PR #27](https://github.com/coloplay1/PDFEditor/pull/27) 合併，Windows 建置及回下載驗證通過。
+- [v0.9.20](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.20) 已由 [PR #26](https://github.com/coloplay1/PDFEditor/pull/26) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50727195771)。
+- [v0.9.21](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.21) 已由 [PR #27](https://github.com/coloplay1/PDFEditor/pull/27) 合併發布，Windows 建置及回下載驗證通過。
+- [v0.9.22](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.22) 已由 [PR #28](https://github.com/coloplay1/PDFEditor/pull/28) 合併發布，Windows 建置及回下載驗證通過。本輪依使用者回報推出 [v0.9.23](releases/RELEASE-0.9.23.md)。
 
 ## 接下來怎麼做
 
-1. 查詢 [v0.9.22 PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.22) 和 Actions，尚未取得發布指示前保留 PR。合併前核對 main 與測試提交。若已發布，不重複推送。
-2. Windows 實機驗收微軟注音與第三方輸入法。先在中文模式點開啟密碼，再切到權限密碼、浮水印文字，測試預設英數、手動中文及離開欄位恢復。再用橫向及直向混合文件測試批次圖文、紙張和頁碼。
+1. 在 Windows 實機驗收 v0.9.23：使用直向與橫向混合 PDF 測試同一張圖片浮水印在相同短邊比例下的預覽與輸出大小、複選多步驟批次串接（如「統一尺寸＋浮水印＋頁碼＋壓縮」）與「成品」檢視，以及「取消並清空此項設定」不影響清單。
+2. 持續確認微軟注音與第三方輸入法在密碼欄位的英數切換體驗。
 3. 以同一台電腦和相同測試 PDF，持續追查長時間使用的記憶體、安裝檔案、更新下載、工作暫存與復原草稿佔用，朝 v1.0 穩定版驗收邁進。
 
 ## 程式位置與限制
@@ -45,11 +45,19 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 閱讀器與分頁 | `foldpdf/web/app.js`、`workspace.js`、`editor_tools.js`、`reader.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
 | 書籤與裁切縮放 | `foldpdf/pdf_engine.py`（`_write_bookmarks`、`merge_files`、`crop_pdf_pages`、`normalize_page_sizes`）、`foldpdf/session.py`（`page_uid` 書籤錨定與歷史快照）、`foldpdf/server.py`（`/api/doc/bookmarks`、`/api/tools/crop_resize`）。 |
 | PDF 差異比對 | `foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare` 連續多頁捲動與等比例鎖定、`#drawer-compare` 一鍵清空、`file_menu.js`）。 |
-| 多檔批次處理 | `foldpdf/batch_ops.py`（`BatchManager`、`collect_pdfs_from_folder`、`process_single_batch_file`）、`foldpdf/server.py`（`/api/batch/*`、`/api/dialogs/pick_batch_*`）、`foldpdf/web/batch_center.js`、`#stage-batch`、`#drawer-batch`。使用獨立 `batch_work_dir`（與 `export_dir` 分離），絕不覆蓋原檔。 |
+| 多檔批次處理 | `foldpdf/batch_ops.py`（`BatchManager`、`PIPELINE_ORDER`、`normalize_batch_steps`、`process_batch_pipeline_file`、`process_single_batch_file`）、`foldpdf/server.py`（`/api/batch/*`、`/api/dialogs/pick_batch_*`）、`foldpdf/web/batch_center.js`、`foldpdf/web/batch_preview.js`、`#stage-batch`、`#drawer-batch`。使用獨立 `batch_work_dir`（與 `export_dir` 分離），逐檔依序串接並在單檔完成後清理中間暫存，絕不覆蓋原檔。 |
 | 行內改字與文字框 | 前端 `openSingleBlockEditor`、`openInlineTextBoxEditor`、`finishInline`、`fitLineRoom` 及後端 `foldpdf/editor_ops.py`。原始 nw、nh 用於遮蓋與重新辨識，line_width、line_height 是調整後的頁面比例。 |
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程（預設 40 步，可在進階調整 40／10／1）及 PNG 快取（預設 80 張／64 MiB，省記憶體模式 20 張／16 MiB），切換時清前一分頁快取；`editor_ops.py` 提供 `unload_ocr_engine()` 釋放 OCR 模型。 |
 | 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。異常退出殘留仍待評估。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v0.9.23 批次多步驟串接、單項取消與圖片浮水印短邊一致性
+
+- **圖片浮水印短邊比例基準**：`foldpdf/pdf_engine.py`（`_build_watermark_overlay`）與 `foldpdf/web/app.js`（`appendWatermarkLayer`，單檔與批次共用）將圖片浮水印目標寬度改以頁面短邊 `min(width, height) * image_scale` 計算，修正橫向簡報與直向 A4 在相同百分比下尺寸不一致的問題。
+- **批次浮水印預設 `0°`**：`foldpdf/web/index.html`、`batch_center.js` 與 `foldpdf/batch_ops.py` 將批次浮水印預設旋轉角度改為 `0°`，保留輸入 `0` 不被 fallback 覆蓋。
+- **多步驟複選串接與疊加預覽**：`foldpdf/batch_ops.py` 新增 `PIPELINE_ORDER`、`normalize_batch_steps`、`process_batch_pipeline_file` 與 `job["has_pdf_result"]`（自動依 `resize → watermark → header_footer → compress → protect / to_images` 排序並拒絕 `protect` 與 `to_images` 同時勾選）；`foldpdf/server.py` `/api/batch/start` 傳遞 `steps`；前端 `batch_center.js`、`batch_preview.js`、`index.html` 與 `styles.css` 新增 `#batch-pipeline-checks` 6 項複選按鈕、執行順序摘要、多步驟疊加即時預覽與完成後的「成品」檢視。
+- **單項取消並清空設定**：新增 `#btn-batch-reset-current`（`resetOperation(op)`），可清除單一項目的輸入值、取消勾選並移出預覽圖層，保留批次檔案清單與其他已勾選項目；於未勾選項目面板直接輸入或點預設會自動重新勾選該項目。
+- **驗證**：Linux 合成文件驗證涵蓋 `git diff --check`、`py_compile`、`node --check`、JS 測試、全部非瀏覽器單元／API 測試（含直橫向短邊圖片浮水印像素比對與 4 步驟串接＋互斥驗證）以及 Playwright 瀏覽器 E2E 測試（含 `test_batch_pipeline_short_edge_preview_and_per_item_cancel`）。
 
 ## v0.9.22 批次預覽、密碼輸入與分頁管理
 

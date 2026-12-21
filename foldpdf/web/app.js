@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.22",
+    version: "0.9.23",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -3800,6 +3800,7 @@
     const isImg = type === "image";
     const wrapW = parseFloat(wrap.style.width) || wrap.clientWidth || 595;
     const scaleRatio = wrapW / Math.max(1, page.width || 595);
+    const shortEdgePx = Math.min(page.width || wrapW, page.height || wrapW) * scaleRatio;
 
     const overlay = document.createElement("div");
     overlay.className = "wm-live-overlay" + (tiled ? " is-tiled" : "");
@@ -3814,7 +3815,7 @@
       el.style.opacity = String(opacity);
       el.style.transform = `translate(-50%, -50%) rotate(${-angle}deg)`;
       if (isImg) {
-        el.style.width = `${Math.round(wrapW * imgScale)}px`;
+        el.style.width = `${Math.round(shortEdgePx * imgScale)}px`;
         const img = document.createElement("img");
         img.src = imageUrl;
         img.alt = "浮水印預覽";
