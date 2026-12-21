@@ -3859,6 +3859,7 @@
       }
       const res = await apiPost("/api/merge/clear");
       applyMergeQueue(res.merge_queue);
+      resetMergeFilename();
       $("merge-result-box").classList.add("hidden");
       closeMergeConfirmModal();
 
@@ -4415,6 +4416,7 @@
       closeMergePrepModal();
       const res = await apiPost("/api/merge/clear");
       applyMergeQueue(res.merge_queue);
+      resetMergeFilename();
       $("merge-result-box").classList.add("hidden");
       toast("已取消合併並清空待合併清單。");
     });
@@ -4441,6 +4443,7 @@
       closeMergeConfirmModal();
       const qRes = await apiPost("/api/merge/clear");
       applyMergeQueue(qRes.merge_queue);
+      resetMergeFilename();
       $("merge-result-box").classList.add("hidden");
       if (state.docFromMerge && state.doc.has_document) {
         if (Editor?.pending().total) {
