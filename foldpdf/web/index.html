@@ -163,7 +163,7 @@
           <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="8.5" height="16" rx="1.5"/><rect x="13" y="4" width="8.5" height="16" rx="1.5"/></svg>
         </button>
         <button class="btn btn-ghost btn-xs hidden" id="btn-cover-page" disabled aria-pressed="false" title="雙頁模式中第 1 頁單獨置中作為封面">封面單頁</button>
-        <button class="btn btn-ghost btn-icon" id="btn-split-view" disabled aria-pressed="false" title="並排編輯兩份不同 PDF（左右各自可直接改字、畫重點）">
+        <button class="btn btn-ghost btn-icon" id="btn-split-view" aria-pressed="false" title="並排編輯兩份不同 PDF（可拖曳檔案或上方分頁進入，左右共用編輯工具列）">
           <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><line x1="12" y1="3.5" x2="12" y2="20.5"/><line x1="5.5" y1="8.5" x2="9.5" y2="8.5"/><line x1="5.5" y1="12" x2="9.5" y2="12"/><line x1="14.5" y1="8.5" x2="18.5" y2="8.5"/><line x1="14.5" y1="12" x2="18.5" y2="12"/></svg>
         </button>
       </div>
@@ -295,6 +295,10 @@
                 <button type="button" class="home-nav-btn" data-open-drawer="batch">
                   <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><path d="M7 9h6M7 13h4"/></svg>
                   <span>多檔批次處理中心…</span>
+                </button>
+                <button type="button" class="home-nav-btn" id="btn-home-split">
+                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><line x1="12" y1="3.5" x2="12" y2="20.5"/><line x1="5.5" y1="8.5" x2="9.5" y2="8.5"/><line x1="5.5" y1="12" x2="9.5" y2="12"/><line x1="14.5" y1="8.5" x2="18.5" y2="8.5"/><line x1="14.5" y1="12" x2="18.5" y2="12"/></svg>
+                  <span>雙文件並排編輯…</span>
                 </button>
                 <button type="button" class="home-nav-btn" id="btn-home-new-blank">
                   <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
@@ -568,6 +572,11 @@
             </div>
             <small id="find-hint" class="hidden">掃描頁請先用「改字 → 辨識本頁文字」或執行整份 OCR。</small>
           </div>
+          <div class="split-empty-state hidden" id="split-left-empty">
+            <p><strong>左側文件：拖曳 PDF 檔案或上方分頁至此</strong></p>
+            <p class="muted">可一次拖進兩份 PDF，或直接點下方按鈕挑選本機文件。</p>
+            <button type="button" class="btn btn-primary" id="btn-split-left-open">選擇左側 PDF…</button>
+          </div>
           <div class="reader-scroll" id="reader-scroll">
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
           </div>
@@ -576,6 +585,7 @@
             <span id="status-selection"></span><span id="status-tip"></span>
             <span id="status-save" role="status"></span>
           </footer>
+          <div class="split-drop-shield" id="split-drop-left"><span>放開以於左側檢視與編輯</span></div>
             </div>
             <div class="split-divider hidden" id="split-divider" title="左右拖曳調整並排寬度"></div>
             <div class="split-pane-host hidden" id="split-pane-host">
@@ -589,11 +599,12 @@
                 <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-close" title="關閉並排編輯" aria-label="關閉並排編輯">✕</button>
               </div>
               <div class="split-empty-state hidden" id="split-empty-state">
-                <p><strong>開啟第二份 PDF 開始雙文件並排編輯</strong></p>
-                <p class="muted">左右兩側各自獨立，可直接改字、畫螢光筆、加文字框、簽名與存檔。</p>
-                <button type="button" class="btn btn-primary" id="btn-split-empty-open">選擇另一份 PDF…</button>
+                <p><strong>右側文件：拖曳 PDF 檔案或上方分頁至此</strong></p>
+                <p class="muted">左右共用左側編輯工具列，兩邊皆可直接改字、畫螢光筆與獨立存檔。</p>
+                <button type="button" class="btn btn-primary" id="btn-split-empty-open">選擇右側 PDF…</button>
               </div>
               <iframe id="split-pane-frame" class="split-pane-frame hidden" title="右側並排 PDF 編輯視窗"></iframe>
+              <div class="split-drop-shield" id="split-drop-right"><span>放開以於右側並排編輯</span></div>
             </div>
           </div>
         </section>

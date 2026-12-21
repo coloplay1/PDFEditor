@@ -938,6 +938,10 @@
   function setMode(mode) {
     if (painter) setPainter(null);
     if (mode && !hasDoc()) {
+      if (host?.onModeChanged && host?.hasSplitDocument?.()) {
+        host.onModeChanged(mode);
+        return;
+      }
       host.toast("請先開啟一份 PDF 文件再使用此工具。", "error");
       return;
     }
@@ -970,6 +974,7 @@
     }
     updateFloatingBar();
     refreshAllPageOverlays();
+    host?.onModeChanged?.(ed.mode);
   }
 
   function updateFloatingBar() {
@@ -3265,6 +3270,9 @@
     onDocumentChanged, updateTextHint,
     onDrawerOpened,
     setMode,
+    getMode() {
+      return ed.mode || "";
+    },
     closeEditorModals,
     loadFontCatalog,
     isActive() {

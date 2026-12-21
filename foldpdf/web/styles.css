@@ -4679,14 +4679,64 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   justify-content: center;
   gap: 10px;
   padding: 28px;
+  margin: 16px;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
   text-align: center;
-  background: var(--bg);
+  background: var(--surface);
+  transition: border-color 140ms ease, background 140ms ease;
 }
 
 .split-empty-state p {
   margin: 0;
   max-width: 340px;
   line-height: 1.5;
+}
+
+.reader-main-col,
+.split-pane-host {
+  position: relative;
+}
+
+.split-drop-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 184, 165, 0.12);
+  border: 2.5px dashed var(--brand-primary);
+  border-radius: 6px;
+  margin: 6px;
+  pointer-events: none;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.split-pane-host > .split-drop-shield {
+  top: 38px;
+}
+
+.split-drop-shield span {
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: var(--shadow-md);
+  border: 1px solid var(--brand-primary);
+  pointer-events: none;
+}
+
+body.is-split-dragging .reader-split-body.is-split .split-drop-shield {
+  display: flex;
+  pointer-events: auto;
+}
+
+.split-drop-shield.is-over {
+  background: rgba(0, 184, 165, 0.24);
+  border-color: var(--brand-primary-hover);
 }
 
 .split-pane-frame {
@@ -4702,14 +4752,15 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   pointer-events: none;
 }
 
-/* Compact Embedded Split Child Window (?split=1) */
-body.is-split-pane .topbar,
+/* Compact Embedded Split Child Window (?split=1): share parent's left/right toolbars! */
+body.is-split-pane header.tabstrip,
 body.is-split-pane #splash-overlay,
+body.is-split-pane #edit-rail,
 body.is-split-pane #left-pane,
 body.is-split-pane #btn-toggle-left,
 body.is-split-pane #right-pane,
 body.is-split-pane #btn-toggle-right,
-body.is-split-pane #btn-open-file,
+body.is-split-pane #btn-top-open,
 body.is-split-pane #btn-top-print,
 body.is-split-pane #btn-doc-star,
 body.is-split-pane #btn-two-page,
@@ -4722,64 +4773,19 @@ body.is-split-pane #btn-insert-file,
 body.is-split-pane #btn-history,
 body.is-split-pane #btn-toggle-organize,
 body.is-split-pane #btn-primary-cta,
-body.is-split-pane .reader-toolbar .bar-group:last-child,
-body.is-split-pane .edit-rail-grip,
-body.is-split-pane .reader-toolbar .bar-sep {
+body.is-split-pane .actionbar .bar-group:last-child,
+body.is-split-pane .actionbar .bar-sep {
   display: none !important;
 }
 
-body.is-split-pane .reader-toolbar {
-  padding: 4px 8px;
+body.is-split-pane .actionbar {
+  padding: 2px 8px;
   gap: 4px;
-  min-height: 36px;
+  min-height: 34px;
+  height: 34px;
   justify-content: space-between;
   overflow-x: auto;
-}
-
-body.is-split-pane .workspace {
-  flex-direction: column !important;
-}
-
-body.is-split-pane #edit-rail {
-  width: 100% !important;
-  height: auto !important;
-  flex: 0 0 auto !important;
-  flex-direction: row !important;
-  flex-wrap: nowrap !important;
-  align-items: center;
-  justify-content: flex-start;
-  overflow-x: auto;
-  overflow-y: hidden;
-  border-right: none !important;
-  border-left: none !important;
-  border-top: none !important;
-  border-bottom: 1px solid var(--border) !important;
-  padding: 3px 6px !important;
-  gap: 2px !important;
-  order: -1 !important;
-}
-
-body.is-split-pane #edit-rail button {
-  flex: 0 0 auto;
-  width: auto !important;
-  min-width: 0 !important;
-  height: 28px !important;
-  flex-direction: row !important;
-  gap: 4px !important;
-  padding: 0 7px !important;
-  font-size: 11.5px !important;
-  white-space: nowrap;
-}
-
-body.is-split-pane #edit-rail button .ico {
-  width: 14px;
-  height: 14px;
-}
-
-body.is-split-pane #edit-rail .tool-divider {
-  width: 1px !important;
-  height: 16px !important;
-  margin: 0 3px !important;
+  background: var(--surface-subtle);
 }
 
 body.is-split-pane .center-stage {
