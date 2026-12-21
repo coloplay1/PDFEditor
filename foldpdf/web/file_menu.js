@@ -160,12 +160,6 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
   trigger.onclick = toggle;
   const newEntry = entries.find(row => row?.[0] === "new");
   $("btn-new-tab").onclick = () => run(newEntry);
-  const strip = $("doc-tabs-strip");
-  strip.addEventListener("wheel", ev => {
-    if (!ev.deltaY || ev.deltaX || ev.ctrlKey || strip.scrollWidth <= strip.clientWidth) return;
-    ev.preventDefault();
-    strip.scrollLeft += ev.deltaY * (ev.deltaMode === 1 ? 24 : 1);
-  }, { passive: false });
   trigger.onkeydown = ev => {
     if (ev.key === "ArrowDown") { ev.preventDefault(); toggle(); }
   };

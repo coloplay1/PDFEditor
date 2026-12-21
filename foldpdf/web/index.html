@@ -56,15 +56,31 @@
         <button class="doc-tab" id="file-button" aria-haspopup="menu" aria-controls="file-menu" aria-expanded="false" title="檔案 (Alt+F)">檔案<svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>
         <button class="doc-tab active" id="tab-home" data-center="home">首頁</button>
         <button class="doc-tab" id="tab-tools" data-center="tools">工具</button>
+        <button type="button" class="btn btn-ghost btn-icon tab-arrow hidden" id="tab-scroll-left" title="向左捲動分頁" aria-label="向左捲動分頁" >
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>
+        </button>
         <div class="doc-tabs-strip" id="doc-tabs-strip" role="tablist" aria-label="已開啟的 PDF 分頁"></div>
+        <button type="button" class="btn btn-ghost btn-icon tab-arrow hidden" id="tab-scroll-right" title="向右捲動分頁" aria-label="向右捲動分頁" >
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </button>
         <button type="button" class="btn btn-ghost btn-icon" id="btn-new-tab" title="新增空白 PDF 分頁（Ctrl+T）" aria-label="新增空白 PDF 分頁" aria-keyshortcuts="Control+t Control+n">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
         </button>
+        <button type="button" class="btn btn-ghost btn-icon tab-search-button hidden" id="tab-search-button" title="搜尋分頁（Ctrl+Shift+A）" aria-label="搜尋分頁（Ctrl+Shift+A）" aria-haspopup="dialog" aria-controls="tab-search" aria-keyshortcuts="Control+Shift+a">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
       </div>
+      <dialog id="tab-search" aria-label="搜尋已開啟的分頁">
+        <div class="tab-search-head">
+          <input type="search" id="tab-query" autocomplete="off" placeholder="搜尋分頁檔名" aria-label="搜尋分頁檔名" autofocus />
+          <button class="btn btn-ghost btn-icon" type="button" id="tab-search-close" aria-label="關閉搜尋">✕</button>
+        </div>
+        <div id="tab-results"></div>
+      </dialog>
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.21</span>
+        <span class="muted" id="app-version">v0.9.22</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -657,21 +673,39 @@
                 <p class="muted">100% 本機離線處理：支援批次加浮水印、加頁碼、壓縮瘦身、密碼保護、統一紙張尺寸（如 A4）與轉存圖片，絕不覆蓋原始 PDF。</p>
               </div>
               <div class="batch-table-wrap hidden" id="batch-table-wrap">
-                <table class="batch-table">
-                  <thead>
-                    <tr>
-                      <th class="batch-col-idx">#</th>
-                      <th class="batch-col-name">PDF 檔案</th>
-                      <th class="batch-col-num">頁數</th>
-                      <th class="batch-col-num">大小</th>
-                      <th class="batch-col-status">狀態</th>
-                      <th class="batch-col-detail">處理結果</th>
-                      <th class="batch-col-act"></th>
-                    </tr>
-                  </thead>
-                  <tbody id="batch-file-tbody"></tbody>
-                </table>
+                <div class="batch-list-head">檔案清單 <span class="muted">點選切換預覽</span></div>
+                <div id="batch-file-scroll">
+                  <table class="batch-table" aria-label="批次檔案清單"><tbody id="batch-file-tbody"></tbody></table>
+                </div>
               </div>
+              <section id="batch-preview" class="hidden" aria-label="批次預覽">
+                <div class="batch-preview-tools">
+                  <div class="batch-modes" role="group" aria-label="比較模式">
+                    <button type="button" data-batch-mode="original">原稿</button>
+                    <button type="button" data-batch-mode="preview" aria-pressed="true">預覽</button>
+                    <button type="button" data-batch-mode="result" class="hidden">成品</button>
+                  </div>
+                  <div class="batch-nav">
+                    <button class="btn btn-ghost" id="batch-prev" title="上一頁" aria-label="上一頁">‹</button>
+                    <input id="batch-page" type="text" inputmode="numeric" aria-label="批次預覽頁碼" value="1" />
+                    <span id="batch-total"></span>
+                    <button class="btn btn-ghost" id="batch-next" title="下一頁" aria-label="下一頁">›</button>
+                  </div>
+                  <div class="batch-nav">
+                    <button class="btn btn-ghost" id="batch-minus" title="縮小" aria-label="縮小">−</button>
+                    <button class="btn btn-ghost" id="batch-fit" title="適合整頁">整頁</button>
+                    <button class="btn btn-ghost" id="batch-plus" title="放大" aria-label="放大">＋</button>
+                  </div>
+                </div>
+                <div id="batch-viewport">
+                  <div id="batch-sheet" class="hidden">
+                    <img id="batch-page-image" draggable="false" alt="PDF 頁面" />
+                    <div id="batch-layers"></div>
+                  </div>
+                  <div id="batch-message" role="status">載入預覽中…</div>
+                </div>
+                <div class="batch-caption"><strong id="batch-current"></strong><span id="batch-hint" class="muted"></span></div>
+              </section>
             </div>
           </div>
         </section>
@@ -1036,7 +1070,8 @@
                 <div class="form-field hidden" id="batch-wm-both-position">
                   <label for="batch-wm-image-position">圖片位置（下方九宮格調整文字）</label>
                   <select id="batch-wm-image-position">
-                    <option value="0.18,0.16">左上</option>
+                    <option value="custom" disabled hidden>自訂位置</option>
+                    <option value="0.18,0.16" selected>左上</option>
                     <option value="0.82,0.16">右上</option>
                     <option value="0.50,0.50">中央</option>
                     <option value="0.18,0.84">左下</option>
@@ -1106,11 +1141,11 @@
                 <h4>2. AES-256 密碼保護設定</h4>
                 <div class="form-field">
                   <label for="batch-sec-user-pw">開啟密碼</label>
-                  <input type="text" class="secret-input" id="batch-sec-user-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
+                  <input type="text" class="secret-input" lang="en" inputmode="text" autocorrect="off" id="batch-sec-user-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
                 </div>
                 <div class="form-field">
                   <label for="batch-sec-owner-pw">權限密碼（選填）</label>
-                  <input type="text" class="secret-input" id="batch-sec-owner-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
+                  <input type="text" class="secret-input" lang="en" inputmode="text" autocorrect="off" id="batch-sec-owner-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
                 </div>
                 <label class="check-row"><input type="checkbox" id="batch-sec-allow-print" checked /> 允許列印</label>
                 <label class="check-row"><input type="checkbox" id="batch-sec-allow-copy" checked /> 允許複製文字</label>
@@ -1185,7 +1220,7 @@
                 </div>
               </div>
 
-              <button type="button" class="btn btn-primary btn-block" id="btn-batch-run" disabled>開始批次處理（共 0 份）</button>
+              <div class="batch-run-wrap"><button type="button" class="btn btn-primary btn-block" id="btn-batch-run" disabled>開始批次處理（共 0 份）</button></div>
             </div>
 
             <!-- Drawer: Watermark -->
@@ -1407,8 +1442,8 @@
             <div class="drawer-section" id="drawer-security">
               <div class="sub-card">
                 <h4>AES-256 密碼保護</h4>
-                <div class="form-field"><label for="sec-user-pw">開啟密碼</label><input type="text" class="secret-input" id="sec-user-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" /></div>
-                <div class="form-field"><label for="sec-owner-pw">權限密碼（選填）</label><input type="text" class="secret-input" id="sec-owner-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" /></div>
+                <div class="form-field"><label for="sec-user-pw">開啟密碼</label><input type="text" class="secret-input" lang="en" inputmode="text" autocorrect="off" id="sec-user-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" /></div>
+                <div class="form-field"><label for="sec-owner-pw">權限密碼（選填）</label><input type="text" class="secret-input" lang="en" inputmode="text" autocorrect="off" id="sec-owner-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" /></div>
                 <label class="check-row"><input type="checkbox" id="sec-allow-print" checked /> 允許列印</label>
                 <label class="check-row"><input type="checkbox" id="sec-allow-copy" checked /> 允許複製文字</label>
                 <label class="check-row"><input type="checkbox" id="sec-allow-modify" /> 允許修改</label>
@@ -1420,7 +1455,7 @@
                   <button class="btn btn-secondary" id="btn-pick-unprotect-file">選加密 PDF（選填）</button>
                 </div>
                 <div class="muted" id="unprotect-file-label" style="margin-bottom:8px;">使用目前開啟的文件</div>
-                <div class="form-field"><label for="sec-unlock-pw">原檔案密碼</label><input type="text" class="secret-input" id="sec-unlock-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" /></div>
+                <div class="form-field"><label for="sec-unlock-pw">原檔案密碼</label><input type="text" class="secret-input" lang="en" inputmode="text" autocorrect="off" id="sec-unlock-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" /></div>
                 <button class="btn btn-secondary btn-block" id="btn-run-unprotect">解除密碼並載入預覽</button>
               </div>
               <div class="result-box hidden" id="sec-result-box"></div>
@@ -2094,7 +2129,7 @@
     <div class="modal-card">
       <h3>此 PDF 受密碼保護</h3>
       <p class="muted" id="password-file" style="overflow-wrap:anywhere"></p>
-      <input type="text" class="secret-input" id="modal-password-input" placeholder="輸入密碼" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
+      <input type="text" class="secret-input" lang="en" inputmode="text" autocorrect="off" id="modal-password-input" placeholder="輸入密碼" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
       <div class="modal-actions">
         <button class="btn btn-secondary" id="btn-pw-cancel">取消</button>
         <button class="btn btn-primary" id="btn-pw-submit">確認開啟</button>
@@ -2214,6 +2249,7 @@
   <script src="/workspace.js"></script>
   <script src="/file_menu.js"></script>
   <script src="/reader.js"></script>
+  <script src="/batch_preview.js"></script>
   <script src="/batch_center.js"></script>
   <script src="/app.js"></script>
 </body>

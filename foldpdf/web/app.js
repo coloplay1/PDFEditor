@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.21",
+    version: "0.9.22",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -435,6 +435,10 @@
       return;
     }
     if (drawerName === "watermark" || state.activeDrawer === "watermark") resetWatermarkForm();
+    if (state.activeDrawer === "batch" && drawerName !== "batch" && state.centerView === "batch") {
+      state.activeDrawer = null;
+      setCenterView(state.doc.has_document ? "reader" : "home");
+    }
     state.activeDrawer = drawerName;
     state.rightOpen = true;
     $("right-rail-view").classList.toggle("hidden", Boolean(drawerName));
@@ -596,9 +600,108 @@
     });
   }
 
+  function updateTabArrows() {
+    const strip = $("doc-tabs-strip");
+    $("tab-scroll-left").disabled = strip.scrollLeft < 1;
+    $("tab-scroll-right").disabled = strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1;
+  }
+
+  function layoutTabs(reveal = true, previousLeft = $("doc-tabs-strip").scrollLeft) {
+    const strip = $("doc-tabs-strip");
+    const arrows = [$("tab-scroll-left"), $("tab-scroll-right")];
+    $("tab-search-button").classList.toggle("hidden", state.tabs.length < 2);
+    // Measure with both arrows removed so they disappear as soon as all tabs fit.
+    arrows.forEach(btn => btn.classList.add("hidden"));
+    if (strip.scrollWidth > strip.clientWidth) arrows.forEach(btn => btn.classList.remove("hidden"));
+    strip.scrollLeft = previousLeft;
+    if (reveal) strip.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    updateTabArrows();
+  }
+
+  function renderTabResults() {
+    const list = $("tab-results"), query = $("tab-query").value.trim().toLowerCase();
+    list.replaceChildren();
+    state.tabs.forEach((tab, index) => {
+      if (!tab.doc_name.toLowerCase().includes(query)) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("aria-current", String(tab.active));
+      const dirty = tab.dirty || Editor?.pending(tab.tab_id).total;
+      button.innerHTML = '<small></small><span></span><small></small>';
+      button.firstChild.textContent = index + 1;
+      button.querySelector("span").textContent = tab.doc_name;
+      button.lastChild.textContent = (dirty ? "未儲存 · " : "") + tab.page_count + " 頁";
+      button.onclick = () => {
+        $("tab-search").close();
+        if (tab.active && ["reader", "organize"].includes(state.centerView)) layoutTabs();
+        else switchDocTab(tab.tab_id);
+      };
+      list.appendChild(button);
+    });
+    if (!list.childElementCount) list.innerHTML = "<p>找不到相符的分頁</p>";
+    list.scrollTop = 0;
+  }
+
+  function openTabSearch() {
+    if (state.tabs.length < 2) return;
+    Editor.finishInline();
+    const dialog = $("tab-search");
+    $("tab-query").value = "";
+    renderTabResults();
+    dialog.showModal();
+    const right = $("tab-search-button").getBoundingClientRect().right;
+    dialog.style.left = Math.max(6, right - dialog.offsetWidth) + "px";
+    $("tab-query").focus();
+  }
+
+  function bindTabNavigation() {
+    const strip = $("doc-tabs-strip"), dialog = $("tab-search"), input = $("tab-query");
+    strip.addEventListener("scroll", updateTabArrows, { passive: true });
+    strip.addEventListener("wheel", ev => {
+      if (ev.ctrlKey || strip.scrollWidth <= strip.clientWidth) return;
+      const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+      ev.preventDefault();
+      strip.scrollLeft += delta * (ev.deltaMode === 1 ? 24 : ev.deltaMode === 2 ? strip.clientWidth : 1);
+    }, { passive: false });
+    const move = dir => strip.scrollBy({ left: dir * Math.max(116, strip.clientWidth * .75) });
+    $("tab-scroll-left").onclick = () => move(-1);
+    $("tab-scroll-right").onclick = () => move(1);
+    $("tab-search-button").onclick = openTabSearch;
+    $("tab-search-close").onclick = () => dialog.close();
+    dialog.addEventListener("click", ev => {
+      if (ev.target !== dialog) return;
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      if (ev.clientX < left || ev.clientX > right || ev.clientY < top || ev.clientY > bottom) dialog.close();
+    });
+    input.oninput = renderTabResults;
+    dialog.addEventListener("keydown", ev => {
+      if (ev.isComposing) return;
+      const buttons = [...$("tab-results").querySelectorAll("button")];
+      if (ev.key === "Enter" && ev.target === input) {
+        ev.preventDefault();
+        buttons[0]?.click();
+      } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        const index = buttons.indexOf(ev.target);
+        const next = ev.key === "ArrowDown" ? index + 1 : (index < 0 ? buttons.length : index) - 1;
+        (buttons[next] || input).focus();
+      }
+    });
+    dialog.addEventListener("close", () => {
+      input.value = "";
+      $("tab-results").replaceChildren();
+    });
+    window.addEventListener("resize", () => {
+      if (dialog.open) dialog.close();
+      layoutTabs();
+    });
+  }
+
   function renderDocTabs() {
     const strip = $("doc-tabs-strip");
     if (!strip) return;
+    const previousLeft = strip.scrollLeft;
+    const before = strip.querySelector(".active")?.dataset.tabId;
     strip.innerHTML = "";
     const inDocView = state.centerView === "reader" || state.centerView === "organize";
     (state.tabs || []).forEach((tab) => {
@@ -625,7 +728,11 @@
       });
       strip.appendChild(el);
     });
-    strip.querySelector(".doc-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    layoutTabs(before !== strip.querySelector(".active")?.dataset.tabId, previousLeft);
+    if ($("tab-search").open) {
+      if (state.tabs.length < 2) $("tab-search").close();
+      else renderTabResults();
+    }
   }
 
   async function switchDocTab(tabId) {
@@ -670,6 +777,7 @@
       hidePreviewBanner();
       state.readerObserver?.disconnect();
     }
+    if (state.centerView === "batch" && viewName !== "batch") batchCenter?.onClosed();
     state.centerView = viewName;
     ["home", "tools", "reader", "organize", "compare", "batch"].forEach((v) => {
       $(`stage-${v}`)?.classList.toggle("active", v === viewName);
@@ -679,6 +787,7 @@
     $("btn-toggle-organize").classList.toggle("is-active", viewName === "organize");
     renderDocTabs();
 
+    if (viewName !== "batch" && state.activeDrawer === "batch") openRightDrawer(null);
     if (viewName === "reader") {
       renderThumbnails();
       renderMainPreview(false, { scrollToCurrent: true });
@@ -908,8 +1017,10 @@
         setCenterView("home");
       }
     } else if (switchToReader && state.centerView !== "reader") {
+      if (state.centerView === "batch") batchCenter?.onClosed();
       state.centerView = "reader";
-      ["home", "tools", "reader", "organize"].forEach((v) => {
+      if (state.activeDrawer === "batch") openRightDrawer(null);
+      ["home", "tools", "reader", "organize", "compare", "batch"].forEach((v) => {
         $(`stage-${v}`).classList.toggle("active", v === "reader");
       });
       $("tab-home").classList.remove("active");
@@ -917,12 +1028,7 @@
       $("btn-toggle-organize").classList.remove("is-active");
     }
 
-    if (hasDoc && showTools) {
-      // Reveal the configured rail for this document without changing startup preferences.
-      $("tool-search-input").value = "";
-      filterToolRail();
-      if (!state.rightOpen || state.activeDrawer) openRightDrawer(null);
-    }
+    if (hasDoc && showTools) revealDocumentTools();
     renderDocTabs();
     renderBookmarks();
     if (hasDoc && state.centerView === "organize") {
@@ -1845,12 +1951,24 @@
     await files.printDirect();
   }
 
+  function revealDocumentTools() {
+    $("tool-search-input").value = "";
+    filterToolRail();
+    if (!state.rightOpen || state.activeDrawer) openRightDrawer(null);
+  }
+
   // All file-open paths share the same reader and tool rail setup. Switching
   // existing tabs or redrawing the document should respect a manual collapse.
   function showOpenedDocument(doc, initial = false) {
     state.docFromMerge = false;
-    state.selectedUids.clear();
     const alreadyOpen = Boolean(doc && doc.already_open);
+    if (alreadyOpen && ["reader", "organize"].includes(state.centerView) &&
+        doc.pages.some(p => p.uid === state.currentUid) && state.doc.revision === doc.revision) {
+      if (state.centerView === "reader") revealDocumentTools();
+      layoutTabs();
+      return;
+    }
+    state.selectedUids.clear();
     state.currentUid = null;
     if (!alreadyOpen) hidePreviewBanner();
     applyDocState(doc, { animateOpen: !alreadyOpen, switchToReader: true, showTools: true });
@@ -3051,6 +3169,7 @@
             scheduleExternalMergePrompt();
           }
         } else if (data.event.kind === "open") {
+          if (data.event.payload?.already_open) data.document.already_open = true;
           syncTabsFromPayload(data);
           showOpenedDocument(data.document);
         }
@@ -3653,11 +3772,7 @@
     const angle = Number(isImg ? ($("wm-img-angle")?.value || 0) : ($("wm-angle")?.value || 35));
     const imgScale = Math.max(0.08, Math.min(0.9, Number($("wm-img-scale")?.value || 0.35)));
     const selectedFontId = $("wm-font-id")?.value || "";
-    const fontFamily = selectedFontId === "builtin_noto_serif_tc"
-      ? '"Noto Serif TC", "PMingLiU", serif'
-      : selectedFontId === "builtin_lxgw_wenkai_tc"
-        ? '"LXGW WenKai TC", "DFKai-SB", serif'
-        : '"Noto Sans TC", "Microsoft JhengHei", sans-serif';
+    const fontFamily = Editor.getCssFontFamily(selectedFontId);
 
     const pageSet = parseWatermarkPageSet($("wm-ranges")?.value || "", state.doc.page_count);
 
@@ -3667,122 +3782,135 @@
       const wrap = item.querySelector(".preview-canvas-wrap");
       const page = state.doc.pages[idx];
       if (!wrap || !page) return;
-      const wrapW = parseFloat(wrap.style.width) || wrap.clientWidth || 595;
-      const wrapH = parseFloat(wrap.style.height) || wrap.clientHeight || 842;
-      const scaleRatio = wrapW / Math.max(1, page.width || 595);
-
-      const overlay = document.createElement("div");
-      overlay.className = "wm-live-overlay" + (tiled ? " is-tiled" : "");
-      overlay.dataset.layer = type;
-      if (type !== state.wmTarget) overlay.classList.add("is-inactive");
-
-      const makeItem = (leftPct, topPct) => {
-        const el = document.createElement("div");
-        el.className = "wm-live-item";
-        el.style.left = `${leftPct}%`;
-        el.style.top = `${topPct}%`;
-        el.style.opacity = String(opacity);
-        el.style.transform = `translate(-50%, -50%) rotate(${-angle}deg)`;
-        if (isImg) {
-          el.style.width = `${Math.round(wrapW * imgScale)}px`;
-          const img = document.createElement("img");
-          img.src = state.wmImageDataUrl;
-          img.alt = "浮水印預覽";
-          el.appendChild(img);
-        } else {
-          el.textContent = wmText;
-          el.style.color = color;
-          el.style.fontFamily = fontFamily;
-          el.style.fontSize = `${Math.max(6, fontSize * scaleRatio)}px`;
-        }
-        return el;
+      const onMove = type !== state.wmTarget ? null : () => {
+        syncWatermarkControlsUI();
+        stack.querySelectorAll(`.wm-live-overlay[data-layer="${type}"] .wm-live-item`).forEach(node => {
+          node.style.left = `${layer.x * 100}%`;
+          node.style.top = `${layer.y * 100}%`;
+        });
       };
+      appendWatermarkLayer(wrap, page, { type, layer, opacity, tiled, wmText, fontSize,
+        color, angle, imgScale, fontFamily, imageUrl: state.wmImageDataUrl, onMove });
+    });
+  }
 
-      if (tiled) {
-        if (isImg) {
-          for (const xp of [25, 75]) {
-            for (const yp of [25, 75]) overlay.appendChild(makeItem(xp, yp));
-          }
-        } else {
-          const stepX = Math.max(160, fontSize * Math.max(4, wmText.length * 0.95));
-          const stepY = Math.max(130, fontSize * 4.2);
-          const pw = Math.max(1, page.width || 595);
-          const ph = Math.max(1, page.height || 842);
-          const cols = Math.max(2, Math.ceil(pw / stepX) + 1);
-          const rows = Math.max(2, Math.ceil(ph / stepY) + 1);
-          for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; c++) {
-              const cx = (c + (r % 2 ? 0.5 : 0)) * stepX;
-              const cy = r * stepY + stepY * 0.4;
-              overlay.appendChild(makeItem((cx / pw) * 100, (1 - cy / ph) * 100));
-            }
-          }
+  // Both readers use the same point-to-pixel mapping, tiling and drag anchors.
+  function appendWatermarkLayer(wrap, page, { type, layer, opacity, tiled, wmText,
+    fontSize, color, angle, imgScale, fontFamily, imageUrl, onMove }) {
+    const isImg = type === "image";
+    const wrapW = parseFloat(wrap.style.width) || wrap.clientWidth || 595;
+    const scaleRatio = wrapW / Math.max(1, page.width || 595);
+
+    const overlay = document.createElement("div");
+    overlay.className = "wm-live-overlay" + (tiled ? " is-tiled" : "");
+    overlay.dataset.layer = type;
+    if (!onMove) overlay.classList.add("is-inactive");
+
+    const makeItem = (leftPct, topPct) => {
+      const el = document.createElement("div");
+      el.className = "wm-live-item";
+      el.style.left = `${leftPct}%`;
+      el.style.top = `${topPct}%`;
+      el.style.opacity = String(opacity);
+      el.style.transform = `translate(-50%, -50%) rotate(${-angle}deg)`;
+      if (isImg) {
+        el.style.width = `${Math.round(wrapW * imgScale)}px`;
+        const img = document.createElement("img");
+        img.src = imageUrl;
+        img.alt = "浮水印預覽";
+        el.appendChild(img);
+      } else {
+        el.textContent = wmText;
+        el.style.color = color;
+        el.style.fontFamily = fontFamily;
+        el.style.fontSize = `${fontSize * scaleRatio}px`;
+      }
+      return el;
+    };
+
+    if (tiled) {
+      if (isImg) {
+        for (const xp of [25, 75]) {
+          for (const yp of [25, 75]) overlay.appendChild(makeItem(xp, yp));
         }
       } else {
-        const el = makeItem(layer.x * 100, layer.y * 100);
-        overlay.appendChild(el);
-
-        if (type !== state.wmTarget) {
-          wrap.appendChild(overlay);
-          return;
-        }
-        // Drag only the layer selected in the drawer.
-        let dragging = false;
-        let offsetX = 0;
-        let offsetY = 0;
-        const applyPointer = (ev, useOffset) => {
-          const rect = overlay.getBoundingClientRect();
-          if (!rect.width || !rect.height) return;
-          const nx = (ev.clientX - rect.left - (useOffset ? offsetX : 0)) / rect.width;
-          const ny = (ev.clientY - rect.top - (useOffset ? offsetY : 0)) / rect.height;
-          layer.x = Math.max(0.05, Math.min(0.95, nx));
-          layer.y = Math.max(0.05, Math.min(0.95, ny));
-          syncWatermarkControlsUI();
-          document.querySelectorAll(`#reader-pages-stack .wm-live-overlay[data-layer="${type}"] .wm-live-item`).forEach((node) => {
-            node.style.left = `${layer.x * 100}%`;
-            node.style.top = `${layer.y * 100}%`;
-          });
-        };
-
-        overlay.addEventListener("pointerdown", (ev) => {
-          if (ev.button !== 0) return;
-          ev.preventDefault();
-          ev.stopPropagation();
-          dragging = true;
-          const onItem = ev.target.closest?.(".wm-live-item") === el;
-          if (onItem) {
-            const itemRect = el.getBoundingClientRect();
-            offsetX = ev.clientX - (itemRect.left + itemRect.width / 2);
-            offsetY = ev.clientY - (itemRect.top + itemRect.height / 2);
-          } else {
-            offsetX = 0;
-            offsetY = 0;
-            applyPointer(ev, false);
+        const stepX = Math.max(160, fontSize * Math.max(4, wmText.length * 0.95));
+        const stepY = Math.max(130, fontSize * 4.2);
+        const pw = Math.max(1, page.width || 595);
+        const ph = Math.max(1, page.height || 842);
+        const cols = Math.max(2, Math.ceil(pw / stepX) + 1);
+        const rows = Math.max(2, Math.ceil(ph / stepY) + 1);
+        if (rows * cols > 5000) return;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const cx = (c + (r % 2 ? 0.5 : 0)) * stepX;
+            const cy = r * stepY + stepY * 0.4;
+            overlay.appendChild(makeItem((cx / pw) * 100, (1 - cy / ph) * 100));
           }
-          el.classList.add("is-dragging");
-          try { overlay.setPointerCapture(ev.pointerId); } catch (_) {}
-        });
-
-        overlay.addEventListener("pointermove", (ev) => {
-          if (!dragging) return;
-          ev.preventDefault();
-          applyPointer(ev, true);
-        });
-
-        const stopDrag = (ev) => {
-          if (!dragging) return;
-          dragging = false;
-          el.classList.remove("is-dragging");
-          try {
-            if (overlay.hasPointerCapture?.(ev.pointerId)) overlay.releasePointerCapture(ev.pointerId);
-          } catch (_) {}
-        };
-        overlay.addEventListener("pointerup", stopDrag);
-        overlay.addEventListener("pointercancel", stopDrag);
+        }
       }
+    } else {
+      const el = makeItem(layer.x * 100, layer.y * 100);
+      overlay.appendChild(el);
 
-      wrap.appendChild(overlay);
-    });
+      if (!onMove) {
+        wrap.appendChild(overlay);
+        return;
+      }
+      // Drag only the layer selected in the drawer.
+      let dragging = false;
+      let offsetX = 0;
+      let offsetY = 0;
+      const applyPointer = (ev, useOffset) => {
+        const rect = overlay.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const nx = (ev.clientX - rect.left - (useOffset ? offsetX : 0)) / rect.width;
+        const ny = (ev.clientY - rect.top - (useOffset ? offsetY : 0)) / rect.height;
+        layer.x = Math.max(0.05, Math.min(0.95, nx));
+        layer.y = Math.max(0.05, Math.min(0.95, ny));
+        el.style.left = `${layer.x * 100}%`;
+        el.style.top = `${layer.y * 100}%`;
+        onMove(layer);
+      };
+
+      overlay.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        dragging = true;
+        const onItem = ev.target.closest?.(".wm-live-item") === el;
+        if (onItem) {
+          const itemRect = el.getBoundingClientRect();
+          offsetX = ev.clientX - (itemRect.left + itemRect.width / 2);
+          offsetY = ev.clientY - (itemRect.top + itemRect.height / 2);
+        } else {
+          offsetX = 0;
+          offsetY = 0;
+          applyPointer(ev, false);
+        }
+        el.classList.add("is-dragging");
+        try { overlay.setPointerCapture(ev.pointerId); } catch (_) {}
+      });
+
+      overlay.addEventListener("pointermove", (ev) => {
+        if (!dragging) return;
+        ev.preventDefault();
+        applyPointer(ev, true);
+      });
+
+      const stopDrag = (ev) => {
+        if (!dragging) return;
+        dragging = false;
+        el.classList.remove("is-dragging");
+        try {
+          if (overlay.hasPointerCapture?.(ev.pointerId)) overlay.releasePointerCapture(ev.pointerId);
+        } catch (_) {}
+      };
+      overlay.addEventListener("pointerup", stopDrag);
+      overlay.addEventListener("pointercancel", stopDrag);
+    }
+
+    wrap.appendChild(overlay);
   }
 
   function bindEvents() {
@@ -3792,6 +3920,7 @@
     });
 
     // Top tabs
+    bindTabNavigation();
     $("tab-home").addEventListener("click", () => setCenterView("home"));
     $("tab-tools").addEventListener("click", () => setCenterView("tools"));
 
@@ -4975,6 +5104,18 @@
       }
     });
 
+    // Send only focus state to the native window, never the field or keystrokes.
+    if (BOOT.passwordInput) {
+      let inputMode = Promise.resolve();
+      const notifyFocus = (focused) => {
+        inputMode = inputMode.then(() => apiPost("/api/password-focus", { focused })).catch(() => {});
+      };
+      document.querySelectorAll(".secret-input").forEach(input => {
+        input.addEventListener("focus", () => notifyFocus(true));
+        input.addEventListener("blur", () => notifyFocus(false));
+      });
+    }
+
     // Password modal
     $("btn-pw-cancel").addEventListener("click", closePasswordModal);
     $("btn-pw-submit").addEventListener("click", async () => {
@@ -4986,7 +5127,7 @@
       try { await cb(pw); } finally { passwordBusy = false; }
     });
     $("modal-password-input").addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") $("btn-pw-submit").click();
+      if (ev.key === "Enter" && !ev.isComposing) $("btn-pw-submit").click();
     });
 
     // Merge preparation & ordering modal
@@ -5137,6 +5278,11 @@
     document.addEventListener("keydown", (ev) => {
       if (ev.defaultPrevented || document.querySelector("dialog[open]") || saving || !$("loading-overlay").classList.contains("hidden")) return;
       if (ev.key !== "Escape" && document.querySelector(".modal-backdrop:not(.hidden)")) return;
+      if (ev.ctrlKey && ev.shiftKey && !ev.altKey && !ev.isComposing && ev.code === "KeyA" && state.tabs.length > 1) {
+        ev.preventDefault();
+        openTabSearch();
+        return;
+      }
       if (ev.ctrlKey && !ev.altKey && !ev.isComposing && ev.key === "Tab" && state.tabs.length) {
         ev.preventDefault();
         if (ev.repeat) return;
@@ -5214,7 +5360,7 @@
   }
   const reader = window.createReaderTools({ state, Editor, apiGet, apiPost, toast, setCenterView, setActivePageIndicator });
   const batchCenter = window.createBatchCenter
-    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state })
+    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer })
     : null;
   bindEvents();
   batchCenter?.init();

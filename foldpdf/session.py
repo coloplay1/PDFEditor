@@ -67,6 +67,7 @@ class DocumentSession:
         self.origin_path: str = ""
         self.ocr_source_path = ""
         self.untitled = False
+        self.origin_stamp = None
         self.save_stamp = None
         self.sources: dict[str, Path] = {}
         self.source_passwords: dict[str, str] = {}
@@ -146,6 +147,7 @@ class DocumentSession:
         self.origin_path = ""
         self.ocr_source_path = ""
         self.untitled = False
+        self.origin_stamp = None
         self.save_stamp = None
         # Only discard copies registered by this session, never the source PDF.
         for sid, path in self.sources.items():
@@ -300,7 +302,10 @@ class DocumentSession:
         if not p.is_file():
             raise PDFEngineError(f"找不到檔案：{p}")
         with self._lock:
+            stamp = self.file_stamp(p) if not display_name else None
             tmp_id, info = self._register_source_pdf(p, password=password, replace=True)
+            # The open-time stamp identifies an unlocked tab, never a Ctrl+S destination.
+            self.origin_stamp = stamp
             self.doc_name = display_name or (p.stem + ".pdf")
             self.origin_path = str(p.resolve()) if not display_name else ""
             for page_info in info["pages"]:
@@ -361,6 +366,7 @@ class DocumentSession:
             ]
             if display_name and display_name != self.doc_name:
                 self.origin_path = ""
+                self.origin_stamp = None
                 self.save_stamp = None
                 self.doc_name = display_name
             if info.get("bookmarks"):
@@ -812,6 +818,7 @@ class DocumentSession:
                 self._clean_layout = self._layout()
                 self.untitled = False
                 self.origin_path = str(Path(output_path).resolve())
+                self.origin_stamp = self.file_stamp(output_path)
                 self.doc_name = Path(output_path).name
         return result
 

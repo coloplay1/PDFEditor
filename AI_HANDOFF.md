@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-21（台灣）。前一版為 [v0.9.20](releases/RELEASE-0.9.20.md)，本次版本為 [v0.9.21](releases/RELEASE-0.9.21.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-21（台灣）。前一版為 [v0.9.21](releases/RELEASE-0.9.21.md)，本次版本為 [v0.9.22](releases/RELEASE-0.9.22.md)。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.21) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.21 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.21) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.22) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v0.9.22 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.22) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -29,10 +29,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v0.9.19](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.19) 已由 [PR #25](https://github.com/coloplay1/PDFEditor/pull/25) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50719726092)。
 - [v0.9.20](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.20) 已由 [PR #26](https://github.com/coloplay1/PDFEditor/pull/26) 合併發布，兩個 Windows 檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50727195771)。本輪推出 [v0.9.21](releases/RELEASE-0.9.21.md)。
 
+- [v0.9.21](https://github.com/coloplay1/PDFEditor/releases/tag/v0.9.21) 已經由 [PR #27](https://github.com/coloplay1/PDFEditor/pull/27) 合併，Windows 建置及回下載驗證通過。
+
 ## 接下來怎麼做
 
-1. 先查上方 v0.9.21 下載頁與 Windows 建置最後一步，確認兩個檔案均通過回下載驗證；若已成功，不要再次推送同版本。
-2. 在 Windows 10／11 實機驗證 v0.9.21：由首頁／所有工具／右側工具列開啟「多檔批次處理中心」，測試多選檔案、選擇資料夾（含子資料夾）、指定本機輸出資料夾與 ZIP 打包，以及浮水印「取消並清空」重開空白與先套文字再疊圖片共存。
+1. 查詢 [v0.9.22 PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v0.9.22) 和 Actions，尚未取得發布指示前保留 PR。合併前核對 main 與測試提交。若已發布，不重複推送。
+2. Windows 實機驗收微軟注音與第三方輸入法。先在中文模式點開啟密碼，再切到權限密碼、浮水印文字，測試預設英數、手動中文及離開欄位恢復。再用橫向及直向混合文件測試批次圖文、紙張和頁碼。
 3. 以同一台電腦和相同測試 PDF，持續追查長時間使用的記憶體、安裝檔案、更新下載、工作暫存與復原草稿佔用，朝 v1.0 穩定版驗收邁進。
 
 ## 程式位置與限制
@@ -48,6 +50,15 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程（預設 40 步，可在進階調整 40／10／1）及 PNG 快取（預設 80 張／64 MiB，省記憶體模式 20 張／16 MiB），切換時清前一分頁快取；`editor_ops.py` 提供 `unload_ocr_engine()` 釋放 OCR 模型。 |
 | 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。異常退出殘留仍待評估。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v0.9.22 批次預覽、密碼輸入與分頁管理
+
+- 開啟本機文件時，`open_in_new_tab` 比對實際路徑。已解鎖文件還會比對開啟時的檔案時間、大小與識別碼。只啟用仍開啟的分頁，未新增密碼快取。`origin_stamp` 不授權覆寫檔案。檔案總管、最近開啟、原生選檔和取得路徑的拖放共用此流程。僅收到檔案內容時無法判別路徑，不依檔名合併。
+- 分頁列先縮短檔名，擠不下才顯示箭頭。搜尋入口在「＋」旁，支援 Ctrl+Shift+A。已以合成文件測試切回已解鎖分頁、保留變更、同名異路徑、檔案替換、關閉後重開、分頁捲動及鍵盤搜尋。Windows 實機請再驗收檔案總管連續雙擊與觸控板橫向捲動。
+
+- `batch_preview.js` 管理選取、翻頁縮放、即時預覽和已輸出成品。單檔及批次共用 `appendWatermarkLayer`。批次佇列不佔用閱讀器分頁。`/api/batch/preview` 透過佇列 ID 取得單頁，不接受任意路徑。輸出為 ZIP 時只暫時解開所選成品。
+- `password_input.py` 依 Windows 桌面視窗焦點控制輸入法，`/api/password-focus` 只傳布林值。無法切換時保留原本輸入方式。未變更加密方式或密碼內容。
+- Linux 合成文件測試涵蓋批次切檔、縮圖、翻頁、拖曳位置和輸出取樣、頁碼、ZIP 與指定資料夾、受保護檔案和輸入法模擬。檢視 960 × 620、1320 × 860 及 1920 × 1080 排版。尚待 Windows 實機確認。
 
 ## v0.9.21 多檔批次處理中心與浮水印清空／疊加修正
 

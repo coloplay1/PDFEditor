@@ -1,0 +1,270 @@
+/* Batch preview owns no editor tabs. Only the selected page is kept at full resolution. */
+window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOptions, appendWatermarkLayer, syncBatchWatermarkReadouts }) {
+  const $ = id => document.getElementById(id);
+  const viewport = $("batch-viewport"), sheet = $("batch-sheet"), image = $("batch-page-image");
+  const layers = $("batch-layers"), message = $("batch-message"), hint = $("batch-hint");
+  const resultButton = document.querySelector('[data-batch-mode="result"]');
+  const pages = new Map();
+  let item = null, page = 1, zoom = 1, mode = "preview", size = null;
+  let request = null, url = "", resultJob = "", frame = 0;
+
+  const thumbnails = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const img = entry.target;
+      if (entry.isIntersecting && img.isConnected && state.centerView === "batch") {
+        img.src = "/api/batch/preview?" + new URLSearchParams({ id: img.dataset.id, thumb: 1, token: BOOT.token });
+      } else img.removeAttribute("src");
+    }
+  }, { root: $("batch-file-scroll"), rootMargin: "80px" });
+
+  function release() {
+    request?.abort();
+    request = null;
+    if (url) URL.revokeObjectURL(url);
+    url = "";
+    size = null;
+    sheet.classList.add("hidden");
+    image.removeAttribute("src");
+    layers.replaceChildren();
+    hint.textContent = "";
+  }
+
+  function controls() {
+    $("batch-page").value = page;
+    $("batch-total").textContent = "/ " + (item?.page_count || "—");
+    $("batch-prev").disabled = page <= 1;
+    $("batch-next").disabled = page >= (item?.page_count || 0);
+    $("batch-page").disabled = !item?.page_count;
+    $("batch-fit").textContent = zoom === 1 ? "整頁" : Math.round(zoom * 100) + "%";
+    $("batch-minus").disabled = !size || zoom <= 0.5;
+    $("batch-plus").disabled = !size || zoom >= 4;
+    resultButton.classList.toggle("hidden", !resultJob);
+    document.querySelectorAll("[data-batch-mode]").forEach(btn => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.batchMode === mode));
+    });
+  }
+
+  function watermark(opts) {
+    const text = opts.text.trim();
+    const hasImage = Boolean(opts.image_base64);
+    const common = {
+      opacity: opts.opacity, angle: opts.angle, tiled: opts.tiled, color: opts.color,
+      fontSize: opts.font_size, imgScale: opts.image_scale, wmText: text,
+      fontFamily: window.FoldPDFEditor.getCssFontFamily(opts.font_id), imageUrl: bState.wmImageUrl,
+    };
+    function draw(type, separate) {
+      const layer = separate ? { x: opts.image_pos_x, y: opts.image_pos_y } : { x: opts.pos_x, y: opts.pos_y };
+      appendWatermarkLayer(layers, size, { ...common, type, layer, onMove(pos) {
+        if (separate) {
+          bState.imagePosition = { ...pos };
+          $("batch-wm-image-position").value = "custom";
+        } else {
+          bState.wmPosX = pos.x;
+          bState.wmPosY = pos.y;
+          syncBatchWatermarkReadouts();
+        }
+      }});
+    }
+    if (hasImage) draw("image", opts.wm_type === "both");
+    if (text) draw("text", false);
+    if (opts.wm_type !== "image" && !text) return "輸入文字即可預覽";
+    if (opts.wm_type !== "text" && !hasImage) return "選擇圖片即可預覽";
+    return opts.tiled ? "全頁平鋪" : "可拖曳浮水印調整位置";
+  }
+
+  function headerFooter(opts) {
+    const { width, height } = size;
+    const margin = Math.max(8, Math.min(opts.margin_pt, Math.min(width, height) * 0.35));
+    const font = Math.max(6, Math.min(opts.font_size, 48));
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", [0, 0, width, height].join(" "));
+    svg.style.fontFamily = window.FoldPDFEditor.getCssFontFamily(opts.font_id);
+    svg.style.fontSize = font + "px";
+    svg.setAttribute("fill", opts.color);
+    for (const [side, y] of [["header", margin + font * 0.72], ["footer", height - margin]]) {
+      for (const [field, anchor, x] of [["left", "start", margin], ["center", "middle", width/2], ["right", "end", width-margin]]) {
+        const value = opts[side + "_" + field];
+        if (!value) continue;
+        const label = document.createElementNS(ns, "text");
+        label.setAttribute("x", x);
+        label.setAttribute("y", y);
+        label.setAttribute("text-anchor", anchor);
+        label.textContent = value.replaceAll("{n}", opts.start_number + page - 1).replaceAll("{total}", item.page_count);
+        svg.append(label);
+      }
+    }
+    layers.append(svg);
+    return "每份文件獨立編頁";
+  }
+
+  function paint() {
+    if (!size || !item || !viewport.clientWidth) return;
+    const op = mode === "preview" ? bState.operation : "";
+    const opts = op ? collectOperationOptions() : {};
+    let { width, height } = size;
+    layers.replaceChildren();
+    image.removeAttribute("style");
+    let label = mode === "result" ? "已輸出的 PDF" : "原稿";
+    if (op === "resize") {
+      const [a, b] = BOOT.paperSizes[opts.target_size];
+      const wide = opts.orientation === "landscape" || (opts.orientation === "auto" && width > height);
+      width = wide ? Math.max(a,b) : Math.min(a,b);
+      height = wide ? Math.min(a,b) : Math.max(a,b);
+      const margin = Math.max(0, opts.margin_mm) * 72 / 25.4;
+      const scale = Math.min((width-2*margin)/size.width, (height-2*margin)/size.height);
+      if (scale <= 0) {
+        image.style.visibility = "hidden";
+        label = "留白超出紙張範圍";
+      } else {
+        image.style.width = 100 * size.width * scale / width + "%";
+        image.style.height = 100 * size.height * scale / height + "%";
+        image.style.margin = "auto";
+        label = $("batch-rs-size").selectedOptions[0].textContent;
+      }
+    }
+    const fit = Math.max(0.01, Math.min((viewport.clientWidth - 32)/width, (viewport.clientHeight - 32)/height));
+    sheet.style.width = width * fit * zoom + "px";
+    sheet.style.height = height * fit * zoom + "px";
+    if (op === "watermark") label = watermark(opts);
+    if (op === "header_footer") label = headerFooter(opts);
+    if (op === "compress") label = "原稿 · 處理完成後可查看成品";
+    if (op === "to_images") label = opts.format.toUpperCase() + " · " + opts.dpi + " DPI · 約 " +
+      Math.round(width*opts.dpi/72) + " × " + Math.round(height*opts.dpi/72) + " px";
+    if (op === "protect") {
+      const allow = ["列印", "複製", "修改"].filter((_, i) => [opts.allow_print, opts.allow_copy, opts.allow_modify][i]);
+      label = "原稿 · " + (allow.length ? "允許" + allow.join("、") : "限制列印、複製及修改");
+    }
+    hint.textContent = label;
+  }
+
+  function schedule() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; paint(); });
+  }
+
+  async function load() {
+    release();
+    controls();
+    if (!item) return;
+    message.classList.remove("hidden");
+    if (!item.page_count) {
+      message.textContent = item.encrypted ? "這份 PDF 受密碼保護，請先解鎖再加入。" : "無法讀取這份 PDF，請檢查檔案。";
+      return;
+    }
+    message.textContent = "載入預覽中…";
+    const controller = request = new AbortController();
+    const q = new URLSearchParams({ id: item.id, page });
+    if (mode === "result") q.set("job", resultJob);
+    let next = "";
+    try {
+      const res = await fetch("/api/batch/preview?" + q, {
+        signal: controller.signal, headers: { "X-FoldPDF-Token": BOOT.token },
+      });
+      if (!res.ok) throw new Error((await res.json()).error);
+      const dimensions = { width: Number(res.headers.get("X-Page-Width")), height: Number(res.headers.get("X-Page-Height")) };
+      next = URL.createObjectURL(await res.blob());
+      const decoded = new Image();
+      decoded.src = next;
+      await decoded.decode();
+      if (controller !== request) return;
+      url = next;
+      image.src = url;
+      size = dimensions;
+      message.classList.add("hidden");
+      sheet.classList.remove("hidden");
+      controls();
+      paint();
+      viewport.scrollTo(0, 0);
+    } catch (err) {
+      if (controller === request) message.textContent = err.message || "無法載入預覽";
+    } finally {
+      if (next && next !== url) URL.revokeObjectURL(next);
+    }
+  }
+
+  function select(selected) {
+    const changed = selected?.id !== item?.id;
+    item = selected;
+    if (changed) {
+      page = pages.get(item?.id) || 1;
+      zoom = 1;
+    }
+    $("batch-current").textContent = item?.name || "";
+    for (const row of $("batch-file-tbody").rows) {
+      const active = row.dataset.id === item?.id;
+      row.classList.toggle("selected", active);
+      row.querySelector(".batch-file-select").setAttribute("aria-pressed", String(active));
+    }
+    const job = bState.job, previous = resultJob;
+    resultJob = job && job.status !== "running" && !["protect", "to_images"].includes(job.operation) &&
+      job.items.some(row => row.id === item?.id && row.status === "done") ? job.job_id : "";
+    if (mode === "result" && !resultJob) mode = "preview";
+    if (changed || (previous !== resultJob && (mode === "result" || !resultJob))) load();
+    else controls();
+  }
+
+  function sync() {
+    if (state.centerView !== "batch") return;
+    const ids = new Set(bState.queue.map(row => row.id));
+    for (const id of pages.keys()) if (!ids.has(id)) pages.delete(id);
+    if (!ids.size) mode = "preview";
+    $("batch-preview").classList.toggle("hidden", !ids.size);
+    select(bState.queue.find(row => row.id === item?.id) || bState.queue[0]);
+  }
+
+  function setMode(next) {
+    if (mode === next) return;
+    const reload = mode === "result" || next === "result";
+    mode = next;
+    if (reload) load();
+    else { controls(); schedule(); }
+  }
+
+  function go(n) {
+    if (!item?.page_count) return;
+    n = Math.max(1, Math.min(item.page_count, Math.trunc(n) || page));
+    $("batch-page").value = n;
+    if (n === page) return;
+    page = n;
+    pages.set(item.id, n);
+    load();
+  }
+
+  function magnify(factor) {
+    zoom = factor ? Math.max(0.5, Math.min(4, zoom * factor)) : 1;
+    controls();
+    paint();
+  }
+
+  $("batch-prev").onclick = () => go(page - 1);
+  $("batch-next").onclick = () => go(page + 1);
+  $("batch-page").onchange = ev => go(Number(ev.target.value));
+  $("batch-page").onkeydown = ev => { if (ev.key === "Enter") ev.target.blur(); };
+  $("batch-plus").onclick = () => magnify(1.25);
+  $("batch-minus").onclick = () => magnify(0.8);
+  $("batch-fit").onclick = () => magnify(0);
+  document.querySelectorAll("[data-batch-mode]").forEach(btn => {
+    btn.onclick = () => setMode(btn.dataset.batchMode);
+  });
+  const update = () => { if (mode !== "preview") setMode("preview"); else schedule(); };
+  $("drawer-batch").addEventListener("input", ev => {
+    if (ev.target.closest(".batch-op-panel")) update();
+  });
+  $("drawer-batch").addEventListener("change", ev => {
+    if (ev.target.id === "batch-op-select" || ev.target.closest(".batch-op-panel")) update();
+  });
+  new ResizeObserver(schedule).observe(viewport);
+  return {
+    sync, select, update, thumbnails,
+    close() {
+      release();
+      pages.clear();
+      thumbnails.disconnect();
+      item = null;
+      mode = "preview";
+      resultJob = "";
+      $("batch-file-tbody").replaceChildren();
+    },
+  };
+};

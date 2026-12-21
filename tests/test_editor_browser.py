@@ -1103,6 +1103,37 @@ def test_new_tab_button_and_shortcuts():
             tabs.first.click()
             expect(loc("#doc-tabs-strip .active .doc-tab-title")).to_have_text("未命名文件.pdf")
             assert first is server.app_state.session
+            left, right = loc("#tab-scroll-left"), loc("#tab-scroll-right")
+            expect(left).to_be_disabled()
+            expect(right).to_be_enabled()
+            right.click()
+            expect(left).to_be_enabled()
+            expect(tabs.first).not_to_be_in_viewport(ratio=0.99)
+            left.click()
+            expect(tabs.first).to_be_in_viewport(ratio=0.99)
+            loc("#tab-search-button").click()
+            query = loc("#tab-query")
+            expect(query).to_be_focused()
+            page.mouse.click(15, 150)
+            expect(loc("#tab-search")).to_be_hidden()
+            loc("#tab-search-button").click()
+            query.fill("nothing")
+            expect(loc("#tab-results")).to_contain_text("找不到相符")
+            query.fill("(6)")
+            expect(loc("#tab-results button")).to_have_count(1)
+            query.press("Enter")
+            expect(loc("#tab-search")).to_be_hidden()
+            expect(tabs.last).to_have_class(re.compile("active"))
+            expect(tabs.last).to_be_in_viewport(ratio=0.99)
+            page.keyboard.press("Control+Shift+a")
+            expect(query).to_have_value("")
+            query.press("ArrowDown")
+            page.keyboard.press("Enter")
+            expect(tabs.first).to_have_class(re.compile("active"))
+            expect(tabs.first).to_be_in_viewport(ratio=0.99)
+            page.set_viewport_size({"width": 1600, "height": 720})
+            expect(left).to_be_hidden()
+            expect(right).to_be_hidden()
             browser.close()
     finally:
         server.stop()
@@ -3442,6 +3473,126 @@ def test_explorer_encrypted_startup_and_ipc(tmp_path):
             expect(page.locator("#password-modal")).to_be_hidden()
             assert app.session.doc_name == third.name and len(app.tabs) == 2
             assert app.tabs[original].doc_name == first.name and not app.pending_unlocks
+            response = page.request.post(
+                base + "api/ipc/enqueue", headers={"X-FoldPDF-Token": app.token},
+                data={"mode": "open", "paths": [str(first)]},
+            )
+            assert response.ok and response.json()["document"]["already_open"]
+            expect(page.locator("#doc-tabs-strip .active")).to_contain_text(first.name)
+            expect(page.locator("#doc-tabs-strip .doc-tab")).to_have_count(2)
+            expect(page.locator("#password-modal")).to_be_hidden()
+            assert app.active_tab_id == original and not app.pending_unlocks
+            page.click("#doc-tabs-strip .active .tab-close")
+            if page.locator("#btn-close-tab-confirm").is_visible():
+                page.click("#btn-close-tab-confirm")
+            expect(page.locator("#doc-tabs-strip .doc-tab")).to_have_count(1)
+            response = page.request.post(
+                base + "api/ipc/enqueue", headers={"X-FoldPDF-Token": app.token},
+                data={"mode": "open", "paths": [str(first)]},
+            )
+            assert response.ok and response.json()["password_required"]
+            expect(password).to_be_visible()
+            expect(password).to_have_value("")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_batch_preview_controls_and_password_focus(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from PIL import Image
+
+    docs = []
+    for title, size in [("portrait", (420, 560)), ("landscape", (700, 440))]:
+        doc = tmp_path / (title + ".pdf")
+        c = Canvas(str(doc), pagesize=size)
+        for n in range(2):
+            c.drawString(30, 320, f"{title} {n}")
+            c.showPage()
+        c.save()
+        docs.append(doc)
+    mark = tmp_path / "logo.png"
+    Image.new("RGB", (150, 100), "red").save(mark)
+    server = FoldPDFServer()
+    focus_events = []
+    server.app_state.native_dialogs["password_focus"] = focus_events.append
+    server.app_state.open_in_new_tab(docs[0])
+    server.app_state.batch_manager.add_paths(docs)
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.set_default_timeout(9000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(url)
+            loc = page.locator
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            sheet = loc("#batch-sheet")
+            expect(sheet).to_be_visible()
+            expect(loc("#batch-current")).to_have_text("portrait.pdf")
+            expect(loc("#batch-layers .wm-live-item")).to_have_count(0)
+            assert sheet.bounding_box()["height"] > sheet.bounding_box()["width"]
+            loc(".batch-file-select").nth(1).click()
+            page.click("#batch-next")
+            expect(sheet).to_be_visible()
+            assert sheet.bounding_box()["height"] < sheet.bounding_box()["width"]
+            loc("#batch-op-select").select_option("header_footer")
+            loc("#batch-hf-start").fill("10")
+            expect(loc("#batch-layers text")).to_have_text("第 11 頁 / 共 2 頁")
+            page.click('[data-batch-mode="original"]')
+            expect(loc("#batch-layers text")).to_have_count(0)
+            page.click('[data-batch-mode="preview"]')
+            expect(loc("#batch-layers text")).to_have_count(1)
+            page.click("#batch-plus")
+            expect(loc("#batch-fit")).to_have_text("125%")
+            page.click("#batch-fit")
+            loc("#batch-op-select").select_option("watermark")
+            page.click('input[name="batch-wm-type"][value="both"]')
+            loc("#batch-wm-text").fill("DRAFT")
+            loc("#input-batch-wm-image").set_input_files(str(mark))
+            loc("#batch-wm-opacity").fill("0.9")
+            loc("#batch-wm-angle").fill("0")
+            expect(loc("#batch-layers .wm-live-item")).to_have_count(2)
+            expect(loc("#batch-layers img")).to_be_visible()
+            box = sheet.bounding_box()
+            for layer, x, y in [("image", 0.7, 0.25), ("text", 0.3, 0.8)]:
+                node = loc(f'#batch-layers [data-layer="{layer}"] .wm-live-item')
+                node.hover()  # Wait for the next animation frame's overlay to settle.
+                page.mouse.down()
+                page.mouse.move(box["x"] + box["width"]*x, box["y"] + box["height"]*y, steps=4)
+                page.mouse.up()
+            with page.expect_request("**/api/batch/start") as start:
+                page.click("#btn-batch-run")
+            options = start.value.post_data_json["options"]
+            assert (options["image_pos_x"], options["image_pos_y"]) == pytest.approx((0.7, 0.25), abs=0.02)
+            assert (options["pos_x"], options["pos_y"]) == pytest.approx((0.3, 0.8), abs=0.02)
+            page.click('[data-batch-mode="result"]')
+            expect(sheet).to_be_visible()
+            expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
+            assert loc("#batch-page-image").evaluate("""img => {
+                const ctx = document.createElement('canvas').getContext('2d');
+                ctx.drawImage(img, 0, 0, 200, 100);
+                return ctx.getImageData(140, 25, 1, 1).data[1] < 80;
+            }""")
+            page.set_viewport_size({"width": 960, "height": 620})
+            loc("#batch-op-select").select_option("protect")
+            expect(loc("#batch-hint")).to_contain_text("原稿")
+            expect(loc(".secret-input[lang=en]")).to_have_count(6)
+            with page.expect_response("**/api/password-focus"):
+                loc("#batch-sec-user-pw").fill("Abc123!測試")
+            expect(loc("#batch-sec-user-pw")).to_have_value("Abc123!測試")
+            with page.expect_response("**/api/password-focus"):
+                loc("#batch-sec-user-pw").blur()
+            assert focus_events == [True, False]
+            assert sheet.bounding_box()["width"] > 200
+            page.click("#btn-batch-exit")
+            expect(loc("#stage-reader")).to_be_visible()
+            assert not loc("#batch-page-image").get_attribute("src")
+            assert len(server.app_state.tabs) == 1
+            assert not errors
             browser.close()
     finally:
         server.stop()
