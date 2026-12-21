@@ -80,7 +80,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.22</span>
+        <span class="muted" id="app-version">v0.9.23</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -1007,9 +1007,9 @@
             <!-- Drawer: Multi-File Batch Processing Center -->
             <div class="drawer-section" id="drawer-batch">
               <div class="sub-card">
-                <h4>1. 選擇批次作業</h4>
-                <div class="form-field" style="margin-bottom:0;">
-                  <label for="batch-op-select">處理項目</label>
+                <h4>1. 選擇批次作業（可複選多項一次串接）</h4>
+                <div class="form-field" style="margin-bottom:8px;">
+                  <label for="batch-op-select">目前設定面板</label>
                   <select id="batch-op-select">
                     <option value="watermark" selected>批次加浮水印（文字／圖片）</option>
                     <option value="header_footer">批次加頁碼／頁首頁尾</option>
@@ -1019,6 +1019,15 @@
                     <option value="to_images">批次轉存圖片（PNG／JPG）</option>
                   </select>
                 </div>
+                <div class="batch-pipeline-grid" id="batch-pipeline-checks" role="group" aria-label="勾選要串接執行的批次項目">
+                  <label class="batch-pipe-chip"><input type="checkbox" data-batch-pipe="resize" /><span>① 統一尺寸</span></label>
+                  <label class="batch-pipe-chip is-checked"><input type="checkbox" data-batch-pipe="watermark" checked /><span>② 浮水印</span></label>
+                  <label class="batch-pipe-chip"><input type="checkbox" data-batch-pipe="header_footer" /><span>③ 頁碼頁首尾</span></label>
+                  <label class="batch-pipe-chip"><input type="checkbox" data-batch-pipe="compress" /><span>④ 壓縮</span></label>
+                  <label class="batch-pipe-chip"><input type="checkbox" data-batch-pipe="protect" /><span>⑤ 密碼保護</span></label>
+                  <label class="batch-pipe-chip"><input type="checkbox" data-batch-pipe="to_images" /><span>⑥ 轉存圖片</span></label>
+                </div>
+                <div class="batch-pipeline-summary muted hidden" id="batch-pipeline-summary"></div>
               </div>
 
               <!-- Op 1: Watermark -->
@@ -1055,7 +1064,7 @@
                     <span class="muted" id="batch-wm-img-label">尚未選擇圖片</span>
                   </div>
                   <div class="form-field wm-slider-field">
-                    <div class="wm-slider-head"><label for="batch-wm-img-scale">寬度比例</label><strong id="batch-wm-img-scale-val">35%</strong></div>
+                    <div class="wm-slider-head"><label for="batch-wm-img-scale">圖片大小（短邊比例）</label><strong id="batch-wm-img-scale-val">35%</strong></div>
                     <input type="range" id="batch-wm-img-scale" value="0.35" step="0.01" min="0.08" max="0.90" />
                   </div>
                 </div>
@@ -1064,8 +1073,8 @@
                   <input type="range" id="batch-wm-opacity" value="0.25" step="0.01" min="0.05" max="1.0" />
                 </div>
                 <div class="form-field wm-slider-field">
-                  <div class="wm-slider-head"><label for="batch-wm-angle">旋轉角度</label><strong id="batch-wm-angle-val">35°</strong></div>
-                  <input type="range" id="batch-wm-angle" value="35" min="-180" max="180" step="1" />
+                  <div class="wm-slider-head"><label for="batch-wm-angle">旋轉角度</label><strong id="batch-wm-angle-val">0°</strong></div>
+                  <input type="range" id="batch-wm-angle" value="0" min="-180" max="180" step="1" />
                 </div>
                 <div class="form-field hidden" id="batch-wm-both-position">
                   <label for="batch-wm-image-position">圖片位置（下方九宮格調整文字）</label>
@@ -1203,6 +1212,10 @@
                 </div>
               </div>
 
+              <div class="btn-row" style="margin:-4px 0 10px;">
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-reset-current" style="flex:1;">取消並清空此項設定</button>
+              </div>
+
               <!-- Step 3: Output Controls -->
               <div class="sub-card">
                 <h4>3. 輸出設定（絕不覆蓋原檔）</h4>
@@ -1261,7 +1274,7 @@
                   <span class="muted" id="wm-image-label">尚未選擇圖片</span>
                 </div>
                 <div class="form-field wm-slider-field">
-                  <div class="wm-slider-head"><label for="wm-img-scale">寬度比例</label><strong id="wm-img-scale-val">35%</strong></div>
+                  <div class="wm-slider-head"><label for="wm-img-scale">圖片大小（短邊比例）</label><strong id="wm-img-scale-val">35%</strong></div>
                   <input type="range" id="wm-img-scale" value="0.35" step="0.01" min="0.08" max="0.90" />
                 </div>
                 <div class="form-field wm-slider-field">

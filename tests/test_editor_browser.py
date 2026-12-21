@@ -3596,3 +3596,121 @@ def test_batch_preview_controls_and_password_focus(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_batch_pipeline_short_edge_preview_and_per_item_cancel(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from PIL import Image
+
+    portrait_doc = tmp_path / "a4_portrait.pdf"
+    landscape_doc = tmp_path / "a4_landscape.pdf"
+    for path, size, label in [
+        (portrait_doc, (595.28, 841.89), "Portrait A4"),
+        (landscape_doc, (841.89, 595.28), "Landscape A4"),
+    ]:
+        c = Canvas(str(path), pagesize=size)
+        c.drawString(48, size[1] - 72, label)
+        c.showPage()
+        c.save()
+
+    logo = tmp_path / "logo_short_edge.png"
+    Image.new("RGBA", (160, 80), (0, 184, 165, 255)).save(logo)
+
+    server = FoldPDFServer()
+    server.app_state.batch_manager.add_paths([portrait_doc, landscape_doc])
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1360, "height": 860})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(url)
+            loc = page.locator
+
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            sheet = loc("#batch-sheet")
+            expect(sheet).to_be_visible()
+
+            # 1. Batch watermark default rotation angle is 0°
+            expect(loc("#batch-wm-angle")).to_have_value("0")
+            expect(loc("#batch-wm-angle-val")).to_have_text("0°")
+
+            # 2. Image watermark scales identically against page short edge on portrait vs landscape A4
+            page.click('input[name="batch-wm-type"][value="image"]')
+            loc("#input-batch-wm-image").set_input_files(str(logo))
+            wm_item = loc('#batch-layers [data-layer="image"] .wm-live-item')
+            expect(wm_item).to_be_visible()
+            p_sheet = sheet.bounding_box()
+            p_logo = wm_item.bounding_box()
+            p_ratio = p_logo["width"] / min(p_sheet["width"], p_sheet["height"])
+
+            loc(".batch-file-select").nth(1).click()
+            expect(loc("#batch-current")).to_have_text("a4_landscape.pdf")
+            expect(wm_item).to_be_visible()
+            l_sheet = sheet.bounding_box()
+            l_logo = wm_item.bounding_box()
+            l_ratio = l_logo["width"] / min(l_sheet["width"], l_sheet["height"])
+            assert p_ratio == pytest.approx(0.35, abs=0.02)
+            assert l_ratio == pytest.approx(0.35, abs=0.02)
+            assert abs(p_ratio - l_ratio) < 0.02
+
+            # 3. Enable multi-step pipeline: resize (A4 portrait) + watermark (text) + header_footer + compress
+            page.click('input[name="batch-wm-type"][value="text"]')
+            loc("#batch-wm-text").fill("STACK-WM")
+            loc('input[data-batch-pipe="resize"]').check()
+            loc("#batch-rs-orient").select_option("portrait")
+            loc('input[data-batch-pipe="header_footer"]').check()
+            loc('input[data-batch-pipe="compress"]').check()
+
+            expect(loc("#batch-pipeline-summary")).to_contain_text("統一尺寸 → 浮水印 → 頁碼頁首尾 → 壓縮")
+            expect(loc("#batch-suffix")).to_have_value("_批次處理")
+            expect(loc("#batch-layers .wm-live-item")).to_have_count(1)
+            expect(loc("#batch-layers text")).to_have_count(1)
+            # Resized landscape doc previews as portrait A4 sheet
+            resized_box = sheet.bounding_box()
+            assert resized_box["height"] > resized_box["width"]
+
+            # 4. Mutual exclusion between protect and to_images
+            loc('input[data-batch-pipe="protect"]').check()
+            expect(loc('input[data-batch-pipe="protect"]')).to_be_checked()
+            loc('input[data-batch-pipe="to_images"]').check()
+            expect(loc('input[data-batch-pipe="to_images"]')).to_be_checked()
+            expect(loc('input[data-batch-pipe="protect"]')).not_to_be_checked()
+            loc('input[data-batch-pipe="to_images"]').uncheck()
+
+            # 5. Per-operation cancel & clear keeps file queue and other enabled steps intact
+            loc("#batch-op-select").select_option("header_footer")
+            page.click("#btn-batch-reset-current")
+            expect(loc('input[data-batch-pipe="header_footer"]')).not_to_be_checked()
+            expect(loc("#batch-hf-fc")).to_have_value("")
+            expect(loc("#batch-layers text")).to_have_count(0)
+            expect(loc("#batch-layers .wm-live-item")).to_have_count(1)
+            expect(loc("#batch-file-tbody tr")).to_have_count(2)
+
+            # Re-enable header_footer via quick preset
+            loc("#batch-op-select").select_option("header_footer")
+            loc('[data-batch-hf-preset="P.{n}"]').click()
+            expect(loc('input[data-batch-pipe="header_footer"]')).to_be_checked()
+            expect(loc("#batch-layers text")).to_have_text("P.1")
+
+            # 6. Run pipeline job & verify payload + result inspection
+            with page.expect_request("**/api/batch/start") as start_req:
+                page.click("#btn-batch-run")
+            payload = start_req.value.post_data_json
+            assert payload["operation"] == "pipeline"
+            assert [s["operation"] for s in payload["steps"]] == ["resize", "watermark", "header_footer", "compress"]
+
+            expect(loc("#batch-progress-title")).to_contain_text("完成", timeout=15000)
+            result_btn = loc('[data-batch-mode="result"]')
+            expect(result_btn).to_be_visible()
+            result_btn.click()
+            expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
+            out_box = sheet.bounding_box()
+            assert out_box["height"] > out_box["width"]
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()

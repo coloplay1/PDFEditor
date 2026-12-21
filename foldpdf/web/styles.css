@@ -4086,3 +4086,51 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   background: rgba(100, 116, 139, 0.18);
   color: var(--text-muted);
 }
+
+.batch-pipeline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.batch-pipe-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+.batch-pipe-chip:hover {
+  border-color: var(--brand-primary);
+}
+.batch-pipe-chip input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--brand-primary);
+  flex: none;
+}
+.batch-pipe-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.batch-pipe-chip.is-checked {
+  border-color: var(--brand-primary);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.batch-pipeline-summary {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  font-size: 11px;
+  line-height: 1.45;
+}

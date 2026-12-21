@@ -1267,6 +1267,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             job = self.app_state.batch_manager.start_job(
                 operation=str(body.get("operation") or ""),
                 options=body.get("options") or {},
+                steps=body.get("steps") if "steps" in body else None,
                 output_dir=str(body.get("output_dir") or ""),
                 suffix=body.get("suffix"),
                 item_ids=body.get("item_ids") or None,

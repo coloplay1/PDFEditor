@@ -1,5 +1,5 @@
 /* Batch preview owns no editor tabs. Only the selected page is kept at full resolution. */
-window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOptions, appendWatermarkLayer, syncBatchWatermarkReadouts }) {
+window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOptions, getEnabledOperations, appendWatermarkLayer, syncBatchWatermarkReadouts }) {
   const $ = id => document.getElementById(id);
   const viewport = $("batch-viewport"), sheet = $("batch-sheet"), image = $("batch-page-image");
   const layers = $("batch-layers"), message = $("batch-message"), hint = $("batch-hint");
@@ -44,7 +44,8 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     });
   }
 
-  function watermark(opts) {
+  function watermark(opts, pageDim) {
+    const dim = pageDim || size;
     const text = opts.text.trim();
     const hasImage = Boolean(opts.image_base64);
     const common = {
@@ -54,7 +55,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     };
     function draw(type, separate) {
       const layer = separate ? { x: opts.image_pos_x, y: opts.image_pos_y } : { x: opts.pos_x, y: opts.pos_y };
-      appendWatermarkLayer(layers, size, { ...common, type, layer, onMove(pos) {
+      appendWatermarkLayer(layers, dim, { ...common, type, layer, onMove(pos) {
         if (separate) {
           bState.imagePosition = { ...pos };
           $("batch-wm-image-position").value = "custom";
@@ -72,8 +73,8 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     return opts.tiled ? "全頁平鋪" : "可拖曳浮水印調整位置";
   }
 
-  function headerFooter(opts) {
-    const { width, height } = size;
+  function headerFooter(opts, pageDim) {
+    const { width, height } = pageDim || size;
     const margin = Math.max(8, Math.min(opts.margin_pt, Math.min(width, height) * 0.35));
     const font = Math.max(6, Math.min(opts.font_size, 48));
     const ns = "http://www.w3.org/2000/svg";
@@ -100,42 +101,55 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
 
   function paint() {
     if (!size || !item || !viewport.clientWidth) return;
-    const op = mode === "preview" ? bState.operation : "";
-    const opts = op ? collectOperationOptions() : {};
+    const ops = mode === "preview"
+      ? (typeof getEnabledOperations === "function" ? getEnabledOperations() : (bState.operation ? [bState.operation] : []))
+      : [];
     let { width, height } = size;
     layers.replaceChildren();
     image.removeAttribute("style");
-    let label = mode === "result" ? "已輸出的 PDF" : "原稿";
-    if (op === "resize") {
-      const [a, b] = BOOT.paperSizes[opts.target_size];
-      const wide = opts.orientation === "landscape" || (opts.orientation === "auto" && width > height);
+    const hints = [];
+    if (mode === "result") {
+      hints.push("已輸出的 PDF");
+    } else if (mode === "original") {
+      hints.push("原稿");
+    } else if (!ops.length) {
+      hints.push("未勾選批次作業（原稿）");
+    } else if (ops.includes("resize")) {
+      const rOpts = collectOperationOptions("resize");
+      const [a, b] = BOOT.paperSizes[rOpts.target_size];
+      const wide = rOpts.orientation === "landscape" || (rOpts.orientation === "auto" && width > height);
       width = wide ? Math.max(a,b) : Math.min(a,b);
       height = wide ? Math.min(a,b) : Math.max(a,b);
-      const margin = Math.max(0, opts.margin_mm) * 72 / 25.4;
+      const margin = Math.max(0, rOpts.margin_mm) * 72 / 25.4;
       const scale = Math.min((width-2*margin)/size.width, (height-2*margin)/size.height);
       if (scale <= 0) {
         image.style.visibility = "hidden";
-        label = "留白超出紙張範圍";
+        hints.push("留白超出紙張範圍");
       } else {
         image.style.width = 100 * size.width * scale / width + "%";
         image.style.height = 100 * size.height * scale / height + "%";
         image.style.margin = "auto";
-        label = $("batch-rs-size").selectedOptions[0].textContent;
+        hints.push($("batch-rs-size").selectedOptions[0].textContent);
       }
     }
     const fit = Math.max(0.01, Math.min((viewport.clientWidth - 32)/width, (viewport.clientHeight - 32)/height));
     sheet.style.width = width * fit * zoom + "px";
     sheet.style.height = height * fit * zoom + "px";
-    if (op === "watermark") label = watermark(opts);
-    if (op === "header_footer") label = headerFooter(opts);
-    if (op === "compress") label = "原稿 · 處理完成後可查看成品";
-    if (op === "to_images") label = opts.format.toUpperCase() + " · " + opts.dpi + " DPI · 約 " +
-      Math.round(width*opts.dpi/72) + " × " + Math.round(height*opts.dpi/72) + " px";
-    if (op === "protect") {
-      const allow = ["列印", "複製", "修改"].filter((_, i) => [opts.allow_print, opts.allow_copy, opts.allow_modify][i]);
-      label = "原稿 · " + (allow.length ? "允許" + allow.join("、") : "限制列印、複製及修改");
+    const effDim = { width, height };
+    if (ops.includes("watermark")) hints.push(watermark(collectOperationOptions("watermark"), effDim));
+    if (ops.includes("header_footer")) hints.push(headerFooter(collectOperationOptions("header_footer"), effDim));
+    if (ops.includes("compress")) hints.push(ops.length === 1 ? "原稿 · 處理完成後可查看成品" : "壓縮最佳化");
+    if (ops.includes("to_images")) {
+      const iOpts = collectOperationOptions("to_images");
+      hints.push(iOpts.format.toUpperCase() + " · " + iOpts.dpi + " DPI · 約 " +
+        Math.round(width*iOpts.dpi/72) + " × " + Math.round(height*iOpts.dpi/72) + " px");
     }
-    hint.textContent = label;
+    if (ops.includes("protect")) {
+      const pOpts = collectOperationOptions("protect");
+      const allow = ["列印", "複製", "修改"].filter((_, i) => [pOpts.allow_print, pOpts.allow_copy, pOpts.allow_modify][i]);
+      hints.push((ops.length === 1 ? "原稿 · " : "加密 · ") + (allow.length ? "允許" + allow.join("、") : "限制列印、複製及修改"));
+    }
+    hint.textContent = hints.filter(Boolean).join(" ｜ ");
   }
 
   function schedule() {
@@ -197,7 +211,8 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       row.querySelector(".batch-file-select").setAttribute("aria-pressed", String(active));
     }
     const job = bState.job, previous = resultJob;
-    resultJob = job && job.status !== "running" && !["protect", "to_images"].includes(job.operation) &&
+    const hasPdfResult = job && (job.has_pdf_result ?? !["protect", "to_images"].includes(job.operation));
+    resultJob = job && job.status !== "running" && hasPdfResult &&
       job.items.some(row => row.id === item?.id && row.status === "done") ? job.job_id : "";
     if (mode === "result" && !resultJob) mode = "preview";
     if (changed || (previous !== resultJob && (mode === "result" || !resultJob))) load();
@@ -252,7 +267,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (ev.target.closest(".batch-op-panel")) update();
   });
   $("drawer-batch").addEventListener("change", ev => {
-    if (ev.target.id === "batch-op-select" || ev.target.closest(".batch-op-panel")) update();
+    if (ev.target.id === "batch-op-select" || ev.target.closest(".batch-op-panel") || ev.target.closest("#batch-pipeline-checks")) update();
   });
   new ResizeObserver(schedule).observe(viewport);
   return {
