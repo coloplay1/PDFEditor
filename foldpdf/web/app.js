@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.15",
+    version: "0.9.16",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -1128,32 +1128,86 @@
     }
   }
 
+  let activeBookmarkId = "";
+
+  function openBookmarkAddPanel(open = true) {
+    const panel = $("bm-add-panel");
+    const toggleBtn = $("btn-bm-toggle-add");
+    if (!panel || !toggleBtn) return;
+    if (!open || !state.doc.has_document) {
+      panel.classList.add("hidden");
+      toggleBtn.classList.remove("hidden");
+      return;
+    }
+    const curPage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
+    const pageInput = $("bm-new-page");
+    if (pageInput) {
+      pageInput.max = String(Math.max(1, state.doc.page_count || 1));
+      pageInput.value = String(curPage ? curPage.page_number : 1);
+    }
+    const titleInput = $("bm-new-title");
+    if (titleInput) titleInput.value = "";
+    toggleBtn.classList.add("hidden");
+    panel.classList.remove("hidden");
+    titleInput?.focus();
+  }
+
   async function addCurrentPageBookmark() {
     if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。");
     const input = $("bm-new-title");
+    const pageInput = $("bm-new-page");
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
-    const title = (input?.value || "").trim() || `第 ${curPage.page_number} 頁`;
+    let targetNum = parseInt(pageInput?.value || "", 10);
+    if (!Number.isFinite(targetNum) || targetNum < 1) targetNum = curPage ? curPage.page_number : 1;
+    targetNum = Math.max(1, Math.min(state.doc.page_count || 1, targetNum));
+    const targetPage = state.doc.pages[targetNum - 1] || curPage;
+    const title = (input?.value || "").trim() || `第 ${targetPage.page_number} 頁`;
     await mutateBookmark(
-      { action: "add", title, page_number: curPage.page_number, page_uid: curPage.uid, level: 0 },
+      { action: "add", title, page_number: targetPage.page_number, page_uid: targetPage.uid, level: 0 },
       `已新增書籤「${title}」`
     );
     if (input) input.value = "";
+    openBookmarkAddPanel(false);
+  }
+
+  function syncActiveBookmarkHighlight(pageNumber) {
+    const rows = Array.from(document.querySelectorAll("#bookmark-list .bm-row"));
+    if (!rows.length) return;
+    let chosenId = "";
+    if (activeBookmarkId) {
+      const hit = rows.find(
+        (r) => r.dataset.bookmarkId === activeBookmarkId && Number(r.dataset.pageNumber) === pageNumber
+      );
+      if (hit) chosenId = activeBookmarkId;
+    }
+    if (!chosenId) {
+      const firstMatch = rows.find((r) => Number(r.dataset.pageNumber) === pageNumber);
+      if (firstMatch) chosenId = firstMatch.dataset.bookmarkId || "";
+    }
+    rows.forEach((r) => {
+      const act = Boolean(chosenId) && r.dataset.bookmarkId === chosenId;
+      r.classList.toggle("is-active", act);
+      r.querySelector(".bookmark-item")?.classList.toggle("active", act);
+    });
   }
 
   function renderBookmarks() {
     const list = $("bookmark-list");
     const bookmarks = state.doc.bookmarks || [];
+    const toggleBtn = $("btn-bm-toggle-add");
     const addInput = $("bm-new-title");
     const addBtn = $("btn-bm-add");
+    if (toggleBtn) toggleBtn.disabled = !state.doc.has_document;
     if (addInput) addInput.disabled = !state.doc.has_document;
     if (addBtn) addBtn.disabled = !state.doc.has_document;
+    if (!state.doc.has_document) openBookmarkAddPanel(false);
     list.innerHTML = "";
     if (!state.doc.has_document) {
       list.innerHTML = '<div class="empty-hint">尚未開啟文件</div>';
       return;
     }
     if (!bookmarks.length) {
-      list.innerHTML = '<div class="empty-hint">尚無書籤，可於上方新增目前頁為書籤</div>';
+      list.innerHTML = '<div class="empty-hint">尚無書籤，可點上方「＋ 新增書籤」建立</div>';
       return;
     }
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
@@ -1163,40 +1217,31 @@
       const row = document.createElement("div");
       row.className = "bm-row";
       row.dataset.bookmarkId = bm.id || "";
+      row.dataset.bookmarkIndex = String(idx);
+      row.dataset.pageNumber = String(bm.page_number);
 
+      const level = Math.min(3, Math.max(0, bm.level || 0));
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "bookmark-item" + (bm.page_number === curNum ? " active" : "");
+      btn.className = "bookmark-item";
       btn.dataset.pageNumber = String(bm.page_number);
-      btn.style.paddingLeft = `${8 + Math.min(3, bm.level || 0) * 10}px`;
+      btn.style.paddingLeft = `${8 + level * 12}px`;
+      const levelMark = level > 0 ? '<span class="bm-level-mark" aria-hidden="true"></span>' : "";
       btn.innerHTML = `
-        <span class="bookmark-title" title="${escapeHtml(bm.title)}">${escapeHtml(bm.title)}</span>
+        ${levelMark}<span class="bookmark-title" title="${escapeHtml(bm.title)}（雙擊改名 · 長按拖曳排序 · 右鍵更多操作）">${escapeHtml(bm.title)}</span>
         <span class="bookmark-page">P.${bm.page_number}</span>
       `;
+
+      let suppressClick = false;
       btn.addEventListener("click", () => {
+        if (suppressClick) { suppressClick = false; return; }
+        activeBookmarkId = bm.id || "";
+        syncActiveBookmarkHighlight(bm.page_number);
         const target = state.doc.pages[bm.page_number - 1];
         if (target) {
           scrollToPageUid(target.uid, { smooth: true });
         }
       });
-
-      const actions = document.createElement("div");
-      actions.className = "bm-actions";
-
-      const makeAct = (label, titleText, extraClass, onClick, disabled = false) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "bm-act-btn" + (extraClass ? " " + extraClass : "");
-        b.textContent = label;
-        b.title = titleText;
-        b.setAttribute("aria-label", titleText);
-        b.disabled = disabled;
-        b.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          onClick();
-        });
-        return b;
-      };
 
       const startInlineRename = () => {
         const editRow = document.createElement("div");
@@ -1231,18 +1276,223 @@
         inp.select();
       };
 
-      actions.append(
-        makeAct("✎", "重新命名書籤", "", startInlineRename),
-        makeAct("↑", "上移書籤", "", () => mutateBookmark({ action: "move", id: bm.id, direction: "up" }), idx === 0),
-        makeAct("↓", "下移書籤", "", () => mutateBookmark({ action: "move", id: bm.id, direction: "down" }), idx === bookmarks.length - 1),
-        makeAct("⇤", "減少縮排", "", () => mutateBookmark({ action: "level", id: bm.id, delta: -1 }), (bm.level || 0) <= 0),
-        makeAct("⇥", "增加縮排（設為子書籤）", "", () => mutateBookmark({ action: "level", id: bm.id, delta: 1 }), (bm.level || 0) >= 3),
-        makeAct("✕", "刪除書籤", "danger", () => mutateBookmark({ action: "delete", id: bm.id }, `已刪除書籤「${bm.title}」`))
-      );
+      const startInlineSetPage = () => {
+        const editRow = document.createElement("div");
+        editRow.className = "bm-rename-row";
+        const lbl = document.createElement("span");
+        lbl.className = "bm-page-label";
+        lbl.textContent = "跳至第";
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.className = "bm-rename-input bm-page-input";
+        inp.min = "1";
+        inp.max = String(Math.max(1, state.doc.page_count || 1));
+        inp.value = String(bm.page_number);
+        inp.setAttribute("aria-label", "指定書籤目標頁碼");
+        const okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-primary btn-xs";
+        okBtn.textContent = "確定";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-ghost btn-xs";
+        cancelBtn.textContent = "取消";
+        const commit = () => {
+          const num = parseInt(inp.value, 10);
+          if (!Number.isFinite(num) || num < 1 || num > (state.doc.page_count || 1)) {
+            return toast(`請輸入 1 到 ${state.doc.page_count || 1} 之間的頁碼。`, "error");
+          }
+          mutateBookmark({ action: "set_page", id: bm.id, page_number: num }, `已將「${bm.title}」指向第 ${num} 頁`);
+        };
+        okBtn.addEventListener("click", commit);
+        cancelBtn.addEventListener("click", () => renderBookmarks());
+        inp.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") { ev.preventDefault(); commit(); }
+          else if (ev.key === "Escape") { ev.preventDefault(); renderBookmarks(); }
+        });
+        editRow.append(lbl, inp, okBtn, cancelBtn);
+        row.replaceChildren(editRow);
+        inp.focus();
+        inp.select();
+      };
 
-      row.append(btn, actions);
+      const openBookmarkMenu = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const menuEv = ev.clientX || ev.clientY
+          ? ev
+          : (() => {
+            const r = row.getBoundingClientRect();
+            return { clientX: r.right, clientY: r.bottom };
+          })();
+        showContextMenu(
+          menuEv,
+          bm.title,
+          [
+            { ico: "✎", label: "重新命名書籤", action: startInlineRename },
+            { ico: "#", label: `指定目標頁碼…（目前 P.${bm.page_number}）`, action: startInlineSetPage },
+            { sep: true },
+            {
+              ico: "⇥",
+              label: "設為子書籤（增加縮排）",
+              disabled: level >= 3,
+              action: () => mutateBookmark({ action: "level", id: bm.id, delta: 1 }),
+            },
+            {
+              ico: "⇤",
+              label: "移回上層（減少縮排）",
+              disabled: level <= 0,
+              action: () => mutateBookmark({ action: "level", id: bm.id, delta: -1 }),
+            },
+            {
+              ico: "↑",
+              label: "上移書籤",
+              disabled: idx === 0,
+              action: () => mutateBookmark({ action: "move", id: bm.id, direction: "up" }),
+            },
+            {
+              ico: "↓",
+              label: "下移書籤",
+              disabled: idx === bookmarks.length - 1,
+              action: () => mutateBookmark({ action: "move", id: bm.id, direction: "down" }),
+            },
+            { sep: true },
+            {
+              ico: "✕",
+              label: "刪除書籤",
+              danger: true,
+              action: () => mutateBookmark({ action: "delete", id: bm.id }, `已刪除書籤「${bm.title}」`),
+            },
+          ],
+          `第 ${bm.page_number} 頁`
+        );
+      };
+
+      btn.addEventListener("dblclick", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        startInlineRename();
+      });
+      row.addEventListener("contextmenu", openBookmarkMenu);
+
+      // Long-press / vertical drag to reorder bookmarks smoothly
+      btn.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0 || bookmarks.length < 2) return;
+        const startY = ev.clientY;
+        const startX = ev.clientX;
+        let dragging = false;
+        let targetIdx = idx;
+
+        const clearIndicators = () => {
+          list.querySelectorAll(".bm-row").forEach((el) => {
+            el.classList.remove("drop-before", "drop-after", "is-dragging");
+          });
+        };
+
+        const beginDrag = () => {
+          if (dragging) return;
+          dragging = true;
+          suppressClick = true;
+          row.classList.add("is-dragging");
+          try { btn.setPointerCapture(ev.pointerId); } catch (_) {}
+        };
+
+        const holdTimer = setTimeout(beginDrag, 220);
+
+        const updateDropTarget = (clientY) => {
+          const allRows = Array.from(list.querySelectorAll(".bm-row"));
+          allRows.forEach((el) => el.classList.remove("drop-before", "drop-after"));
+          let chosen = null;
+          let after = false;
+          for (const el of allRows) {
+            const rect = el.getBoundingClientRect();
+            const mid = rect.top + rect.height / 2;
+            if (clientY < mid) {
+              chosen = el;
+              after = false;
+              break;
+            }
+            chosen = el;
+            after = true;
+          }
+          if (!chosen) return;
+          chosen.classList.add(after ? "drop-after" : "drop-before");
+          const hoveredIdx = Number(chosen.dataset.bookmarkIndex || 0);
+          let nextIdx = after ? hoveredIdx + 1 : hoveredIdx;
+          if (idx < nextIdx) nextIdx -= 1;
+          targetIdx = Math.max(0, Math.min(bookmarks.length - 1, nextIdx));
+        };
+
+        const onMove = (moveEv) => {
+          const dy = Math.abs(moveEv.clientY - startY);
+          const dx = Math.abs(moveEv.clientX - startX);
+          if (!dragging) {
+            if (dx > 10 && dx > dy) {
+              cleanup(false);
+              return;
+            }
+            if (dy > 8) {
+              clearTimeout(holdTimer);
+              beginDrag();
+            } else {
+              return;
+            }
+          }
+          updateDropTarget(moveEv.clientY);
+        };
+
+        const onKey = (keyEv) => {
+          if (keyEv.key === "Escape") cleanup(false);
+        };
+
+        const cleanup = (commit) => {
+          clearTimeout(holdTimer);
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onCancel);
+          window.removeEventListener("keydown", onKey);
+          try { btn.releasePointerCapture(ev.pointerId); } catch (_) {}
+          const wasDragging = dragging;
+          dragging = false;
+          clearIndicators();
+          if (commit && wasDragging && targetIdx !== idx) {
+            mutateBookmark({ action: "reorder", id: bm.id, target_index: targetIdx }, `已調整書籤「${bm.title}」順序`);
+          }
+          if (wasDragging) {
+            setTimeout(() => { suppressClick = false; }, 50);
+          }
+        };
+
+        const onUp = () => cleanup(true);
+        const onCancel = () => cleanup(false);
+
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onCancel);
+        window.addEventListener("keydown", onKey);
+      });
+
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "bm-more-btn";
+      moreBtn.textContent = "⋯";
+      moreBtn.title = "書籤選項（改名、指定頁碼、縮排、刪除）";
+      moreBtn.setAttribute("aria-label", `更多書籤選項：${bm.title}`);
+      moreBtn.addEventListener("click", (ev) => {
+        const r = moreBtn.getBoundingClientRect();
+        openBookmarkMenu({
+          preventDefault: () => ev.preventDefault(),
+          stopPropagation: () => ev.stopPropagation(),
+          clientX: r.right,
+          clientY: r.bottom + 2,
+        });
+      });
+
+      row.append(btn, moreBtn);
       list.appendChild(row);
     });
+
+    syncActiveBookmarkHighlight(curNum);
   }
 
   function setActivePageIndicator(uid, { scrollThumb = true } = {}) {
@@ -1271,9 +1521,7 @@
         el.scrollIntoView({ block: "nearest" });
       }
     });
-    document.querySelectorAll("#bookmark-list .bookmark-item").forEach((el) => {
-      el.classList.toggle("active", Number(el.dataset.pageNumber) === page.page_number);
-    });
+    syncActiveBookmarkHighlight(page.page_number);
   }
 
   function loadReaderPageImage(img) {
@@ -1570,7 +1818,7 @@
     if (!state.doc.has_document) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
-    files.openPrint();
+    await files.printDirect();
   }
 
   // All file-open paths share the same reader and tool rail setup. Switching
@@ -1756,13 +2004,47 @@
     }
     const prepRunBtn = $("btn-prep-run");
     if (prepRunBtn) prepRunBtn.disabled = qState.count === 0;
+    const hint = buildAutoMergePlaceholder(qState.items);
+    if ($("merge-filename")) $("merge-filename").placeholder = hint;
+    if ($("prep-merge-filename")) $("prep-merge-filename").placeholder = hint;
+  }
+
+  function mergeFilenameStem(items = state.mergeQueue?.items || []) {
+    const first = items[0]?.filename || items[0]?.name || "";
+    return first
+      .replace(/\.[^.]+$/, "")
+      .replace(/[\\/:*?"<>|]/g, "_")
+      .trim()
+      .slice(0, 32);
+  }
+
+  function buildAutoMergePlaceholder(items = state.mergeQueue?.items || []) {
+    const stem = mergeFilenameStem(items);
+    if (!stem) return "留空自動以首檔名＋合併時間命名";
+    const suffix = items.length > 1 ? `_等${items.length}檔` : "";
+    return `留空自動命名：${stem}${suffix}_合併_時間.pdf`;
+  }
+
+  function buildAutoMergeFilename(items = state.mergeQueue?.items || []) {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const stem = mergeFilenameStem(items);
+    if (!stem) return `FoldPDF_合併_${stamp}.pdf`;
+    const suffix = items.length > 1 ? `_等${items.length}檔` : "";
+    return `${stem}${suffix}_合併_${stamp}.pdf`;
+  }
+
+  function resetMergeFilename() {
+    if ($("merge-filename")) $("merge-filename").value = "";
+    if ($("prep-merge-filename")) $("prep-merge-filename").value = "";
   }
 
   function openMergePrepModal() {
     closeMergeConfirmModal();
     const modal = $("merge-prep-modal");
     if (!modal) return;
-    $("prep-merge-filename").value = $("merge-filename").value || "FoldPDF_合併結果.pdf";
+    $("prep-merge-filename").value = $("merge-filename").value || "";
     $("prep-merge-image-mode").value = $("merge-image-mode").value || "a4";
     $("prep-merge-bookmarks").checked = $("merge-add-bookmarks").checked;
     applyMergeQueue(state.mergeQueue);
@@ -1776,7 +2058,7 @@
 
   function syncPrepSettingsToDrawer() {
     if ($("prep-merge-filename")) {
-      $("merge-filename").value = $("prep-merge-filename").value.trim() || "FoldPDF_合併結果.pdf";
+      $("merge-filename").value = $("prep-merge-filename").value.trim();
     }
     if ($("prep-merge-image-mode")) {
       $("merge-image-mode").value = $("prep-merge-image-mode").value;
@@ -1841,7 +2123,7 @@
     let mergedRes = null;
     try {
       const res = await apiPost("/api/merge/execute", {
-        filename: $("merge-filename").value.trim() || "FoldPDF_合併結果.pdf",
+        filename: $("merge-filename").value.trim() || buildAutoMergeFilename(itemsSnapshot),
         image_page_mode: $("merge-image-mode").value,
         add_bookmarks: $("merge-add-bookmarks").checked,
         skip_errors: $("merge-skip-errors").checked,
@@ -2138,13 +2420,22 @@
   const compareState = {
     oldFile: null, // { kind: "path", path, name } | { kind: "blob", file, name }
     newFile: null,
+    clearedByUser: false,
     compareId: "",
     result: null,
     pageIndex: 0,
     flatChanges: [],
     activeChangeId: "",
     syncingScroll: false,
+    observers: [],
   };
+
+  function disconnectCompareObservers() {
+    for (const obs of compareState.observers || []) {
+      try { obs.disconnect(); } catch (_) {}
+    }
+    compareState.observers = [];
+  }
 
   function toggleCompareFileRow(side) {
     const sel = $(`cmp-${side}-source`);
@@ -2176,8 +2467,12 @@
       sel.value = valid ? fallback : "file";
     };
 
-    const defaultOld = openTabs.length ? `tab:${openTabs[0].tab_id}` : "file";
-    const defaultNew = openTabs.length >= 2 ? `tab:${openTabs[1].tab_id}` : "file";
+    const defaultOld = compareState.clearedByUser || compareState.oldFile
+      ? "file"
+      : (openTabs.length ? `tab:${openTabs[0].tab_id}` : "file");
+    const defaultNew = compareState.clearedByUser || compareState.newFile
+      ? "file"
+      : (openTabs.length >= 2 ? `tab:${openTabs[1].tab_id}` : "file");
     fill(oldSel, prevOld && prevOld !== "file" ? prevOld : defaultOld);
     fill(newSel, prevNew && prevNew !== "file" ? prevNew : defaultNew);
     toggleCompareFileRow("old");
@@ -2189,6 +2484,7 @@
       try {
         const res = await apiPost("/api/dialogs/pick_compare_file", {});
         if (res.cancelled) return;
+        compareState.clearedByUser = false;
         compareState[`${side}File`] = { kind: "path", path: res.path, name: res.filename };
         const badge = $(`cmp-${side}-file-name`);
         if (badge) badge.textContent = res.filename;
@@ -2209,41 +2505,120 @@
     return `/api/compare/render?id=${encodeURIComponent(compareState.compareId)}&side=${side}&page=${pageIndex}&scale=${scale}&token=${encodeURIComponent(BOOT.token)}`;
   }
 
-  function renderCompareSidePane(side, pageInfo) {
-    const scrollEl = $(`cmp-scroll-${side}`);
-    const metaEl = $(`cmp-${side}-page-meta`);
-    if (!scrollEl) return;
-    scrollEl.replaceChildren();
+  function loadCompareImage(img) {
+    if (!img || !img.dataset.src || img.dataset.loaded === "1") return;
+    img.dataset.loaded = "1";
+    img.src = img.dataset.src;
+  }
+
+  function loadComparePageImages(centerPageIndex) {
+    const targets = [centerPageIndex - 1, centerPageIndex, centerPageIndex + 1];
+    for (const side of ["old", "new"]) {
+      const scrollEl = $(`cmp-scroll-${side}`);
+      if (!scrollEl) continue;
+      for (const idx of targets) {
+        if (idx < 0) continue;
+        const img = scrollEl.querySelector(`.compare-page-slot[data-page-index="${idx}"] img`);
+        if (img) loadCompareImage(img);
+      }
+    }
+  }
+
+  function updateCompareHeaderForPage(pageIndex) {
+    const res = compareState.result;
+    if (!res || !res.pages?.length) return;
+    const total = res.pages.length;
+    const clamped = Math.max(0, Math.min(total - 1, pageIndex));
+    compareState.pageIndex = clamped;
+    const pageInfo = res.pages[clamped];
+
+    $("cmp-old-label").textContent = res.old_name || "舊版.pdf";
+    $("cmp-new-label").textContent = res.new_name || "新版.pdf";
+    $("cmp-page-indicator").textContent = `第 ${pageInfo.page_number} / ${total} 頁`;
+    $("btn-cmp-prev-page").disabled = clamped <= 0;
+    $("btn-cmp-next-page").disabled = clamped >= total - 1;
+    const hasChanges = compareState.flatChanges.length > 0;
+    $("btn-cmp-prev-diff").disabled = !hasChanges;
+    $("btn-cmp-next-diff").disabled = !hasChanges;
+
+    const setSideMeta = (side) => {
+      const metaEl = $(`cmp-${side}-page-meta`);
+      if (!metaEl) return;
+      const pIdx = side === "old" ? pageInfo.old_page_index : pageInfo.new_page_index;
+      if (pIdx === null || pIdx === undefined) {
+        metaEl.textContent = side === "old" ? "舊版無此頁" : "新版已刪除";
+        return;
+      }
+      const w = side === "old" ? pageInfo.old_width : pageInfo.new_width;
+      const h = side === "old" ? pageInfo.old_height : pageInfo.new_height;
+      const mmW = Math.round((w || 595) * 25.4 / 72);
+      const mmH = Math.round((h || 842) * 25.4 / 72);
+      metaEl.textContent = `第 ${pIdx + 1} 頁 · ${mmW} × ${mmH} mm`;
+    };
+    setSideMeta("old");
+    setSideMeta("new");
+  }
+
+  function buildComparePageSlot(side, pageInfo, pageIndex, dispW, slotInnerH, eagerLoad) {
+    const slot = document.createElement("div");
+    slot.className = "compare-page-slot";
+    slot.dataset.pageIndex = String(pageIndex);
+    slot.style.minHeight = `${slotInnerH + 28}px`;
+
+    const tag = document.createElement("div");
+    tag.className = "compare-page-tag";
+    const numSpan = document.createElement("span");
+    numSpan.textContent = `第 ${pageInfo.page_number} 頁`;
+    tag.appendChild(numSpan);
+
+    const badge = document.createElement("span");
+    const changeCount = (pageInfo.changes || []).length;
+    if (pageInfo.status === "added") {
+      badge.className = "cmp-page-badge has-diff";
+      badge.textContent = "新版新增頁";
+    } else if (pageInfo.status === "removed") {
+      badge.className = "cmp-page-badge has-diff";
+      badge.textContent = "舊版已刪頁";
+    } else if (changeCount > 0) {
+      badge.className = "cmp-page-badge has-diff";
+      badge.textContent = `${changeCount} 處差異`;
+    } else {
+      badge.className = "cmp-page-badge";
+      badge.textContent = "無差異";
+    }
+    tag.appendChild(badge);
+    slot.appendChild(tag);
+
     const pageIdx = side === "old" ? pageInfo.old_page_index : pageInfo.new_page_index;
     const w = side === "old" ? pageInfo.old_width : pageInfo.new_width;
     const h = side === "old" ? pageInfo.old_height : pageInfo.new_height;
 
     if (pageIdx === null || pageIdx === undefined) {
-      if (metaEl) metaEl.textContent = side === "old" ? "舊版無此頁" : "新版已刪除";
       const empty = document.createElement("div");
       empty.className = "compare-empty-page";
+      empty.style.width = `${dispW}px`;
+      empty.style.minHeight = `${slotInnerH}px`;
       empty.textContent = side === "old"
         ? `第 ${pageInfo.page_number} 頁於舊版不存在（新版新增頁面）`
         : `第 ${pageInfo.page_number} 頁已於新版刪除`;
-      scrollEl.appendChild(empty);
-      return;
+      slot.appendChild(empty);
+      return slot;
     }
-
-    const mmW = Math.round((w || 595) * 25.4 / 72);
-    const mmH = Math.round((h || 842) * 25.4 / 72);
-    if (metaEl) metaEl.textContent = `第 ${pageIdx + 1} 頁 · ${mmW} × ${mmH} mm`;
 
     const wrap = document.createElement("div");
     wrap.className = "compare-canvas-wrap";
-    const availW = Math.max(260, scrollEl.clientWidth - 36);
-    const dispW = Math.min(availW, Math.max(280, Math.round((w || 595) * 0.95)));
-    const dispH = Math.max(160, Math.round(dispW * ((h || 842) / (w || 595))));
     wrap.style.width = `${dispW}px`;
-    wrap.style.height = `${dispH}px`;
+    wrap.style.aspectRatio = `${w || 595} / ${h || 842}`;
 
     const img = document.createElement("img");
     img.alt = `${side === "old" ? "舊版" : "新版"}第 ${pageIdx + 1} 頁`;
-    img.src = compareRenderUrl(side, pageIdx);
+    img.dataset.src = compareRenderUrl(side, pageIdx);
+    img.addEventListener("load", () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        wrap.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+      }
+    });
+    if (eagerLoad) loadCompareImage(img);
     wrap.appendChild(img);
 
     const overlay = document.createElement("div");
@@ -2274,27 +2649,121 @@
       }
     }
     wrap.appendChild(overlay);
-    scrollEl.appendChild(wrap);
+    slot.appendChild(wrap);
+    return slot;
+  }
+
+  function renderAllComparePages(initialPage = 0) {
+    const res = compareState.result;
+    const oldScroll = $("cmp-scroll-old");
+    const newScroll = $("cmp-scroll-new");
+    if (!res || !res.pages?.length || !oldScroll || !newScroll) return;
+
+    disconnectCompareObservers();
+    oldScroll.replaceChildren();
+    newScroll.replaceChildren();
+
+    const availW = Math.max(
+      240,
+      Math.min(oldScroll.clientWidth || 560, newScroll.clientWidth || 560) - 36
+    );
+    const clampedInit = Math.max(0, Math.min(res.pages.length - 1, initialPage));
+
+    const oldFrag = document.createDocumentFragment();
+    const newFrag = document.createDocumentFragment();
+    res.pages.forEach((pageInfo, idx) => {
+      const oldW = pageInfo.old_width || pageInfo.new_width || 595;
+      const oldH = pageInfo.old_height || pageInfo.new_height || 842;
+      const newW = pageInfo.new_width || pageInfo.old_width || 595;
+      const newH = pageInfo.new_height || pageInfo.old_height || 842;
+
+      const oldDispW = Math.min(availW, Math.max(260, Math.round(oldW * 0.95)));
+      const oldDispH = Math.max(160, Math.round(oldDispW * (oldH / oldW)));
+      const newDispW = Math.min(availW, Math.max(260, Math.round(newW * 0.95)));
+      const newDispH = Math.max(160, Math.round(newDispW * (newH / newW)));
+      const slotInnerH = Math.max(oldDispH, newDispH);
+      const eager = Math.abs(idx - clampedInit) <= 1;
+
+      oldFrag.appendChild(buildComparePageSlot("old", pageInfo, idx, oldDispW, slotInnerH, eager));
+      newFrag.appendChild(buildComparePageSlot("new", pageInfo, idx, newDispW, slotInnerH, eager));
+    });
+    oldScroll.appendChild(oldFrag);
+    newScroll.appendChild(newFrag);
+
+    if (typeof IntersectionObserver !== "undefined") {
+      [oldScroll, newScroll].forEach((scrollEl) => {
+        const obs = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              const img = entry.target.querySelector("img");
+              if (img) loadCompareImage(img);
+            }
+          },
+          { root: scrollEl, rootMargin: "700px 0px" }
+        );
+        scrollEl.querySelectorAll(".compare-page-slot").forEach((slot) => obs.observe(slot));
+        compareState.observers.push(obs);
+      });
+    }
+
+    updateCompareHeaderForPage(clampedInit);
+    if (clampedInit > 0) {
+      scrollToComparePage(clampedInit, { smooth: false });
+    } else {
+      oldScroll.scrollTop = 0;
+      newScroll.scrollTop = 0;
+    }
+  }
+
+  function scrollToComparePage(pageIndex, { smooth = false } = {}) {
+    const res = compareState.result;
+    if (!res || !res.pages?.length) return;
+    const target = Math.max(0, Math.min(res.pages.length - 1, pageIndex));
+    loadComparePageImages(target);
+    updateCompareHeaderForPage(target);
+
+    const oldScroll = $("cmp-scroll-old");
+    const newScroll = $("cmp-scroll-new");
+    const oldSlot = oldScroll?.querySelector(`.compare-page-slot[data-page-index="${target}"]`);
+    const newSlot = newScroll?.querySelector(`.compare-page-slot[data-page-index="${target}"]`);
+    compareState.syncingScroll = true;
+    const behavior = smooth && !prefersReducedMotion() ? "smooth" : "auto";
+    if (oldScroll && oldSlot) oldScroll.scrollTo({ top: Math.max(0, oldSlot.offsetTop - 12), behavior });
+    if (newScroll && newSlot) newScroll.scrollTo({ top: Math.max(0, newSlot.offsetTop - 12), behavior });
+    requestAnimationFrame(() => {
+      setTimeout(() => { compareState.syncingScroll = false; }, behavior === "smooth" ? 260 : 40);
+    });
+  }
+
+  function updateVisibleComparePageFromScroll(scrollEl) {
+    if (!scrollEl || !compareState.result?.pages?.length) return;
+    const slots = scrollEl.querySelectorAll(".compare-page-slot");
+    if (!slots.length) return;
+    const probeY = scrollEl.scrollTop + Math.min(180, scrollEl.clientHeight * 0.3);
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (const slot of slots) {
+      const top = slot.offsetTop;
+      const bottom = top + slot.offsetHeight;
+      if (probeY >= top && probeY <= bottom) {
+        bestIdx = Number(slot.dataset.pageIndex || 0);
+        break;
+      }
+      const dist = Math.min(Math.abs(probeY - top), Math.abs(probeY - bottom));
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = Number(slot.dataset.pageIndex || 0);
+      }
+    }
+    if (bestIdx !== compareState.pageIndex) {
+      updateCompareHeaderForPage(bestIdx);
+      loadComparePageImages(bestIdx);
+    }
   }
 
   function renderComparePage(pageIndex = compareState.pageIndex) {
-    const res = compareState.result;
-    if (!res || !res.pages?.length) return;
-    const total = res.pages.length;
-    compareState.pageIndex = Math.max(0, Math.min(total - 1, pageIndex));
-    const pageInfo = res.pages[compareState.pageIndex];
-
-    $("cmp-old-label").textContent = res.old_name || "舊版.pdf";
-    $("cmp-new-label").textContent = res.new_name || "新版.pdf";
-    $("cmp-page-indicator").textContent = `第 ${pageInfo.page_number} / ${total} 頁`;
-    $("btn-cmp-prev-page").disabled = compareState.pageIndex <= 0;
-    $("btn-cmp-next-page").disabled = compareState.pageIndex >= total - 1;
-    const hasChanges = compareState.flatChanges.length > 0;
-    $("btn-cmp-prev-diff").disabled = !hasChanges;
-    $("btn-cmp-next-diff").disabled = !hasChanges;
-
-    renderCompareSidePane("old", pageInfo);
-    renderCompareSidePane("new", pageInfo);
+    scrollToComparePage(pageIndex, { smooth: false });
   }
 
   function focusCompareChange(changeId, { scrollDiffList = false } = {}) {
@@ -2302,20 +2771,38 @@
     if (!item) return;
     compareState.activeChangeId = changeId;
     const targetIdx = item.page_number - 1;
-    if (targetIdx !== compareState.pageIndex) {
-      renderComparePage(targetIdx);
-    } else {
-      document.querySelectorAll("#stage-compare .diff-box").forEach((el) => {
-        el.classList.toggle("is-focused", el.dataset.changeId === changeId);
-      });
-    }
+    loadComparePageImages(targetIdx);
+    updateCompareHeaderForPage(targetIdx);
+
+    document.querySelectorAll("#stage-compare .diff-box").forEach((el) => {
+      el.classList.toggle("is-focused", el.dataset.changeId === changeId);
+    });
     document.querySelectorAll("#cmp-diff-list .cmp-diff-item").forEach((el) => {
       const act = el.dataset.changeId === changeId;
       el.classList.toggle("active", act);
       if (act && scrollDiffList) el.scrollIntoView({ block: "nearest" });
     });
-    const focused = document.querySelector(`#stage-compare .diff-box[data-change-id="${changeId}"]`);
-    if (focused) focused.scrollIntoView({ block: "center", inline: "nearest" });
+
+    const oldScroll = $("cmp-scroll-old");
+    const newScroll = $("cmp-scroll-new");
+    const oldBox = oldScroll?.querySelector(`.diff-box[data-change-id="${changeId}"]`);
+    const newBox = newScroll?.querySelector(`.diff-box[data-change-id="${changeId}"]`);
+    const refBox = oldBox || newBox;
+    const refScroll = oldBox ? oldScroll : newScroll;
+    if (refBox && refScroll) {
+      const scrollRect = refScroll.getBoundingClientRect();
+      const boxRect = refBox.getBoundingClientRect();
+      const targetTop = Math.max(
+        0,
+        refScroll.scrollTop + (boxRect.top - scrollRect.top) - Math.max(40, refScroll.clientHeight * 0.35)
+      );
+      compareState.syncingScroll = true;
+      if (oldScroll) oldScroll.scrollTop = targetTop;
+      if (newScroll) newScroll.scrollTop = targetTop;
+      requestAnimationFrame(() => { compareState.syncingScroll = false; });
+    } else {
+      scrollToComparePage(targetIdx, { smooth: false });
+    }
   }
 
   function stepCompareDiff(delta) {
@@ -2407,7 +2894,7 @@
       const firstPage = compareState.flatChanges[0] ? compareState.flatChanges[0].page_number - 1 : 0;
       setCenterView("compare");
       renderCompareDiffList();
-      renderComparePage(firstPage);
+      renderAllComparePages(firstPage);
       toast(
         res.summary?.identical ? "比對完成：兩份文件內容一致。" : `比對完成：共發現 ${res.summary.total_changes} 處差異。`,
         "success"
@@ -2435,11 +2922,59 @@
     }
   }
 
-  async function exitCompareMode() {
+  function clearCompareFiles() {
+    compareState.oldFile = null;
+    compareState.newFile = null;
+    compareState.clearedByUser = true;
+    const oldInp = $("input-cmp-old");
+    const newInp = $("input-cmp-new");
+    if (oldInp) oldInp.value = "";
+    if (newInp) newInp.value = "";
+    const oldBadge = $("cmp-old-file-name");
+    const newBadge = $("cmp-new-file-name");
+    if (oldBadge) oldBadge.textContent = "尚未選擇檔案";
+    if (newBadge) newBadge.textContent = "尚未選擇檔案";
+    const oldSel = $("cmp-old-source");
+    const newSel = $("cmp-new-source");
+    if (oldSel) oldSel.value = "file";
+    if (newSel) newSel.value = "file";
+    toggleCompareFileRow("old");
+    toggleCompareFileRow("new");
+
+    const hadResult = Boolean(compareState.result || compareState.compareId);
+    disconnectCompareObservers();
     compareState.compareId = "";
     compareState.result = null;
     compareState.flatChanges = [];
     compareState.activeChangeId = "";
+    compareState.pageIndex = 0;
+    $("cmp-scroll-old")?.replaceChildren();
+    $("cmp-scroll-new")?.replaceChildren();
+    $("cmp-summary-card")?.classList.add("hidden");
+    if (hadResult) {
+      apiPost("/api/compare/clear", {}).catch(() => {});
+    }
+    const clearText = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+    clearText("cmp-old-label", "—");
+    clearText("cmp-new-label", "—");
+    clearText("cmp-old-page-meta", "");
+    clearText("cmp-new-page-meta", "");
+    clearText("cmp-stage-meta", "");
+    if (state.centerView === "compare") {
+      setCenterView(state.doc.has_document ? "reader" : "home");
+    }
+    toast("已清空兩份比對檔案。", "info");
+  }
+
+  async function exitCompareMode() {
+    disconnectCompareObservers();
+    compareState.compareId = "";
+    compareState.result = null;
+    compareState.flatChanges = [];
+    compareState.activeChangeId = "";
+    compareState.pageIndex = 0;
+    $("cmp-scroll-old")?.replaceChildren();
+    $("cmp-scroll-new")?.replaceChildren();
     $("cmp-summary-card")?.classList.add("hidden");
     apiPost("/api/compare/clear", {}).catch(() => {});
     setCenterView(state.doc.has_document ? "reader" : "home");
@@ -2461,7 +2996,7 @@
         return;
       }
 
-      if (data.close_requested) workspace.requestExit();
+      if (data.close_requested && !files?.isPrinting?.()) workspace.requestExit();
       if (data.event && data.event.seq && data.event.seq > state.lastEventSeq) {
         state.lastEventSeq = data.event.seq;
         applyMergeQueue(data.merge_queue);
@@ -3358,24 +3893,52 @@
       }
       const res = await apiPost("/api/merge/clear");
       applyMergeQueue(res.merge_queue);
+      resetMergeFilename();
       $("merge-result-box").classList.add("hidden");
       closeMergeConfirmModal();
 
       if (state.docFromMerge && state.doc.has_document) {
-        if (Editor?.pending().total) {
-          requestCloseDocTab(state.activeTabId);
-          return;
+        const desc = $("merge-clear-confirm-desc");
+        if (desc) {
+          desc.textContent = `右側合併清單已清空。目前畫面仍有合併後的預覽檔案「${state.doc.doc_name || "合併結果.pdf"}」，請問要繼續瀏覽、儲存或關閉此預覽檔？`;
         }
-        const closeRes = await apiPost("/api/doc/close");
-        state.docFromMerge = false;
-        state.selectedUids.clear();
-        state.currentUid = null;
-        hidePreviewBanner();
-        applyDocState(closeRes.document, { switchToReader: closeRes.document.has_document });
-        if (!closeRes.document.has_document) setCenterView("home");
-        toast("已清空合併清單與預覽中的合併檔案。", "success");
+        $("merge-clear-confirm-modal")?.classList.remove("hidden");
       } else {
         toast("已清空合併清單。");
+      }
+    });
+
+    const closeMergeClearModal = () => $("merge-clear-confirm-modal")?.classList.add("hidden");
+    $("btn-merge-clear-keep")?.addEventListener("click", () => {
+      closeMergeClearModal();
+      state.docFromMerge = false;
+      toast("已清空合併清單，保留目前檔案繼續瀏覽。");
+    });
+    $("btn-merge-clear-save")?.addEventListener("click", async () => {
+      closeMergeClearModal();
+      state.docFromMerge = false;
+      await saveCurrentDocument();
+    });
+    $("btn-merge-clear-close-doc")?.addEventListener("click", async () => {
+      closeMergeClearModal();
+      if (!state.doc.has_document) return;
+      if (Editor?.pending().total) {
+        requestCloseDocTab(state.activeTabId);
+        return;
+      }
+      const closeRes = await apiPost("/api/doc/close");
+      state.docFromMerge = false;
+      state.selectedUids.clear();
+      state.currentUid = null;
+      hidePreviewBanner();
+      applyDocState(closeRes.document, { switchToReader: closeRes.document.has_document });
+      if (!closeRes.document.has_document) setCenterView("home");
+      toast("已清空合併清單並關閉預覽檔案。", "success");
+    });
+    $("merge-clear-confirm-modal")?.addEventListener("click", (ev) => {
+      if (ev.target.id === "merge-clear-confirm-modal") {
+        closeMergeClearModal();
+        state.docFromMerge = false;
       }
     });
 
@@ -3428,13 +3991,20 @@
     });
 
     // Bookmark editor toolbar
+    $("btn-bm-toggle-add")?.addEventListener("click", () => openBookmarkAddPanel(true));
+    $("btn-bm-add-cancel")?.addEventListener("click", () => openBookmarkAddPanel(false));
     $("btn-bm-add")?.addEventListener("click", addCurrentPageBookmark);
-    $("bm-new-title")?.addEventListener("keydown", (ev) => {
+    const onBmAddKey = (ev) => {
       if (ev.key === "Enter") {
         ev.preventDefault();
         addCurrentPageBookmark();
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        openBookmarkAddPanel(false);
       }
-    });
+    };
+    $("bm-new-title")?.addEventListener("keydown", onBmAddKey);
+    $("bm-new-page")?.addEventListener("keydown", onBmAddKey);
 
     // Crop & Normalize Page Sizes drawer (PREVIEW FIRST!)
     document.querySelectorAll('input[name="cr-mode"]').forEach((r) => {
@@ -3544,13 +4114,20 @@
     });
 
     // Compare two PDFs drawer & side-by-side stage
-    $("cmp-old-source")?.addEventListener("change", () => toggleCompareFileRow("old"));
-    $("cmp-new-source")?.addEventListener("change", () => toggleCompareFileRow("new"));
+    $("cmp-old-source")?.addEventListener("change", () => {
+      compareState.clearedByUser = false;
+      toggleCompareFileRow("old");
+    });
+    $("cmp-new-source")?.addEventListener("change", () => {
+      compareState.clearedByUser = false;
+      toggleCompareFileRow("new");
+    });
     $("btn-cmp-pick-old")?.addEventListener("click", () => pickCompareFile("old"));
     $("btn-cmp-pick-new")?.addEventListener("click", () => pickCompareFile("new"));
     $("input-cmp-old")?.addEventListener("change", (ev) => {
       const f = ev.target.files?.[0];
       if (!f) return;
+      compareState.clearedByUser = false;
       compareState.oldFile = { kind: "blob", file: f, name: f.name };
       const badge = $("cmp-old-file-name");
       if (badge) badge.textContent = f.name;
@@ -3558,13 +4135,16 @@
     $("input-cmp-new")?.addEventListener("change", (ev) => {
       const f = ev.target.files?.[0];
       if (!f) return;
+      compareState.clearedByUser = false;
       compareState.newFile = { kind: "blob", file: f, name: f.name };
       const badge = $("cmp-new-file-name");
       if (badge) badge.textContent = f.name;
     });
     $("btn-run-compare")?.addEventListener("click", runComparePdfs);
-    $("btn-cmp-prev-page")?.addEventListener("click", () => renderComparePage(compareState.pageIndex - 1));
-    $("btn-cmp-next-page")?.addEventListener("click", () => renderComparePage(compareState.pageIndex + 1));
+    $("btn-cmp-clear-files")?.addEventListener("click", clearCompareFiles);
+    $("btn-cmp-stage-clear-files")?.addEventListener("click", clearCompareFiles);
+    $("btn-cmp-prev-page")?.addEventListener("click", () => scrollToComparePage(compareState.pageIndex - 1, { smooth: true }));
+    $("btn-cmp-next-page")?.addEventListener("click", () => scrollToComparePage(compareState.pageIndex + 1, { smooth: true }));
     $("btn-cmp-prev-diff")?.addEventListener("click", () => stepCompareDiff(-1));
     $("btn-cmp-next-diff")?.addEventListener("click", () => stepCompareDiff(1));
     $("btn-cmp-export-report")?.addEventListener("click", exportCompareReport);
@@ -3575,7 +4155,9 @@
     const bindSyncScroll = (srcEl, dstEl) => {
       if (!srcEl || !dstEl) return;
       srcEl.addEventListener("scroll", () => {
-        if (!$("chk-cmp-sync-scroll")?.checked || compareState.syncingScroll) return;
+        if (compareState.syncingScroll) return;
+        updateVisibleComparePageFromScroll(srcEl);
+        if (!$("chk-cmp-sync-scroll")?.checked) return;
         compareState.syncingScroll = true;
         dstEl.scrollTop = srcEl.scrollTop;
         dstEl.scrollLeft = srcEl.scrollLeft;
@@ -3895,6 +4477,7 @@
       closeMergePrepModal();
       const res = await apiPost("/api/merge/clear");
       applyMergeQueue(res.merge_queue);
+      resetMergeFilename();
       $("merge-result-box").classList.add("hidden");
       toast("已取消合併並清空待合併清單。");
     });
@@ -3921,6 +4504,7 @@
       closeMergeConfirmModal();
       const qRes = await apiPost("/api/merge/clear");
       applyMergeQueue(qRes.merge_queue);
+      resetMergeFilename();
       $("merge-result-box").classList.add("hidden");
       if (state.docFromMerge && state.doc.has_document) {
         if (Editor?.pending().total) {

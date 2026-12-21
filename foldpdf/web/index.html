@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.15</span>
+        <span class="muted" id="app-version">v0.9.16</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -195,11 +195,15 @@
           <div class="empty-hint">尚未開啟文件</div>
         </div>
         <div class="bookmark-toolbar hidden" id="bookmark-toolbar">
-          <div class="bm-add-row">
-            <input type="text" id="bm-new-title" placeholder="輸入書籤名稱（留空＝目前頁）" aria-label="新增書籤名稱" />
-            <button type="button" class="btn btn-primary btn-xs" id="btn-bm-add" title="將目前頁加入書籤">＋新增</button>
+          <button type="button" class="btn btn-secondary btn-xs btn-block bm-toggle-add" id="btn-bm-toggle-add" title="新增書籤（可指定名稱與頁碼）">＋ 新增書籤</button>
+          <div class="bm-add-panel hidden" id="bm-add-panel">
+            <input type="text" id="bm-new-title" placeholder="書籤名稱（留空＝目前頁）" aria-label="新增書籤名稱" />
+            <div class="bm-add-sub">
+              <label class="bm-page-label">頁碼 <input type="number" id="bm-new-page" min="1" value="1" aria-label="書籤目標頁碼" /></label>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-bm-add">加入</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-bm-add-cancel">取消</button>
+            </div>
           </div>
-          <div class="bm-toolbar-hint">點書籤可跳頁；右側按鈕可改名、排序、縮排或刪除。</div>
         </div>
         <div class="bookmark-list hidden" id="bookmark-list">
           <div class="empty-hint">此文件無內建書籤</div>
@@ -496,6 +500,7 @@
             <div class="btn-row">
               <label class="check-row" style="margin:0; font-size:12px;"><input type="checkbox" id="chk-cmp-sync-scroll" checked /> 同步捲動</label>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-cmp-stage-export">匯出報告</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-cmp-stage-clear-files" title="一鍵清空舊版與新版比對檔案">清空檔案</button>
               <button type="button" class="btn btn-primary btn-xs" id="btn-cmp-exit">結束比對</button>
             </div>
           </div>
@@ -629,7 +634,7 @@
               </div>
               <div class="form-field">
                 <label for="merge-filename">合併後文件名稱</label>
-                <input type="text" id="merge-filename" value="FoldPDF_合併結果.pdf" />
+                <input type="text" id="merge-filename" value="" placeholder="留空自動以首檔名＋合併時間命名" />
               </div>
               <div class="form-field">
                 <label for="merge-image-mode">圖片轉頁方式</label>
@@ -790,6 +795,7 @@
                 <label class="check-row"><input type="checkbox" id="cmp-ignore-ws" checked /> 忽略空白與換行差異</label>
                 <label class="check-row"><input type="checkbox" id="cmp-visual-diff" checked /> 同時偵測影像／印章視覺差異</label>
                 <button type="button" class="btn btn-primary btn-block" id="btn-run-compare">開始離線並排比對</button>
+                <button type="button" class="btn btn-secondary btn-block btn-xs" id="btn-cmp-clear-files" style="margin-top:6px;">清空兩個比對檔案</button>
               </div>
 
               <div class="sub-card hidden" id="cmp-summary-card">
@@ -1669,7 +1675,7 @@
       <div class="prep-settings-grid">
         <div class="form-field" style="margin-bottom:0;">
           <label for="prep-merge-filename">合併後文件名稱</label>
-          <input type="text" id="prep-merge-filename" value="FoldPDF_合併結果.pdf" />
+          <input type="text" id="prep-merge-filename" value="" placeholder="留空自動以首檔名＋合併時間命名" />
         </div>
         <div class="form-field" style="margin-bottom:0;">
           <label for="prep-merge-image-mode">圖片轉頁方式</label>
@@ -1712,6 +1718,21 @@
           <button class="btn btn-secondary" id="btn-merge-modal-preview">繼續預覽與編輯</button>
           <button class="btn btn-secondary" id="btn-merge-modal-print">直接列印</button>
           <button class="btn btn-primary" id="btn-merge-modal-save">另存合併 PDF</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Merge Clear Queue Confirmation Modal (when merged preview PDF is open) -->
+  <div class="modal-backdrop hidden" id="merge-clear-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="merge-clear-confirm-title">
+    <div class="modal-card" style="max-width:460px;">
+      <h3 id="merge-clear-confirm-title" style="margin:0 0 8px;">已清空右側合併清單</h3>
+      <p class="muted" id="merge-clear-confirm-desc" style="margin:0 0 16px;">目前畫面仍有合併後的預覽檔案，請問要如何處理這份預覽檔？</p>
+      <div class="modal-actions modal-actions-split">
+        <button type="button" class="btn btn-secondary btn-danger-text" id="btn-merge-clear-close-doc">離開並關閉預覽檔</button>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary" id="btn-merge-clear-keep">繼續瀏覽</button>
+          <button type="button" class="btn btn-primary" id="btn-merge-clear-save">儲存此檔</button>
         </div>
       </div>
     </div>

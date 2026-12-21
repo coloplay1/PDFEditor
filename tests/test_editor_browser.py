@@ -570,11 +570,30 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             key("Control+d")
             expect(loc("#info-fields")).to_contain_text("report.pdf")
             key("Escape")
+            # Direct Ctrl+P goes straight to system print without extra modal and suppresses close-X exit prompt.
+            key("Control+p")
+            expect(loc("#print-dialog")).to_be_hidden()
+            frame = page.frame_locator("#print-frame")
+            expect(frame.locator("body")).to_have_attribute("data-printed", "yes")
+            assert frame.locator("img").evaluate_all("a => a.map(i => i.alt)") == ["第 1 頁", "第 2 頁", "第 3 頁", "第 4 頁"]
+            assert server.app_state.printing_active.is_set()
+            server.app_state.close_requested.set()
+            # Simulate system print closing (onafterprint -> done): clears printing_active & stray close_requested.
+            with page.expect_response("**/api/doc/print_release"):
+                frame.locator("body").evaluate("() => window.onafterprint && window.onafterprint()")
+            page.wait_for_timeout(600)
+            expect(loc("#exit-dialog")).to_be_hidden()
+            assert not server.app_state.printing_active.is_set()
+            assert not server.app_state.close_requested.is_set()
+
+            # Advanced Print Options modal remains available under File -> 進階列印選項…
             page.click("#btn-toggle-organize")
             thumbs = loc(".org-thumb")
             thumbs.nth(1).click()
             thumbs.nth(3).click(modifiers=["Control"])
-            key("Control+p")
+            page.click("#file-button")
+            page.click("#file-print-advanced")
+            expect(loc("#print-dialog")).to_be_visible()
             expect(loc("#print-scope")).to_have_value("selected")
             expect(loc("#print-count")).to_have_text("共 2 頁")
             expect(loc("#print-go")).to_be_enabled()
@@ -591,7 +610,6 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             if os.environ.get("FOLDPDF_UI_SHOTS"):
                 page.screenshot(path="test-results/print.png")
             page.click("#print-go")
-            frame = page.frame_locator("#print-frame")
             expect(frame.locator("body")).to_have_attribute("data-printed", "yes")
             assert frame.locator("img").evaluate_all("a => a.map(i => i.alt)") == ["第 3 頁", "第 1 頁"]
             # Use the browser's print pipeline to check for spurious blank sheets
@@ -2410,27 +2428,34 @@ def test_bookmark_editor_and_crop_resize_drawer(tmp_path, monkeypatch):
             loc = page.locator
             expect(loc("#splash-overlay")).to_be_hidden()
 
-            # 1. Left bookmark editor: add, inline rename, indent, delete, undo.
+            # 1. Left minimal bookmark panel: collapsible add (with page number), double-click rename,
+            #    context menu set_page/indent/delete, and undo — zero permanent action clutter.
             page.click("#btn-toggle-left")
             page.click('[data-left-tab="bookmarks"]')
             expect(loc("#bookmark-toolbar")).to_be_visible()
+            expect(loc("#bm-add-panel")).to_be_hidden()
+            page.click("#btn-bm-toggle-add")
+            expect(loc("#bm-add-panel")).to_be_visible()
             loc("#bm-new-title").fill("封面")
             with page.expect_response("**/api/doc/bookmarks"):
                 page.click("#btn-bm-add")
+            expect(loc("#bm-add-panel")).to_be_hidden()
             expect(loc("#bookmark-summary")).to_have_text("1")
             expect(loc("#bookmark-list .bookmark-item")).to_have_count(1)
             expect(loc("#bookmark-list .bookmark-item").first).to_contain_text("封面")
+            expect(loc("#bookmark-list .bm-actions")).to_have_count(0)
 
-            page.click("#btn-next-page")
-            expect(loc("#input-page-jump")).to_have_value("2")
+            # Add second bookmark pointing to page 2 directly via target page input.
+            page.click("#btn-bm-toggle-add")
             loc("#bm-new-title").fill("附錄")
+            loc("#bm-new-page").fill("2")
             with page.expect_response("**/api/doc/bookmarks"):
                 loc("#bm-new-title").press("Enter")
             expect(loc("#bookmark-summary")).to_have_text("2")
 
-            # Inline rename second bookmark to 附錄A.
+            # Double-click second bookmark for inline rename to 附錄A.
             second_row = loc("#bookmark-list .bm-row").nth(1)
-            second_row.locator('[aria-label="重新命名書籤"]').click()
+            second_row.locator(".bookmark-item").dblclick()
             rename_inp = second_row.locator(".bm-rename-input")
             expect(rename_inp).to_be_visible()
             rename_inp.fill("附錄A")
@@ -2438,14 +2463,35 @@ def test_bookmark_editor_and_crop_resize_drawer(tmp_path, monkeypatch):
                 rename_inp.press("Enter")
             expect(loc("#bookmark-list .bookmark-item").nth(1)).to_contain_text("附錄A")
 
-            # Indent second bookmark as child.
+            # Use context menu to change target page of 附錄A to page 1, then back to page 2.
+            loc("#bookmark-list .bm-row").nth(1).click(button="right")
+            expect(loc("#pdf-context-menu")).to_be_visible()
+            loc("#pdf-context-menu .ctx-item", has_text="指定目標頁碼").click()
+            page_inp = loc("#bookmark-list .bm-row").nth(1).locator(".bm-page-input")
+            expect(page_inp).to_be_visible()
+            page_inp.fill("1")
             with page.expect_response("**/api/doc/bookmarks"):
-                loc("#bookmark-list .bm-row").nth(1).locator('[aria-label="增加縮排（設為子書籤）"]').click()
+                page_inp.press("Enter")
+            expect(loc("#bookmark-list .bookmark-item").nth(1)).to_contain_text("P.1")
+            # Navigate to P.1; even with 2 bookmarks on P.1, only 1 bookmark row is highlighted active.
+            loc("#bookmark-list .bookmark-item").first.click()
+            expect(loc("#input-page-jump")).to_have_value("1")
+            expect(loc("#bookmark-list .bm-row.is-active")).to_have_count(1)
+            # Undo restores 附錄A back to P.2.
+            with page.expect_response("**/api/doc/undo"):
+                page.click("#btn-undo")
+            expect(loc("#bookmark-list .bookmark-item").nth(1)).to_contain_text("P.2")
+
+            # Use context menu to indent second bookmark as child.
+            loc("#bookmark-list .bm-row").nth(1).click(button="right")
+            with page.expect_response("**/api/doc/bookmarks"):
+                loc("#pdf-context-menu .ctx-item", has_text="設為子書籤").click()
             assert server.app_state.session.bookmarks[1]["level"] == 1
 
-            # Delete second bookmark and verify Undo restores it.
+            # Use context menu to delete second bookmark and verify Undo restores it.
+            loc("#bookmark-list .bm-row").nth(1).click(button="right")
             with page.expect_response("**/api/doc/bookmarks"):
-                loc("#bookmark-list .bm-row").nth(1).locator('[aria-label="刪除書籤"]').click()
+                loc("#pdf-context-menu .ctx-item", has_text="刪除書籤").click()
             expect(loc("#bookmark-summary")).to_have_text("1")
             with page.expect_response("**/api/doc/undo"):
                 page.click("#btn-undo")
@@ -2487,18 +2533,20 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
     from playwright.sync_api import expect, sync_playwright
 
     monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    # Use full A4 pages (595 x 842) in a 720px-tall viewport so any flexbox vertical
+    # shrinkage of .compare-canvas-wrap would immediately break alignment and scrolling.
     old_pdf = tmp_path / "報價單_v1.pdf"
-    c1 = Canvas(str(old_pdf), pagesize=(500, 620))
-    c1.drawString(50, 540, "Subtotal: 1000")
-    c1.drawString(50, 500, "Delivery: 5 days")
+    c1 = Canvas(str(old_pdf), pagesize=(595, 842))
+    c1.drawString(50, 760, "Header Keep Line")
+    c1.drawString(50, 110, "Footer Amount: 1000")
     c1.save()
 
     new_pdf = tmp_path / "報價單_v2.pdf"
-    c2 = Canvas(str(new_pdf), pagesize=(500, 620))
-    c2.drawString(50, 540, "Subtotal: 2500")
-    c2.drawString(50, 500, "Delivery: 5 days")
+    c2 = Canvas(str(new_pdf), pagesize=(595, 842))
+    c2.drawString(50, 760, "Header Keep Line")
+    c2.drawString(50, 110, "Footer Amount: 2500")
     c2.showPage()
-    c2.drawString(50, 540, "Extra Terms Page")
+    c2.drawString(50, 740, "Extra Terms Page")
     c2.save()
 
     server = FoldPDFServer()
@@ -2507,7 +2555,7 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome")
-            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
             page.set_default_timeout(9000)
             page.goto(server.start())
             loc = page.locator
@@ -2526,12 +2574,55 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#stage-compare")).to_be_visible()
             expect(loc("#cmp-summary-card")).to_be_visible()
             expect(loc("#cmp-diff-list .cmp-diff-item")).to_have_count(2)
-            expect(loc("#cmp-pane-old .diff-box")).to_have_count(1)
-            expect(loc("#cmp-pane-new .diff-box")).to_have_count(1)
+            expect(loc("#cmp-scroll-old .compare-page-slot")).to_have_count(2)
+            expect(loc("#cmp-scroll-new .compare-page-slot")).to_have_count(2)
+            expect(loc('#cmp-scroll-old .compare-page-slot[data-page-index="0"] .diff-box')).to_have_count(1)
+            expect(loc('#cmp-scroll-new .compare-page-slot[data-page-index="0"] .diff-box')).to_have_count(1)
 
-            # Jump to next diff -> page 2 (added page placeholder on left pane).
-            page.click("#btn-cmp-next-diff")
+            # Wait for page 1 image to finish loading and verify overlay & diff-box alignment.
+            page.wait_for_function(
+                """() => {
+                    const img = document.querySelector('#cmp-scroll-old .compare-page-slot[data-page-index="0"] img');
+                    return !!(img && img.complete && img.naturalWidth > 0);
+                }"""
+            )
+            geom = page.evaluate(
+                """() => {
+                    const slot = document.querySelector('#cmp-scroll-old .compare-page-slot[data-page-index="0"]');
+                    const wrap = slot.querySelector('.compare-canvas-wrap').getBoundingClientRect();
+                    const img = slot.querySelector('img').getBoundingClientRect();
+                    const ov = slot.querySelector('.compare-overlay').getBoundingClientRect();
+                    const box = slot.querySelector('.diff-box').getBoundingClientRect();
+                    return {
+                        wrapH: wrap.height,
+                        imgH: img.height,
+                        ovH: ov.height,
+                        ovTopDiff: Math.abs(ov.top - img.top),
+                        boxRelY: (box.top - img.top) / img.height,
+                    };
+                }"""
+            )
+            assert geom["wrapH"] > 560, f"Compare page wrap was squashed: {geom}"
+            assert abs(geom["wrapH"] - geom["imgH"]) <= 2.0, geom
+            assert abs(geom["ovH"] - geom["imgH"]) <= 2.0, geom
+            assert geom["ovTopDiff"] <= 1.5, geom
+            # ReportLab y=110 on height=842 is ~86% down from top; verify zero vertical drift.
+            assert 0.80 <= geom["boxRelY"] <= 0.90, f"Diff box vertically misaligned: {geom}"
+
+            # Real mouse wheel over left compare pane scrolls vertically to page 2 and syncs right pane.
+            scroll_box = loc("#cmp-scroll-old").bounding_box()
+            assert scroll_box is not None
+            page.mouse.move(scroll_box["x"] + scroll_box["width"] / 2, scroll_box["y"] + scroll_box["height"] / 2)
+            page.mouse.wheel(0, 1200)
             expect(loc("#cmp-page-indicator")).to_have_text("第 2 / 2 頁")
+            scroll_tops = page.evaluate(
+                """() => [
+                    document.getElementById('cmp-scroll-old').scrollTop,
+                    document.getElementById('cmp-scroll-new').scrollTop,
+                ]"""
+            )
+            assert scroll_tops[0] > 400, scroll_tops
+            assert abs(scroll_tops[0] - scroll_tops[1]) <= 4, scroll_tops
             expect(loc("#cmp-scroll-old .compare-empty-page")).to_be_visible()
 
             # Export HTML report succeeds cleanly.
@@ -2539,9 +2630,21 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
                 page.click("#btn-cmp-export-report")
             assert rep.value.ok
 
-            # Exit compare returns to reader stage and clears server compare state.
+            # One-click clear both compare files resets selections, file badges, and comparison stage.
+            loc("#cmp-old-source").select_option("file")
+            loc("#cmp-new-source").select_option("file")
+            loc("#input-cmp-old").set_input_files(str(old_pdf))
+            loc("#input-cmp-new").set_input_files(str(new_pdf))
+            expect(loc("#cmp-old-file-name")).to_have_text("報價單_v1.pdf")
+            expect(loc("#cmp-new-file-name")).to_have_text("報價單_v2.pdf")
+
             with page.expect_response("**/api/compare/clear"):
-                page.click("#btn-cmp-exit")
+                page.click("#btn-cmp-clear-files")
+            expect(loc("#cmp-old-source")).to_have_value("file")
+            expect(loc("#cmp-new-source")).to_have_value("file")
+            expect(loc("#cmp-old-file-name")).to_have_text("尚未選擇檔案")
+            expect(loc("#cmp-new-file-name")).to_have_text("尚未選擇檔案")
+            expect(loc("#cmp-summary-card")).to_be_hidden()
             expect(loc("#stage-reader")).to_be_visible()
             assert server.app_state.compare_state is None
             browser.close()

@@ -58,6 +58,12 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     ["export", "匯出為", "›", null, hasDoc],
     null,
     ["print", "列印…", "Ctrl+P", printCurrentDocument, hasDoc],
+    ["print-advanced", "進階列印選項…", "", () => {
+      if (!state.doc.has_document) return;
+      Editor.finishInline();
+      if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
+      openPrint();
+    }, hasDoc],
     ["info", "文件資訊", "Ctrl+D", properties, hasDoc],
     ["reveal", "開啟檔案所在位置", "", reveal, canReveal],
     null,
@@ -198,7 +204,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
   const dialog = $("print-dialog"), frame = $("print-frame"), picture = $("print-picture");
   const scope = $("print-scope"), range = $("print-range"), marks = $("print-marks");
   const message = $("print-message"), go = $("print-go");
-  let snapshot, source, selected, current, edits, tab, pages, index, serial = 0, printing = false;
+  let snapshot, directJob = null, source, selected, current, edits, tab, pages, index, serial = 0, printing = false, directPrinting = false;
   function release(job) {
     if (job) apiPost("/api/doc/print_release", { job: job.id }).catch(() => {});
   }
@@ -412,6 +418,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
   }
   function openPrint() {
     if (dialog.open) return;
+    if (directPrinting || directJob) finishDirectPrint();
     tab = state.activeTabId;
     source = state.doc;
     edits = Editor.annotationPayload();
@@ -447,11 +454,58 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     dialog.querySelector(".print-body").inert = value;
     go.disabled = value;
   }
+  function finishDirectPrint() {
+    directPrinting = false;
+    frame.src = "about:blank";
+    if (directJob) {
+      release(directJob);
+      directJob = null;
+    } else {
+      apiPost("/api/doc/print_release", {}).catch(() => {});
+    }
+  }
+  async function printDirect() {
+    if (!state.doc.has_document || dialog.open) return;
+    if (directJob) {
+      release(directJob);
+      directJob = null;
+    }
+    const request = ++serial;
+    directPrinting = true;
+    toast("正在開啟系統列印視窗…", "info");
+    try {
+      const job = await apiPost("/api/doc/print_preview", {
+        expected_tab_id: state.activeTabId,
+        revision: state.doc.revision,
+        annotations: Editor.annotationPayload(),
+        include_marks: true,
+      });
+      if (request !== serial) {
+        release(job);
+        return;
+      }
+      directJob = job;
+      const total = Math.max(1, (job.pages || []).length);
+      const pageList = Array.from({ length: total }, (_, idx) => idx + 1).join(",");
+      frame.src = "/api/doc/print_view?" + new URLSearchParams({
+        token: BOOT.token,
+        job: job.id,
+        pages: pageList,
+        paper: "actual",
+      });
+    } catch (err) {
+      if (request === serial) {
+        finishDirectPrint();
+        toast(err.message || "準備列印失敗。", "error");
+      }
+    }
+  }
   dialog.onclose = () => {
     serial++;
     frame.src = "about:blank";
     setPrinting(false);
-    release(snapshot);
+    if (snapshot) release(snapshot);
+    else apiPost("/api/doc/print_release", {}).catch(() => {});
     snapshot = source = edits = null;
     picture.removeAttribute("src");
   };
@@ -462,12 +516,20 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     frame.src = url("view", { pages: pages.join(","), paper: $("print-size").value });
   };
   window.addEventListener("message", ev => {
-    if (ev.source !== frame.contentWindow || ev.origin !== location.origin || !snapshot || ev.data?.job !== snapshot.id) return;
+    if (ev.source !== frame.contentWindow || ev.origin !== location.origin) return;
+    if (directJob && ev.data?.job === directJob.id) {
+      const status = ev.data.status;
+      finishDirectPrint();
+      if (status === "failed") toast("部分頁面載入失敗，已停止列印。", "error");
+      return;
+    }
+    if (!snapshot || ev.data?.job !== snapshot.id) return;
     if (ev.data.status === "done") dialog.close();
     if (ev.data.status === "failed") {
       setPrinting(false);
+      apiPost("/api/doc/print_release", {}).catch(() => {});
       message.textContent = "部分頁面載入失敗，已停止列印。";
     }
   });
-  return { handleKey, openPrint };
+  return { handleKey, openPrint, printDirect, isPrinting: () => printing || directPrinting };
 };

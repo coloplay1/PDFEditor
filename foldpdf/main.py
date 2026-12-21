@@ -407,6 +407,8 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
     def on_closing():
         if app_state.exit_allowed.is_set() or not app_state.last_heartbeat:
             return True
+        if app_state.printing_active.is_set():
+            return False
         app_state.close_requested.set()
         return False
 
