@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.18</span>
+        <span class="muted" id="app-version">v0.9.19</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -90,6 +90,9 @@
         </button>
         <button class="btn btn-ghost btn-icon" id="btn-top-print" disabled title="列印目前文件 (Ctrl+P)">
           <svg class="ico" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+        </button>
+        <button class="btn btn-ghost btn-icon" id="btn-doc-star" disabled title="請先開啟本機檔案後即可加入星號" aria-label="加入或取消星號" aria-pressed="false">
+          <svg class="ico" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         </button>
         <span class="bar-sep"></span>
         <button class="btn btn-ghost btn-icon" id="btn-undo" disabled title="復原 (Ctrl+Z)">
@@ -165,28 +168,27 @@
       </div>
     </div>
 
-    <!-- ROW 3: Compact Horizontal Edit & Annotation Bar (Reader View Only; Toggleable to Left) -->
-    <nav id="edit-rail" class="edit-rail-top" aria-label="編輯工具">
-      <button type="button" data-canvas-tool="" title="選取"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l15 10-7 1-4 7z"/></svg>選取</button>
-      <button type="button" data-canvas-tool="text_edit" title="改字"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6V4h12v2M9 4v13M6 17h5M13 21l1-4 6-6 3 3-6 6z"/></svg>改字</button>
-      <button type="button" data-canvas-tool="textbox" title="文字框"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM8 9V7h8v2M12 7v10M10 17h4"/></svg>文字框</button>
-      <button type="button" data-canvas-tool="note" title="便利貼"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v11l-5 5H4zM15 20v-5h5M8 9h8M8 12h4"/></svg>便利貼</button>
-      <span class="tool-divider"></span>
-      <button type="button" data-canvas-tool="highlight" title="螢光筆"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l3-3 4 4-3 3H4zM7 13l9-10 5 5-10 9M3 21h17"/></svg>螢光筆</button>
-      <button type="button" data-canvas-tool="ink" title="筆刷"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14L19 3q3-1 2 2L13 17zM10 14c-6 0-3 5-7 6q10 3 10-3"/></svg>筆刷</button>
-      <button type="button" data-canvas-tool="underline" title="底線"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v6a6 6 0 0 0 12 0V4M4 20h16"/></svg>底線</button>
-      <button type="button" data-canvas-tool="line" title="直線"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L20 4"/></svg>直線</button>
-      <button type="button" data-canvas-tool="arrow" title="箭頭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L20 4M10 4h10v10"/></svg>箭頭</button>
-      <button type="button" data-canvas-tool="rect" title="矩形"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z"/></svg>矩形</button>
-      <button type="button" data-canvas-tool="ellipse" title="橢圓"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 8 0 1 0 18 0 9 8 0 1 0-18 0"/></svg>橢圓</button>
-      <button type="button" data-canvas-tool="eraser" title="橡皮擦"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14L14 3l7 7-10 10H9zM8 9l8 8M10 20h11"/></svg>橡皮擦</button>
-      <span class="tool-divider"></span>
-      <button type="button" id="btn-ann-insert-img" data-placement="image" title="插入圖片" aria-label="插入圖片"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 3 3 5-6 5 6"/></svg>圖片</button>
-      <button type="button" id="quick-sign" data-placement="signature" title="簽名"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17Q15-4 12 6T7 16q0 3 8-4-2 8 6 1M3 21h18"/></svg>簽名</button>
-    </nav>
-
     <!-- MAIN 3-PANE WORKSPACE -->
     <div class="workspace">
+      <nav id="edit-rail" aria-label="編輯工具">
+        <span class="edit-rail-grip" id="edit-rail-grip" title="拖曳或長按工具列可停靠至上、下、左、右側" aria-hidden="true">⋮⋮</span>
+        <button type="button" data-canvas-tool="" title="選取"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l15 10-7 1-4 7z"/></svg>選取</button>
+        <button type="button" data-canvas-tool="text_edit" title="改字"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6V4h12v2M9 4v13M6 17h5M13 21l1-4 6-6 3 3-6 6z"/></svg>改字</button>
+        <button type="button" data-canvas-tool="textbox" title="文字框"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zM8 9V7h8v2M12 7v10M10 17h4"/></svg>文字框</button>
+        <button type="button" data-canvas-tool="note" title="便利貼"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v11l-5 5H4zM15 20v-5h5M8 9h8M8 12h4"/></svg>便利貼</button>
+        <span class="tool-divider"></span>
+        <button type="button" data-canvas-tool="highlight" title="螢光筆"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l3-3 4 4-3 3H4zM7 13l9-10 5 5-10 9M3 21h17"/></svg>螢光筆</button>
+        <button type="button" data-canvas-tool="ink" title="筆刷"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14L19 3q3-1 2 2L13 17zM10 14c-6 0-3 5-7 6q10 3 10-3"/></svg>筆刷</button>
+        <button type="button" data-canvas-tool="underline" title="底線"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v6a6 6 0 0 0 12 0V4M4 20h16"/></svg>底線</button>
+        <button type="button" data-canvas-tool="line" title="直線"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L20 4"/></svg>直線</button>
+        <button type="button" data-canvas-tool="arrow" title="箭頭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20L20 4M10 4h10v10"/></svg>箭頭</button>
+        <button type="button" data-canvas-tool="rect" title="矩形"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z"/></svg>矩形</button>
+        <button type="button" data-canvas-tool="ellipse" title="橢圓"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 8 0 1 0 18 0 9 8 0 1 0-18 0"/></svg>橢圓</button>
+        <button type="button" data-canvas-tool="eraser" title="橡皮擦"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14L14 3l7 7-10 10H9zM8 9l8 8M10 20h11"/></svg>橡皮擦</button>
+        <span class="tool-divider"></span>
+        <button type="button" id="btn-ann-insert-img" data-placement="image" title="插入圖片" aria-label="插入圖片"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 3 3 5-6 5 6"/></svg>圖片</button>
+        <button type="button" id="quick-sign" data-placement="signature" title="簽名"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17Q15-4 12 6T7 16q0 3 8-4-2 8 6 1M3 21h18"/></svg>簽名</button>
+      </nav>
       <!-- Left Collapsible Sidebar (Default Collapsed for Maximum Reading Area) -->
       <aside class="left-pane collapsed" id="left-pane">
         <div class="sidebar-tabs">
@@ -1252,9 +1254,12 @@
                 <div class="form-field" style="margin-top:8px;">
                   <label for="select-edit-rail-pos">編輯工具列位置</label>
                   <select id="select-edit-rail-pos">
-                    <option value="top">上方精簡列（推薦）</option>
-                    <option value="left">左側直排</option>
+                    <option value="left" selected>左側直排（預設）</option>
+                    <option value="right">右側直排（文件右側）</option>
+                    <option value="top">上方橫排（工具列下方）</option>
+                    <option value="bottom">下方橫排（視窗底端）</option>
                   </select>
+                  <div class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.45;">閱讀 PDF 時也可長按編輯工具列或拖曳握把 ⋮⋮，直接拉到上、下、左、右四側停靠。</div>
                 </div>
                 <label class="check-row"><input type="checkbox" id="pref-recent" /> 記住最近開啟的本機檔案</label>
                 <label class="check-row"><input type="checkbox" id="pref-recovery" /> 自動保留本機復原草稿</label>
@@ -1315,6 +1320,12 @@
           </div>
         </div>
       </aside>
+    </div>
+    <div class="edit-dock-overlay hidden" id="edit-dock-overlay" aria-hidden="true">
+      <div class="edit-dock-zone edit-dock-top" data-dock="top"><span>停靠至上方</span></div>
+      <div class="edit-dock-zone edit-dock-bottom" data-dock="bottom"><span>停靠至下方</span></div>
+      <div class="edit-dock-zone edit-dock-left" data-dock="left"><span>停靠至左側（預設）</span></div>
+      <div class="edit-dock-zone edit-dock-right" data-dock="right"><span>停靠至右側</span></div>
     </div>
   </div>
 

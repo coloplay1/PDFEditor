@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.18",
+    version: "0.9.19",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -853,6 +853,7 @@
     document.body.classList.toggle("no-document", !hasDoc);
     $("btn-top-save").disabled = !hasDoc;
     $("btn-top-print").disabled = !hasDoc;
+    workspace?.syncDocStarButton?.();
     syncEditControls();
     renderDocHistory();
     $("input-page-jump").disabled = !hasDoc;
@@ -1828,10 +1829,15 @@
   function showOpenedDocument(doc, initial = false) {
     state.docFromMerge = false;
     state.selectedUids.clear();
+    const alreadyOpen = Boolean(doc && doc.already_open);
     state.currentUid = null;
-    hidePreviewBanner();
-    applyDocState(doc, { animateOpen: true, switchToReader: true, showTools: true });
-    if (Anim && !initial) Anim.showFeedback("open", `已開啟 ${doc.doc_name}`);
+    if (!alreadyOpen) hidePreviewBanner();
+    applyDocState(doc, { animateOpen: !alreadyOpen, switchToReader: true, showTools: true });
+    if (alreadyOpen) {
+      toast(`已切換至已開啟的分頁：${doc.doc_name}`, "info");
+    } else if (Anim && !initial) {
+      Anim.showFeedback("open", `已開啟 ${doc.doc_name}`);
+    }
   }
 
   async function openUploadedFile(file, password = "", resume = 0, view = null) {
@@ -3257,6 +3263,50 @@
     if (menu) menu.classList.add("hidden");
   }
 
+  async function copyTextToClipboard(text, label = "文字") {
+    const clean = String(text || "");
+    if (!clean.trim()) {
+      toast(`沒有可複製的${label}。`, "info");
+      return;
+    }
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(clean);
+        copied = true;
+      }
+    } catch (_) {}
+    if (!copied) {
+      const ta = document.createElement("textarea");
+      ta.value = clean;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+      document.body.appendChild(ta);
+      ta.select();
+      try { copied = document.execCommand("copy"); } catch (_) {}
+      ta.remove();
+    }
+    if (copied) {
+      toast(`已複製${label}（${clean.length} 字）。`, "success");
+    } else {
+      toast("無法存取系統剪貼簿，請改用 Ctrl+C 複製。", "error");
+    }
+  }
+
+  async function copyPageAllText(pageUid, pageNumber) {
+    try {
+      const data = await apiGet("/api/doc/page/" + encodeURIComponent(pageUid) + "/reader_text");
+      const text = (data.blocks || []).map((b) => String(b.text || "").trim()).filter(Boolean).join("\n");
+      if (!text) {
+        toast(`第 ${pageNumber} 頁尚無可複製文字（掃描頁可先執行 OCR 辨識）。`, "info");
+        return;
+      }
+      await copyTextToClipboard(text, `第 ${pageNumber} 頁文字`);
+    } catch (err) {
+      toast(err.message || "讀取本頁文字失敗。", "error");
+    }
+  }
+
   function openPageContextMenu(ev, pageUid) {
     if (!state.doc.has_document) return;
     ev.preventDefault();
@@ -3265,6 +3315,7 @@
     const pageIdx = state.doc.pages.findIndex((p) => p.uid === pageUid);
     if (pageIdx < 0) return;
     const page = state.doc.pages[pageIdx];
+    const selectedText = (window.getSelection?.()?.toString() || "").trim();
 
     if (state.centerView === "organize" && !state.selectedUids.has(pageUid)) {
       selectCard(pageUid);
@@ -3327,6 +3378,23 @@
         { ico: "↓", label: "另存原始圖片為 PNG…", action: () => extractImage(point, "png") },
         { ico: "↓", label: "另存原始圖片為 JPG…", action: () => extractImage(point, "jpg") },
         { sep: true });
+    }
+    if (state.centerView === "reader") {
+      entries.unshift(
+        {
+          ico: "⎘",
+          label: "複製選取文字",
+          disabled: !selectedText,
+          action: () => copyTextToClipboard(selectedText, "選取文字"),
+        },
+        {
+          ico: "📋",
+          label: `複製第 ${page.page_number} 頁全部文字`,
+          disabled: Boolean(page.is_blank),
+          action: () => copyPageAllText(pageUid, page.page_number),
+        },
+        { sep: true },
+      );
     }
     showContextMenu(ev, targetLabel, entries, rect && !page.is_blank ? "原圖含遮蓋下的內容" : "共 " + state.doc.page_count + " 頁");
   }

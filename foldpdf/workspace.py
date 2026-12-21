@@ -45,7 +45,7 @@ def _preferences(data):
             clean[key] = data[key]
     if type(data.get("historyLimit")) is int and data["historyLimit"] in (1, 10, 40):
         clean["historyLimit"] = data["historyLimit"]
-    if data.get("editRailPosition") in ("top", "left"):
+    if data.get("editRailPosition") in ("left", "right", "top", "bottom"):
         clean["editRailPosition"] = data["editRailPosition"]
     for key, low, high in (("railWidth", 150, 360), ("drawerWidth", 260, 560)):
         if type(data.get(key)) is int:
@@ -199,7 +199,14 @@ class Workspace:
         self.recent = rows
         return rows
 
-    def update_recent(self, action, ident=None):
+    def is_pinned(self, path) -> bool:
+        with self.lock:
+            if not path:
+                return False
+            key = os.path.normcase(os.path.abspath(str(path)))
+            return any(r.get("pinned") and os.path.normcase(r.get("path", "")) == key for r in self.recent)
+
+    def update_recent(self, action, ident=None, path=None):
         with self.lock:
             if action == "clear":
                 return self._recent([])
@@ -211,6 +218,24 @@ class Workspace:
                     if r["id"] == ident:
                         r["pinned"] = not r["pinned"]
                 return self._recent(sorted(rows, key=lambda row: not row["pinned"]))
+            if action == "pin_path":
+                if not path:
+                    raise PDFEngineError("請先儲存本機檔案後再加入星號。")
+                key = os.path.abspath(str(path))
+                norm = os.path.normcase(key)
+                now = int(time.time())
+                matched = False
+                for r in rows:
+                    if os.path.normcase(r.get("path", "")) == norm:
+                        r["pinned"] = not r.get("pinned", False)
+                        r["opened_at"] = now
+                        matched = True
+                        break
+                if not matched:
+                    rows.insert(0, {"id": uuid.uuid4().hex, "path": key, "pinned": True, "opened_at": now})
+                pinned = [r for r in rows if r.get("pinned")]
+                unpinned = [r for r in rows if not r.get("pinned")][:12]
+                return self._recent(pinned + unpinned)
             raise PDFEngineError("未知的清單操作。")
 
     def stamps(self, data):

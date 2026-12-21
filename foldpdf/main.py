@@ -124,14 +124,13 @@ def _find_edge_or_chrome_app_exe() -> Optional[str]:
 
 
 def _bring_win32_window_to_front(win: object = None, title_prefix: str = APP_NAME) -> None:
-    """Reliably restore and raise the FoldPDF desktop window above Windows Explorer."""
-    if win is not None:
-        try:
-            win.restore()
-        except Exception:
-            pass
-
+    """Reliably raise the FoldPDF desktop window above Windows Explorer without shrinking maximized windows."""
     if sys.platform != "win32":
+        if win is not None:
+            try:
+                win.restore()
+            except Exception:
+                pass
         return
 
     import ctypes
@@ -228,7 +227,7 @@ def _bring_win32_window_to_front(win: object = None, title_prefix: str = APP_NAM
         try:
             if user32.IsIconic(hwnd):
                 user32.ShowWindow(hwnd, sw_restore)
-            else:
+            elif not user32.IsWindowVisible(hwnd):
                 user32.ShowWindow(hwnd, sw_show)
 
             fg_hwnd = user32.GetForegroundWindow()

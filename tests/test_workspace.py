@@ -104,7 +104,10 @@ def test_restart_recovery_and_cleanup(tmp_path: Path):
                        drafts=[draft], redactions=[{"page_index": 2}], current=uid)
             assert res["status"] == "saved"
             assert not post(first, "workspace/recoveries")["recoveries"]
-            second = post(first, "doc/open", path=str(source), new_tab=True)
+            reopened = post(first, "doc/open", path=str(source), new_tab=True)
+            assert reopened["active_tab_id"] == tab and reopened["document"]["already_open"] is True
+            source2 = pdf(tmp_path / "source2.pdf", 2)
+            second = post(first, "doc/open", path=str(source2), new_tab=True)
             post(first, "workspace/checkpoint", tab_id=second["active_tab_id"],
                  revision=second["document"]["revision"], drafts=[draft])
             assert len(list((tmp_path / "recovery").glob("*/state.json"))) == 2
