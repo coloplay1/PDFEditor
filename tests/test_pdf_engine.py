@@ -410,3 +410,101 @@ def test_large_image_merge_closes_sources_incrementally_and_streams_renders(tmp_
     last_png = render_page_png(out_pdf, 30, scale=0.75)
     assert first_png[:8] == b"\x89PNG\r\n\x1a\n"
     assert last_png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_read_and_update_pdf_metadata_and_strip_all_pii(tmp_path: Path):
+    import pikepdf
+    from reportlab.pdfgen.canvas import Canvas
+    from foldpdf.pdf_engine import read_pdf_metadata, update_pdf_metadata
+
+    src = tmp_path / "with_meta.pdf"
+    c = Canvas(str(src), pagesize=(595, 842))
+    c.drawString(48, 760, "Metadata Test Page")
+    c.showPage()
+    c.save()
+    with pikepdf.open(str(src), allow_overwriting_input=True) as pdf:
+        pdf.docinfo["/Title"] = "機密合約"
+        pdf.docinfo["/Author"] = "王小明"
+        pdf.docinfo["/Subject"] = "年度報價"
+        pdf.docinfo["/Keywords"] = "保密, 合約"
+        pdf.docinfo["/Creator"] = "SecretEditor"
+        pdf.docinfo["/Producer"] = "SecretProducer"
+        pdf.Root["/Metadata"] = pdf.make_stream(b"<x:xmpmeta><dc:creator>HiddenXMP</dc:creator></x:xmpmeta>")
+        pdf.save(str(src))
+
+    info = read_pdf_metadata(src)
+    assert info["metadata"]["title"] == "機密合約"
+    assert info["metadata"]["author"] == "王小明"
+    assert info["has_xmp"] is True
+
+    edited = tmp_path / "edited_meta.pdf"
+    res = update_pdf_metadata(src, edited, title="公開簡報", author="行銷部", subject="")
+    assert res["metadata"]["title"] == "公開簡報"
+    assert res["metadata"]["author"] == "行銷部"
+    assert res["metadata"]["subject"] == ""
+    assert res["has_xmp"] is False
+
+    cleaned = tmp_path / "stripped_meta.pdf"
+    strip_res = update_pdf_metadata(src, cleaned, strip_all=True)
+    assert strip_res["has_xmp"] is False
+    for k in ("title", "author", "subject", "keywords", "creator", "producer"):
+        assert strip_res["metadata"][k] == ""
+    with pikepdf.open(str(cleaned)) as pdf:
+        assert "/Metadata" not in pdf.Root
+        assert len(pdf.docinfo) == 0
+
+
+def test_orphan_temp_cleanup_only_removes_dead_or_old_foldpdf_dirs(tmp_path: Path):
+    import os
+    import time
+    from foldpdf.temp_cleanup import (
+        cleanup_orphan_temp_dirs,
+        make_owned_temp_dir,
+        mark_temp_dir_owner,
+        scan_orphan_temp_dirs,
+    )
+
+    dead_prefixed = tmp_path / "foldpdf_session_p99999999_dead1"
+    dead_prefixed.mkdir()
+    (dead_prefixed / "src_1.pdf").write_bytes(b"1234567890")
+
+    dead_marked = tmp_path / "foldpdf_queue_dead2"
+    dead_marked.mkdir()
+    (dead_marked / "q.pdf").write_bytes(b"12345")
+    mark_temp_dir_owner(dead_marked, pid=99999997)
+
+    live_dir = make_owned_temp_dir("foldpdf_session_", dir=tmp_path)
+    (live_dir / "src_live.pdf").write_bytes(b"live")
+
+    active_dir = tmp_path / "foldpdf_batch_p99999998_active1"
+    active_dir.mkdir()
+    (active_dir / "work.bin").write_bytes(b"active")
+
+    old_unmarked = tmp_path / "foldpdf_exports_old1"
+    old_unmarked.mkdir()
+    (old_unmarked / "old.pdf").write_bytes(b"abcdef")
+    old_ts = time.time() - 7200
+    os.utime(old_unmarked, (old_ts, old_ts))
+
+    fresh_unmarked = tmp_path / "foldpdf_tool_fresh1"
+    fresh_unmarked.mkdir()
+    (fresh_unmarked / "fresh.pdf").write_bytes(b"fresh")
+
+    other_dir = tmp_path / "unrelated_temp_dir"
+    other_dir.mkdir()
+    (other_dir / "keep.txt").write_text("keep", encoding="utf-8")
+
+    scanned = scan_orphan_temp_dirs(tmp_path, active_paths=[active_dir], min_unmarked_age_seconds=3600)
+    scanned_names = {p.name for p in scanned["dirs"]}
+    assert scanned_names == {"foldpdf_session_p99999999_dead1", "foldpdf_queue_dead2", "foldpdf_exports_old1"}
+
+    summary = cleanup_orphan_temp_dirs(tmp_path, active_paths=[active_dir], min_unmarked_age_seconds=3600)
+    assert summary["removed_dirs"] == 3
+    assert summary["freed_bytes"] >= 21
+    assert not dead_prefixed.exists()
+    assert not dead_marked.exists()
+    assert not old_unmarked.exists()
+    assert live_dir.exists()
+    assert active_dir.exists()
+    assert fresh_unmarked.exists()
+    assert other_dir.exists()

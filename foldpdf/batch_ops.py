@@ -31,9 +31,11 @@ from .pdf_engine import (
     normalize_page_sizes,
     pdf_to_images,
     protect_pdf,
+    unprotect_pdf,
 )
 
 BATCH_OPERATIONS: dict[str, dict[str, str]] = {
+    "unlock": {"label": "批次解除密碼", "default_suffix": "_解密"},
     "watermark": {"label": "批次加浮水印", "default_suffix": "_浮水印"},
     "header_footer": {"label": "批次加頁碼／頁首頁尾", "default_suffix": "_頁碼"},
     "compress": {"label": "批次壓縮最佳化", "default_suffix": "_壓縮"},
@@ -43,6 +45,7 @@ BATCH_OPERATIONS: dict[str, dict[str, str]] = {
 }
 
 PIPELINE_ORDER: tuple[str, ...] = (
+    "unlock",
     "resize",
     "watermark",
     "header_footer",
@@ -52,6 +55,7 @@ PIPELINE_ORDER: tuple[str, ...] = (
 )
 
 PIPELINE_SHORT_LABELS: dict[str, str] = {
+    "unlock": "解除密碼",
     "resize": "統一尺寸",
     "watermark": "浮水印",
     "header_footer": "頁碼頁首尾",
@@ -152,7 +156,10 @@ def validate_batch_request(operation: str, options: dict[str, Any]) -> None:
     """Validate batch operation parameters before launching the worker thread."""
     if operation not in BATCH_OPERATIONS:
         raise PDFEngineError(f"不支援的批次作業類型：{operation}")
-    if operation == "watermark":
+    if operation == "unlock":
+        if not str(options.get("password") or ""):
+            raise PDFEngineError("請輸入要解除保護的開啟密碼。")
+    elif operation == "watermark":
         wm_type = str(options.get("wm_type") or ("image" if options.get("image_base64") else "text")).lower()
         if wm_type not in ("image", "text", "both"):
             raise PDFEngineError("不支援的浮水印類型。")
@@ -221,6 +228,28 @@ def process_single_batch_file(
 ) -> dict[str, Any]:
     """Execute one batch operation on one PDF file and return a per-file result summary."""
     input_bytes = src_path.stat().st_size if src_path.exists() else 0
+
+    if operation == "unlock":
+        out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
+        _pages, is_enc = _probe_pdf_meta(src_path)
+        if not is_enc:
+            shutil.copyfile(src_path, out_path)
+            return {
+                "output_path": str(out_path),
+                "output_name": out_path.name,
+                "input_bytes": input_bytes,
+                "output_bytes": out_path.stat().st_size,
+                "detail": "原檔未加密（已保留原樣）",
+            }
+        res = unprotect_pdf(src_path, out_path, password=str(options.get("password") or ""))
+        out_bytes = int(res.get("size_bytes") or out_path.stat().st_size)
+        return {
+            "output_path": str(out_path),
+            "output_name": out_path.name,
+            "input_bytes": input_bytes,
+            "output_bytes": out_bytes,
+            "detail": "已解除密碼保護",
+        }
 
     if operation == "watermark":
         out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
@@ -455,9 +484,12 @@ class BatchManager:
             item = next((it for it in self._queue if it["id"] == item_id), None)
             if not item:
                 raise PDFEngineError("檔案已移出批次清單。")
-            if item["encrypted"]:
-                raise PasswordRequiredError("受密碼保護，請先解鎖再加入批次清單。")
-            if not item["page_count"] or not 1 <= page <= item["page_count"]:
+            if not job_id:
+                if item["encrypted"]:
+                    raise PasswordRequiredError("受密碼保護，請勾選「1 解除密碼」或先解鎖。")
+                if not item["page_count"] or not 1 <= page <= item["page_count"]:
+                    raise PDFEngineError("無法預覽此頁。")
+            elif page < 1:
                 raise PDFEngineError("無法預覽此頁。")
             path = Path(item["path"])
             archive = None

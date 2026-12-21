@@ -1954,3 +1954,90 @@ def normalize_page_sizes(
         "orientation": orient,
         "size_bytes": out_path.stat().st_size,
     }
+
+
+_METADATA_FIELDS: tuple[tuple[str, str], ...] = (
+    ("title", "/Title"),
+    ("author", "/Author"),
+    ("subject", "/Subject"),
+    ("keywords", "/Keywords"),
+    ("creator", "/Creator"),
+    ("producer", "/Producer"),
+)
+
+
+def read_pdf_metadata(path: str | Path, password: Optional[str] = None) -> dict[str, Any]:
+    """Read DocInfo metadata fields and detect whether hidden XMP metadata exists."""
+    p = Path(path)
+    if not p.is_file():
+        raise PDFEngineError(f"找不到檔案：{p.name}")
+    with _open_pikepdf(p, password=password) as pdf:
+        meta: dict[str, str] = {}
+        for key, pdf_key in _METADATA_FIELDS:
+            raw = pdf.docinfo.get(pdf_key)
+            meta[key] = str(raw) if raw is not None else ""
+        for extra_key, pdf_key in (("creation_date", "/CreationDate"), ("mod_date", "/ModDate")):
+            raw = pdf.docinfo.get(pdf_key)
+            meta[extra_key] = str(raw) if raw is not None else ""
+        has_xmp = "/Metadata" in pdf.Root
+        extra_docinfo = [
+            str(k) for k in pdf.docinfo.keys()
+            if str(k) not in {pk for _, pk in _METADATA_FIELDS} | {"/CreationDate", "/ModDate"}
+        ]
+        return {
+            "metadata": meta,
+            "has_xmp": bool(has_xmp),
+            "extra_keys": extra_docinfo,
+            "pdf_version": str(pdf.pdf_version),
+            "is_encrypted": bool(pdf.is_encrypted),
+        }
+
+
+def update_pdf_metadata(
+    input_path: str | Path,
+    output_path: str | Path,
+    *,
+    title: str = "",
+    author: str = "",
+    subject: str = "",
+    keywords: str = "",
+    creator: str = "",
+    producer: str = "",
+    strip_all: bool = False,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    """Update PDF DocInfo metadata or strip all DocInfo + XMP PII metadata cleanly."""
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    values = {
+        "/Title": str(title or "").strip(),
+        "/Author": str(author or "").strip(),
+        "/Subject": str(subject or "").strip(),
+        "/Keywords": str(keywords or "").strip(),
+        "/Creator": str(creator or "").strip(),
+        "/Producer": str(producer or "").strip(),
+    }
+
+    with _open_pikepdf(input_path, password=password) as pdf:
+        if strip_all:
+            for k in list(pdf.docinfo.keys()):
+                del pdf.docinfo[k]
+            if "/Metadata" in pdf.Root:
+                del pdf.Root["/Metadata"]
+        else:
+            for pdf_key, val in values.items():
+                if val:
+                    pdf.docinfo[pdf_key] = val
+                elif pdf_key in pdf.docinfo:
+                    del pdf.docinfo[pdf_key]
+            # Remove stale XMP stream so external viewers reflect the updated DocInfo accurately.
+            if "/Metadata" in pdf.Root:
+                del pdf.Root["/Metadata"]
+        pdf.save(str(out_path))
+
+    after = read_pdf_metadata(out_path)
+    return {
+        "output_path": str(out_path),
+        "size_bytes": out_path.stat().st_size,
+        **after,
+    }

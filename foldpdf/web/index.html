@@ -80,7 +80,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.24</span>
+        <span class="muted" id="app-version">v0.9.25</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -1006,6 +1006,22 @@
 
             <!-- Drawer: Multi-File Batch Processing Center -->
             <div class="drawer-section" id="drawer-batch">
+              <div class="batch-preset-box">
+                <div class="batch-preset-row">
+                  <select id="batch-preset-select" aria-label="批次常用範本">
+                    <option value="">常用範本（尚未儲存）</option>
+                  </select>
+                  <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-preset-apply" disabled>套用</button>
+                  <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-preset-save-toggle" title="將目前勾選項目與參數存為常用範本">存範本</button>
+                  <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-batch-preset-del" title="刪除此範本">刪</button>
+                </div>
+                <div class="batch-preset-save-row hidden" id="batch-preset-save-row">
+                  <input type="text" id="batch-preset-name" placeholder="例如：公司報價單（A4＋浮水印＋壓縮）" maxlength="48" />
+                  <button type="button" class="btn btn-primary btn-xs" id="btn-batch-preset-save">儲存</button>
+                  <button type="button" class="btn btn-ghost btn-xs" id="btn-batch-preset-cancel">取消</button>
+                </div>
+              </div>
+
               <div class="batch-steps-header">
                 <h4>1. 勾選批次項目（依序執行）</h4>
                 <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-batch-clear-ops">全部取消</button>
@@ -1014,12 +1030,37 @@
               <div class="batch-pipeline-summary muted hidden" id="batch-pipeline-summary"></div>
 
               <div class="batch-step-list" id="batch-pipeline-list" role="group" aria-label="勾選要串接執行的批次項目">
-                <!-- Step 1: Normalize Page Sizes -->
+                <!-- Step 1: Unlock Password-Protected PDFs -->
+                <div class="batch-step-card" data-batch-card="unlock">
+                  <div class="batch-step-head">
+                    <label class="batch-step-check" title="勾選或取消「解除密碼」">
+                      <input type="checkbox" data-batch-pipe="unlock" />
+                      <span class="batch-step-num">1</span>
+                    </label>
+                    <button type="button" class="batch-step-toggle" data-batch-toggle="unlock" aria-expanded="false">
+                      <span class="batch-step-title">解除密碼</span>
+                      <span class="batch-step-summary" data-batch-summary="unlock"></span>
+                      <span class="batch-step-chevron" aria-hidden="true">▸</span>
+                    </button>
+                  </div>
+                  <div class="batch-op-panel batch-step-body hidden" data-batch-op="unlock">
+                    <p class="muted" style="margin:0 0 8px;font-size:11px;">先移除整批加密 PDF 的開啟密碼，未加密檔案會保留原樣；可串接後方項目一次完成。範本不會儲存密碼。</p>
+                    <div class="form-field" style="margin-bottom:0;">
+                      <label for="batch-unlock-pw">PDF 開啟密碼</label>
+                      <input type="text" class="secret-input" lang="en" inputmode="text" autocorrect="off" id="batch-unlock-pw" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" placeholder="請輸入開啟密碼" />
+                    </div>
+                    <div class="batch-step-foot">
+                      <button type="button" class="btn btn-ghost btn-xs" data-batch-reset="unlock">清空並取消此項</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Step 2: Normalize Page Sizes -->
                 <div class="batch-step-card" data-batch-card="resize">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「統一紙張尺寸」">
                       <input type="checkbox" data-batch-pipe="resize" />
-                      <span class="batch-step-num">1</span>
+                      <span class="batch-step-num">2</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="resize" aria-expanded="false">
                       <span class="batch-step-title">統一紙張尺寸</span>
@@ -1058,12 +1099,12 @@
                   </div>
                 </div>
 
-                <!-- Step 2: Watermark -->
+                <!-- Step 3: Watermark -->
                 <div class="batch-step-card" data-batch-card="watermark">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「浮水印」">
                       <input type="checkbox" data-batch-pipe="watermark" />
-                      <span class="batch-step-num">2</span>
+                      <span class="batch-step-num">3</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="watermark" aria-expanded="false">
                       <span class="batch-step-title">浮水印</span>
@@ -1144,12 +1185,12 @@
                   </div>
                 </div>
 
-                <!-- Step 3: Header & Footer -->
+                <!-- Step 4: Header & Footer -->
                 <div class="batch-step-card" data-batch-card="header_footer">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「頁碼／頁首頁尾」">
                       <input type="checkbox" data-batch-pipe="header_footer" />
-                      <span class="batch-step-num">3</span>
+                      <span class="batch-step-num">4</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="header_footer" aria-expanded="false">
                       <span class="batch-step-title">頁碼／頁首頁尾</span>
@@ -1189,12 +1230,12 @@
                   </div>
                 </div>
 
-                <!-- Step 4: Compress -->
+                <!-- Step 5: Compress -->
                 <div class="batch-step-card" data-batch-card="compress">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「壓縮最佳化」">
                       <input type="checkbox" data-batch-pipe="compress" />
-                      <span class="batch-step-num">4</span>
+                      <span class="batch-step-num">5</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="compress" aria-expanded="false">
                       <span class="batch-step-title">壓縮最佳化</span>
@@ -1218,12 +1259,12 @@
                   </div>
                 </div>
 
-                <!-- Step 5: Protect -->
+                <!-- Step 6: Protect -->
                 <div class="batch-step-card" data-batch-card="protect">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「密碼保護」">
                       <input type="checkbox" data-batch-pipe="protect" />
-                      <span class="batch-step-num">5</span>
+                      <span class="batch-step-num">6</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="protect" aria-expanded="false">
                       <span class="batch-step-title">密碼保護（AES-256）</span>
@@ -1249,12 +1290,12 @@
                   </div>
                 </div>
 
-                <!-- Step 6: Export to Images -->
+                <!-- Step 7: Export to Images -->
                 <div class="batch-step-card" data-batch-card="to_images">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「轉存圖片」">
                       <input type="checkbox" data-batch-pipe="to_images" />
-                      <span class="batch-step-num">6</span>
+                      <span class="batch-step-num">7</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="to_images" aria-expanded="false">
                       <span class="batch-step-title">轉存圖片（PNG／JPG）</span>
@@ -1796,10 +1837,31 @@
 
   <div id="file-menu" class="file-popup" role="menu" aria-label="檔案" hidden></div>
   <div id="file-sub" class="file-popup" role="menu" hidden></div>
-  <dialog id="doc-info" class="modal-card" aria-labelledby="info-title">
-    <h3 id="info-title">文件資訊</h3>
+  <dialog id="doc-info" class="modal-card doc-info-modal" aria-labelledby="info-title">
+    <h3 id="info-title">文件資訊與屬性</h3>
     <dl id="info-fields"></dl>
-    <form method="dialog" class="modal-actions"><button class="btn btn-primary">關閉</button></form>
+    <div class="doc-meta-section">
+      <div class="doc-meta-head">
+        <h4>PDF 屬性與個資（中繼資料）</h4>
+        <span class="doc-meta-badge" id="meta-xmp-badge">讀取中…</span>
+      </div>
+      <p class="muted" style="margin:0 0 8px;font-size:11px;">對外分享前可檢視修改，或一鍵清除作者、建立工具與隱藏 XMP 個資（套用後可復原，存檔時寫入）。</p>
+      <div class="doc-meta-grid">
+        <div class="form-field"><label for="meta-title">標題</label><input type="text" id="meta-title" placeholder="（未填寫）" /></div>
+        <div class="form-field"><label for="meta-author">作者</label><input type="text" id="meta-author" placeholder="（未填寫）" /></div>
+        <div class="form-field"><label for="meta-subject">主旨</label><input type="text" id="meta-subject" placeholder="（未填寫）" /></div>
+        <div class="form-field"><label for="meta-keywords">關鍵字</label><input type="text" id="meta-keywords" placeholder="（未填寫）" /></div>
+        <div class="form-field"><label for="meta-creator">建立工具（Creator）</label><input type="text" id="meta-creator" placeholder="（未填寫）" /></div>
+        <div class="form-field"><label for="meta-producer">產生器（Producer）</label><input type="text" id="meta-producer" placeholder="（未填寫）" /></div>
+      </div>
+    </div>
+    <div class="modal-actions doc-meta-actions">
+      <button type="button" class="btn btn-secondary" id="btn-meta-strip">一鍵清除全部個資</button>
+      <div class="doc-meta-actions-right">
+        <button type="button" class="btn btn-primary" id="btn-meta-save">套用屬性變更</button>
+        <form method="dialog" style="display:inline;"><button class="btn btn-ghost">關閉</button></form>
+      </div>
+    </div>
   </dialog>
   <dialog id="advanced-dialog" class="modal-card advanced-modal" aria-labelledby="advanced-title">
     <header class="adv-header">
@@ -1903,9 +1965,13 @@
               <span class="muted">本機復原草稿</span>
               <strong id="adv-stat-recovery">檢查中…</strong>
             </div>
+            <div class="adv-stat-box">
+              <span class="muted">殘留系統暫存</span>
+              <strong id="adv-stat-temp">檢查中…</strong>
+            </div>
           </div>
           <div class="adv-maint-actions">
-            <button type="button" class="btn btn-secondary" id="adv-release-mem">立即釋放記憶體與快取</button>
+            <button type="button" class="btn btn-secondary" id="adv-release-mem">立即釋放記憶體與清理暫存</button>
             <span class="muted" id="adv-release-status"></span>
           </div>
         </section>
@@ -2027,6 +2093,39 @@
       <p class="muted">回報時請附上版本、操作步驟和錯誤訊息。若提供截圖，請先遮蔽個人或機密資料。</p>
     </section>
     <div id="about-environment"></div>
+    <details open id="about-shortcuts-details">
+      <summary>快捷鍵速查表</summary>
+      <div class="about-shortcuts-grid">
+        <div class="about-shortcut-group">
+          <h4>檔案與存檔</h4>
+          <div class="about-shortcut-row"><span>新增空白 PDF</span><kbd>Ctrl+N</kbd></div>
+          <div class="about-shortcut-row"><span>開啟檔案</span><kbd>Ctrl+O</kbd></div>
+          <div class="about-shortcut-row"><span>儲存</span><kbd>Ctrl+S</kbd></div>
+          <div class="about-shortcut-row"><span>另存新檔</span><kbd>Ctrl+Shift+S</kbd></div>
+          <div class="about-shortcut-row"><span>全部儲存</span><kbd>Ctrl+Alt+S</kbd></div>
+          <div class="about-shortcut-row"><span>列印</span><kbd>Ctrl+P</kbd></div>
+          <div class="about-shortcut-row"><span>文件資訊與個資</span><kbd>Ctrl+D</kbd></div>
+        </div>
+        <div class="about-shortcut-group">
+          <h4>分頁與瀏覽</h4>
+          <div class="about-shortcut-row"><span>全文搜尋</span><kbd>Ctrl+F</kbd></div>
+          <div class="about-shortcut-row"><span>搜尋取代</span><kbd>Ctrl+H</kbd></div>
+          <div class="about-shortcut-row"><span>搜尋分頁</span><kbd>Ctrl+Shift+A</kbd></div>
+          <div class="about-shortcut-row"><span>切換分頁</span><kbd>Ctrl+Tab</kbd></div>
+          <div class="about-shortcut-row"><span>關閉分頁</span><kbd>Ctrl+W</kbd></div>
+          <div class="about-shortcut-row"><span>重開分頁</span><kbd>Ctrl+Shift+T</kbd></div>
+        </div>
+        <div class="about-shortcut-group">
+          <h4>編輯與工具</h4>
+          <div class="about-shortcut-row"><span>復原</span><kbd>Ctrl+Z</kbd></div>
+          <div class="about-shortcut-row"><span>重做</span><kbd>Ctrl+Y</kbd></div>
+          <div class="about-shortcut-row"><span>複製文字</span><kbd>Ctrl+C</kbd></div>
+          <div class="about-shortcut-row"><span>全選段落</span><kbd>Ctrl+A</kbd></div>
+          <div class="about-shortcut-row"><span>縮放頁面／字級</span><kbd>Ctrl+滾輪</kbd></div>
+          <div class="about-shortcut-row"><span>說明與更新</span><kbd>F1</kbd></div>
+        </div>
+      </div>
+    </details>
     <details>
       <summary>常用操作與快捷鍵</summary>
       <ul>

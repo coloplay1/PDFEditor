@@ -264,6 +264,77 @@ class Workspace:
             _write(path, items)
             return items
 
+    def batch_presets(self, data=None):
+        """Persist up to 20 reusable batch processing presets without ever saving passwords."""
+        valid_ops = {"unlock", "resize", "watermark", "header_footer", "compress", "protect", "to_images"}
+        secret_keys = {"password", "user_password", "owner_password"}
+
+        def _sanitize_preset(raw):
+            if not isinstance(raw, dict):
+                return None
+            name = str(raw.get("name") or "").strip()[:48]
+            steps_in = raw.get("steps")
+            if not name or not isinstance(steps_in, list) or not steps_in:
+                return None
+            clean_steps = []
+            seen = set()
+            for entry in steps_in[:7]:
+                if not isinstance(entry, dict):
+                    continue
+                op = str(entry.get("operation") or "").strip()
+                if op not in valid_ops or op in seen:
+                    continue
+                raw_opts = entry.get("options") if isinstance(entry.get("options"), dict) else {}
+                opts = {}
+                for k, v in raw_opts.items():
+                    if k in secret_keys:
+                        continue
+                    if k == "image_base64" and isinstance(v, str) and len(v) > 2_800_000:
+                        continue
+                    if isinstance(v, (str, int, float, bool)) or v is None:
+                        opts[k] = v
+                seen.add(op)
+                clean_steps.append({"operation": op, "options": opts})
+            if not clean_steps:
+                return None
+            suffix = str(raw.get("suffix") or "")[:40]
+            wm_image_name = str(raw.get("wm_image_name") or "")[:80]
+            return {
+                "name": name,
+                "steps": clean_steps,
+                "suffix": suffix,
+                "wm_image_name": wm_image_name,
+            }
+
+        with self.lock:
+            path = self.root / "batch_presets.json"
+            rows = _read(path, [])
+            items = []
+            for row in rows[:20] if isinstance(rows, list) else []:
+                cleaned = _sanitize_preset(row)
+                if cleaned and re.fullmatch("[0-9a-f]{32}", str(row.get("id"))):
+                    items.append(dict(cleaned, id=row["id"]))
+            if not data:
+                return items
+            action = data.get("action")
+            if action == "save":
+                cleaned = _sanitize_preset(data)
+                if not cleaned:
+                    raise PDFEngineError("請輸入範本名稱，並先勾選至少一項批次處理項目。")
+                # Replace same-name preset if it exists; otherwise prepend up to 20.
+                existing_id = next((it["id"] for it in items if it["name"] == cleaned["name"]), None)
+                items = [it for it in items if it["name"] != cleaned["name"]]
+                if len(items) >= 20:
+                    raise PDFEngineError("最多可儲存 20 組批次範本，請先刪除不再使用的範本。")
+                items.insert(0, dict(cleaned, id=existing_id or uuid.uuid4().hex))
+            elif action == "delete":
+                target_id = str(data.get("id") or "")
+                items = [it for it in items if it["id"] != target_id]
+            else:
+                raise PDFEngineError("未知的批次範本操作。")
+            _write(path, items)
+            return items
+
     def signature(self, data):
         with self.lock:
             items = list(self.signatures)

@@ -1,5 +1,5 @@
 /* Desktop File menu and snapshot-based print preview. */
-window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspace, applyDocState,
+window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, workspace, applyDocState,
   openNativeOrBrowserFile, openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab,
   reopenTab, canReopen, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions }) {
   const $ = id => document.getElementById(id);
@@ -24,7 +24,67 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     }
   }
 
+  function fillMetadataForm(data) {
+    const m = data?.metadata || {};
+    if ($("meta-title")) $("meta-title").value = m.title || "";
+    if ($("meta-author")) $("meta-author").value = m.author || "";
+    if ($("meta-subject")) $("meta-subject").value = m.subject || "";
+    if ($("meta-keywords")) $("meta-keywords").value = m.keywords || "";
+    if ($("meta-creator")) $("meta-creator").value = m.creator || "";
+    if ($("meta-producer")) $("meta-producer").value = m.producer || "";
+    const badge = $("meta-xmp-badge");
+    if (badge) {
+      const hasXmp = Boolean(data?.has_xmp);
+      const extraCount = Array.isArray(data?.extra_keys) ? data.extra_keys.length : 0;
+      const hasAnyInfo = Boolean(m.title || m.author || m.subject || m.keywords || m.creator || m.producer || extraCount);
+      if (hasXmp) {
+        badge.textContent = "含隱藏 XMP 中繼資料";
+        badge.className = "doc-meta-badge is-warn";
+      } else if (hasAnyInfo) {
+        badge.textContent = "含文件屬性欄位";
+        badge.className = "doc-meta-badge";
+      } else {
+        badge.textContent = "已清空個資與中繼資料";
+        badge.className = "doc-meta-badge is-clean";
+      }
+    }
+  }
+
+  let metaBound = false;
+  function bindMetadataButtons() {
+    if (metaBound) return;
+    metaBound = true;
+    const submitMeta = async (stripAll) => {
+      const saveBtn = $("btn-meta-save");
+      const stripBtn = $("btn-meta-strip");
+      if (saveBtn) saveBtn.disabled = true;
+      if (stripBtn) stripBtn.disabled = true;
+      try {
+        const res = await apiPost("/api/doc/metadata", {
+          strip_all: stripAll,
+          title: $("meta-title")?.value || "",
+          author: $("meta-author")?.value || "",
+          subject: $("meta-subject")?.value || "",
+          keywords: $("meta-keywords")?.value || "",
+          creator: $("meta-creator")?.value || "",
+          producer: $("meta-producer")?.value || "",
+        });
+        if (res.document) applyDocState(res.document, { switchToReader: false, showTools: false });
+        fillMetadataForm(res);
+        toast(stripAll ? "已一鍵清除全部 PDF 個資與隱藏中繼資料（記得存檔）。" : "已套用 PDF 文件屬性變更（記得存檔）。", "success");
+      } catch (err) {
+        toast(err.message || "無法更新文件屬性。", "error");
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+        if (stripBtn) stripBtn.disabled = false;
+      }
+    };
+    $("btn-meta-save")?.addEventListener("click", () => submitMeta(false));
+    $("btn-meta-strip")?.addEventListener("click", () => submitMeta(true));
+  }
+
   function properties() {
+    bindMetadataButtons();
     const doc = state.doc;
     const page = doc.pages.find(p => p.uid === state.currentUid) || doc.pages[0];
     const mm = pt => Math.round(pt * 25.4 / 72);
@@ -43,7 +103,16 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
       dd.textContent = value;
       list.append(dt, dd);
     }
+    if ($("meta-xmp-badge")) {
+      $("meta-xmp-badge").textContent = "讀取中…";
+      $("meta-xmp-badge").className = "doc-meta-badge";
+    }
     $("doc-info").showModal();
+    if (typeof apiGet === "function") {
+      apiGet("/api/doc/metadata").then(fillMetadataForm).catch(() => {
+        if ($("meta-xmp-badge")) $("meta-xmp-badge").textContent = "無法讀取屬性";
+      });
+    }
   }
 
   // Labels, accelerators, callbacks and enabled conditions share a single source.

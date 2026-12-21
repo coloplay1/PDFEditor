@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.24",
+    version: "0.9.25",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -2447,6 +2447,7 @@
     const cacheEl = $("adv-stat-cache");
     const ocrEl = $("adv-stat-ocr");
     const recEl = $("adv-stat-recovery");
+    const tempEl = $("adv-stat-temp");
     if (cacheEl) {
       const lim = perf.limits || {};
       const maxMb = lim.max_render_bytes ? Math.round(lim.max_render_bytes / (1024 * 1024)) : 64;
@@ -2460,6 +2461,11 @@
     }
     if (recEl) {
       recEl.textContent = `${perf.recovery_files || 0} 份 · ${formatBytes(perf.recovery_bytes || 0)}`;
+    }
+    if (tempEl) {
+      const dirs = Number(perf.orphan_temp_dirs || 0);
+      const bytes = Number(perf.orphan_temp_bytes || 0);
+      tempEl.textContent = dirs > 0 ? `${dirs} 個 · ${formatBytes(bytes)}` : "乾淨（0 個）";
     }
   }
 
@@ -2554,6 +2560,9 @@
       renderAdvancedStats(res.performance);
       const parts = [`已清空預覽快取（${formatBytes(res.freed_cache_bytes || 0)}）`];
       if (res.unloaded_ocr) parts.push("已卸載 OCR 模型");
+      if (res.removed_temp_dirs > 0) {
+        parts.push(`已清理 ${res.removed_temp_dirs} 個殘留暫存（${formatBytes(res.freed_temp_bytes || 0)}）`);
+      }
       const msg = parts.join("、") + "。";
       if (statusEl) statusEl.textContent = msg;
       toast(msg, "success");
@@ -5371,7 +5380,7 @@
     isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({
-    state, BOOT, Editor, apiPost, toast, workspace, applyDocState, openNativeOrBrowserFile,
+    state, BOOT, Editor, apiGet, apiPost, toast, workspace, applyDocState, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
     printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions,
     reopenTab, canReopen: () => closedTabs.length > 0,

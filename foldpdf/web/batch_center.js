@@ -2,9 +2,10 @@
 window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer }) {
   const $ = (id) => document.getElementById(id);
 
-  const PIPELINE_ORDER = ["resize", "watermark", "header_footer", "compress", "protect", "to_images"];
+  const PIPELINE_ORDER = ["unlock", "resize", "watermark", "header_footer", "compress", "protect", "to_images"];
 
   const OP_SUFFIX = {
+    unlock: "_解密",
     watermark: "_浮水印",
     header_footer: "_頁碼",
     compress: "_壓縮",
@@ -14,6 +15,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
   };
 
   const OP_SHORT = {
+    unlock: "解除密碼",
     resize: "統一尺寸",
     watermark: "浮水印",
     header_footer: "頁碼頁首尾",
@@ -53,9 +55,11 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     suffixTouched: false,
     wmImageBase64: "",
     wmImageUrl: "",
+    wmImageName: "",
     imagePosition: null,
     wmPosX: 0.5,
     wmPosY: 0.5,
+    presets: [],
     bound: false,
   };
 
@@ -272,7 +276,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     if ($("batch-wm-opacity")) $("batch-wm-opacity").value = "0.25";
     if ($("batch-wm-angle")) $("batch-wm-angle").value = "0";
     if ($("batch-wm-tiled")) $("batch-wm-tiled").checked = false;
-    bState.wmImageBase64 = bState.wmImageUrl = "";
+    bState.wmImageBase64 = bState.wmImageUrl = bState.wmImageName = "";
     bState.wmPosX = bState.wmPosY = 0.5;
     bState.imagePosition = null;
     if ($("batch-wm-image-position")) $("batch-wm-image-position").value = "0.18,0.16";
@@ -285,7 +289,9 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
   }
 
   function resetOperationFields(op) {
-    if (op === "watermark") {
+    if (op === "unlock") {
+      if ($("batch-unlock-pw")) $("batch-unlock-pw").value = "";
+    } else if (op === "watermark") {
       resetBatchWatermark();
     } else if (op === "header_footer") {
       ["batch-hf-hl", "batch-hf-hc", "batch-hf-hr", "batch-hf-fl", "batch-hf-fc", "batch-hf-fr"].forEach((id) => {
@@ -324,6 +330,9 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
   function summarizeOperation(op) {
     const opts = collectOperationOptions(op);
+    if (op === "unlock") {
+      return opts.password ? { text: "已輸入密碼", incomplete: false } : { text: "尚未輸入密碼", incomplete: true };
+    }
     if (op === "resize") {
       const sz = SIZE_SHORT[opts.target_size] || String(opts.target_size || "A4").toUpperCase();
       const ori = ORIENT_SHORT[opts.orientation] || "自動";
@@ -538,6 +547,11 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
   function collectOperationOptions(targetOp) {
     const op = targetOp || bState.expandedOp || getEnabledOperations()[0] || "";
+    if (op === "unlock") {
+      return {
+        password: $("batch-unlock-pw")?.value || "",
+      };
+    }
     if (op === "watermark") {
       const wmType = document.querySelector('input[name="batch-wm-type"]:checked')?.value || "text";
       const [ix, iy] = bState.imagePosition ? [bState.imagePosition.x, bState.imagePosition.y]
@@ -604,6 +618,179 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       };
     }
     return {};
+  }
+
+  function renderPresets(selectedId) {
+    const sel = $("batch-preset-select");
+    if (!sel) return;
+    const prev = selectedId !== undefined ? selectedId : sel.value;
+    sel.replaceChildren();
+    const emptyOpt = document.createElement("option");
+    emptyOpt.value = "";
+    emptyOpt.textContent = bState.presets.length ? `選擇常用範本（共 ${bState.presets.length} 組）` : "常用範本（尚未儲存）";
+    sel.append(emptyOpt);
+    bState.presets.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      const stepsLabel = (p.steps || []).map((s) => OP_SHORT[s.operation] || s.operation).join("＋");
+      opt.textContent = stepsLabel ? `${p.name}（${stepsLabel}）` : p.name;
+      sel.append(opt);
+    });
+    if (prev && bState.presets.some((p) => p.id === prev)) {
+      sel.value = prev;
+    } else {
+      sel.value = "";
+    }
+    syncPresetButtons();
+  }
+
+  function syncPresetButtons() {
+    const hasSel = Boolean($("batch-preset-select")?.value);
+    const applyBtn = $("btn-batch-preset-apply");
+    const delBtn = $("btn-batch-preset-del");
+    if (applyBtn) applyBtn.disabled = !hasSel;
+    if (delBtn) delBtn.classList.toggle("hidden", !hasSel);
+  }
+
+  async function loadPresets(selectedId) {
+    try {
+      const res = await apiGet("/api/batch/presets");
+      bState.presets = Array.isArray(res.presets) ? res.presets : [];
+      renderPresets(selectedId);
+    } catch {
+      // Non-fatal: presets stay empty until server responds
+    }
+  }
+
+  function applyPreset(presetId) {
+    const preset = bState.presets.find((p) => p.id === presetId);
+    if (!preset) return;
+    resetAllOperations();
+    let hasPasswordStep = false;
+    (preset.steps || []).forEach((step) => {
+      const op = step.operation;
+      const opts = step.options || {};
+      if (!PIPELINE_ORDER.includes(op)) return;
+      if (op === "unlock") {
+        hasPasswordStep = true;
+        if ($("batch-unlock-pw")) $("batch-unlock-pw").value = "";
+      } else if (op === "resize") {
+        if ($("batch-rs-size") && opts.target_size) $("batch-rs-size").value = String(opts.target_size);
+        if ($("batch-rs-orient") && opts.orientation) $("batch-rs-orient").value = String(opts.orientation);
+        if ($("batch-rs-margin") && opts.margin_mm !== undefined) $("batch-rs-margin").value = String(opts.margin_mm);
+      } else if (op === "watermark") {
+        const wmType = ["text", "image", "both"].includes(opts.wm_type) ? opts.wm_type : "text";
+        const radio = document.querySelector(`input[name="batch-wm-type"][value="${wmType}"]`);
+        if (radio) {
+          radio.checked = true;
+          radio.dispatchEvent(new Event("change"));
+        }
+        if ($("batch-wm-text")) $("batch-wm-text").value = String(opts.text || "");
+        if ($("batch-wm-font-id")) $("batch-wm-font-id").value = String(opts.font_id || "");
+        if ($("batch-wm-color") && opts.color) $("batch-wm-color").value = String(opts.color);
+        if ($("batch-wm-fontsize") && opts.font_size !== undefined) $("batch-wm-fontsize").value = String(opts.font_size);
+        if ($("batch-wm-angle") && opts.angle !== undefined) $("batch-wm-angle").value = String(opts.angle);
+        if ($("batch-wm-img-scale") && opts.image_scale !== undefined) $("batch-wm-img-scale").value = String(opts.image_scale);
+        if ($("batch-wm-opacity") && opts.opacity !== undefined) $("batch-wm-opacity").value = String(opts.opacity);
+        if ($("batch-wm-tiled")) $("batch-wm-tiled").checked = Boolean(opts.tiled);
+        if (Number.isFinite(Number(opts.pos_x))) bState.wmPosX = Number(opts.pos_x);
+        if (Number.isFinite(Number(opts.pos_y))) bState.wmPosY = Number(opts.pos_y);
+        if (Number.isFinite(Number(opts.image_pos_x)) && Number.isFinite(Number(opts.image_pos_y))) {
+          bState.imagePosition = { x: Number(opts.image_pos_x), y: Number(opts.image_pos_y) };
+        }
+        if (opts.image_base64) {
+          bState.wmImageBase64 = String(opts.image_base64);
+          bState.wmImageUrl = `data:image/png;base64,${bState.wmImageBase64}`;
+          bState.wmImageName = preset.wm_image_name || "範本已儲存圖片";
+          if ($("batch-wm-img-label")) $("batch-wm-img-label").textContent = bState.wmImageName;
+        }
+      } else if (op === "header_footer") {
+        if ($("batch-hf-hl")) $("batch-hf-hl").value = String(opts.header_left || "");
+        if ($("batch-hf-hc")) $("batch-hf-hc").value = String(opts.header_center || "");
+        if ($("batch-hf-hr")) $("batch-hf-hr").value = String(opts.header_right || "");
+        if ($("batch-hf-fl")) $("batch-hf-fl").value = String(opts.footer_left || "");
+        if ($("batch-hf-fc")) $("batch-hf-fc").value = String(opts.footer_center || "");
+        if ($("batch-hf-fr")) $("batch-hf-fr").value = String(opts.footer_right || "");
+        if ($("batch-hf-font-id")) $("batch-hf-font-id").value = String(opts.font_id || "");
+        if ($("batch-hf-start") && opts.start_number !== undefined) $("batch-hf-start").value = String(opts.start_number);
+        if ($("batch-hf-size") && opts.font_size !== undefined) $("batch-hf-size").value = String(opts.font_size);
+        if ($("batch-hf-margin") && opts.margin_pt !== undefined) $("batch-hf-margin").value = String(opts.margin_pt);
+        if ($("batch-hf-color") && opts.color) $("batch-hf-color").value = String(opts.color);
+      } else if (op === "compress") {
+        if ($("batch-cmp-level") && opts.level) $("batch-cmp-level").value = String(opts.level);
+      } else if (op === "protect") {
+        hasPasswordStep = true;
+        if ($("batch-sec-user-pw")) $("batch-sec-user-pw").value = "";
+        if ($("batch-sec-owner-pw")) $("batch-sec-owner-pw").value = "";
+        if ($("batch-sec-allow-print") && opts.allow_print !== undefined) $("batch-sec-allow-print").checked = Boolean(opts.allow_print);
+        if ($("batch-sec-allow-copy") && opts.allow_copy !== undefined) $("batch-sec-allow-copy").checked = Boolean(opts.allow_copy);
+        if ($("batch-sec-allow-modify") && opts.allow_modify !== undefined) $("batch-sec-allow-modify").checked = Boolean(opts.allow_modify);
+      } else if (op === "to_images") {
+        if ($("batch-img-format") && opts.format) $("batch-img-format").value = String(opts.format);
+        if ($("batch-img-dpi") && opts.dpi !== undefined) $("batch-img-dpi").value = String(opts.dpi);
+      }
+      bState.enabledOps.add(op);
+    });
+    const enabled = getEnabledOperations();
+    bState.expandedOp = enabled[0] || "";
+    if ($("batch-suffix") && preset.suffix) {
+      $("batch-suffix").value = preset.suffix;
+      bState.suffixTouched = true;
+    }
+    syncBatchWatermarkReadouts();
+    syncAccordionUI();
+    preview.update();
+    const note = hasPasswordStep ? "（基於安全考量，密碼欄位需手動輸入）" : "";
+    toast(`已套用範本「${preset.name}」${note}。`, "success");
+  }
+
+  async function saveCurrentPreset() {
+    const ops = getEnabledOperations();
+    if (!ops.length) {
+      toast("請先勾選至少一項批次處理項目再儲存範本。", "error");
+      return;
+    }
+    const nameInp = $("batch-preset-name");
+    const name = String(nameInp?.value || "").trim();
+    if (!name) {
+      toast("請輸入範本名稱。", "error");
+      nameInp?.focus();
+      return;
+    }
+    const steps = ops.map((op) => ({ operation: op, options: collectOperationOptions(op) }));
+    const hasSecret = ops.includes("unlock") || ops.includes("protect");
+    try {
+      const res = await apiPost("/api/batch/presets", {
+        action: "save",
+        name,
+        steps,
+        suffix: $("batch-suffix")?.value || "",
+        wm_image_name: bState.wmImageName || "",
+      });
+      bState.presets = Array.isArray(res.presets) ? res.presets : [];
+      const saved = bState.presets.find((p) => p.name === name);
+      renderPresets(saved ? saved.id : "");
+      if ($("batch-preset-save-row")) $("batch-preset-save-row").classList.add("hidden");
+      if (nameInp) nameInp.value = "";
+      const secNote = hasSecret ? "（已自動略過密碼欄位）" : "";
+      toast(`已儲存批次範本「${name}」${secNote}。`, "success");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function deleteSelectedPreset() {
+    const id = $("batch-preset-select")?.value;
+    if (!id) return;
+    const target = bState.presets.find((p) => p.id === id);
+    try {
+      const res = await apiPost("/api/batch/presets", { action: "delete", id });
+      bState.presets = Array.isArray(res.presets) ? res.presets : [];
+      renderPresets("");
+      toast(`已刪除範本${target ? `「${target.name}」` : ""}。`, "info");
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   function stopPolling() {
@@ -827,6 +1014,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       if (ev.target.files[0] !== f) return;
       bState.wmImageBase64 = encoded;
       bState.wmImageUrl = `data:${f.type || "image/png"};base64,${encoded}`;
+      bState.wmImageName = f.name;
       if (!bState.enabledOps.has("watermark")) {
         enableOperationWithGuard("watermark");
       }
@@ -861,6 +1049,46 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         preview.update();
       });
     });
+
+    // Reusable Batch Presets
+    $("batch-preset-select")?.addEventListener("change", syncPresetButtons);
+    $("btn-batch-preset-apply")?.addEventListener("click", () => {
+      const id = $("batch-preset-select")?.value;
+      if (id) applyPreset(id);
+    });
+    $("btn-batch-preset-save-toggle")?.addEventListener("click", () => {
+      const ops = getEnabledOperations();
+      if (!ops.length) {
+        toast("請先勾選至少一項批次處理項目再儲存範本。", "error");
+        return;
+      }
+      const row = $("batch-preset-save-row");
+      if (!row) return;
+      const willShow = row.classList.contains("hidden");
+      row.classList.toggle("hidden", !willShow);
+      if (willShow) {
+        const inp = $("batch-preset-name");
+        if (inp) {
+          if (!inp.value.trim()) inp.value = ops.map((o) => OP_SHORT[o] || o).join("＋");
+          inp.focus();
+          inp.select();
+        }
+      }
+    });
+    $("btn-batch-preset-cancel")?.addEventListener("click", () => {
+      if ($("batch-preset-save-row")) $("batch-preset-save-row").classList.add("hidden");
+    });
+    $("btn-batch-preset-save")?.addEventListener("click", saveCurrentPreset);
+    $("batch-preset-name")?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        saveCurrentPreset();
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        if ($("batch-preset-save-row")) $("batch-preset-save-row").classList.add("hidden");
+      }
+    });
+    $("btn-batch-preset-del")?.addEventListener("click", deleteSelectedPreset);
 
     // Output directory controls
     $("btn-batch-pick-out")?.addEventListener("click", async () => {
@@ -930,6 +1158,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     syncAccordionUI();
     syncOutputDirUI();
     syncBatchWatermarkReadouts();
+    syncPresetButtons();
   }
 
   return {
@@ -939,15 +1168,18 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     onClosed() {
       preview.close();
       resetAllOperations();
+      if ($("batch-preset-save-row")) $("batch-preset-save-row").classList.add("hidden");
       syncAccordionUI();
     },
     onOpened() {
       bindEvents();
       resetAllOperations();
+      if ($("batch-preset-save-row")) $("batch-preset-save-row").classList.add("hidden");
       syncAccordionUI();
       setCenterView("batch");
       renderTable();
       refreshQueue();
+      loadPresets();
     },
     uploadFiles,
     refreshQueue,

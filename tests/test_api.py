@@ -859,3 +859,92 @@ def test_compare_pdfs_text_visual_and_report_api(tmp_path):
         assert err.value.code == 404
     finally:
         server.stop()
+
+
+def test_metadata_editor_api_batch_presets_and_orphan_temp_stats(tmp_path: Path):
+    import pikepdf
+
+    pdf_path = tmp_path / "meta_api.pdf"
+    pdf_path.write_bytes(_make_pdf_bytes(1))
+    with pikepdf.open(str(pdf_path), allow_overwriting_input=True) as pdf:
+        pdf.docinfo["/Title"] = "內部草案"
+        pdf.docinfo["/Author"] = "陳大明"
+        pdf.Root["/Metadata"] = pdf.make_stream(b"<x:xmpmeta>secret</x:xmpmeta>")
+        pdf.save(str(pdf_path))
+
+    server = FoldPDFServer()
+    app = server.app_state
+    base = server.start().rstrip("/")
+    try:
+        app.open_in_new_tab(pdf_path)
+
+        # 1. GET /api/doc/metadata
+        st, body, _ = _req(base + "/api/doc/metadata", app.token)
+        assert st == 200
+        payload = json.loads(body)
+        assert payload["metadata"]["title"] == "內部草案"
+        assert payload["metadata"]["author"] == "陳大明"
+        assert payload["has_xmp"] is True
+
+        # 2. POST /api/doc/metadata (edit fields)
+        st, body, _ = _req(
+            base + "/api/doc/metadata",
+            app.token,
+            {"title": "對外簡報", "author": "產品部", "subject": "Q4", "keywords": "公開"},
+        )
+        assert st == 200
+        payload2 = json.loads(body)
+        assert payload2["metadata"]["title"] == "對外簡報"
+        assert payload2["metadata"]["author"] == "產品部"
+        assert payload2["has_xmp"] is False
+
+        # 3. POST /api/doc/metadata (strip_all=True) & undoable
+        st, body, _ = _req(base + "/api/doc/metadata", app.token, {"strip_all": True})
+        assert st == 200
+        payload3 = json.loads(body)
+        assert payload3["metadata"]["title"] == "" and payload3["metadata"]["author"] == "" and payload3["has_xmp"] is False
+
+        st_undo, _, _ = _req(base + "/api/doc/undo", app.token, {})
+        assert st_undo == 200
+        st_after, body_after, _ = _req(base + "/api/doc/metadata", app.token)
+        assert st_after == 200
+        assert json.loads(body_after)["metadata"]["title"] == "對外簡報"
+
+        # 4. GET/POST /api/batch/presets
+        st_p, body_p, _ = _req(
+            base + "/api/batch/presets",
+            app.token,
+            {
+                "action": "save",
+                "name": "A4加浮水印",
+                "suffix": "_A4",
+                "steps": [
+                    {"operation": "resize", "options": {"target_size": "a4", "orientation": "portrait"}},
+                    {"operation": "unlock", "options": {"password": "must-not-persist"}},
+                ],
+            },
+        )
+        assert st_p == 200
+        presets = json.loads(body_p)["presets"]
+        assert len(presets) == 1
+        assert presets[0]["name"] == "A4加浮水印"
+        assert presets[0]["steps"][1]["options"] == {}
+
+        st_g, body_g, _ = _req(base + "/api/batch/presets", app.token)
+        assert st_g == 200 and len(json.loads(body_g)["presets"]) == 1
+
+        st_d, body_d, _ = _req(base + "/api/batch/presets", app.token, {"action": "delete", "id": presets[0]["id"]})
+        assert st_d == 200 and json.loads(body_d)["presets"] == []
+
+        # 5. Performance stats & release_memory include orphan temp fields
+        st_perf, body_perf, _ = _req(base + "/api/workspace/performance", app.token)
+        assert st_perf == 200
+        stats = json.loads(body_perf)
+        assert "orphan_temp_dirs" in stats and "orphan_temp_bytes" in stats
+
+        st_rel, body_rel, _ = _req(base + "/api/workspace/release_memory", app.token, {})
+        assert st_rel == 200
+        rel_data = json.loads(body_rel)
+        assert "removed_temp_dirs" in rel_data and "freed_temp_bytes" in rel_data
+    finally:
+        server.stop()
