@@ -1,5 +1,5 @@
 /* FoldPDF Multi-File & Folder Batch Processing Center */
-window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state }) {
+window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer }) {
   const $ = (id) => document.getElementById(id);
 
   const OP_SUFFIX = {
@@ -19,10 +19,15 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     outputDir: "",
     suffixTouched: false,
     wmImageBase64: "",
+    wmImageUrl: "",
+    imagePosition: null,
     wmPosX: 0.5,
     wmPosY: 0.5,
     bound: false,
   };
+
+  const preview = window.createBatchPreview({ BOOT, state, bState, collectOperationOptions,
+    appendWatermarkLayer, syncBatchWatermarkReadouts });
 
   function fmtSize(bytes) {
     let val = Math.max(0, Number(bytes) || 0);
@@ -82,7 +87,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     const emptyEl = $("batch-empty-state");
     const tableWrap = $("batch-table-wrap");
     const tbody = $("batch-file-tbody");
-    if (!tbody) return;
+    if (!tbody || state.centerView !== "batch") return;
 
     const jobItemsById = new Map();
     if (bState.job && Array.isArray(bState.job.items)) {
@@ -93,7 +98,12 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     if (emptyEl) emptyEl.classList.toggle("hidden", hasItems);
     if (tableWrap) tableWrap.classList.toggle("hidden", !hasItems);
 
-    tbody.replaceChildren();
+    const rebuild = tbody.rows.length !== bState.queue.length ||
+      bState.queue.some((item, i) => tbody.rows[i].dataset.id !== item.id);
+    if (rebuild) {
+      preview.thumbnails.disconnect();
+      tbody.replaceChildren();
+    }
     const isRunning = bState.job?.status === "running";
 
     bState.queue.forEach((item, idx) => {
@@ -107,59 +117,50 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         cancelled: "已中止",
       }[status] || "待處理";
 
-      const tr = document.createElement("tr");
-      tr.dataset.id = item.id;
-
-      const tdIdx = document.createElement("td");
-      tdIdx.className = "batch-col-idx";
-      tdIdx.textContent = String(idx + 1);
-
-      const tdName = document.createElement("td");
-      tdName.className = "batch-col-name";
-      const nameMain = document.createElement("div");
-      nameMain.className = "batch-file-title";
-      nameMain.textContent = item.name;
-      nameMain.title = item.name;
-      const nameSub = document.createElement("div");
-      nameSub.className = "batch-file-sub muted";
-      nameSub.textContent = item.encrypted ? `${item.source_dir} · 受密碼保護` : item.source_dir;
-      tdName.append(nameMain, nameSub);
-
-      const tdPages = document.createElement("td");
-      tdPages.className = "batch-col-num";
-      tdPages.textContent = item.page_count != null ? `${item.page_count} 頁` : (item.encrypted ? "加密" : "—");
-
-      const tdSize = document.createElement("td");
-      tdSize.className = "batch-col-num";
-      tdSize.textContent = fmtSize(item.size_bytes);
-
-      const tdStatus = document.createElement("td");
-      tdStatus.className = "batch-col-status";
-      const pill = document.createElement("span");
+      if (rebuild) {
+        const tr = tbody.insertRow();
+        tr.dataset.id = item.id;
+        const choose = document.createElement("button");
+        choose.type = "button";
+        choose.className = "batch-file-select";
+        choose.title = item.name + " · " + item.source_dir;
+        choose.onclick = () => preview.select(item);
+        choose.innerHTML = '<span class="batch-thumb"></span><span class="batch-meta">' +
+          '<span class="batch-file-title"></span><small class="muted"></small>' +
+          '<span class="batch-status-pill"></span><span class="batch-detail muted"></span></span>';
+        const thumb = choose.querySelector(".batch-thumb");
+        if (item.page_count) {
+          const img = document.createElement("img");
+          img.alt = "";
+          img.dataset.id = item.id;
+          thumb.append(img);
+          preview.thumbnails.observe(img);
+        } else thumb.textContent = item.encrypted ? "加密" : "PDF";
+        choose.querySelector(".batch-file-title").textContent = item.name;
+        choose.querySelector("small").textContent = (item.page_count ? item.page_count + " 頁" :
+          item.encrypted ? "受密碼保護" : "無法讀取") + " · " + fmtSize(item.size_bytes);
+        tr.insertCell().append(choose);
+        const action = tr.insertCell();
+        action.className = "batch-col-act";
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "btn btn-ghost btn-xs";
+        remove.title = "移除 " + item.name;
+        remove.setAttribute("aria-label", remove.title);
+        remove.textContent = "✕";
+        remove.onclick = () => removeQueueItem(item.id);
+        action.append(remove);
+      }
+      const row = tbody.rows[idx];
+      const pill = row.querySelector(".batch-status-pill");
       pill.className = `batch-status-pill is-${status}`;
       pill.textContent = statusLabel;
-      tdStatus.appendChild(pill);
-
-      const tdDetail = document.createElement("td");
-      tdDetail.className = "batch-col-detail";
-      tdDetail.textContent = jItem ? jItem.detail : "等待開始";
-      if (jItem?.output_name) tdDetail.title = jItem.output_name;
-
-      const tdAct = document.createElement("td");
-      tdAct.className = "batch-col-act";
-      const rmBtn = document.createElement("button");
-      rmBtn.type = "button";
-      rmBtn.className = "btn btn-ghost btn-xs";
-      rmBtn.title = "從清單移除";
-      rmBtn.textContent = "✕";
-      rmBtn.disabled = isRunning;
-      rmBtn.addEventListener("click", () => removeQueueItem(item.id));
-      tdAct.appendChild(rmBtn);
-
-      tr.append(tdIdx, tdName, tdPages, tdSize, tdStatus, tdDetail, tdAct);
-      tbody.appendChild(tr);
+      const detail = row.querySelector(".batch-detail");
+      detail.textContent = jItem?.detail || "";
+      detail.title = jItem?.output_name || "";
+      row.querySelector(".batch-col-act button").disabled = isRunning;
     });
-
+    preview.sync();
     syncQueueBadge();
   }
 
@@ -214,7 +215,11 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     $("batch-wm-text").value = "";
     $("input-batch-wm-image").value = "";
     $("batch-wm-img-label").textContent = "尚未選擇圖片";
-    bState.wmImageBase64 = "";
+    bState.wmImageBase64 = bState.wmImageUrl = "";
+    bState.wmPosX = bState.wmPosY = 0.5;
+    bState.imagePosition = null;
+    $("batch-wm-image-position").value = "0.18,0.16";
+    syncBatchWatermarkReadouts();
     const textMode = document.querySelector('input[name="batch-wm-type"][value="text"]');
     textMode.checked = true;
     textMode.dispatchEvent(new Event("change"));
@@ -256,7 +261,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     if (scVal) scVal.textContent = `${Math.round(Number($("batch-wm-img-scale")?.value || 0.35) * 100)}%`;
     document.querySelectorAll("#batch-wm-pos-grid .wm-pos-btn").forEach((btn) => {
       const [gx, gy] = String(btn.dataset.wmPos || "").split(",").map(Number);
-      const match = Math.abs(gx - bState.wmPosX) < 0.05 && Math.abs(gy - bState.wmPosY) < 0.05;
+      const match = Math.abs(gx - bState.wmPosX) < 0.005 && Math.abs(gy - bState.wmPosY) < 0.005;
       btn.classList.toggle("active", match);
     });
   }
@@ -335,7 +340,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     const op = bState.operation;
     if (op === "watermark") {
       const wmType = document.querySelector('input[name="batch-wm-type"]:checked')?.value || "text";
-      const [ix, iy] = $("batch-wm-image-position").value.split(",").map(Number);
+      const [ix, iy] = bState.imagePosition ? [bState.imagePosition.x, bState.imagePosition.y]
+        : $("batch-wm-image-position").value.split(",").map(Number);
       return {
         wm_type: wmType,
         text: wmType === "image" ? "" : $("batch-wm-text").value,
@@ -507,10 +513,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     });
 
     $("btn-batch-clear-queue")?.addEventListener("click", clearQueue);
-    $("btn-batch-exit")?.addEventListener("click", () => {
-      openRightDrawer(null);
-      setCenterView(state.doc.has_document ? "reader" : "home");
-    });
+    $("btn-batch-exit")?.addEventListener("click", () => openRightDrawer(null));
 
     // Dropzone inside Batch Center
     const dz = $("batch-dropzone");
@@ -538,6 +541,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     $("batch-op-select")?.addEventListener("change", syncOperationUI);
     $("batch-suffix")?.addEventListener("input", () => { bState.suffixTouched = true; });
 
+    $("batch-wm-image-position").addEventListener("change", () => { bState.imagePosition = null; });
+
     // Batch Watermark controls
     document.querySelectorAll('input[name="batch-wm-type"]').forEach((r) => {
       r.addEventListener("change", () => {
@@ -556,6 +561,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       const encoded = await fileToBase64(f);
       if (ev.target.files[0] !== f) return;
       bState.wmImageBase64 = encoded;
+      bState.wmImageUrl = `data:${f.type || "image/png"};base64,${encoded}`;
+      preview.update();
       if ($("batch-wm-img-label")) $("batch-wm-img-label").textContent = f.name;
     });
     ["batch-wm-opacity", "batch-wm-fontsize", "batch-wm-angle", "batch-wm-img-scale"].forEach((id) => {
@@ -566,6 +573,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         const [gx, gy] = String(btn.dataset.wmPos || "0.5,0.5").split(",").map(Number);
         bState.wmPosX = gx;
         bState.wmPosY = gy;
+        preview.update();
         syncBatchWatermarkReadouts();
       });
     });
@@ -574,6 +582,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     document.querySelectorAll("[data-batch-hf-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if ($("batch-hf-fc")) $("batch-hf-fc").value = btn.dataset.batchHfPreset || "";
+        preview.update();
       });
     });
 
@@ -651,10 +660,15 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     init() {
       bindEvents();
     },
+    onClosed() {
+      preview.close();
+      resetBatchWatermark();
+    },
     onOpened() {
       bindEvents();
       resetBatchWatermark();
       setCenterView("batch");
+      renderTable();
       refreshQueue();
     },
     uploadFiles,

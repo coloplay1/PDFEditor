@@ -274,6 +274,33 @@ def render_page_png(
     return buf.getvalue()
 
 
+def render_batch_preview(source, index: int, *, thumbnail: bool = False) -> tuple[bytes, float, float]:
+    """Render one visible page without loading the entire document into Python."""
+    with _PDFIUM_LOCK:
+        try:
+            with pdfium.PdfDocument(source) as doc:
+                if not 0 <= index < len(doc):
+                    raise PDFEngineError("預覽頁碼超出範圍。")
+                page = doc[index]
+                try:
+                    w, h = page.get_size()
+                    if min(w, h) <= 0 or not math.isfinite(w + h):
+                        raise PDFEngineError("無效的頁面尺寸。")
+                    scale = min(4.0, (112 if thumbnail else 2200) / max(w, h))
+                    bitmap = page.render(scale=scale)
+                    try:
+                        image = bitmap.to_pil().copy()
+                    finally:
+                        bitmap.close()
+                finally:
+                    page.close()
+        except pdfium.PdfiumError as exc:
+            raise PDFEngineError("無法預覽這份 PDF，請確認檔案完整且未加密。") from exc
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue(), w, h
+
+
 def render_blank_page_png(width_pt: float = 595.28, height_pt: float = 841.89, scale: float = 1.0) -> bytes:
     """Render a crisp blank white page preview PNG."""
     w = max(24, int(round(width_pt * scale)))
@@ -1625,6 +1652,8 @@ PAPER_SIZES_PT: dict[str, tuple[float, float]] = {
     "a5": (419.53, 595.28),
     "letter": (612.0, 792.0),
     "legal": (612.0, 1008.0),
+    "b5": (176 * MM_TO_PT, 250 * MM_TO_PT),
+    "16x9": (960.0, 540.0),
 }
 
 
@@ -1765,6 +1794,8 @@ def normalize_page_sizes(
 
         avail_w = dst_w - 2.0 * margin_pt
         avail_h = dst_h - 2.0 * margin_pt
+        if min(avail_w, avail_h) <= 0:
+            raise PDFEngineError("留白超出紙張範圍，請縮小留白。")
         scale = min(avail_w / src_w, avail_h / src_h)
         tx = margin_pt + (avail_w - src_w * scale) / 2.0
         ty = margin_pt + (avail_h - src_h * scale) / 2.0

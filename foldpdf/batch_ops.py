@@ -26,6 +26,7 @@ from .pdf_engine import (
     PasswordRequiredError,
     apply_header_footer,
     apply_watermark,
+    render_batch_preview,
     compress_pdf,
     normalize_page_sizes,
     pdf_to_images,
@@ -340,6 +341,39 @@ class BatchManager:
                 }
                 for item in self._queue
             ]
+
+    def preview(self, item_id: str, page: int, *, thumbnail: bool = False, job_id: str = ""):
+        """Resolve queue IDs locally. Do not accept arbitrary paths or activate reader tabs."""
+        with self._lock:
+            item = next((it for it in self._queue if it["id"] == item_id), None)
+            if not item:
+                raise PDFEngineError("檔案已移出批次清單。")
+            if item["encrypted"]:
+                raise PasswordRequiredError("受密碼保護，請先解鎖再加入批次清單。")
+            if not item["page_count"] or not 1 <= page <= item["page_count"]:
+                raise PDFEngineError("無法預覽此頁。")
+            path = Path(item["path"])
+            archive = None
+            if job_id:
+                job = self._jobs.get(job_id)
+                if not job or job["status"] == "running" or job["operation"] in ("protect", "to_images"):
+                    raise PDFEngineError("此項目沒有可預覽的輸出 PDF。")
+                row = next((it for it in job["items"] if it["id"] == item_id and it["status"] == "done"), None)
+                if not row:
+                    raise PDFEngineError("這份 PDF 尚未完成處理。")
+                path = Path(row["output_path"])
+                if not job["output_dir"]:
+                    archive, _ = self.get_job_zip(job_id)
+        try:
+            if archive:
+                # PDFium needs random access. Spool only this result, never the whole ZIP.
+                with zipfile.ZipFile(archive) as zf, zf.open(path.name) as src, tempfile.TemporaryFile() as tmp:
+                    shutil.copyfileobj(src, tmp)
+                    tmp.seek(0)
+                    return render_batch_preview(tmp, page - 1)
+            return render_batch_preview(path, page - 1, thumbnail=thumbnail)
+        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+            raise PDFEngineError("檔案已移動或無法讀取，請重新加入或重新執行批次。") from exc
 
     def add_paths(
         self,

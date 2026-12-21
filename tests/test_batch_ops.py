@@ -243,3 +243,50 @@ def test_batch_http_api_upload_watermark_image_and_download(tmp_path: Path, mode
         assert cleared["queue"] == []
     finally:
         server.stop()
+
+
+def test_batch_preview_access_dimensions_and_results(tmp_path):
+    from urllib.error import HTTPError
+    server = FoldPDFServer()
+    app = server.app_state
+    base = server.start()
+    try:
+        raw = _make_pdf(tmp_path / "wide.pdf", "Sample", pages=2, pagesize=(720, 450))
+        locked = tmp_path / "locked.pdf"
+        protect_pdf(raw, locked, user_password="example")
+        manager = app.batch_manager
+        items = manager.add_paths([raw, locked])["queue"]
+        src = next(i["id"] for i in items if not i["encrypted"])
+        private = next(i["id"] for i in items if i["encrypted"])
+
+        def preview(uid, params="", token=app.token):
+            req = urllib.request.Request(base + "api/batch/preview?id=" + uid + params,
+                                         headers={"X-FoldPDF-Token": token})
+            with urllib.request.urlopen(req, timeout=10) as response:
+                size = [float(response.headers[h]) for h in ("X-Page-Width", "X-Page-Height")]
+                assert response.headers["Cache-Control"] == "no-store"
+                return size, Image.open(io.BytesIO(response.read()))
+
+        size, small = preview(src, "&thumb=1")
+        assert size == [720, 450] and max(small.size) <= 113
+        _, original = preview(src, "&page=2")
+        assert max(original.size) <= 2201
+        assert not app.session.pages
+        for uid, params, token, status in [(src, "", "bad", 401), (private, "", app.token, 401),
+                                           (src, "&page=3", app.token, 400),
+                                           ("not-in-queue", "", app.token, 400),
+                                           (src, "&job=unknown", app.token, 400)]:
+            with pytest.raises(HTTPError) as failure:
+                preview(uid, params, token)
+            assert failure.value.code == status
+        manager.remove_item(private)
+        for paper, out, expected in [("16x9", "", (960, 540)), ("b5", str(tmp_path / "out"), (708.66, 498.90))]:
+            job = manager.start_job(operation="resize", options={"target_size": paper}, output_dir=out)
+            assert _wait_job(manager, job["job_id"])["succeeded"] == 1
+            dims, _ = preview(src, "&job=" + job["job_id"])
+            assert dims == pytest.approx(expected, abs=0.05)
+        manager.clear_queue()
+        with pytest.raises(HTTPError):
+            preview(src)
+    finally:
+        server.stop()

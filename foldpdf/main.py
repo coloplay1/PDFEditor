@@ -412,6 +412,10 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         confirm_close=False,
     )
     window_ref["win"] = win
+    if sys.platform == "win32":
+        from .password_input import PasswordInput
+
+        app_state.native_dialogs["password_focus"] = PasswordInput(lambda: int(win.native.Handle.ToInt64()))
 
     # Never wait for JS or a file dialog on the native UI thread. The regular
     # state poll delivers the request, then JS explicitly approves a second close.

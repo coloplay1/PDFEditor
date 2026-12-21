@@ -46,6 +46,7 @@ from .office_converter import detect_office_capabilities
 from .batch_ops import BATCH_OPERATIONS, BatchManager
 from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
+    PAPER_SIZES_PT,
     PDFEngineError,
     PasswordRequiredError,
     apply_header_footer,
@@ -297,15 +298,22 @@ class FoldPDFAppState:
     ) -> dict[str, Any]:
         with self._lock:
             if not display_name and not mark_dirty:
-                target_key = os.path.normcase(os.path.abspath(str(path)))
+                resolved = str(Path(path).resolve())
+                target_key = os.path.normcase(resolved)
                 for tid, sess in self.tabs.items():
-                    if sess.private_source or not sess.origin_path:
+                    if not sess.origin_path:
                         continue
                     if not sess.tab_summary()["page_count"]:
                         continue
-                    if os.path.normcase(os.path.abspath(str(sess.origin_path))) == target_key:
+                    if os.path.normcase(sess.origin_path) == target_key:
+                        # Only reuse an unlocked local copy while the source is unchanged.
+                        # Replacing a PDF at the same path must still ask for its own password.
+                        if sess.private_source and (not sess.origin_stamp or sess.file_stamp(path) != sess.origin_stamp):
+                            continue
                         self._activate_tab(tid)
-                        self.workspace.remember(path)
+                        if not sess.private_source:
+                            self.workspace.remember(path)
+                        self.pending_unlocks.pop(resolved, None)
                         st = sess.get_state()
                         st["resume_page"] = self.resume_page(sess)
                         st["resume_view"] = self.resume_view(sess)
@@ -315,6 +323,7 @@ class FoldPDFAppState:
             if not cur.tab_summary()["page_count"]:
                 st = cur.open_path(path, password=password, display_name=display_name)
                 if not display_name and not mark_dirty:
+                    self.pending_unlocks.pop(resolved, None)
                     self.workspace.remember(path)
                     st["resume_page"] = self.resume_page(cur)
                     st["resume_view"] = self.resume_view(cur)
@@ -326,6 +335,7 @@ class FoldPDFAppState:
             try:
                 st = new_sess.open_path(path, password=password, display_name=display_name)
                 if not display_name and not mark_dirty:
+                    self.pending_unlocks.pop(resolved, None)
                     self.workspace.remember(path)
                     st["resume_page"] = self.resume_page(new_sess)
                     st["resume_view"] = self.resume_view(new_sess)
@@ -561,6 +571,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     "tagline": APP_TAGLINE,
                     "themeMode": _read_theme(),
                     "preferences": self.app_state.workspace.prefs,
+                    "paperSizes": PAPER_SIZES_PT,
+                    "passwordInput": "password_focus" in self.app_state.native_dialogs,
                     "updatesDisabled": updates_disabled(),
                     "nativeExit": bool(self.app_state.destroy_window),
                     "canReveal": sys.platform == "win32",
@@ -776,6 +788,23 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self.app_state.close_requested.clear()
                 self.app_state.printing_active.set()
                 self._send_bytes(doc.encode("utf-8"), "text/html; charset=utf-8")
+                return
+
+            if path == "/api/batch/preview":
+                try:
+                    number = int(query.get("page", ["1"])[0])
+                except ValueError as exc:
+                    raise PDFEngineError("無效的預覽頁碼。") from exc
+                png, width, height = self.app_state.batch_manager.preview(
+                    query.get("id", [""])[0], number, thumbnail=query.get("thumb") == ["1"],
+                    job_id=query.get("job", [""])[0],
+                )
+                try:
+                    self._send_bytes(png, "image/png", extra_headers={
+                        "X-Page-Width": str(width), "X-Page-Height": str(height),
+                    })
+                except ConnectionError:
+                    pass  # A new selection cancelled the prior preview.
                 return
 
             if path == "/api/batch/queue":
@@ -1060,6 +1089,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"ok": True}
 
         # --- IPC from secondary processes ---
+        if path == "/api/password-focus":
+            callback = self.app_state.native_dialogs.get("password_focus")
+            if callback and isinstance(body.get("focused"), bool):
+                try:
+                    callback(body["focused"])
+                except (AttributeError, OSError, RuntimeError):
+                    pass  # Unsupported input method / closing native window.
+            return {"ok": True}
         if path == "/api/ipc/next-unlock":
             with self.app_state._lock:
                 pending = self.app_state.pending_unlocks
@@ -1076,7 +1113,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if mode == "open" and len(paths) == 1 and Path(paths[0]).is_file():
                 state = self.app_state.open_external_file(paths[0])
                 if state is not None:
-                    self.app_state.emit_event("open", {"path": paths[0]})
+                    self.app_state.emit_event("open", {"path": paths[0], "already_open": bool(state.get("already_open"))})
                 if self.app_state.on_activate_window:
                     self.app_state.on_activate_window()
                 if state is None:
@@ -1632,6 +1669,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         session.origin_path = str(dest)
                         session.doc_name = dest.name
                         session.save_stamp = session.file_stamp(dest) if dest.suffix.lower() == ".pdf" else None
+                        session.origin_stamp = session.save_stamp
                     session.dirty = False
                     session.untitled = False
                     session.revision += 1

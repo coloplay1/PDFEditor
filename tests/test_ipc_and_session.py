@@ -284,3 +284,60 @@ def test_log_rotation_bounds(tmp_path, monkeypatch):
         assert path.read_text().startswith("9")
     finally:
         handler.close()
+
+
+def test_password_input_only_restores_the_same_ime(monkeypatch):
+    from foldpdf import password_input
+    windows = [12]
+    calls = []
+    monkeypatch.setattr(password_input, "_focused_ime", lambda root: windows[0])
+
+    def send(handle, command, value=0):
+        calls.append((handle, command, value))
+        return 1 if command == 5 and handle == 12 else 0
+
+    monkeypatch.setattr(password_input, "_ime_message", send)
+    focus = password_input.PasswordInput(lambda: 100)
+    focus(True)
+    focus(False)
+    assert calls == [(12, 5, 0), (12, 6, 0), (12, 6, 1)]
+    calls.clear()
+    focus(True)
+    windows[0] = 13
+    focus(False)
+    focus(True)
+    focus(False)
+    assert calls == [(12, 5, 0), (12, 6, 0), (13, 5, 0)]
+
+
+def test_unlocked_tab_matches_only_unchanged_source(tmp_path, monkeypatch):
+    from foldpdf.pdf_engine import protect_pdf
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    source = _make_pdf(tmp_path / "source.pdf")
+    first = tmp_path / "protected.pdf"
+    other = tmp_path / "folder" / first.name
+    other.parent.mkdir()
+    protect_pdf(source, first, user_password="alpha")
+    protect_pdf(source, other, user_password="beta")
+    app = FoldPDFAppState()
+    try:
+        assert app.open_external_file(str(first)) is None
+        app.open_in_new_tab(first, password="alpha")
+        original = app.active_tab_id
+        unlocked = app.session
+        assert unlocked.saved_destination() is None and not app.pending_unlocks
+        unlocked.rotate_pages([unlocked.pages[0]["uid"]])
+        app.open_in_new_tab(source)
+        assert app.open_external_file(str(first))["already_open"]
+        assert app.active_tab_id == original and len(app.tabs) == 2 and app.session is unlocked
+        assert unlocked.dirty and unlocked.pages[0]["rotation"] == 90
+        assert app.open_external_file(str(other)) is None
+        other.replace(first)
+        assert app.open_external_file(str(first)) is None
+        app.open_in_new_tab(first, password="beta")
+        assert app.active_tab_id != original and unlocked.dirty
+        app.close_tab()
+        assert app.open_external_file(str(first)) is None
+    finally:
+        app.close()

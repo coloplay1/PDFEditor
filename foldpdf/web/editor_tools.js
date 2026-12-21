@@ -3153,7 +3153,7 @@
       bindControls();
       loadFontCatalog(false);
     },
-    editedLines, replaceLines, setHistoryLimit,
+    getCssFontFamily, editedLines, replaceLines, setHistoryLimit,
     activateTab, recoverySnapshot, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
