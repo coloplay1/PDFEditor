@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.19",
+    version: "0.9.20",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -97,6 +97,13 @@
     pendingInsertIndex: null,
     mergeSortReverse: false,
     wmImageBase64: "",
+    wmImageDataUrl: "",
+    wmPreviewActive: false,
+    wmBakedTabId: null,
+    wmBakedRev: -1,
+    wmPosX: 0.5,
+    wmPosY: 0.5,
+    wmUndoing: false,
     unprotectFile: null,
     pendingPasswordCallback: null,
   };
@@ -397,6 +404,7 @@
     state.rightOpen = Boolean(open);
     workspace.savePrefs({ rightOpen: state.rightOpen });
     applyRightPaneWidth();
+    onWatermarkDrawerStateChanged();
     if (state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
     }
@@ -439,6 +447,7 @@
     } else if (drawerName === "compare") {
       refreshCompareSources();
     }
+    onWatermarkDrawerStateChanged();
     if (Editor && drawerName) {
       Editor.onDrawerOpened(drawerName);
     }
@@ -746,6 +755,8 @@
     $("banner-btn-undo").disabled = $("btn-undo").disabled;
     const crUndoBtn = $("btn-cr-undo");
     if (crUndoBtn) crUndoBtn.disabled = !state.doc.can_undo;
+    const wmUndoBtn = $("btn-wm-undo");
+    if (wmUndoBtn) wmUndoBtn.disabled = !state.doc.can_undo;
     $("btn-history").disabled = !state.doc.has_document;
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
@@ -1752,6 +1763,7 @@
     if (animateOpen && activeWrapEl && Anim) {
       Anim.animateSheetUnfold(activeWrapEl);
     }
+    renderWatermarkLivePreview();
   }
 
   function getTargetUids() {
@@ -3443,6 +3455,261 @@
     menu.style.top = `${top}px`;
   }
 
+  // --- Live Interactive Watermark Studio ---
+  function parseWatermarkPageSet(spec, total) {
+    const raw = String(spec || "").trim();
+    if (!raw) return null;
+    const set = new Set();
+    for (const part of raw.split(/[,，、;；]+/)) {
+      const seg = part.trim();
+      if (!seg) continue;
+      const m = seg.match(/^(\d+)\s*[-~～]\s*(\d+)$/);
+      if (m) {
+        const a = Math.max(1, Math.min(total, Number(m[1])));
+        const b = Math.max(1, Math.min(total, Number(m[2])));
+        for (let p = Math.min(a, b); p <= Math.max(a, b); p++) set.add(p);
+      } else if (/^\d+$/.test(seg)) {
+        const p = Number(seg);
+        if (p >= 1 && p <= total) set.add(p);
+      }
+    }
+    return set.size ? set : null;
+  }
+
+  function syncWatermarkControlsUI() {
+    const opacity = Number($("wm-opacity")?.value || 0.25);
+    const fontSize = Number($("wm-fontsize")?.value || 36);
+    const angle = Number($("wm-angle")?.value || 35);
+    const imgScale = Number($("wm-img-scale")?.value || 0.35);
+    const imgAngle = Number($("wm-img-angle")?.value || 0);
+    const tiled = Boolean($("wm-tiled")?.checked);
+    const px = Math.round(state.wmPosX * 100);
+    const py = Math.round(state.wmPosY * 100);
+
+    if ($("wm-opacity-val")) $("wm-opacity-val").textContent = `${Math.round(opacity * 100)}%`;
+    if ($("wm-fontsize-val")) $("wm-fontsize-val").textContent = `${Math.round(fontSize)} pt`;
+    if ($("wm-angle-val")) $("wm-angle-val").textContent = `${Math.round(angle)}°`;
+    if ($("wm-img-scale-val")) $("wm-img-scale-val").textContent = `${Math.round(imgScale * 100)}%`;
+    if ($("wm-img-angle-val")) $("wm-img-angle-val").textContent = `${Math.round(imgAngle)}°`;
+    if ($("wm-pos-x")) $("wm-pos-x").value = String(px);
+    if ($("wm-pos-y")) $("wm-pos-y").value = String(py);
+    if ($("wm-pos-x-val")) $("wm-pos-x-val").textContent = `${px}%`;
+    if ($("wm-pos-y-val")) $("wm-pos-y-val").textContent = `${py}%`;
+    if ($("wm-pos-section")) $("wm-pos-section").classList.toggle("is-disabled", tiled);
+
+    document.querySelectorAll("#wm-pos-grid .wm-pos-btn").forEach((btn) => {
+      const [gx, gy] = String(btn.dataset.wmPos || "0.5,0.5").split(",").map(Number);
+      const isMatch = Math.abs(gx - state.wmPosX) < 0.025 && Math.abs(gy - state.wmPosY) < 0.025;
+      btn.classList.toggle("active", !tiled && isMatch);
+    });
+  }
+
+  function setWatermarkPos(nx, ny, { syncLive = true } = {}) {
+    state.wmPosX = Math.max(0.05, Math.min(0.95, Number(nx)));
+    state.wmPosY = Math.max(0.05, Math.min(0.95, Number(ny)));
+    syncWatermarkControlsUI();
+    if (syncLive) renderWatermarkLivePreview();
+  }
+
+  function clearWatermarkLivePreview() {
+    document.querySelectorAll("#reader-pages-stack .wm-live-overlay").forEach((el) => el.remove());
+  }
+
+  async function undoBakedWatermarkForLiveEdit() {
+    if (state.wmUndoing) return;
+    if (state.wmBakedTabId !== state.activeTabId || state.wmBakedRev !== state.doc.revision) return;
+    if (!state.doc.can_undo) {
+      state.wmBakedRev = -1;
+      return;
+    }
+    const curHist = (state.doc.history || []).find((h) => h.current);
+    if (!curHist || curHist.label !== "套用浮水印") {
+      state.wmBakedRev = -1;
+      return;
+    }
+    state.wmUndoing = true;
+    try {
+      const res = await apiPost("/api/doc/undo");
+      state.wmBakedRev = -1;
+      state.wmPreviewActive = true;
+      hidePreviewBanner();
+      applyDocState(res.document);
+    } catch (_) {
+      state.wmBakedRev = -1;
+    } finally {
+      state.wmUndoing = false;
+    }
+  }
+
+  function onWatermarkInputChanged() {
+    syncWatermarkControlsUI();
+    state.wmPreviewActive = true;
+    if (state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision) {
+      undoBakedWatermarkForLiveEdit();
+    } else {
+      renderWatermarkLivePreview();
+    }
+  }
+
+  function onWatermarkDrawerStateChanged() {
+    const active = state.activeDrawer === "watermark" && state.rightOpen && state.doc.has_document;
+    if (active) {
+      // Only show live overlay when not already viewing the exact baked watermark on this revision.
+      const isShowingBaked = state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision;
+      state.wmPreviewActive = !isShowingBaked;
+      syncWatermarkControlsUI();
+      renderWatermarkLivePreview();
+    } else {
+      state.wmPreviewActive = false;
+      clearWatermarkLivePreview();
+    }
+  }
+
+  function renderWatermarkLivePreview() {
+    clearWatermarkLivePreview();
+    if (state.activeDrawer !== "watermark" || !state.rightOpen || !state.wmPreviewActive) return;
+    if (!state.doc.has_document || state.centerView !== "reader") return;
+    const stack = $("reader-pages-stack");
+    if (!stack) return;
+
+    const isImg = document.querySelector('input[name="wm-type"]:checked')?.value === "image";
+    const opacity = Math.max(0.05, Math.min(1.0, Number($("wm-opacity")?.value || 0.25)));
+    const tiled = Boolean($("wm-tiled")?.checked);
+    const wmText = ($("wm-text")?.value || "").trim();
+    if (isImg && !state.wmImageDataUrl) return;
+    if (!isImg && !wmText) return;
+
+    const fontSize = Number($("wm-fontsize")?.value || 36);
+    const color = $("wm-color")?.value || "#00695F";
+    const angle = Number(isImg ? ($("wm-img-angle")?.value || 0) : ($("wm-angle")?.value || 35));
+    const imgScale = Math.max(0.08, Math.min(0.9, Number($("wm-img-scale")?.value || 0.35)));
+    const selectedFontId = $("wm-font-id")?.value || "";
+    const fontFamily = selectedFontId === "builtin_noto_serif_tc"
+      ? '"Noto Serif TC", "PMingLiU", serif'
+      : selectedFontId === "builtin_lxgw_wenkai_tc"
+        ? '"LXGW WenKai TC", "DFKai-SB", serif'
+        : '"Noto Sans TC", "Microsoft JhengHei", sans-serif';
+
+    const pageSet = parseWatermarkPageSet($("wm-ranges")?.value || "", state.doc.page_count);
+
+    stack.querySelectorAll(".reader-page-item").forEach((item, idx) => {
+      const pageNum = idx + 1;
+      if (pageSet && !pageSet.has(pageNum)) return;
+      const wrap = item.querySelector(".preview-canvas-wrap");
+      const page = state.doc.pages[idx];
+      if (!wrap || !page) return;
+      const wrapW = parseFloat(wrap.style.width) || wrap.clientWidth || 595;
+      const wrapH = parseFloat(wrap.style.height) || wrap.clientHeight || 842;
+      const scaleRatio = wrapW / Math.max(1, page.width || 595);
+
+      const overlay = document.createElement("div");
+      overlay.className = "wm-live-overlay" + (tiled ? " is-tiled" : "");
+
+      const makeItem = (leftPct, topPct) => {
+        const el = document.createElement("div");
+        el.className = "wm-live-item";
+        el.style.left = `${leftPct}%`;
+        el.style.top = `${topPct}%`;
+        el.style.opacity = String(opacity);
+        el.style.transform = `translate(-50%, -50%) rotate(${-angle}deg)`;
+        if (isImg) {
+          el.style.width = `${Math.round(wrapW * imgScale)}px`;
+          const img = document.createElement("img");
+          img.src = state.wmImageDataUrl;
+          img.alt = "浮水印預覽";
+          el.appendChild(img);
+        } else {
+          el.textContent = wmText;
+          el.style.color = color;
+          el.style.fontFamily = fontFamily;
+          el.style.fontSize = `${Math.max(6, fontSize * scaleRatio)}px`;
+        }
+        return el;
+      };
+
+      if (tiled) {
+        if (isImg) {
+          for (const xp of [25, 75]) {
+            for (const yp of [25, 75]) overlay.appendChild(makeItem(xp, yp));
+          }
+        } else {
+          const stepX = Math.max(160, fontSize * Math.max(4, wmText.length * 0.95));
+          const stepY = Math.max(130, fontSize * 4.2);
+          const pw = Math.max(1, page.width || 595);
+          const ph = Math.max(1, page.height || 842);
+          const cols = Math.max(2, Math.ceil(pw / stepX) + 1);
+          const rows = Math.max(2, Math.ceil(ph / stepY) + 1);
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const cx = (c + (r % 2 ? 0.5 : 0)) * stepX;
+              const cy = r * stepY + stepY * 0.4;
+              overlay.appendChild(makeItem((cx / pw) * 100, (1 - cy / ph) * 100));
+            }
+          }
+        }
+      } else {
+        const el = makeItem(state.wmPosX * 100, state.wmPosY * 100);
+        overlay.appendChild(el);
+
+        // Allow direct click or drag anywhere on the page to reposition the watermark smoothly.
+        let dragging = false;
+        let offsetX = 0;
+        let offsetY = 0;
+        const applyPointer = (ev, useOffset) => {
+          const rect = overlay.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+          const nx = (ev.clientX - rect.left - (useOffset ? offsetX : 0)) / rect.width;
+          const ny = (ev.clientY - rect.top - (useOffset ? offsetY : 0)) / rect.height;
+          state.wmPosX = Math.max(0.05, Math.min(0.95, nx));
+          state.wmPosY = Math.max(0.05, Math.min(0.95, ny));
+          syncWatermarkControlsUI();
+          document.querySelectorAll("#reader-pages-stack .wm-live-overlay:not(.is-tiled) .wm-live-item").forEach((node) => {
+            node.style.left = `${state.wmPosX * 100}%`;
+            node.style.top = `${state.wmPosY * 100}%`;
+          });
+        };
+
+        overlay.addEventListener("pointerdown", (ev) => {
+          if (ev.button !== 0) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          dragging = true;
+          const onItem = ev.target.closest?.(".wm-live-item") === el;
+          if (onItem) {
+            const itemRect = el.getBoundingClientRect();
+            offsetX = ev.clientX - (itemRect.left + itemRect.width / 2);
+            offsetY = ev.clientY - (itemRect.top + itemRect.height / 2);
+          } else {
+            offsetX = 0;
+            offsetY = 0;
+            applyPointer(ev, false);
+          }
+          el.classList.add("is-dragging");
+          try { overlay.setPointerCapture(ev.pointerId); } catch (_) {}
+        });
+
+        overlay.addEventListener("pointermove", (ev) => {
+          if (!dragging) return;
+          ev.preventDefault();
+          applyPointer(ev, true);
+        });
+
+        const stopDrag = (ev) => {
+          if (!dragging) return;
+          dragging = false;
+          el.classList.remove("is-dragging");
+          try {
+            if (overlay.hasPointerCapture?.(ev.pointerId)) overlay.releasePointerCapture(ev.pointerId);
+          } catch (_) {}
+        };
+        overlay.addEventListener("pointerup", stopDrag);
+        overlay.addEventListener("pointercancel", stopDrag);
+      }
+
+      wrap.appendChild(overlay);
+    });
+  }
+
   function bindEvents() {
     document.addEventListener("dragend", () => {
       pageDrag = null;
@@ -4268,12 +4535,13 @@
     bindSyncScroll($("cmp-scroll-old"), $("cmp-scroll-new"));
     bindSyncScroll($("cmp-scroll-new"), $("cmp-scroll-old"));
 
-    // Watermark drawer (PREVIEW FIRST!)
+    // Watermark drawer (LIVE INTERACTIVE PREVIEW + SMART REPLACE + UNDO!)
     document.querySelectorAll('input[name="wm-type"]').forEach((r) => {
       r.addEventListener("change", () => {
         const isImg = document.querySelector('input[name="wm-type"]:checked').value === "image";
         $("wm-text-fields").classList.toggle("hidden", isImg);
         $("wm-image-fields").classList.toggle("hidden", !isImg);
+        onWatermarkInputChanged();
       });
     });
     $("btn-pick-wm-image").addEventListener("click", () => { $("input-wm-image").value = ""; $("input-wm-image").click(); });
@@ -4281,10 +4549,39 @@
       const f = ev.target.files[0];
       if (!f) return;
       state.wmImageBase64 = await fileToBase64(f);
+      const mime = f.type || "image/png";
+      state.wmImageDataUrl = `data:${mime};base64,${state.wmImageBase64}`;
       $("wm-image-label").textContent = f.name;
+      onWatermarkInputChanged();
     });
+    ["wm-text", "wm-font-id", "wm-color", "wm-fontsize", "wm-angle", "wm-img-scale", "wm-img-angle", "wm-opacity", "wm-ranges", "wm-tiled"].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener("input", onWatermarkInputChanged);
+      el.addEventListener("change", onWatermarkInputChanged);
+    });
+    $("wm-pos-x")?.addEventListener("input", () => {
+      state.wmPosX = Math.max(0.05, Math.min(0.95, Number($("wm-pos-x").value || 50) / 100));
+      onWatermarkInputChanged();
+    });
+    $("wm-pos-y")?.addEventListener("input", () => {
+      state.wmPosY = Math.max(0.05, Math.min(0.95, Number($("wm-pos-y").value || 50) / 100));
+      onWatermarkInputChanged();
+    });
+    document.querySelectorAll("#wm-pos-grid .wm-pos-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [gx, gy] = String(btn.dataset.wmPos || "0.5,0.5").split(",").map(Number);
+        setWatermarkPos(gx, gy, { syncLive: false });
+        onWatermarkInputChanged();
+      });
+    });
+    syncWatermarkControlsUI();
+
     $("btn-run-watermark").addEventListener("click", async () => {
+      if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。", "error");
       const isImg = document.querySelector('input[name="wm-type"]:checked').value === "image";
+      if (isImg && !state.wmImageBase64) return toast("請先選擇浮水印圖片。", "error");
+      const replacePrevious = state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision;
       setLoading(true, "正在套用浮水印至預覽…");
       try {
         const res = await apiPost("/api/tools/watermark", {
@@ -4295,18 +4592,41 @@
           color: $("wm-color").value,
           angle: Number(isImg ? $("wm-img-angle").value : $("wm-angle").value),
           image_scale: Number($("wm-img-scale").value || 0.35),
-          opacity: Number($("wm-opacity").value || 0.22),
+          opacity: Number($("wm-opacity").value || 0.25),
+          pos_x: state.wmPosX,
+          pos_y: state.wmPosY,
           ranges: $("wm-ranges").value,
           tiled: $("wm-tiled").checked,
+          replace_previous: replacePrevious,
           preview_only: true,
         });
-        if (res.document) applyDocState(res.document, { switchToReader: true });
-        showPreviewBanner("已套用浮水印至預覽（不滿意可點「復原」，確認後再列印或儲存）。", "save", "浮水印已套用預覽");
+        state.wmPreviewActive = false;
+        clearWatermarkLivePreview();
+        if (res.document) {
+          state.wmBakedTabId = state.activeTabId;
+          state.wmBakedRev = res.document.revision;
+          applyDocState(res.document, { switchToReader: true });
+        }
+        showPreviewBanner("已寫入浮水印至預覽（再次拉動滑桿會自動替換，或點「復原」取消）。", "save", "浮水印已套用預覽");
       } catch (err) {
         toast(err.message, "error");
       } finally {
         setLoading(false);
       }
+    });
+
+    $("btn-wm-cancel")?.addEventListener("click", () => {
+      state.wmPreviewActive = false;
+      clearWatermarkLivePreview();
+      openRightDrawer(null);
+      toast("已取消浮水印預覽。", "info");
+    });
+
+    $("btn-wm-undo")?.addEventListener("click", async () => {
+      state.wmBakedRev = -1;
+      state.wmPreviewActive = false;
+      clearWatermarkLivePreview();
+      await doUndo();
     });
 
     // Header & Footer drawer (PREVIEW FIRST!)

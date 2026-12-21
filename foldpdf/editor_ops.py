@@ -228,6 +228,51 @@ def _visual_lines(textpage, page, *, reader=False) -> list[dict[str, Any]]:
     count = textpage.count_chars()
     leaders = ".．·…⋯"
 
+    def _char_script(ch: str) -> str:
+        code = ord(ch)
+        if code < 128:
+            return "ascii"
+        if 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF or 0xF900 <= code <= 0xFAFF:
+            return "cjk"
+        return "other"
+
+    def _build_reader_segments(glyphs: list[_Glyph], line_size: float) -> list[list[Any]]:
+        segs: list[list[Any]] = []
+        cur_txt = ""
+        cur_l = 0.0
+        cur_r = 0.0
+        cur_script = ""
+        prev_r = 0.0
+        for idx_g, g in enumerate(glyphs):
+            has_sp = g.text.startswith(" ") and idx_g > 0
+            core = g.text[1:] if has_sp else g.text
+            sc = _char_script(core[-1]) if core else "other"
+            if has_sp:
+                if cur_txt:
+                    segs.append([cur_txt + " ", round(cur_l / pw, 6), round(max(0.0, max(cur_r, g.left) - cur_l) / pw, 6)])
+                    cur_txt = ""
+                else:
+                    sp_l = min(prev_r, g.left)
+                    sp_r = max(prev_r, g.left)
+                    segs.append([" ", round(sp_l / pw, 6), round(max(0.0, sp_r - sp_l) / pw, 6)])
+                cur_txt = core
+                cur_l, cur_r, cur_script = g.left, g.right, sc
+            elif not cur_txt:
+                cur_txt = core
+                cur_l, cur_r, cur_script = g.left, g.right, sc
+            elif sc != cur_script or (g.left - prev_r) > line_size * 0.16:
+                segs.append([cur_txt, round(cur_l / pw, 6), round(max(0.0, cur_r - cur_l) / pw, 6)])
+                cur_txt = core
+                cur_l, cur_r, cur_script = g.left, g.right, sc
+            else:
+                cur_txt += core
+                cur_l = min(cur_l, g.left)
+                cur_r = max(cur_r, g.right)
+            prev_r = g.right
+        if cur_txt:
+            segs.append([cur_txt, round(cur_l / pw, 6), round(max(0.0, cur_r - cur_l) / pw, 6)])
+        return segs
+
     def flush():
         if not run:
             return
@@ -239,6 +284,7 @@ def _visual_lines(textpage, page, *, reader=False) -> list[dict[str, Any]]:
         size = statistics.median(g.size for g in run)
         baseline = statistics.median(g.baseline for g in run)
         index = run[0].index
+        segs = _build_reader_segments(run, size) if reader else None
         run.clear()
         if not text or x1 <= x0 or y1 <= y0 or re.fullmatch(r"[.．·…⋯ ]{3,}", text):
             return
@@ -251,7 +297,7 @@ def _visual_lines(textpage, page, *, reader=False) -> list[dict[str, Any]]:
                     and min(x1, c) - max(x0, a) > 0.65 * min(x1 - x0, c - a)):
                 del lines[i]
                 break
-        lines.append((x0, y0, x1, y1, size, baseline, text, index))
+        lines.append((x0, y0, x1, y1, size, baseline, text, index, segs))
 
     for i in range(count):
         code = pdfium.raw.FPDFText_GetUnicode(textpage, i)
@@ -298,8 +344,8 @@ def _visual_lines(textpage, page, *, reader=False) -> list[dict[str, Any]]:
     return [
         dict(text=text, nx=x / pw, ny=y / ph, nw=(r - x) / pw, nh=(b - y) / ph,
              font_size=round(size, 3), baseline=(base - y) / ph,
-             **({} if reader else _source_style(textpage, index)))
-        for x, y, r, b, size, base, text, index in sorted(lines, key=lambda row: (row[1], row[0]))
+             **({"segs": segs} if reader and segs else ({} if reader else _source_style(textpage, index))))
+        for x, y, r, b, size, base, text, index, segs in sorted(lines, key=lambda row: (row[1], row[0]))
     ]
 
 

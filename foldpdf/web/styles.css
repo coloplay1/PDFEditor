@@ -1725,6 +1725,46 @@ html, body {
   line-height: 1.25;
 }
 
+.overlay-draft-item.kind-textbox .textbox-content {
+  width: 100%;
+  height: 100%;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.overlay-draft-item.kind-textbox.is-inline-editing {
+  border-style: solid;
+  border-color: var(--brand-primary);
+  outline: 2px solid rgba(0, 184, 165, 0.28);
+  outline-offset: 0;
+  background: rgba(255, 255, 255, 0.96) !important;
+  cursor: text;
+  overflow: visible;
+  z-index: 7;
+}
+
+.inline-textbox-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 3px 5px;
+  margin: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  resize: none;
+  overflow: auto;
+  line-height: 1.25;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+}
+
+.inline-textbox-input::placeholder {
+  color: rgba(32, 33, 36, 0.42);
+}
+
 .overlay-draft-item.kind-note {
   border: 1px solid #CA8A04;
   border-radius: 5px;
@@ -1798,6 +1838,11 @@ html, body {
   background: rgba(0, 184, 165, 0.14);
   pointer-events: none;
   z-index: 6;
+}
+
+.overlay-live-rubberband.textbox {
+  background: rgba(255, 255, 255, 0.65);
+  box-shadow: 0 2px 10px rgba(0, 105, 95, 0.14);
 }
 
 .overlay-live-rubberband.redact {
@@ -2690,7 +2735,14 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   user-select: text; cursor: text;
   font-family: "Noto Sans TC", "Microsoft JhengHei", "Segoe UI", Arial, sans-serif;
 }
-.reader-text span::selection { background: rgba(66, 148, 255, .42); color: transparent; }
+.reader-text span.reader-line {
+  overflow: hidden;
+}
+.reader-text .rseg {
+  position: absolute; top: 0; font-style: normal; font-weight: normal;
+  white-space: pre; transform-origin: left top; user-select: text; cursor: text;
+}
+.reader-text span::selection, .reader-text .rseg::selection { background: rgba(66, 148, 255, .42); color: transparent; }
 .find-hit {
   position: absolute; pointer-events: none; z-index: 1; border-radius: 2px;
   background: rgba(255, 215, 6, .45); outline: 1px solid #edbd3266;
@@ -3659,4 +3711,115 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   .home-recent-row > :nth-child(3) {
     display: none;
   }
+}
+
+/* Live Interactive Watermark Studio */
+.wm-slider-field {
+  margin-bottom: 10px;
+}
+.wm-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+.wm-slider-head label {
+  margin: 0;
+  color: var(--muted);
+}
+.wm-slider-head strong {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-text);
+}
+.wm-slider-field input[type="range"] {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  height: 6px;
+  border: none;
+  background: transparent;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+.wm-pos-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.wm-pos-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.wm-pos-btn {
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.wm-pos-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--brand-primary);
+}
+.wm-pos-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--brand-primary);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+#wm-pos-section.is-disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+.wm-live-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: crosshair;
+  user-select: none;
+}
+.wm-live-overlay.is-tiled {
+  pointer-events: none;
+  cursor: default;
+}
+.wm-live-item {
+  position: absolute;
+  transform-origin: center center;
+  white-space: nowrap;
+  line-height: 1;
+  user-select: none;
+  pointer-events: auto;
+  cursor: move;
+  border: 1px dashed rgba(0, 184, 165, 0.55);
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+.wm-live-overlay.is-tiled .wm-live-item {
+  pointer-events: none;
+  cursor: default;
+  border: none;
+  padding: 0;
+}
+.wm-live-item:hover,
+.wm-live-item.is-dragging {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 2px rgba(0, 184, 165, 0.22);
+}
+.wm-live-item img {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }

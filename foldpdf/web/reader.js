@@ -53,31 +53,60 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
         top: rotate >= 180 ? "100%" : "0", transform: "rotate(" + rotate + "deg)",
       });
       const pageH = Number(data.page_height) || 0;
-      const lines = data.blocks.map(b => {
+      const segRefs = [];
+      const fallbackLines = [];
+      data.blocks.forEach(b => {
         const el = document.createElement("span");
-        el.textContent = b.text;
         const boxH = b.nh * height;
         const trueFontPx = pageH > 0 && b.font_size > 0 ? (b.font_size / pageH) * height : boxH;
         const fontPx = Math.max(4, Math.min(boxH, trueFontPx));
+        const lineH = Math.max(fontPx * 1.12, Math.min(boxH, fontPx * 1.2));
         let topPx = b.ny * height;
-        if (typeof b.baseline === "number" && b.baseline > 0 && fontPx < boxH * 0.98) {
+        if (typeof b.baseline === "number" && b.baseline > 0) {
           const baselinePx = (b.ny + b.baseline) * height;
-          const idealTop = baselinePx - fontPx * 0.82;
-          topPx = Math.max(b.ny * height, Math.min(idealTop, (b.ny + b.nh) * height - fontPx * 0.8));
+          const idealTop = baselinePx - fontPx * 0.88;
+          topPx = Math.max(b.ny * height, Math.min(idealTop, (b.ny + b.nh) * height - fontPx * 0.82));
         }
-        Object.assign(el.style, {
-          left: (b.nx * width) + "px",
-          top: topPx + "px",
-          fontSize: fontPx + "px",
-        });
+        const segs = Array.isArray(b.segs) && b.segs.length ? b.segs : null;
+        if (segs) {
+          el.className = "reader-line";
+          Object.assign(el.style, {
+            left: (b.nx * width) + "px",
+            top: topPx + "px",
+            width: (b.nw * width) + "px",
+            height: lineH + "px",
+            fontSize: fontPx + "px",
+            lineHeight: lineH + "px",
+          });
+          segs.forEach(([segText, sx, sw]) => {
+            const node = document.createElement("i");
+            node.className = "rseg";
+            node.textContent = segText;
+            node.style.left = ((sx - b.nx) * width) + "px";
+            el.append(node);
+            segRefs.push({ node, targetW: Math.max(0.5, sw * width) });
+          });
+        } else {
+          el.textContent = b.text;
+          Object.assign(el.style, {
+            left: (b.nx * width) + "px",
+            top: topPx + "px",
+            height: lineH + "px",
+            fontSize: fontPx + "px",
+            lineHeight: lineH + "px",
+          });
+          fallbackLines.push({ el, targetW: b.nw * width });
+        }
         layer.append(el);
-        return el;
       });
-      const widths = lines.map(el => el.offsetWidth);
-      lines.forEach((el, i) => {
-        const targetW = data.blocks[i].nw * width;
-        const scale = targetW / (widths[i] || 1);
-        el.style.transform = `scaleX(${scale})`;
+      const segWidths = segRefs.map(s => s.node.offsetWidth);
+      segRefs.forEach((s, i) => {
+        const w0 = segWidths[i] || 1;
+        s.node.style.transform = `scaleX(${s.targetW / w0})`;
+      });
+      const fbWidths = fallbackLines.map(f => f.el.offsetWidth);
+      fallbackLines.forEach((f, i) => {
+        f.el.style.transform = `scaleX(${f.targetW / (fbWidths[i] || 1)})`;
       });
     } catch {
       // A damaged text layer or a tab change must not prevent viewing the image.

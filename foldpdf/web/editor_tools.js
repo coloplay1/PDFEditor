@@ -13,7 +13,7 @@
     eraser: { pill: "橡皮擦", hint: "點擊移除本次編輯新增的筆畫或圖形" },
     rect: { pill: "框選方框", hint: "在頁面上拖曳即可繪製框線" },
     ink: { pill: "自由筆刷", hint: "按住拖曳繪圖，按住 Shift 可畫水平線" },
-    textbox: { pill: "文字方塊", hint: "點擊頁面任意處輸入文字方塊（可使用上方字型與 B/I/U 排版）" },
+    textbox: { pill: "文字方塊", hint: "在頁面上拖曳拉出文字框（或輕點建立），放開即可直接輸入文字" },
     note: { pill: "便利貼", hint: "點擊頁面任意處加入便利貼，可拖曳移動與縮放" },
     stamp: { pill: "蓋章模式", hint: "點擊 PDF 頁面任意位置蓋上印章，放置後可拖曳與調整大小" },
     signature: { pill: "放置簽名", hint: "點擊 PDF 頁面任意位置放上手寫簽名，放置後可拖曳與調整大小" },
@@ -84,6 +84,9 @@
   let selectionRequest = 0;
   let pageRevision = "";
   let inlineEdit = null;
+  let inlineBoxEdit = null;
+  let suppressNextTextboxDraw = false;
+  let deselectedTextboxOnDown = false;
   let painter = null;
 
   function setPainter(style) {
@@ -287,6 +290,7 @@
   }
 
   function jumpHistory(index) {
+    if (inlineBoxEdit) finishInlineTextBox(false);
     if (index < 0 || index > undo.length + redo.length || index === undo.length) return false;
     previewFont = colorGesture = null;
     while (index !== undo.length) {
@@ -437,6 +441,10 @@
     const preview = (id) => {
       if (previewFont === id) return;
       previewFont = id;
+      if (inlineBoxEdit && inlineBoxEdit.item.id === ed.selectedId) {
+        inlineBoxEdit.textarea.style.fontFamily = getCssFontFamily(id || inlineBoxEdit.item.font_id);
+        return;
+      }
       const pages = new Set(Array.from(ed.selectedBlocks.values(), v => v.uid));
       if (ed.selectedId) {
         const selected = ed.drafts.find(d => d.id === ed.selectedId);
@@ -903,7 +911,9 @@
     const bar = $("editor-floating-bar");
     if (!bar) return;
     const text = ed.mode === "text_edit";
-    const typography = text || ed.mode === "textbox";
+    const selected = ed.drafts.find(d => d.id === ed.selectedId);
+    const hasActiveTextBox = Boolean(inlineBoxEdit || selected?.type === "textbox");
+    const typography = text || hasActiveTextBox;
     const stroke = ["ink", "underline", "line", "arrow", "rect", "ellipse"].includes(ed.mode);
     const drawing = stroke || ed.mode === "highlight";
     const meta = MODE_META[ed.mode];
@@ -965,6 +975,19 @@
   }
 
   function removeDraftById(id) {
+    if (inlineBoxEdit && inlineBoxEdit.item.id === id) {
+      const wasNew = inlineBoxEdit.isNew;
+      inlineBoxEdit.textarea?.remove();
+      inlineBoxEdit.boxEl?.classList.remove("is-inline-editing");
+      inlineBoxEdit = null;
+      if (wasNew) {
+        ed.drafts = ed.drafts.filter((x) => x.id !== id);
+        if (ed.selectedId === id) ed.selectedId = null;
+        updateFloatingBar();
+        refreshAllPageOverlays();
+        return;
+      }
+    }
     checkpoint("刪除批註");
     ed.drafts = ed.drafts.filter((x) => x.id !== id);
     if (ed.selectedId === id) ed.selectedId = null;
@@ -1200,7 +1223,101 @@
     el.style.setProperty("--mask-color", background);
   }
 
+  function finishInlineTextBox(cancel = false) {
+    if (!inlineBoxEdit) return;
+    const edit = inlineBoxEdit;
+    inlineBoxEdit = null;
+    const { item, uid, boxEl, textarea, isNew, origText, origSnapshot, tab } = edit;
+    textarea.remove();
+    boxEl.classList.remove("is-inline-editing");
+    if (tab !== activeTab) return;
+    if (!ed.drafts.includes(item)) {
+      updateFloatingBar();
+      return;
+    }
+    const finalText = textarea.value;
+    if (cancel) {
+      if (isNew) {
+        ed.drafts = ed.drafts.filter(d => d.id !== item.id);
+        if (ed.selectedId === item.id) ed.selectedId = null;
+      } else {
+        item.text = origText;
+      }
+    } else if (isNew && !finalText.trim()) {
+      ed.drafts = ed.drafts.filter(d => d.id !== item.id);
+      if (ed.selectedId === item.id) ed.selectedId = null;
+    } else {
+      item.text = finalText;
+      item.summaryLabel = `文字方塊 (${getFontLabel(item.font_id)})`;
+      if (isNew || finalText !== origText) {
+        const time = new Date().toTimeString().slice(0, 8);
+        undo.push({
+          before: origSnapshot,
+          label: isNew ? "新增文字方塊" : "編輯文字方塊",
+          detail: "第 " + (item.page_index + 1) + " 頁",
+          time,
+        });
+        while (undo.length > maxDraftHistory) {
+          undo.shift();
+          historyOffset++;
+        }
+        redo = [];
+      }
+    }
+    syncSelectionStyle();
+    updateFloatingBar();
+    renderOverlayForPage(uid);
+  }
+
+  function openInlineTextBoxEditor(item, uid, { isNew = false, preSnapshot = null } = {}) {
+    finishInline();
+    const entry = ed.pageElements.get(uid);
+    if (!entry || !entry.layer) return;
+    const boxEl = entry.layer.querySelector(`.overlay-draft-item[data-id="${item.id}"]`);
+    if (!boxEl) return;
+    const renderedH = entry.layer.clientHeight || parseFloat(entry.el.style.height) || entry.pageInfo.height || 800;
+    const scaleFactor = renderedH / Math.max(1, entry.pageInfo.height || 842);
+    const origText = item.text || "";
+    const origSnapshot = preSnapshot || snapshot();
+    const contentEl = boxEl.querySelector(".textbox-content");
+    if (contentEl) contentEl.hidden = true;
+    const ta = document.createElement("textarea");
+    ta.className = "inline-textbox-input";
+    ta.placeholder = "請輸入文字…";
+    ta.value = origText;
+    ta.spellcheck = false;
+    ta.style.color = item.color || "#202124";
+    applyTypographyCss(ta, item, scaleFactor);
+    ta.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    ta.addEventListener("dblclick", (ev) => ev.stopPropagation());
+    ta.addEventListener("input", () => {
+      item.text = ta.value;
+    });
+    ta.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        finishInlineTextBox(true);
+      } else if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        finishInlineTextBox(false);
+      } else if ((ev.ctrlKey || ev.metaKey) && ["s", "p"].includes(ev.key.toLowerCase())) {
+        finishInlineTextBox(false);
+      }
+    });
+    boxEl.classList.add("is-inline-editing");
+    boxEl.appendChild(ta);
+    inlineBoxEdit = { item, uid, boxEl, textarea: ta, isNew, origText, origSnapshot, scaleFactor, tab: activeTab };
+    ed.selectedId = item.id;
+    syncSelectionStyle();
+    updateFloatingBar();
+    ta.focus({ preventScroll: true });
+    if (!isNew) ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+
   function finishInline(cancel = false) {
+    finishInlineTextBox(cancel);
     if (!inlineEdit) return;
     const { input, frame, uid, pageIndex, block, tab, previous, size } = inlineEdit;
     const changed = inlineChanged(inlineEdit);
@@ -1496,7 +1613,10 @@
     const pages = new Set(Array.from(ed.selectedBlocks.values(), row => row.pageIndex));
     if (!pages.size) pages.add(selected.page_index);
     const where = pages.size === 1 ? "第 " + ([...pages][0] + 1) + " 頁" : pages.size + " 頁";
-    if (!continuing) checkpoint(label, where + " · " + (ed.selectedBlocks.size || 1) + " 段");
+    const editingThisBox = Boolean(inlineBoxEdit && inlineBoxEdit.item === selected);
+    if (!continuing && !(editingThisBox && inlineBoxEdit.isNew)) {
+      checkpoint(label, where + " · " + (ed.selectedBlocks.size || 1) + " 段");
+    }
     if (ed.selectedBlocks.size) {
       const drafts = new Map(ed.drafts.map(d => [d.sourceBlockKey, d]));
       const resizesText = ["font_id", "font_size", "bold", "italic"].includes(key);
@@ -1513,6 +1633,20 @@
       });
     } else {
       selected[key] = key === "font_size" ? Number(value) || 13 : value;
+      if (selected.type === "textbox") {
+        selected.summaryLabel = `文字方塊 (${getFontLabel(selected.font_id)})`;
+      }
+    }
+    if (editingThisBox) {
+      const ta = inlineBoxEdit.textarea;
+      ta.style.color = selected.color || "#202124";
+      applyTypographyCss(ta, selected, inlineBoxEdit.scaleFactor);
+      updateFloatingBar();
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag !== "INPUT" && activeTag !== "SELECT") {
+        ta.focus({ preventScroll: true });
+      }
+      return;
     }
     updateFloatingBar();
     ed.pageElements.forEach((entry, uid) => { if (pages.has(entry.pageIndex)) renderOverlayForPage(uid); });
@@ -1545,8 +1679,8 @@
     if (!entry || !entry.layer) return;
     const { layer, pageIndex, pageInfo } = entry;
 
-    const isDrawMode = ["highlight", "underline", "rect", "ink", "redact", "text_edit", "text_cover", "line", "arrow", "ellipse", "eraser"].includes(ed.mode);
-    const isClickMode = ["textbox", "note", "stamp", "signature", "image"].includes(ed.mode);
+    const isDrawMode = ["highlight", "underline", "rect", "ink", "redact", "text_edit", "text_cover", "textbox", "line", "arrow", "ellipse", "eraser"].includes(ed.mode);
+    const isClickMode = ["note", "stamp", "signature", "image"].includes(ed.mode);
     layer.classList.toggle("interactive", isDrawMode);
     layer.classList.toggle("editing-lines", ed.mode === "text_edit");
     layer.classList.toggle("brushing", ["line", "arrow", "ink", "underline", "eraser", "rect", "ellipse", "highlight"].includes(ed.mode));
@@ -1736,7 +1870,10 @@
       el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : "rgba(255,255,255,0.88)";
       el.style.color = item.color || "#202124";
       applyTypographyCss(el, item, scaleFactor);
-      el.textContent = item.text || "";
+      const content = document.createElement("div");
+      content.className = "textbox-content";
+      content.textContent = item.text || "";
+      el.appendChild(content);
     } else if (item.type === "note") {
       el.style.background = item.color || "#FEF08A";
       el.textContent = `📌 ${item.text || "便利貼"}`;
@@ -1772,7 +1909,9 @@
         const dx = (mv.clientX - startX) / Math.max(1, rect.width);
         const dy = (mv.clientY - startY) / Math.max(1, rect.height);
         if (!moved && (dx || dy)) {
-          checkpoint("調整物件大小");
+          if (!(inlineBoxEdit && inlineBoxEdit.item === item && inlineBoxEdit.isNew)) {
+            checkpoint("調整物件大小");
+          }
           moved = true;
           updateFloatingBar();
         }
@@ -1792,13 +1931,19 @@
     el.appendChild(handle);
 
     el.addEventListener("mousedown", (ev) => {
-      if (ev.target === delBtn || ev.target === handle) return;
+      if (ev.target === delBtn || ev.target === handle || ev.target.classList?.contains("inline-textbox-input")) return;
       ev.preventDefault();
       ev.stopPropagation();
+      const prevSelected = ed.drafts.find(d => d.id === ed.selectedId);
       ed.selectedId = item.id;
       ed.selectedBlocks.clear();
+      document.querySelectorAll(".overlay-draft-item.selected").forEach(node => node.classList.remove("selected"));
+      el.classList.add("selected");
       syncSelectionStyle();
       document.querySelectorAll(".overlay-text-block.selected").forEach(node => node.classList.remove("selected"));
+      if (item.type === "textbox" || prevSelected?.type === "textbox") {
+        updateFloatingBar();
+      }
       const rect = layer.getBoundingClientRect();
       const startX = ev.clientX;
       const startY = ev.clientY;
@@ -1827,11 +1972,16 @@
       window.addEventListener("mouseup", onUp);
     });
 
-    if (item.type === "textbox" || item.type === "note" || item.type === "text_edit") {
+    if (item.type === "textbox") {
+      el.addEventListener("dblclick", (ev) => {
+        ev.stopPropagation();
+        openInlineTextBoxEditor(item, uid, { isNew: false });
+      });
+    } else if (item.type === "note" || item.type === "text_edit") {
       el.addEventListener("dblclick", (ev) => {
         ev.stopPropagation();
         openTextModal({
-          title: item.type === "note" ? "編輯便利貼" : item.type === "text_edit" ? "修改文字與字型" : "編輯文字方塊",
+          title: item.type === "note" ? "編輯便利貼" : "修改文字與字型",
           text: item.text || "",
           fontSize: item.font_size || 13,
           fontId: item.font_id || ed.fmt.font_id,
@@ -2024,34 +2174,31 @@
         return;
       }
 
-      if (ed.mode === "textbox" || ed.mode === "note") {
+      if (ed.mode === "note") {
         ev.preventDefault();
         ev.stopPropagation();
-        const isNote = ed.mode === "note";
-        const defaultCol = isNote ? "#1F2937" : (ed.fmt.color || $("ann-color").value || "#202124");
-        const defaultSize = isNote ? 11 : (ed.fmt.font_size ? Number(ed.fmt.font_size) : 13);
         openTextModal({
-          title: isNote ? "新增便利貼" : "新增文字方塊",
+          title: "新增便利貼",
           text: "",
-          fontSize: defaultSize,
+          fontSize: 11,
           fontId: ed.fmt.font_id,
-          bold: !isNote && ed.fmt.bold,
-          italic: !isNote && ed.fmt.italic,
-          underline: !isNote && ed.fmt.underline,
-          align: isNote ? "left" : ed.fmt.align,
-          color: defaultCol,
+          bold: false,
+          italic: false,
+          underline: false,
+          align: "left",
+          color: "#1F2937",
           bgColor: "#FFFFFF",
           showBg: false,
-          showFontControls: !isNote,
-          onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color }) => {
+          showFontControls: false,
+          onConfirm: ({ text, fontSize }) => {
             if (!text.trim()) return;
-            const nw = isNote ? 0.24 : 0.30;
-            const nh = isNote ? 0.11 : 0.065;
+            const nw = 0.24;
+            const nh = 0.11;
             checkpoint();
             ed.selectedId = uidShort();
             ed.drafts.push({
               id: ed.selectedId,
-              type: isNote ? "note" : "textbox",
+              type: "note",
               page_index: pageIndex,
               nx: Math.max(0, Math.min(1 - nw, startNx)),
               ny: Math.max(0, Math.min(1 - nh, startNy)),
@@ -2059,15 +2206,15 @@
               nh,
               text,
               font_size: fontSize,
-              font_id: isNote ? ed.fmt.font_id : fontId,
-              bold: !isNote && bold,
-              italic: !isNote && italic,
-              underline: !isNote && underline,
-              align: isNote ? "left" : align,
-              color: isNote ? ($("ann-color").value || "#FEF08A") : color,
-              bg_color: isNote ? undefined : "#FFFFFF",
-              border_color: isNote ? "#CA8A04" : "#00B8A5",
-              summaryLabel: isNote ? "便利貼" : `文字方塊 (${getFontLabel(fontId)})`,
+              font_id: ed.fmt.font_id,
+              bold: false,
+              italic: false,
+              underline: false,
+              align: "left",
+              color: $("ann-color").value || "#FEF08A",
+              bg_color: undefined,
+              border_color: "#CA8A04",
+              summaryLabel: "便利貼",
             });
             syncSelectionStyle();
             updateFloatingBar();
@@ -2077,13 +2224,16 @@
         return;
       }
 
-      if (["highlight", "rect", "ellipse", "redact", "text_edit", "text_cover"].includes(ed.mode)) {
+      if (["highlight", "rect", "ellipse", "redact", "text_edit", "text_cover", "textbox"].includes(ed.mode)) {
+        if (ed.mode === "textbox" && suppressNextTextboxDraw) return;
+        const wasDeselectClick = deselectedTextboxOnDown;
+        deselectedTextboxOnDown = false;
         ev.preventDefault();
         ev.stopPropagation();
         const mode = ed.mode;
         const additive = ev.ctrlKey || ev.metaKey || ev.shiftKey;
         const rubber = document.createElement("div");
-        rubber.className = "overlay-live-rubberband" + (ed.mode === "redact" ? " redact" : "");
+        rubber.className = "overlay-live-rubberband" + (ed.mode === "redact" ? " redact" : ed.mode === "textbox" ? " textbox" : "");
         if (ed.mode === "ellipse") rubber.style.borderRadius = "50%";
         rubber.style.left = `${startNx * 100}%`;
         rubber.style.top = `${startNy * 100}%`;
@@ -2114,6 +2264,43 @@
           const ny = Math.min(startNy, curY);
           const nw = Math.abs(curX - startNx);
           const nh = Math.abs(curY - startNy);
+
+          if (mode === "textbox") {
+            const isClick = nw < 0.008 && nh < 0.008;
+            if (isClick && wasDeselectClick) return;
+            const boxW = isClick ? 0.28 : Math.max(0.06, nw);
+            const boxH = isClick ? 0.065 : Math.max(0.032, nh);
+            const boxX = isClick ? Math.max(0, Math.min(1 - boxW, startNx)) : Math.max(0, Math.min(1 - boxW, nx));
+            const boxY = isClick ? Math.max(0, Math.min(1 - boxH, startNy)) : Math.max(0, Math.min(1 - boxH, ny));
+            const preSnapshot = snapshot();
+            const fontSize = ed.fmt.font_size ? Number(ed.fmt.font_size) : 13;
+            const item = {
+              id: uidShort(),
+              type: "textbox",
+              page_index: pageIndex,
+              nx: boxX,
+              ny: boxY,
+              nw: boxW,
+              nh: boxH,
+              text: "",
+              font_size: fontSize,
+              font_id: ed.fmt.font_id,
+              bold: Boolean(ed.fmt.bold),
+              italic: Boolean(ed.fmt.italic),
+              underline: Boolean(ed.fmt.underline),
+              align: ed.fmt.align || "left",
+              color: ed.fmt.color || "#202124",
+              bg_color: "#FFFFFF",
+              border_color: "#00B8A5",
+              summaryLabel: `文字方塊 (${getFontLabel(ed.fmt.font_id)})`,
+            };
+            ed.drafts.push(item);
+            ed.selectedId = item.id;
+            renderOverlayForPage(uid);
+            openInlineTextBoxEditor(item, uid, { isNew: true, preSnapshot });
+            return;
+          }
+
           if (nw < 0.008 && nh < 0.008) {
             if (ed.mode === "text_edit" && !additive) {
               clearSelectedBlocks();
@@ -2659,6 +2846,28 @@
         return;
       }
       if (inlineEdit && !inlineEdit.frame.contains(ev.target)) finishInline();
+      if (inlineBoxEdit && !inlineBoxEdit.boxEl.contains(ev.target) && !ev.target.closest("#word-format-bar, #font-preview-menu")) {
+        const clickedOtherDraft = Boolean(ev.target.closest(".overlay-draft-item"));
+        finishInlineTextBox(false);
+        if (!clickedOtherDraft) {
+          ed.selectedId = null;
+          document.querySelectorAll(".overlay-draft-item.selected").forEach(node => node.classList.remove("selected"));
+          updateFloatingBar();
+          if (ev.target.closest(".page-overlay-layer")) {
+            suppressNextTextboxDraw = true;
+            setTimeout(() => { suppressNextTextboxDraw = false; }, 0);
+          }
+        }
+      } else if (!inlineBoxEdit && ed.selectedId && !ev.target.closest(".overlay-draft-item, #word-format-bar, #font-preview-menu")) {
+        const sel = ed.drafts.find(d => d.id === ed.selectedId);
+        if (sel?.type === "textbox" && ev.target.closest(".reader-page-card, .page-overlay-layer, #reader-scroll")) {
+          ed.selectedId = null;
+          document.querySelectorAll(".overlay-draft-item.selected").forEach(node => node.classList.remove("selected"));
+          updateFloatingBar();
+          deselectedTextboxOnDown = true;
+          setTimeout(() => { deselectedTextboxOnDown = false; }, 0);
+        }
+      }
     }, true);
     $("btn-line-ocr").addEventListener("click", retryLineOcr);
     $("line-ocr-dismiss").addEventListener("click", clearLineSuggestion);
