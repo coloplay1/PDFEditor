@@ -1005,6 +1005,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     try {
       if (!tabsOnly) await send("exit", { cancel: true });
       Editor.finishInline();
+      window.__foldpdfSyncSplitDrafts?.();
       const tabs = closingDirty();
       if (!tabs.length) return await finishExit();
       discardSnapshot = state.tabs.map(t => ({ ...t }));

@@ -3218,6 +3218,41 @@
     if (sig) sig.classList.add("hidden");
   }
 
+  function exportTabDraft(tab = activeTab) {
+    if (!tab) return null;
+    if (tab === activeTab) finishInline();
+    const snap = recoverySnapshot(tab);
+    if (!snap || (!snap.drafts.length && !snap.redactions.length)) return null;
+    return JSON.parse(JSON.stringify(snap));
+  }
+
+  function importTabDraft(tab, snap) {
+    if (!tab) return;
+    const clean = snap && (snap.drafts?.length || snap.redactions?.length)
+      ? JSON.parse(JSON.stringify(snap))
+      : { drafts: [], redactions: [] };
+    if (tab === activeTab) {
+      ed.drafts = clean.drafts || [];
+      ed.redactions = clean.redactions || [];
+      ed.selectedId = null;
+      ed.selectedBlocks.clear();
+      ed.pageElements.forEach((_entry, uid) => renderOverlayForPage(uid));
+      updateFloatingBar();
+      host?.draftsChanged?.();
+      return;
+    }
+    const existing = tabDrafts.get(tab) || {};
+    if (clean.drafts.length || clean.redactions.length) {
+      tabDrafts.set(tab, {
+        ...existing,
+        drafts: clean.drafts,
+        redactions: clean.redactions,
+      });
+    } else {
+      tabDrafts.delete(tab);
+    }
+  }
+
   window.FoldPDFEditor = {
     init(ctx) {
       host = ctx;
@@ -3225,7 +3260,7 @@
       loadFontCatalog(false);
     },
     getCssFontFamily, editedLines, replaceLines, setHistoryLimit,
-    activateTab, recoverySnapshot, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

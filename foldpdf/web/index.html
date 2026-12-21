@@ -159,10 +159,13 @@
         <button class="btn btn-ghost btn-icon" id="btn-fit-width" disabled title="適合頁寬">
           <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="8 9 5 12 8 15"/><polyline points="16 9 19 12 16 15"/></svg>
         </button>
-        <button class="btn btn-ghost btn-icon" id="btn-two-page" disabled aria-pressed="false" title="切換雙頁並排閱讀">
+        <button class="btn btn-ghost btn-icon" id="btn-two-page" disabled aria-pressed="false" title="切換雙頁並排閱讀（同一份文件）">
           <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="8.5" height="16" rx="1.5"/><rect x="13" y="4" width="8.5" height="16" rx="1.5"/></svg>
         </button>
         <button class="btn btn-ghost btn-xs hidden" id="btn-cover-page" disabled aria-pressed="false" title="雙頁模式中第 1 頁單獨置中作為封面">封面單頁</button>
+        <button class="btn btn-ghost btn-icon" id="btn-split-view" disabled aria-pressed="false" title="並排編輯兩份不同 PDF（左右各自可直接改字、畫重點）">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><line x1="12" y1="3.5" x2="12" y2="20.5"/><line x1="5.5" y1="8.5" x2="9.5" y2="8.5"/><line x1="5.5" y1="12" x2="9.5" y2="12"/><line x1="14.5" y1="8.5" x2="18.5" y2="8.5"/><line x1="14.5" y1="12" x2="18.5" y2="12"/></svg>
+        </button>
       </div>
 
       <!-- Right Quick Edit & Primary Export -->
@@ -464,6 +467,8 @@
 
         <!-- Center View 3: Document Preview & Continuous Multi-Page Reader -->
         <section class="stage-view" id="stage-reader">
+          <div class="reader-split-body" id="reader-split-body">
+            <div class="reader-main-col" id="reader-main-col">
           <div class="editor-floating-bar hidden" id="editor-floating-bar">
             <strong id="editor-mode-pill"></strong>
             <label class="wf-color-chip" id="draw-color">顏色<input type="color" id="ann-color" value="#FDE047" /></label>
@@ -571,6 +576,26 @@
             <span id="status-selection"></span><span id="status-tip"></span>
             <span id="status-save" role="status"></span>
           </footer>
+            </div>
+            <div class="split-divider hidden" id="split-divider" title="左右拖曳調整並排寬度"></div>
+            <div class="split-pane-host hidden" id="split-pane-host">
+              <div class="split-pane-header">
+                <span class="split-pane-badge">右側編輯</span>
+                <select id="split-tab-select" class="split-tab-select" aria-label="選擇右側並排編輯的 PDF 分頁"></select>
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-split-open" title="開啟另一份本機 PDF 至右側並排編輯">＋ 開檔</button>
+                <input type="file" id="input-split-open" accept=".pdf,application/pdf" class="hidden" />
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-split-swap" title="左右互換兩份 PDF">⇄ 互換</button>
+                <label class="split-sync-label" title="同步上下捲動左右兩份 PDF"><input type="checkbox" id="chk-split-sync-scroll" /> 同步捲動</label>
+                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-close" title="關閉並排編輯" aria-label="關閉並排編輯">✕</button>
+              </div>
+              <div class="split-empty-state hidden" id="split-empty-state">
+                <p><strong>開啟第二份 PDF 開始雙文件並排編輯</strong></p>
+                <p class="muted">左右兩側各自獨立，可直接改字、畫螢光筆、加文字框、簽名與存檔。</p>
+                <button type="button" class="btn btn-primary" id="btn-split-empty-open">選擇另一份 PDF…</button>
+              </div>
+              <iframe id="split-pane-frame" class="split-pane-frame hidden" title="右側並排 PDF 編輯視窗"></iframe>
+            </div>
+          </div>
         </section>
 
         <!-- Center View 4: Organize Pages Panoramic Grid -->
