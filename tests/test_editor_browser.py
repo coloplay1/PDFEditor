@@ -2924,3 +2924,248 @@ def test_window_wide_drop_on_bookmarks_and_top_edit_bar(tmp_path, monkeypatch):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_live_watermark_sliders_position_replace_and_undo(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    from playwright.sync_api import expect, sync_playwright
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    source = tmp_path / "blank-wm.pdf"
+    c = Canvas(str(source), pagesize=(595, 842))
+    c.drawString(40, 800, "Clean Header")
+    c.save()
+
+    wm_png = tmp_path / "mark.png"
+    Image.new("RGBA", (120, 120), (220, 20, 20, 255)).save(wm_png)
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            # 1. Open Watermark drawer -> live text watermark preview appears immediately.
+            page.click('#tool-rail-list [data-open-drawer="watermark"]')
+            expect(loc("#drawer-watermark")).to_be_visible()
+            live_item = loc(".wm-live-overlay .wm-live-item").first
+            expect(live_item).to_be_visible()
+
+            # 2. Sliders update opacity readout & live CSS opacity immediately.
+            loc("#wm-opacity").fill("0.85")
+            expect(loc("#wm-opacity-val")).to_have_text("85%")
+            assert float(live_item.evaluate("el => getComputedStyle(el).opacity")) == pytest.approx(0.85, abs=0.03)
+            loc("#wm-opacity").fill("0.2")
+            expect(loc("#wm-opacity-val")).to_have_text("20%")
+            assert float(live_item.evaluate("el => getComputedStyle(el).opacity")) == pytest.approx(0.2, abs=0.03)
+
+            # 3. 9-grid button and direct page click reposition watermark cleanly.
+            page.click('#wm-pos-grid [data-wm-pos="0.82,0.84"]')
+            expect(loc("#wm-pos-x-val")).to_have_text("82%")
+            expect(loc("#wm-pos-y-val")).to_have_text("84%")
+            overlay = loc(".wm-live-overlay").first
+            ov_box = overlay.bounding_box()
+            assert ov_box
+            page.mouse.click(ov_box["x"] + ov_box["width"] * 0.25, ov_box["y"] + ov_box["height"] * 0.30)
+            px_val = int(loc("#wm-pos-x").input_value())
+            py_val = int(loc("#wm-pos-y").input_value())
+            assert 20 <= px_val <= 30 and 25 <= py_val <= 35
+
+            # 4. Switch to image watermark, apply at 90% opacity at (25%, 30%), then lower to 15% and re-apply.
+            page.click('input[name="wm-type"][value="image"]')
+            loc("#input-wm-image").set_input_files(str(wm_png))
+            expect(loc("#wm-image-label")).to_have_text("mark.png")
+            loc("#wm-img-scale").fill("0.40")
+            loc("#wm-opacity").fill("0.90")
+            with page.expect_response("**/api/tools/watermark"):
+                page.click("#btn-run-watermark")
+            expect(loc(".wm-live-overlay")).to_have_count(0)
+
+            # Sample pixel green channel at the watermark center (25%, 30%) -> dark red means low green (~40).
+            uid_high = server.app_state.session.pages[0]["uid"]
+            img_high = Image.open(io.BytesIO(server.app_state.session.render_page(uid_high, 1.0))).convert("RGB")
+            sx, sy = int(img_high.width * (px_val / 100.0)), int(img_high.height * (py_val / 100.0))
+            g_high = img_high.getpixel((sx, sy))[1]
+            assert g_high < 110, f"Expected dark red watermark at 90%, got pixel={img_high.getpixel((sx, sy))}"
+
+            # Lower opacity slider to 15%: auto-undoes the 90% baked watermark and restores live overlay.
+            with page.expect_response("**/api/doc/undo"):
+                loc("#wm-opacity").fill("0.15")
+            expect(loc(".wm-live-overlay .wm-live-item")).to_be_visible()
+            with page.expect_response("**/api/tools/watermark"):
+                page.click("#btn-run-watermark")
+
+            uid_low = server.app_state.session.pages[0]["uid"]
+            img_low = Image.open(io.BytesIO(server.app_state.session.render_page(uid_low, 1.0))).convert("RGB")
+            g_low = img_low.getpixel((sx, sy))[1]
+            # At 15% opacity over white, green channel should be much lighter (> 195), proving zero stacking!
+            assert g_low > 195 and g_low > g_high + 100, f"Expected light 15% watermark (g_low={g_low} vs g_high={g_high})"
+
+            # Clicking Apply again back-to-back uses server-side replace_previous=True without stacking.
+            with page.expect_response("**/api/tools/watermark") as wm_res2:
+                page.click("#btn-run-watermark")
+            assert wm_res2.value.ok
+            uid_low2 = server.app_state.session.pages[0]["uid"]
+            img_low2 = Image.open(io.BytesIO(server.app_state.session.render_page(uid_low2, 1.0))).convert("RGB")
+            assert abs(img_low2.getpixel((sx, sy))[1] - g_low) <= 4
+
+            # 5. Inline undo button restores clean white background; cancel button closes preview & drawer.
+            expect(loc("#btn-wm-undo")).to_be_enabled()
+            with page.expect_response("**/api/doc/undo"):
+                page.click("#btn-wm-undo")
+            uid_clean = server.app_state.session.pages[0]["uid"]
+            img_clean = Image.open(io.BytesIO(server.app_state.session.render_page(uid_clean, 1.0))).convert("RGB")
+            assert img_clean.getpixel((sx, sy))[1] >= 250
+
+            page.click("#btn-wm-cancel")
+            expect(loc("#drawer-watermark")).to_be_hidden()
+            expect(loc(".wm-live-overlay")).to_have_count(0)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_drag_draw_inline_textbox_and_mixed_selection_alignment(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    font_name = "MixedSelSerifTC"
+    if font_name not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont(font_name, "foldpdf/assets/fonts/NotoSerifTC-Regular.ttf"))
+
+    source = tmp_path / "textbox-and-mixed-selection.pdf"
+    c = Canvas(str(source), pagesize=(595, 842))
+    c.setFont(font_name, 13)
+    c.drawString(72, 740, "從 Excel 匯入，找出缺少項目")
+    c.save()
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            # 1. Mixed CJK + Serif Latin reader text renders per-segment .rseg runs whose
+            #    visual bounds match exact PDF glyph edges (no mid-character drift on 匯).
+            line = loc(".reader-text span.reader-line").first
+            expect(line).to_be_visible()
+            expect(line).to_have_text("從 Excel 匯入，找出缺少項目")
+            segs = line.locator(".rseg")
+            assert segs.count() >= 3
+            seg_boxes = segs.evaluate_all(
+                "els => els.map(el => ({ text: el.textContent, x: el.getBoundingClientRect().left, r: el.getBoundingClientRect().right }))"
+            )
+            # Segments must be monotonically non-overlapping from left to right.
+            for prev, nxt in zip(seg_boxes, seg_boxes[1:]):
+                assert nxt["x"] >= prev["r"] - 3.0, f"Overlapping reader segments: {seg_boxes}"
+
+            # Select from start through the first char of the third segment ('匯') and verify selected string.
+            selected = page.evaluate("""() => {
+                const segs = Array.from(document.querySelectorAll('.reader-text .rseg'));
+                const targetSeg = segs.find(el => el.textContent.includes('匯'));
+                const r = document.createRange();
+                r.setStart(segs[0].firstChild, 0);
+                r.setEnd(targetSeg.firstChild, targetSeg.textContent.indexOf('匯') + 1);
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(r);
+                return sel.toString();
+            }""")
+            assert selected == "從 Excel 匯"
+
+            # 2. Clicking the Text Box tool does NOT open #word-format-bar until a box is drawn;
+            #    instead #editor-floating-bar displays the drag-to-draw instruction.
+            page.click('#edit-rail [data-canvas-tool="textbox"]')
+            expect(loc("#word-format-bar")).to_be_hidden()
+            expect(loc("#editor-floating-bar")).to_be_visible()
+            expect(loc("#editor-mode-hint")).to_contain_text("拖曳拉出文字框")
+
+            # 3. Dragging out a rectangle on the page creates the textbox at that region,
+            #    focuses the inline textarea directly on the page, and reveals #word-format-bar.
+            layer = loc(".page-overlay-layer").first
+            box = layer.bounding_box()
+            assert box
+            x0, y0 = box["x"] + box["width"] * 0.16, box["y"] + 160
+            x1, y1 = box["x"] + box["width"] * 0.56, box["y"] + 270
+            page.mouse.move(x0, y0)
+            page.mouse.down()
+            page.mouse.move(x1, y1, steps=6)
+            page.mouse.up()
+
+            ta = loc(".overlay-draft-item.kind-textbox .inline-textbox-input")
+            expect(ta).to_be_visible()
+            expect(ta).to_be_focused()
+            expect(loc("#word-format-bar")).to_be_visible()
+            expect(loc("#editor-floating-bar")).to_be_hidden()
+
+            # 4. Typing and toggling Bold / color updates the inline textarea LIVE without closing it.
+            ta.type("審核通過")
+            page.click("#btn-fmt-bold")
+            expect(ta).to_be_visible()
+            expect(ta).to_be_focused()
+            assert ta.evaluate("el => getComputedStyle(el).fontWeight") in ("700", "bold")
+            loc("#fmt-fg-color").fill("#b91c1c")
+            loc("#fmt-fg-color").dispatch_event("input")
+            assert ta.evaluate("el => el.style.color") in ("rgb(185, 28, 28)", "#b91c1c")
+
+            # 5. Clicking empty page space commits & deselects without spawning a 2nd textbox,
+            #    hides #word-format-bar, and restores the floating drag hint.
+            page.mouse.click(box["x"] + box["width"] * 0.78, box["y"] + 240)
+            expect(ta).to_have_count(0)
+            expect(loc(".overlay-draft-item.kind-textbox")).to_have_count(1)
+            expect(loc(".overlay-draft-item.kind-textbox .textbox-content")).to_have_text("審核通過")
+            expect(loc("#word-format-bar")).to_be_hidden()
+            expect(loc("#editor-floating-bar")).to_be_visible()
+
+            # 6. Double-clicking the existing textbox re-opens inline editing right inside the box
+            #    (never the popup modal), and Ctrl+Enter commits.
+            loc(".overlay-draft-item.kind-textbox").first.dblclick()
+            expect(loc("#text-edit-modal")).to_be_hidden()
+            expect(ta).to_be_visible()
+            expect(loc("#word-format-bar")).to_be_visible()
+            ta.type(" 2026")
+            ta.press("Control+Enter")
+            expect(ta).to_have_count(0)
+            expect(loc(".overlay-draft-item.kind-textbox .textbox-content")).to_have_text("審核通過 2026")
+
+            # 7. Clicking empty page space deselects without spawning a box; dragging a second box
+            #    and pressing Escape removes the empty draft cleanly.
+            page.mouse.click(box["x"] + box["width"] * 0.78, box["y"] + 260)
+            expect(loc(".overlay-draft-item.kind-textbox")).to_have_count(1)
+            expect(loc("#word-format-bar")).to_be_hidden()
+            page.mouse.move(box["x"] + box["width"] * 0.16, box["y"] + 360)
+            page.mouse.down()
+            page.mouse.move(box["x"] + box["width"] * 0.46, box["y"] + 450, steps=5)
+            page.mouse.up()
+            expect(ta).to_be_visible()
+            ta.press("Escape")
+            expect(ta).to_have_count(0)
+            expect(loc(".overlay-draft-item.kind-textbox")).to_have_count(1)
+
+            # 8. Saving embeds the committed textbox into the saved PDF.
+            with page.expect_response("**/api/doc/save") as res:
+                page.get_by_role("button", name="儲存 PDF (Ctrl+S)").click()
+            assert res.value.ok
+            exported = tmp_path / "saved-textbox.pdf"
+            server.app_state.session.export_assembled_pdf(exported, mark_clean=False)
+            from foldpdf.editor_ops import extract_page_text_blocks
+            saved_texts = " ".join(b["text"] for b in extract_page_text_blocks(exported, 0)["blocks"])
+            assert "審核通過 2026" in saved_texts
+            browser.close()
+    finally:
+        server.stop()

@@ -660,10 +660,16 @@ def _build_watermark_overlay(
     tiled: bool = False,
     image_scale: float = 0.35,
     font_id: Optional[str] = None,
+    pos_x: float = 0.5,
+    pos_y: float = 0.5,
 ) -> bytes:
     buf = io.BytesIO()
     c = rl_canvas.Canvas(buf, pagesize=(width, height))
     opacity = max(0.03, min(float(opacity), 1.0))
+    px_norm = max(0.05, min(float(pos_x), 0.95))
+    py_norm = max(0.05, min(float(pos_y), 0.95))
+    anchor_x = width * px_norm
+    anchor_y = height * (1.0 - py_norm)
 
     if image_path:
         img_p = Path(image_path)
@@ -685,7 +691,7 @@ def _build_watermark_overlay(
         positions = (
             [(x, y) for x in (width * 0.25, width * 0.75) for y in (height * 0.25, height * 0.75)]
             if tiled
-            else [(width / 2.0, height / 2.0)]
+            else [(anchor_x, anchor_y)]
         )
         for cx, cy in positions:
             c.saveState()
@@ -717,13 +723,13 @@ def _build_watermark_overlay(
                     c.saveState()
                     c.translate(cx, cy)
                     c.rotate(float(angle))
-                    draw_font_runs(c, wm_text, 0, 0, font_name, float(font_size), "center")
+                    draw_font_runs(c, wm_text, 0, -float(font_size) * 0.34, font_name, float(font_size), "center")
                     c.restoreState()
         else:
             c.saveState()
-            c.translate(width / 2.0, height / 2.0)
+            c.translate(anchor_x, anchor_y)
             c.rotate(float(angle))
-            draw_font_runs(c, wm_text, 0, 0, font_name, float(font_size), "center")
+            draw_font_runs(c, wm_text, 0, -float(font_size) * 0.34, font_name, float(font_size), "center")
             c.restoreState()
 
     c.showPage()
@@ -798,6 +804,8 @@ def apply_watermark(
     tiled: bool = False,
     image_scale: float = 0.35,
     font_id: Optional[str] = None,
+    pos_x: float = 0.5,
+    pos_y: float = 0.5,
     page_indices: Optional[Sequence[int]] = None,
     password: Optional[str] = None,
 ) -> dict[str, Any]:
@@ -819,6 +827,8 @@ def apply_watermark(
             tiled=tiled,
             image_scale=image_scale,
             font_id=font_id,
+            pos_x=pos_x,
+            pos_y=pos_y,
         )
 
     return _merge_overlay_onto_pdf(input_path, output_path, builder, password=password)

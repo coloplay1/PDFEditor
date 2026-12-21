@@ -64,7 +64,7 @@
 
       <div class="tabstrip-right">
         <span class="offline-dot" title="所有檔案均於本機離線處理，絕不上傳雲端">離線安全</span>
-        <span class="muted" id="app-version">v0.9.19</span>
+        <span class="muted" id="app-version">v0.9.20</span>
         <button type="button" class="btn btn-ghost" id="btn-help" aria-haspopup="dialog" aria-controls="about-dialog" title="關於 FoldPDF 與使用說明（F1）">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.4 2.1c-1 .8-1.7 1-1.7 2.4M12 17h.01"/></svg>說明
         </button>
@@ -906,32 +906,83 @@
                   <label for="wm-text">浮水印文字（支援繁中）</label>
                   <input type="text" id="wm-text" value="內部文件 僅供參考" />
                 </div>
-                <div class="form-field">
-                  <label for="wm-font-id">浮水印字型</label>
-                  <select id="wm-font-id" data-font-picker></select>
+                <div class="form-grid-2">
+                  <div class="form-field">
+                    <label for="wm-font-id">浮水印字型</label>
+                    <select id="wm-font-id" data-font-picker></select>
+                  </div>
+                  <div class="form-field">
+                    <label for="wm-color">顏色</label>
+                    <input type="color" id="wm-color" value="#00695F" />
+                  </div>
                 </div>
-                <div class="form-grid-3">
-                  <div class="form-field"><label for="wm-fontsize">字級</label><input type="number" id="wm-fontsize" value="36" min="8" max="140" /></div>
-                  <div class="form-field"><label for="wm-color">顏色</label><input type="color" id="wm-color" value="#00695F" /></div>
-                  <div class="form-field"><label for="wm-angle">角度</label><input type="number" id="wm-angle" value="35" min="-180" max="180" /></div>
+                <div class="form-field wm-slider-field">
+                  <div class="wm-slider-head"><label for="wm-fontsize">字級大小</label><strong id="wm-fontsize-val">36 pt</strong></div>
+                  <input type="range" id="wm-fontsize" value="36" min="10" max="140" step="1" />
+                </div>
+                <div class="form-field wm-slider-field">
+                  <div class="wm-slider-head"><label for="wm-angle">旋轉角度</label><strong id="wm-angle-val">35°</strong></div>
+                  <input type="range" id="wm-angle" value="35" min="-180" max="180" step="1" />
                 </div>
               </div>
               <div id="wm-image-fields" class="hidden">
                 <div class="form-field">
-                  <button class="btn btn-secondary" id="btn-pick-wm-image">選擇 PNG / JPG 圖片</button>
+                  <button type="button" class="btn btn-secondary btn-block" id="btn-pick-wm-image">選擇 PNG / JPG 圖片</button>
                   <span class="muted" id="wm-image-label">尚未選擇圖片</span>
                 </div>
-                <div class="form-grid-2">
-                  <div class="form-field"><label for="wm-img-scale">寬度比例</label><input type="number" id="wm-img-scale" value="0.35" step="0.05" min="0.1" max="0.8" /></div>
-                  <div class="form-field"><label for="wm-img-angle">角度</label><input type="number" id="wm-img-angle" value="0" min="-180" max="180" /></div>
+                <div class="form-field wm-slider-field">
+                  <div class="wm-slider-head"><label for="wm-img-scale">寬度比例</label><strong id="wm-img-scale-val">35%</strong></div>
+                  <input type="range" id="wm-img-scale" value="0.35" step="0.01" min="0.08" max="0.90" />
+                </div>
+                <div class="form-field wm-slider-field">
+                  <div class="wm-slider-head"><label for="wm-img-angle">旋轉角度</label><strong id="wm-img-angle-val">0°</strong></div>
+                  <input type="range" id="wm-img-angle" value="0" min="-180" max="180" step="1" />
                 </div>
               </div>
-              <div class="form-grid-2">
-                <div class="form-field"><label for="wm-opacity">透明度</label><input type="number" id="wm-opacity" value="0.22" step="0.05" min="0.05" max="1.0" /></div>
-                <div class="form-field"><label for="wm-ranges">頁碼（留空全頁）</label><input type="text" id="wm-ranges" placeholder="全部" /></div>
+
+              <div class="form-field wm-slider-field">
+                <div class="wm-slider-head"><label for="wm-opacity">不透明度（即時深淺）</label><strong id="wm-opacity-val">25%</strong></div>
+                <input type="range" id="wm-opacity" value="0.25" step="0.01" min="0.05" max="1.0" />
+              </div>
+
+              <div class="sub-card" id="wm-pos-section" style="margin-bottom:10px;">
+                <div class="wm-pos-head">
+                  <strong>浮水印位置</strong>
+                  <span class="muted" style="font-size:11px;">可點九宮格或直接點擊／拖曳頁面</span>
+                </div>
+                <div class="wm-pos-grid" id="wm-pos-grid" role="group" aria-label="浮水印九宮格位置">
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.18,0.16" title="左上">↖</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.50,0.16" title="中上">↑</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.82,0.16" title="右上">↗</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.18,0.50" title="左中">←</button>
+                  <button type="button" class="wm-pos-btn active" data-wm-pos="0.50,0.50" title="置中">●</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.82,0.50" title="右中">→</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.18,0.84" title="左下">↙</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.50,0.84" title="中下">↓</button>
+                  <button type="button" class="wm-pos-btn" data-wm-pos="0.82,0.84" title="右下">↘</button>
+                </div>
+                <div class="form-grid-2" style="margin-top:8px;">
+                  <div class="form-field wm-slider-field" style="margin-bottom:0;">
+                    <div class="wm-slider-head"><label for="wm-pos-x">水平 X</label><strong id="wm-pos-x-val">50%</strong></div>
+                    <input type="range" id="wm-pos-x" value="50" min="5" max="95" step="1" />
+                  </div>
+                  <div class="form-field wm-slider-field" style="margin-bottom:0;">
+                    <div class="wm-slider-head"><label for="wm-pos-y">垂直 Y</label><strong id="wm-pos-y-val">50%</strong></div>
+                    <input type="range" id="wm-pos-y" value="50" min="5" max="95" step="1" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-field">
+                <label for="wm-ranges">頁碼範圍（留空為全部頁面，例如 1-3, 5）</label>
+                <input type="text" id="wm-ranges" placeholder="全部" />
               </div>
               <label class="check-row"><input type="checkbox" id="wm-tiled" /> 全頁平鋪浮水印</label>
-              <button class="btn btn-primary btn-block" id="btn-run-watermark">套用到預覽（可復原）</button>
+              <button type="button" class="btn btn-primary btn-block" id="btn-run-watermark">套用並寫入 PDF 預覽</button>
+              <div class="btn-row" style="margin-top:8px;">
+                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-cancel">取消浮水印預覽</button>
+                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-undo" disabled>復原已套用浮水印</button>
+              </div>
             </div>
 
             <!-- Drawer: Header & Footer -->

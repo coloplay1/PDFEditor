@@ -1765,6 +1765,15 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return res
 
         if path == "/api/tools/watermark":
+            replace_prev = bool(body.get("replace_previous", False))
+            if replace_prev:
+                st_now = session.get_state()
+                hist = st_now.get("history") or []
+                cur_entry = next((h for h in hist if h.get("current")), None)
+                if st_now.get("can_undo") and cur_entry and cur_entry.get("label") == "套用浮水印":
+                    session.undo()
+                    snap = scratch / "current_replaced.pdf"
+                    session.export_assembled_pdf(snap, mark_clean=False)
             total = session.tab_summary()["page_count"]
             ranges_spec = str(body.get("ranges", "")).strip()
             indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
@@ -1787,6 +1796,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 tiled=bool(body.get("tiled", False)),
                 image_scale=float(body.get("image_scale", 0.35)),
                 font_id=body.get("font_id") or None,
+                pos_x=float(body.get("pos_x", 0.5)),
+                pos_y=float(body.get("pos_y", 0.5)),
                 page_indices=indices,
             )
             base = Path(session.doc_name or "document").stem
