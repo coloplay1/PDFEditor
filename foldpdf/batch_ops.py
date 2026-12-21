@@ -135,12 +135,12 @@ def validate_batch_request(operation: str, options: dict[str, Any]) -> None:
         raise PDFEngineError(f"不支援的批次作業類型：{operation}")
     if operation == "watermark":
         wm_type = str(options.get("wm_type") or ("image" if options.get("image_base64") else "text")).lower()
-        if wm_type == "image":
-            if not str(options.get("image_base64") or "").strip():
-                raise PDFEngineError("請先選擇一張浮水印圖片。")
-        else:
-            if not str(options.get("text") or "").strip():
-                raise PDFEngineError("請先輸入浮水印文字。")
+        if wm_type not in ("image", "text", "both"):
+            raise PDFEngineError("不支援的浮水印類型。")
+        if wm_type != "text" and not str(options.get("image_base64") or "").strip():
+            raise PDFEngineError("請先選擇一張浮水印圖片。")
+        if wm_type != "image" and not str(options.get("text") or "").strip():
+            raise PDFEngineError("請先輸入浮水印文字。")
     elif operation == "header_footer":
         fields = (
             options.get("header_left", ""),
@@ -178,7 +178,9 @@ def process_single_batch_file(
             src_path,
             out_path,
             text="" if wm_type == "image" else str(options.get("text", "")),
-            image_path=wm_image_path if wm_type == "image" else None,
+            image_path=wm_image_path if wm_type != "text" else None,
+            image_pos_x=options.get("image_pos_x"),
+            image_pos_y=options.get("image_pos_y"),
             font_size=float(options.get("font_size", 36)),
             opacity=float(options.get("opacity", 0.25)),
             angle=float(options.get("angle", 35 if wm_type != "image" else 0)),

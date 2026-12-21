@@ -993,6 +993,7 @@
                 <div class="radio-row">
                   <label class="radio-pill"><input type="radio" name="batch-wm-type" value="text" checked /> 文字</label>
                   <label class="radio-pill"><input type="radio" name="batch-wm-type" value="image" /> 圖片</label>
+                  <label class="radio-pill"><input type="radio" name="batch-wm-type" value="both" /> 圖文</label>
                 </div>
                 <div id="batch-wm-text-fields">
                   <div class="form-field">
@@ -1031,6 +1032,16 @@
                 <div class="form-field wm-slider-field">
                   <div class="wm-slider-head"><label for="batch-wm-angle">旋轉角度</label><strong id="batch-wm-angle-val">35°</strong></div>
                   <input type="range" id="batch-wm-angle" value="35" min="-180" max="180" step="1" />
+                </div>
+                <div class="form-field hidden" id="batch-wm-both-position">
+                  <label for="batch-wm-image-position">圖片位置（下方九宮格調整文字）</label>
+                  <select id="batch-wm-image-position">
+                    <option value="0.18,0.16">左上</option>
+                    <option value="0.82,0.16">右上</option>
+                    <option value="0.50,0.50">中央</option>
+                    <option value="0.18,0.84">左下</option>
+                    <option value="0.82,0.84">右下</option>
+                  </select>
                 </div>
                 <div class="wm-pos-grid" id="batch-wm-pos-grid" role="group" aria-label="批次浮水印九宮格位置" style="margin-bottom:8px;">
                   <button type="button" class="wm-pos-btn" data-wm-pos="0.18,0.16" title="左上">↖</button>
@@ -1183,7 +1194,8 @@
                 <label class="radio-pill"><input type="radio" name="wm-type" value="text" checked /> 文字浮水印</label>
                 <label class="radio-pill"><input type="radio" name="wm-type" value="image" /> 圖片浮水印</label>
               </div>
-              <p class="muted" style="margin:-4px 0 8px;font-size:11px;">先套用文字再切換圖片（或反之）可同時疊加兩者；同類型微調拉條會自動替換不重複疊加。</p>
+              <label class="check-row"><input type="checkbox" id="wm-combine" /> 同時套用文字與圖片</label>
+              <p class="muted">勾選後，切換上方選項可分別調整位置、角度和透明度。兩者共用頁碼範圍與平鋪設定。</p>
               <div id="wm-text-fields">
                 <div class="form-field">
                   <label for="wm-text">浮水印文字（支援繁中）</label>
@@ -2081,7 +2093,7 @@
   <div class="modal-backdrop hidden" id="password-modal">
     <div class="modal-card">
       <h3>此 PDF 受密碼保護</h3>
-      <p class="muted">請輸入開啟密碼以解鎖文件：</p>
+      <p class="muted" id="password-file" style="overflow-wrap:anywhere"></p>
       <input type="text" class="secret-input" id="modal-password-input" placeholder="輸入密碼" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
       <div class="modal-actions">
         <button class="btn btn-secondary" id="btn-pw-cancel">取消</button>

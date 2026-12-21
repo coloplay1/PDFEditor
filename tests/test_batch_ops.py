@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import time
 import urllib.request
@@ -170,7 +171,8 @@ def test_batch_manager_all_six_operations_and_error_isolation(tmp_path: Path):
         mgr.cleanup()
 
 
-def test_batch_http_api_upload_watermark_image_and_download(tmp_path: Path):
+@pytest.mark.parametrize("mode", ["image", "both"])
+def test_batch_http_api_upload_watermark_image_and_download(tmp_path: Path, mode):
     p1 = _make_pdf(tmp_path / "doc1.pdf", "Doc One")
     wm_png = tmp_path / "logo.png"
     Image.new("RGBA", (80, 80), (0, 184, 165, 255)).save(wm_png)
@@ -208,7 +210,10 @@ def test_batch_http_api_upload_watermark_image_and_download(tmp_path: Path):
             {
                 "operation": "watermark",
                 "options": {
-                    "wm_type": "image",
+                    "wm_type": mode,
+                    "text": "FoldPDF",
+                    "image_pos_x": 0.2,
+                    "image_pos_y": 0.2,
                     "image_base64": base64.b64encode(wm_png.read_bytes()).decode("ascii"),
                     "opacity": 0.4,
                     "image_scale": 0.3,
@@ -228,6 +233,11 @@ def test_batch_http_api_upload_watermark_image_and_download(tmp_path: Path):
         with urllib.request.urlopen(f"{base}{job['download_url']}", timeout=10) as dl:
             raw_zip = dl.read()
         assert raw_zip[:2] == b"PK"
+        from pypdf import PdfReader
+        with zipfile.ZipFile(io.BytesIO(raw_zip)) as archive:
+            page = PdfReader(io.BytesIO(archive.read(archive.namelist()[0]))).pages[0]
+            assert len(page.images) == 1
+            assert ("FoldPDF" in page.extract_text()) == (mode == "both")
 
         cleared = post("/api/batch/queue/clear", {})
         assert cleared["queue"] == []

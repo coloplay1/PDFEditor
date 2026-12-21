@@ -2982,8 +2982,8 @@ def test_live_watermark_sliders_position_replace_and_undo(tmp_path, monkeypatch)
             page.click('input[name="wm-type"][value="image"]')
             loc("#input-wm-image").set_input_files(str(wm_png))
             expect(loc("#wm-image-label")).to_have_text("mark.png")
-            loc("#wm-img-scale").fill("0.40")
-            loc("#wm-opacity").fill("0.90")
+            loc("#wm-img-scale").fill("0.4")
+            loc("#wm-opacity").fill("0.9")
             with page.expect_response("**/api/tools/watermark"):
                 page.click("#btn-run-watermark")
             expect(loc(".wm-live-overlay")).to_have_count(0)
@@ -3066,6 +3066,53 @@ def test_live_watermark_sliders_position_replace_and_undo(tmp_path, monkeypatch)
             uid_stacked = server.app_state.session.pages[0]["uid"]
             img_stacked = Image.open(io.BytesIO(server.app_state.session.render_page(uid_stacked, 1.0))).convert("RGB")
             assert img_stacked.getpixel((int(img_stacked.width * 0.18), int(img_stacked.height * 0.16)))[1] < 120
+
+            # Adjust text again after adding the logo. The first pair should
+            # be replaced, without an old label or a second copy of the logo.
+            expect(loc("#wm-combine")).to_be_checked()
+            page.click('input[name="wm-type"][value="text"]')
+            expect(loc("#wm-opacity-val")).to_have_text("25%")
+            with page.expect_response("**/api/doc/undo"):
+                loc("#wm-text").fill("第二版")
+            expect(loc(".wm-live-item")).to_have_count(2)
+            with page.expect_response("**/api/tools/watermark"):
+                page.click("#btn-run-watermark")
+            server.app_state.session.export_assembled_pdf(stacked_pdf, mark_clean=False)
+            result = pypdf.PdfReader(str(stacked_pdf)).pages[0]
+            assert "機密共存" not in result.extract_text()
+            assert result.extract_text().count("第二版") == 1
+            assert len(result.images) == 1
+            with page.expect_response("**/api/doc/undo"):
+                page.click("#btn-wm-cancel")
+            expect(loc("#drawer-watermark")).to_be_hidden()
+
+            # Also support preparing both layers before the very first Apply.
+            page.click('#tool-rail-list [data-open-drawer="watermark"]')
+            expect(loc("#wm-combine")).not_to_be_checked()
+            loc("#wm-text").fill("同時套用")
+            loc("#wm-opacity").fill("0.35")
+            loc("#wm-combine").check()
+            loc("#input-wm-image").set_input_files(str(wm_png))
+            expect(loc("#wm-image-label")).to_have_text("mark.png")
+            loc("#wm-opacity").fill("0.8")
+            page.click('#wm-pos-grid [data-wm-pos="0.82,0.16"]')
+            expect(loc('[data-layer="image"] .wm-live-item')).to_have_css("opacity", "0.8")
+            page.click('input[name="wm-type"][value="text"]')
+            expect(loc("#wm-opacity")).to_have_value("0.35")
+            expect(loc("#wm-pos-x-val")).to_have_text("50%")
+            page.click('#wm-pos-grid [data-wm-pos="0.18,0.84"]')
+            expect(loc('[data-layer="text"] .wm-live-item')).to_have_text("同時套用")
+            with page.expect_response("**/api/tools/watermark") as combined:
+                page.click("#btn-run-watermark")
+            assert combined.value.ok
+            server.app_state.session.export_assembled_pdf(stacked_pdf, mark_clean=False)
+            result = pypdf.PdfReader(str(stacked_pdf)).pages[0]
+            assert result.extract_text().count("同時套用") == 1
+            assert len(result.images) == 1
+            uid = server.app_state.session.pages[0]["uid"]
+            rendered = Image.open(io.BytesIO(server.app_state.session.render_page(uid, 1.0))).convert("RGB")
+            assert rendered.getpixel((int(rendered.width * 0.82), int(rendered.height * 0.16)))[1] < 110
+            assert rendered.getpixel((int(rendered.width * 0.18), int(rendered.height * 0.16)))[1] >= 250
             browser.close()
     finally:
         server.stop()
@@ -3251,6 +3298,11 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#btn-batch-run")).to_be_enabled()
             expect(loc("#btn-batch-run")).to_contain_text("共 2 份")
 
+            page.click('input[name="batch-wm-type"][value="both"]')
+            expect(loc("#batch-wm-text")).to_be_visible()
+            expect(loc("#btn-batch-pick-wm-img")).to_be_visible()
+            expect(loc("#batch-wm-image-position")).to_be_visible()
+
             # 3. Switch operation to Uniform Page Size (A4) -> suffix auto-updates & panel switches.
             loc("#batch-op-select").select_option("resize")
             expect(loc("#batch-suffix")).to_have_value("_統一尺寸")
@@ -3272,6 +3324,73 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#batch-progress-card")).to_be_hidden()
             page.click("#btn-batch-exit")
             expect(loc("#stage-home")).to_be_visible()
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_explorer_encrypted_startup_and_ipc(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.pdf_engine import protect_pdf
+
+    source = tmp_path / "original.pdf"
+    c = Canvas(str(source))
+    c.drawString(20, 300, "FoldPDF")
+    c.save()
+    first, second, third = [tmp_path / f"加密 測試 {i}.pdf" for i in range(3)]
+    for path in (first, second, third):
+        protect_pdf(source, path, user_password="test-open")
+
+    server = FoldPDFServer()
+    app = server.app_state
+    activated = []
+    app.on_activate_window = lambda: activated.append(True)
+    base = server.start()
+    try:
+        # Startup tries the file before a webview is available.
+        assert app.open_external_file(str(first)) is None
+        assert not app.session.pages
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_page()
+            page.goto(base)
+            expect(page.locator("#splash-overlay")).to_be_hidden()
+            name = page.locator("#password-file")
+            password = page.locator("#modal-password-input")
+            expect(name).to_contain_text(first.name)
+            password.fill("wrong")
+            password.press("Enter")
+            expect(password).to_be_visible()
+            expect(password).to_have_value("")
+            assert not app.session.pages
+            password.fill("test-open")
+            password.press("Enter")
+            expect(page.locator("#stage-reader")).to_be_visible()
+            assert app.session.doc_name == first.name
+            original = app.active_tab_id
+
+            # A second Explorer request must not overwrite the first prompt.
+            for path in (second, third):
+                response = page.request.post(
+                    base + "api/ipc/enqueue", headers={"X-FoldPDF-Token": app.token},
+                    data={"mode": "open", "paths": [str(path)]},
+                )
+                assert response.ok and response.json()["password_required"]
+            assert len(activated) == 2
+            expect(name).to_contain_text(second.name)
+            password.fill("discard")
+            page.click("#btn-pw-cancel")
+            expect(name).to_contain_text(third.name)
+            expect(password).to_have_value("")
+            assert app.active_tab_id == original and len(app.tabs) == 1
+            password.fill("test-open")
+            with page.expect_response("**/api/doc/open") as opened:
+                page.click("#btn-pw-submit")
+            assert opened.value.ok
+            expect(page.locator("#password-modal")).to_be_hidden()
+            assert app.session.doc_name == third.name and len(app.tabs) == 2
+            assert app.tabs[original].doc_name == first.name and not app.pending_unlocks
             browser.close()
     finally:
         server.stop()

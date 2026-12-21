@@ -552,7 +552,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if initial_paths:
             if mode == "open" and len(initial_paths) == 1 and Path(initial_paths[0]).is_file():
                 try:
-                    app_state.open_in_new_tab(initial_paths[0])
+                    app_state.open_external_file(initial_paths[0])
                 except Exception:
                     logging.exception("開啟初始檔案失敗：%s", initial_paths[0])
             else:

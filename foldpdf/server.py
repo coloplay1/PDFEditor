@@ -155,6 +155,9 @@ class FoldPDFAppState:
         self._download_users: Counter[str] = Counter()
         self.native_dialogs = native_dialogs or {}
         self.on_activate_window = on_activate_window
+        # Keep encrypted Explorer requests separate from last_event: a second
+        # open/merge may arrive before the webview starts or finishes a prompt.
+        self.pending_unlocks: dict[str, None] = {}
         self.event_seq: int = 0
         self.last_event: dict[str, Any] = {}
         self.last_heartbeat: float = 0.0
@@ -274,6 +277,15 @@ class FoldPDFAppState:
         if session.private_source or session.dirty:
             return 1
         return min(len(session.pages), self.workspace.reading_page(session.origin_path)) or 1
+
+    def open_external_file(self, path: str) -> Optional[dict[str, Any]]:
+        """Both command-line startup and IPC defer password entry to the UI."""
+        try:
+            return self.open_in_new_tab(path)
+        except PasswordRequiredError:
+            with self._lock:
+                self.pending_unlocks[str(Path(path).resolve())] = None
+            return None
 
     def open_in_new_tab(
         self,
@@ -653,8 +665,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 # The 450 ms IPC poll only needs a full document after a new event.
                 event = self.app_state.last_event
                 close_req = self.app_state.close_requested.is_set() and not self.app_state.printing_active.is_set()
+                flags = {"close_requested": close_req}
+                if self.app_state.pending_unlocks:
+                    flags["unlock_pending"] = True
                 if query.get("since") == [str(event.get("seq", 0))]:
-                    self._send_json({"close_requested": close_req})
+                    self._send_json(flags)
                     return
                 self._send_json(
                     {
@@ -665,7 +680,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         "active_tab_id": self.app_state.active_tab_id,
                         "merge_queue": self.app_state.merge_queue.get_state(),
                         "event": event,
-                        "close_requested": close_req,
+                        **flags,
                     }
                 )
                 return
@@ -1045,6 +1060,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"ok": True}
 
         # --- IPC from secondary processes ---
+        if path == "/api/ipc/next-unlock":
+            with self.app_state._lock:
+                pending = self.app_state.pending_unlocks
+                target = next(iter(pending), "")
+                pending.pop(target, None)
+                return {"path": target}
         if path == "/api/ipc/enqueue":
             mode = body.get("mode", "merge")
             paths = [p for p in (body.get("paths") or []) if p]
@@ -1053,10 +1074,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     self.app_state.on_activate_window()
                 return {"ok": True, "mode": "activate"}
             if mode == "open" and len(paths) == 1 and Path(paths[0]).is_file():
-                state = self.app_state.open_in_new_tab(paths[0])
-                self.app_state.emit_event("open", {"path": paths[0]})
+                state = self.app_state.open_external_file(paths[0])
+                if state is not None:
+                    self.app_state.emit_event("open", {"path": paths[0]})
                 if self.app_state.on_activate_window:
                     self.app_state.on_activate_window()
+                if state is None:
+                    return {"ok": True, "mode": "open", "password_required": True}
                 return {"ok": True, "mode": "open", "document": state}
             q_state = queue.add_paths(paths, recursive=False, from_external=True)
             self.app_state.emit_event(
@@ -1906,6 +1930,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 color=str(body.get("color", "#00695F")),
                 tiled=bool(body.get("tiled", False)),
                 image_scale=float(body.get("image_scale", 0.35)),
+                image_angle=body.get("image_angle"),
+                image_opacity=body.get("image_opacity"),
+                image_pos_x=body.get("image_pos_x"),
+                image_pos_y=body.get("image_pos_y"),
                 font_id=body.get("font_id") or None,
                 pos_x=float(body.get("pos_x", 0.5)),
                 pos_y=float(body.get("pos_y", 0.5)),

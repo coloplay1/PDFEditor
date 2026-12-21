@@ -252,7 +252,10 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
   async function refreshQueue() {
     try {
+      // A slow initial fetch must not disable Run after an upload has completed.
+      const before = bState.queue;
       const res = await apiGet("/api/batch/queue");
+      if (before !== bState.queue) return;
       bState.queue = res.queue || [];
       if (res.active_job && (!bState.job || bState.job.job_id === res.active_job.job_id)) {
         bState.job = res.active_job;
@@ -321,10 +324,13 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     const op = bState.operation;
     if (op === "watermark") {
       const wmType = document.querySelector('input[name="batch-wm-type"]:checked')?.value || "text";
+      const [ix, iy] = $("batch-wm-image-position").value.split(",").map(Number);
       return {
         wm_type: wmType,
-        text: $("batch-wm-text")?.value || "",
-        image_base64: wmType === "image" ? bState.wmImageBase64 : "",
+        text: wmType === "image" ? "" : $("batch-wm-text").value,
+        image_base64: wmType === "text" ? "" : bState.wmImageBase64,
+        image_pos_x: wmType === "both" ? ix : undefined,
+        image_pos_y: wmType === "both" ? iy : undefined,
         font_id: $("batch-wm-font-id")?.value || "",
         color: $("batch-wm-color")?.value || "#00695F",
         font_size: Number($("batch-wm-fontsize")?.value || 36),
@@ -524,9 +530,9 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     // Batch Watermark controls
     document.querySelectorAll('input[name="batch-wm-type"]').forEach((r) => {
       r.addEventListener("change", () => {
-        const isImg = document.querySelector('input[name="batch-wm-type"]:checked')?.value === "image";
-        $("batch-wm-text-fields")?.classList.toggle("hidden", isImg);
-        $("batch-wm-image-fields")?.classList.toggle("hidden", !isImg);
+        $("batch-wm-text-fields").classList.toggle("hidden", r.value === "image");
+        $("batch-wm-image-fields").classList.toggle("hidden", r.value === "text");
+        $("batch-wm-both-position").classList.toggle("hidden", r.value !== "both");
       });
     });
     $("btn-batch-pick-wm-img")?.addEventListener("click", () => {
