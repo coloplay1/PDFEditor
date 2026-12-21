@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import html
+import io
 import time
 from pathlib import Path
 from typing import Any
@@ -12,20 +13,28 @@ import pypdfium2 as pdfium
 from PIL import Image, ImageChops
 
 from .editor_ops import _visual_lines
-from .pdf_engine import _PDFIUM_LOCK, PDFEngineError, PasswordRequiredError
+from .pdf_engine import _PDFIUM_LOCK, PDFEngineError, PasswordRequiredError, _open_pikepdf
 
 
 def _open_pdfium(path: str | Path, password: str = "") -> pdfium.PdfDocument:
     p = Path(path)
     if not p.is_file():
-        raise PDFEngineError(f"找不到要比較的 PDF 檔案：{p}")
-    pdf_bytes = p.read_bytes()
+        raise PDFEngineError(f"找不到要比較的 PDF 檔案：{p.name}")
     try:
-        return pdfium.PdfDocument(pdf_bytes, password=password or None)
+        return pdfium.PdfDocument(str(p), password=password or None)
     except pdfium.PdfiumError as exc:
         if "password" in str(exc).lower():
             raise PasswordRequiredError(f"檔案「{p.name}」受密碼保護，請輸入正確密碼。") from exc
-        raise PDFEngineError(f"無法讀取 PDF「{p.name}」：{exc}") from exc
+        # Fallback: if pikepdf can repair a partially damaged PDF, render from repaired bytes.
+        try:
+            buf = io.BytesIO()
+            with _open_pikepdf(p, password=password) as repaired:
+                repaired.save(buf)
+            return pdfium.PdfDocument(buf.getvalue())
+        except PasswordRequiredError:
+            raise
+        except Exception as repair_exc:
+            raise PDFEngineError(f"無法讀取 PDF「{p.name}」：檔案不是有效的 PDF 或內容已損壞。") from repair_exc
 
 
 def _extract_doc_pages(path: str | Path, password: str = "", *, need_images: bool = True) -> list[dict[str, Any]]:

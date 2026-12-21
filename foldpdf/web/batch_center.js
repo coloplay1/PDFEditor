@@ -22,12 +22,33 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     to_images: "轉存圖片",
   };
 
+  const SIZE_SHORT = {
+    a4: "A4",
+    a3: "A3",
+    letter: "Letter",
+    b5: "B5",
+    "16x9": "16:9",
+  };
+
+  const ORIENT_SHORT = {
+    auto: "自動",
+    portrait: "直向",
+    landscape: "橫向",
+  };
+
+  const CMP_SHORT = {
+    lossless: "無損",
+    balanced: "辦公均衡",
+    email: "Email 精簡",
+    extreme: "極致瘦身",
+  };
+
   const bState = {
     queue: [],
     job: null,
     pollTimer: null,
-    operation: "watermark",
-    enabledOps: new Set(["watermark"]),
+    enabledOps: new Set(),
+    expandedOp: "",
     outputDir: "",
     suffixTouched: false,
     wmImageBase64: "",
@@ -54,6 +75,11 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       val /= 1024;
     }
     return `${val.toFixed(1)} GB`;
+  }
+
+  function clipText(str, maxLen) {
+    const s = String(str || "").trim();
+    return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
   }
 
   function fileToBase64(file) {
@@ -258,58 +284,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     }
   }
 
-  function syncPanelVisibility(op) {
-    document.querySelectorAll(".batch-op-panel").forEach((el) => {
-      el.classList.toggle("hidden", el.dataset.batchOp !== op);
-    });
-  }
-
-  function syncPipelineUI() {
-    document.querySelectorAll('#batch-pipeline-checks input[data-batch-pipe]').forEach((inp) => {
-      const op = inp.dataset.batchPipe;
-      const checked = bState.enabledOps.has(op);
-      inp.checked = checked;
-      inp.closest(".batch-pipe-chip")?.classList.toggle("is-checked", checked);
-    });
-    const ops = getEnabledOperations();
-    const summary = $("batch-pipeline-summary");
-    if (summary) {
-      if (ops.length >= 2) {
-        summary.textContent = `執行順序：${ops.map((o) => OP_SHORT[o] || o).join(" → ")}`;
-        summary.classList.remove("hidden");
-      } else if (ops.length === 0) {
-        summary.textContent = "尚未勾選任何批次項目（可勾選上方按鈕啟用）";
-        summary.classList.remove("hidden");
-      } else {
-        summary.textContent = "";
-        summary.classList.add("hidden");
-      }
-    }
-    const suffixInp = $("batch-suffix");
-    if (suffixInp && !bState.suffixTouched) {
-      if (ops.length === 1) suffixInp.value = OP_SUFFIX[ops[0]] || "_已處理";
-      else if (ops.length >= 2) suffixInp.value = "_批次處理";
-      else suffixInp.value = OP_SUFFIX[bState.operation] || "_已處理";
-    }
-    const resetBtn = $("btn-batch-reset-current");
-    if (resetBtn) {
-      resetBtn.textContent = `取消並清空「${OP_SHORT[bState.operation] || "此項"}」設定`;
-    }
-    syncQueueBadge();
-  }
-
-  function enableOperationWithGuard(op) {
-    if (op === "protect" && bState.enabledOps.has("to_images")) {
-      bState.enabledOps.delete("to_images");
-      toast("「密碼保護」與「轉存圖片」無法同時執行，已自動取消「轉存圖片」。", "info");
-    } else if (op === "to_images" && bState.enabledOps.has("protect")) {
-      bState.enabledOps.delete("protect");
-      toast("「轉存圖片」與「密碼保護」無法同時執行，已自動取消「密碼保護」。", "info");
-    }
-    bState.enabledOps.add(op);
-  }
-
-  function resetOperation(op) {
+  function resetOperationFields(op) {
     if (op === "watermark") {
       resetBatchWatermark();
     } else if (op === "header_footer") {
@@ -337,29 +312,126 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       if ($("batch-img-format")) $("batch-img-format").value = "png";
       if ($("batch-img-dpi")) $("batch-img-dpi").value = "150";
     }
-
-    bState.enabledOps.delete(op);
-    const remaining = getEnabledOperations();
-    if (bState.operation === op && remaining.length > 0) {
-      bState.operation = remaining[0];
-      if ($("batch-op-select")) $("batch-op-select").value = bState.operation;
-      syncPanelVisibility(bState.operation);
-    }
-    syncPipelineUI();
-    preview.update();
-    toast(`已取消並清空「${OP_SHORT[op] || op}」設定。`, "info");
   }
 
-  function syncOperationUI() {
-    const op = $("batch-op-select")?.value || "watermark";
-    const prevOp = bState.operation;
-    if (bState.enabledOps.size <= 1) {
-      if (op === "watermark" && prevOp !== op) resetBatchWatermark();
-      bState.enabledOps = new Set([op]);
+  function resetAllOperations() {
+    PIPELINE_ORDER.forEach((op) => resetOperationFields(op));
+    if ($("batch-hf-fc")) $("batch-hf-fc").value = "第 {n} 頁 / 共 {total} 頁";
+    bState.enabledOps.clear();
+    bState.expandedOp = "";
+    bState.suffixTouched = false;
+  }
+
+  function summarizeOperation(op) {
+    const opts = collectOperationOptions(op);
+    if (op === "resize") {
+      const sz = SIZE_SHORT[opts.target_size] || String(opts.target_size || "A4").toUpperCase();
+      const ori = ORIENT_SHORT[opts.orientation] || "自動";
+      const extra = opts.margin_mm > 0 ? ` · ${opts.margin_mm}mm` : "";
+      return { text: `${sz} · ${ori}${extra}`, incomplete: false };
     }
-    bState.operation = op;
-    syncPanelVisibility(op);
-    syncPipelineUI();
+    if (op === "watermark") {
+      const text = String(opts.text || "").trim();
+      const hasImg = Boolean(opts.image_base64);
+      const pct = `${Math.round((Number(opts.image_scale) || 0.35) * 100)}%`;
+      if (opts.wm_type === "image") {
+        return hasImg ? { text: `圖片 ${pct}`, incomplete: false } : { text: "尚未選圖片", incomplete: true };
+      }
+      if (opts.wm_type === "both") {
+        if (!text) return { text: "尚未輸入文字", incomplete: true };
+        if (!hasImg) return { text: "尚未選圖片", incomplete: true };
+        return { text: `圖文 · ${pct}`, incomplete: false };
+      }
+      return text ? { text: `文字「${clipText(text, 6)}」`, incomplete: false } : { text: "尚未輸入文字", incomplete: true };
+    }
+    if (op === "header_footer") {
+      const fields = [opts.header_left, opts.header_center, opts.header_right, opts.footer_left, opts.footer_center, opts.footer_right];
+      const first = fields.find((f) => String(f || "").trim());
+      return first ? { text: clipText(first, 10), incomplete: false } : { text: "尚未填寫", incomplete: true };
+    }
+    if (op === "compress") {
+      return { text: CMP_SHORT[opts.level] || "辦公均衡", incomplete: false };
+    }
+    if (op === "protect") {
+      const hasPw = Boolean(opts.user_password || opts.owner_password);
+      return hasPw ? { text: "已設密碼", incomplete: false } : { text: "尚未設密碼", incomplete: true };
+    }
+    if (op === "to_images") {
+      return { text: `${String(opts.format || "png").toUpperCase()} · ${opts.dpi || 150} DPI`, incomplete: false };
+    }
+    return { text: "", incomplete: false };
+  }
+
+  function syncAccordionUI() {
+    document.querySelectorAll('#batch-pipeline-list .batch-step-card[data-batch-card]').forEach((card) => {
+      const op = card.dataset.batchCard;
+      const checked = bState.enabledOps.has(op);
+      const expanded = bState.expandedOp === op;
+      card.classList.toggle("is-checked", checked);
+      card.classList.toggle("is-expanded", expanded);
+      const chk = card.querySelector('input[data-batch-pipe]');
+      if (chk) chk.checked = checked;
+      const toggle = card.querySelector('[data-batch-toggle]');
+      if (toggle) toggle.setAttribute("aria-expanded", String(expanded));
+      const panel = card.querySelector('.batch-op-panel');
+      if (panel) panel.classList.toggle("hidden", !expanded);
+      const sumEl = card.querySelector('[data-batch-summary]');
+      if (sumEl) {
+        if (checked) {
+          const info = summarizeOperation(op);
+          sumEl.textContent = info.text;
+          sumEl.classList.toggle("is-incomplete", Boolean(info.incomplete));
+        } else {
+          sumEl.textContent = "";
+          sumEl.classList.remove("is-incomplete");
+        }
+      }
+    });
+
+    const ops = getEnabledOperations();
+    const clearOpsBtn = $("btn-batch-clear-ops");
+    if (clearOpsBtn) clearOpsBtn.classList.toggle("hidden", ops.length === 0);
+
+    const summary = $("batch-pipeline-summary");
+    if (summary) {
+      if (ops.length >= 2) {
+        summary.textContent = `串接順序（${ops.length} 項）：${ops.map((o) => OP_SHORT[o] || o).join(" → ")}`;
+        summary.classList.remove("hidden");
+      } else {
+        summary.textContent = "";
+        summary.classList.add("hidden");
+      }
+    }
+
+    const suffixInp = $("batch-suffix");
+    if (suffixInp && !bState.suffixTouched) {
+      if (ops.length === 1) suffixInp.value = OP_SUFFIX[ops[0]] || "_已處理";
+      else if (ops.length >= 2) suffixInp.value = "_批次處理";
+      else suffixInp.value = "_已處理";
+    }
+    syncQueueBadge();
+  }
+
+  function enableOperationWithGuard(op) {
+    if (op === "protect" && bState.enabledOps.has("to_images")) {
+      bState.enabledOps.delete("to_images");
+      if (bState.expandedOp === "to_images") bState.expandedOp = "";
+      toast("「密碼保護」與「轉存圖片」無法同時執行，已自動取消「轉存圖片」。", "info");
+    } else if (op === "to_images" && bState.enabledOps.has("protect")) {
+      bState.enabledOps.delete("protect");
+      if (bState.expandedOp === "protect") bState.expandedOp = "";
+      toast("「轉存圖片」與「密碼保護」無法同時執行，已自動取消「密碼保護」。", "info");
+    }
+    bState.enabledOps.add(op);
+  }
+
+  function resetOperation(op) {
+    resetOperationFields(op);
+    bState.enabledOps.delete(op);
+    if (bState.expandedOp === op) bState.expandedOp = "";
+    syncAccordionUI();
+    preview.update();
+    toast(`已清空並取消「${OP_SHORT[op] || op}」設定。`, "info");
   }
 
   function syncOutputDirUI() {
@@ -465,7 +537,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
   }
 
   function collectOperationOptions(targetOp) {
-    const op = targetOp || bState.operation;
+    const op = targetOp || bState.expandedOp || getEnabledOperations()[0] || "";
     if (op === "watermark") {
       const wmType = document.querySelector('input[name="batch-wm-type"]:checked')?.value || "text";
       const [ix, iy] = bState.imagePosition ? [bState.imagePosition.x, bState.imagePosition.y]
@@ -680,41 +752,57 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       });
     }
 
-    // Operation switcher, multi-step pipeline checkboxes & per-operation cancel/clear
-    $("batch-op-select")?.addEventListener("change", syncOperationUI);
+    // Unified collapsible accordion checklist
     $("batch-suffix")?.addEventListener("input", () => { bState.suffixTouched = true; });
-    $("batch-pipeline-checks")?.addEventListener("change", (ev) => {
-      const inp = ev.target.closest("input[data-batch-pipe]");
-      if (!inp) return;
-      const op = inp.dataset.batchPipe;
-      if (inp.checked) {
-        enableOperationWithGuard(op);
-        bState.operation = op;
-        if ($("batch-op-select")) $("batch-op-select").value = op;
-        syncPanelVisibility(op);
-      } else {
-        bState.enabledOps.delete(op);
-        const remaining = getEnabledOperations();
-        if (bState.operation === op && remaining.length > 0) {
-          bState.operation = remaining[0];
-          if ($("batch-op-select")) $("batch-op-select").value = bState.operation;
-          syncPanelVisibility(bState.operation);
+    const listEl = $("batch-pipeline-list");
+    listEl?.addEventListener("change", (ev) => {
+      const pipeInp = ev.target.closest("input[data-batch-pipe]");
+      if (pipeInp) {
+        const op = pipeInp.dataset.batchPipe;
+        if (pipeInp.checked) {
+          enableOperationWithGuard(op);
+          bState.expandedOp = op;
+        } else {
+          bState.enabledOps.delete(op);
+          if (bState.expandedOp === op) bState.expandedOp = "";
         }
+        syncAccordionUI();
+        preview.update();
+        return;
       }
-      syncPipelineUI();
+      if (ev.target.closest(".batch-op-panel")) {
+        syncAccordionUI();
+      }
+    });
+    listEl?.addEventListener("input", (ev) => {
+      if (ev.target.closest(".batch-op-panel")) {
+        syncAccordionUI();
+      }
+    });
+    listEl?.addEventListener("click", (ev) => {
+      const toggleBtn = ev.target.closest("button[data-batch-toggle]");
+      if (toggleBtn) {
+        const op = toggleBtn.dataset.batchToggle;
+        if (!bState.enabledOps.has(op)) {
+          enableOperationWithGuard(op);
+          bState.expandedOp = op;
+        } else {
+          bState.expandedOp = bState.expandedOp === op ? "" : op;
+        }
+        syncAccordionUI();
+        preview.update();
+        return;
+      }
+      const resetBtn = ev.target.closest("button[data-batch-reset]");
+      if (resetBtn) {
+        resetOperation(resetBtn.dataset.batchReset);
+      }
+    });
+    $("btn-batch-clear-ops")?.addEventListener("click", () => {
+      resetAllOperations();
+      syncAccordionUI();
       preview.update();
-    });
-    $("btn-batch-reset-current")?.addEventListener("click", () => {
-      resetOperation(bState.operation);
-    });
-    $("drawer-batch")?.addEventListener("input", (ev) => {
-      if (!ev.isTrusted) return;
-      const panel = ev.target.closest(".batch-op-panel");
-      const panelOp = panel?.dataset.batchOp;
-      if (panelOp && !bState.enabledOps.has(panelOp)) {
-        enableOperationWithGuard(panelOp);
-        syncPipelineUI();
-      }
+      toast("已取消全部批次項目（保留檔案清單）。", "info");
     });
 
     $("batch-wm-image-position").addEventListener("change", () => { bState.imagePosition = null; });
@@ -725,6 +813,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         $("batch-wm-text-fields").classList.toggle("hidden", r.value === "image");
         $("batch-wm-image-fields").classList.toggle("hidden", r.value === "text");
         $("batch-wm-both-position").classList.toggle("hidden", r.value !== "both");
+        syncAccordionUI();
       });
     });
     $("btn-batch-pick-wm-img")?.addEventListener("click", () => {
@@ -740,23 +829,22 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       bState.wmImageUrl = `data:${f.type || "image/png"};base64,${encoded}`;
       if (!bState.enabledOps.has("watermark")) {
         enableOperationWithGuard("watermark");
-        syncPipelineUI();
       }
+      syncAccordionUI();
       preview.update();
       if ($("batch-wm-img-label")) $("batch-wm-img-label").textContent = f.name;
     });
     ["batch-wm-opacity", "batch-wm-fontsize", "batch-wm-angle", "batch-wm-img-scale"].forEach((id) => {
-      $(id)?.addEventListener("input", syncBatchWatermarkReadouts);
+      $(id)?.addEventListener("input", () => {
+        syncBatchWatermarkReadouts();
+        syncAccordionUI();
+      });
     });
     document.querySelectorAll("#batch-wm-pos-grid .wm-pos-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const [gx, gy] = String(btn.dataset.wmPos || "0.5,0.5").split(",").map(Number);
         bState.wmPosX = gx;
         bState.wmPosY = gy;
-        if (!bState.enabledOps.has("watermark")) {
-          enableOperationWithGuard("watermark");
-          syncPipelineUI();
-        }
         preview.update();
         syncBatchWatermarkReadouts();
       });
@@ -768,8 +856,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         if ($("batch-hf-fc")) $("batch-hf-fc").value = btn.dataset.batchHfPreset || "";
         if (!bState.enabledOps.has("header_footer")) {
           enableOperationWithGuard("header_footer");
-          syncPipelineUI();
         }
+        syncAccordionUI();
         preview.update();
       });
     });
@@ -839,7 +927,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       }
     });
 
-    syncOperationUI();
+    syncAccordionUI();
     syncOutputDirUI();
     syncBatchWatermarkReadouts();
   }
@@ -850,17 +938,13 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     },
     onClosed() {
       preview.close();
-      bState.enabledOps = new Set(["watermark"]);
-      bState.operation = "watermark";
-      bState.suffixTouched = false;
-      if ($("batch-op-select")) $("batch-op-select").value = "watermark";
-      resetBatchWatermark();
-      syncOperationUI();
+      resetAllOperations();
+      syncAccordionUI();
     },
     onOpened() {
       bindEvents();
-      resetBatchWatermark();
-      syncOperationUI();
+      resetAllOperations();
+      syncAccordionUI();
       setCenterView("batch");
       renderTable();
       refreshQueue();

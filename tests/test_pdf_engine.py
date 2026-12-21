@@ -325,3 +325,88 @@ def test_compress_never_inflates_already_minimal_pdf(tmp_path: Path):
     assert res["compressed_bytes"] <= res["original_bytes"]
     assert inspect_pdf(out)["page_count"] == 2
 
+
+def test_truncated_pdf_auto_repairs_working_copy_for_rendering_without_modifying_original(tmp_path: Path):
+    from foldpdf.pdf_engine import render_batch_preview
+    from foldpdf.session import DocumentSession
+
+    healthy = _make_sample_pdf(tmp_path / "healthy.pdf", num_pages=5)
+    raw = healthy.read_bytes()
+    truncated = tmp_path / "truncated_tail.pdf"
+    truncated_bytes = raw[: int(len(raw) * 0.82)]
+    truncated.write_bytes(truncated_bytes)
+
+    session = DocumentSession()
+    try:
+        doc_state = session.open_path(truncated)
+        assert doc_state["page_count"] == 5
+        for page_entry in doc_state["pages"]:
+            png = session.render_page(page_entry["uid"], scale=0.8)
+            assert png[:8] == b"\x89PNG\r\n\x1a\n"
+            img = Image.open(io.BytesIO(png))
+            assert img.size[0] > 100 and img.size[1] > 100
+        # Batch preview on the original truncated file also succeeds without mutating original.
+        batch_png, w, h = render_batch_preview(truncated, 0)
+        assert batch_png[:8] == b"\x89PNG\r\n\x1a\n"
+        assert w > 100 and h > 100
+        # Original file on disk must remain byte-for-byte untouched.
+        assert truncated.read_bytes() == truncated_bytes
+    finally:
+        session.close()
+
+
+def test_non_pdf_and_empty_file_return_friendly_chinese_errors_without_temp_paths(tmp_path: Path):
+    from foldpdf.session import DocumentSession
+
+    fake_pdf = tmp_path / "not_a_pdf.pdf"
+    fake_pdf.write_text("This is plain text pretending to be a PDF.", encoding="utf-8")
+    empty_pdf = tmp_path / "empty.pdf"
+    empty_pdf.write_bytes(b"")
+
+    session = DocumentSession()
+    try:
+        with pytest.raises(PDFEngineError) as fake_exc:
+            session.open_path(fake_pdf)
+        msg = str(fake_exc.value)
+        assert "不是有效的 PDF" in msg
+        assert "foldpdf_session_" not in msg
+        assert "src_" not in msg
+        assert "trailer" not in msg.lower()
+
+        with pytest.raises(PDFEngineError) as empty_exc:
+            session.open_path(empty_pdf)
+        emsg = str(empty_exc.value)
+        assert "為空" in emsg
+        assert "foldpdf_session_" not in emsg
+        assert "src_" not in emsg
+    finally:
+        session.close()
+
+
+def test_large_image_merge_closes_sources_incrementally_and_streams_renders(tmp_path: Path):
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
+
+    pic_path = tmp_path / "pic.jpg"
+    Image.new("RGB", (600, 400), (0, 184, 165)).save(pic_path, format="JPEG", quality=85)
+    inputs: list[Path] = []
+    for i in range(30):
+        p = tmp_path / f"img_doc_{i:02d}.pdf"
+        c = Canvas(str(p), pagesize=(595, 842))
+        c.drawString(50, 780, f"Doc {i + 1}")
+        c.drawImage(ImageReader(str(pic_path)), 50, 320, width=480, height=320)
+        c.showPage()
+        c.save()
+        inputs.append(p)
+    inputs.append(pic_path)
+
+    out_pdf = tmp_path / "merged_many.pdf"
+    summary = merge_files(inputs, out_pdf, add_bookmarks=True)
+    assert summary["total_pages"] == 31
+    info = inspect_pdf(out_pdf)
+    assert info["page_count"] == 31
+    assert len(info["bookmarks"]) == 31
+    first_png = render_page_png(out_pdf, 0, scale=0.75)
+    last_png = render_page_png(out_pdf, 30, scale=0.75)
+    assert first_png[:8] == b"\x89PNG\r\n\x1a\n"
+    assert last_png[:8] == b"\x89PNG\r\n\x1a\n"

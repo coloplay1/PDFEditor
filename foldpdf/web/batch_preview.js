@@ -113,7 +113,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     } else if (mode === "original") {
       hints.push("原稿");
     } else if (!ops.length) {
-      hints.push("未勾選批次作業（原稿）");
+      hints.push("原稿 · 請在右側勾選批次項目");
     } else if (ops.includes("resize")) {
       const rOpts = collectOperationOptions("resize");
       const [a, b] = BOOT.paperSizes[rOpts.target_size];
@@ -267,7 +267,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (ev.target.closest(".batch-op-panel")) update();
   });
   $("drawer-batch").addEventListener("change", ev => {
-    if (ev.target.id === "batch-op-select" || ev.target.closest(".batch-op-panel") || ev.target.closest("#batch-pipeline-checks")) update();
+    if (ev.target.closest(".batch-op-panel") || ev.target.closest("#batch-pipeline-list")) update();
   });
   new ResizeObserver(schedule).observe(viewport);
   return {

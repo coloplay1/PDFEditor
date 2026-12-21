@@ -4087,50 +4087,157 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   color: var(--text-muted);
 }
 
-.batch-pipeline-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: 8px;
+.batch-steps-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
 }
-.batch-pipe-chip {
+.batch-steps-header h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.batch-steps-hint {
+  margin: 0 0 8px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.batch-pipeline-summary {
+  margin: 0 0 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(0, 184, 165, 0.35);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.batch-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.batch-step-card {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.batch-step-card:hover {
+  border-color: color-mix(in srgb, var(--brand-primary) 55%, var(--border));
+}
+.batch-step-card.is-checked {
+  border-color: var(--brand-primary);
+}
+.batch-step-card.is-expanded {
+  box-shadow: var(--shadow-sm);
+}
+.batch-step-head {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 8px 0 10px;
+  gap: 6px;
+  background: var(--surface-subtle);
+  transition: background-color 150ms ease;
+}
+.batch-step-card.is-checked .batch-step-head {
+  background: var(--accent-soft);
+}
+.batch-step-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  flex: none;
+}
+.batch-step-check input[type="checkbox"] {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+.batch-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.batch-step-card.is-checked .batch-step-num {
+  background: var(--brand-primary);
+  color: #ffffff;
+}
+.batch-step-toggle {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  color: var(--text);
-  font-size: 12px;
+  border: 0;
+  background: transparent;
+  padding: 8px 2px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
-  user-select: none;
-  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
 }
-.batch-pipe-chip:hover {
-  border-color: var(--brand-primary);
+.batch-step-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
 }
-.batch-pipe-chip input[type="checkbox"] {
-  margin: 0;
-  accent-color: var(--brand-primary);
-  flex: none;
+.batch-step-card.is-checked .batch-step-title {
+  color: var(--accent-text);
 }
-.batch-pipe-chip span {
+.batch-step-summary {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 11px;
+  color: var(--accent-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.batch-pipe-chip.is-checked {
-  border-color: var(--brand-primary);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-weight: 600;
+.batch-step-summary.is-incomplete {
+  color: #b45309;
 }
-.batch-pipeline-summary {
-  margin-top: 8px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--surface-subtle);
+[data-theme="dark"] .batch-step-summary.is-incomplete {
+  color: #fbbf24;
+}
+.batch-step-chevron {
+  flex: none;
   font-size: 11px;
-  line-height: 1.45;
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+.batch-step-card.is-expanded .batch-step-chevron {
+  transform: rotate(90deg);
+}
+.batch-step-body {
+  padding: 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.batch-step-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border);
 }
