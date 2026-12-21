@@ -580,6 +580,7 @@ class DocumentSession:
         level: int = 0,
         direction: str = "",
         delta: int = 0,
+        target_index: Optional[int] = None,
     ) -> dict[str, Any]:
         with self._lock:
             if not self.pages:
@@ -639,6 +640,26 @@ class DocumentSession:
                 self._commit_history("重新命名書籤", f"「{clean_title}」")
                 return self.get_state()
 
+            if act == "set_page":
+                if page_number is None:
+                    raise PDFEngineError("請輸入有效的目標頁碼。")
+                try:
+                    num = int(page_number)
+                except (TypeError, ValueError) as exc:
+                    raise PDFEngineError("請輸入有效的目標頁碼。") from exc
+                if num < 1 or num > len(self.pages):
+                    raise PDFEngineError(f"目標頁碼須介於 1 到 {len(self.pages)} 之間。")
+                p_idx = num - 1
+                if self.bookmarks[idx]["page_number"] == num and self.bookmarks[idx].get("page_uid") == self.pages[p_idx]["uid"]:
+                    return self.get_state()
+                self._prepare_history()
+                self.bookmarks[idx]["page_number"] = num
+                self.bookmarks[idx]["page_uid"] = self.pages[p_idx]["uid"]
+                self._bookmarks_modified = True
+                self.dirty = True
+                self._commit_history("修改書籤頁碼", f"「{self.bookmarks[idx]['title']}」→ 第 {num} 頁")
+                return self.get_state()
+
             if act == "delete":
                 removed = self.bookmarks[idx]["title"]
                 self._prepare_history()
@@ -659,6 +680,23 @@ class DocumentSession:
                 self._bookmarks_modified = True
                 self.dirty = True
                 self._commit_history("調整書籤順序", f"「{item['title']}」")
+                return self.get_state()
+
+            if act == "reorder":
+                if target_index is None:
+                    raise PDFEngineError("請指定目標排序位置。")
+                try:
+                    new_idx = max(0, min(len(self.bookmarks) - 1, int(target_index)))
+                except (TypeError, ValueError) as exc:
+                    raise PDFEngineError("目標排序位置無效。") from exc
+                if new_idx == idx:
+                    return self.get_state()
+                self._prepare_history()
+                item = self.bookmarks.pop(idx)
+                self.bookmarks.insert(new_idx, item)
+                self._bookmarks_modified = True
+                self.dirty = True
+                self._commit_history("拖曳調整書籤順序", f"「{item['title']}」")
                 return self.get_state()
 
             if act == "level":

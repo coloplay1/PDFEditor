@@ -195,11 +195,15 @@
           <div class="empty-hint">尚未開啟文件</div>
         </div>
         <div class="bookmark-toolbar hidden" id="bookmark-toolbar">
-          <div class="bm-add-row">
-            <input type="text" id="bm-new-title" placeholder="輸入書籤名稱（留空＝目前頁）" aria-label="新增書籤名稱" />
-            <button type="button" class="btn btn-primary btn-xs" id="btn-bm-add" title="將目前頁加入書籤">＋新增</button>
+          <button type="button" class="btn btn-secondary btn-xs btn-block bm-toggle-add" id="btn-bm-toggle-add" title="新增書籤（可指定名稱與頁碼）">＋ 新增書籤</button>
+          <div class="bm-add-panel hidden" id="bm-add-panel">
+            <input type="text" id="bm-new-title" placeholder="書籤名稱（留空＝目前頁）" aria-label="新增書籤名稱" />
+            <div class="bm-add-sub">
+              <label class="bm-page-label">頁碼 <input type="number" id="bm-new-page" min="1" value="1" aria-label="書籤目標頁碼" /></label>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-bm-add">加入</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-bm-add-cancel">取消</button>
+            </div>
           </div>
-          <div class="bm-toolbar-hint">點書籤可跳頁；右側按鈕可改名、排序、縮排或刪除。</div>
         </div>
         <div class="bookmark-list hidden" id="bookmark-list">
           <div class="empty-hint">此文件無內建書籤</div>

@@ -1128,32 +1128,86 @@
     }
   }
 
+  let activeBookmarkId = "";
+
+  function openBookmarkAddPanel(open = true) {
+    const panel = $("bm-add-panel");
+    const toggleBtn = $("btn-bm-toggle-add");
+    if (!panel || !toggleBtn) return;
+    if (!open || !state.doc.has_document) {
+      panel.classList.add("hidden");
+      toggleBtn.classList.remove("hidden");
+      return;
+    }
+    const curPage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
+    const pageInput = $("bm-new-page");
+    if (pageInput) {
+      pageInput.max = String(Math.max(1, state.doc.page_count || 1));
+      pageInput.value = String(curPage ? curPage.page_number : 1);
+    }
+    const titleInput = $("bm-new-title");
+    if (titleInput) titleInput.value = "";
+    toggleBtn.classList.add("hidden");
+    panel.classList.remove("hidden");
+    titleInput?.focus();
+  }
+
   async function addCurrentPageBookmark() {
     if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。");
     const input = $("bm-new-title");
+    const pageInput = $("bm-new-page");
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
-    const title = (input?.value || "").trim() || `第 ${curPage.page_number} 頁`;
+    let targetNum = parseInt(pageInput?.value || "", 10);
+    if (!Number.isFinite(targetNum) || targetNum < 1) targetNum = curPage ? curPage.page_number : 1;
+    targetNum = Math.max(1, Math.min(state.doc.page_count || 1, targetNum));
+    const targetPage = state.doc.pages[targetNum - 1] || curPage;
+    const title = (input?.value || "").trim() || `第 ${targetPage.page_number} 頁`;
     await mutateBookmark(
-      { action: "add", title, page_number: curPage.page_number, page_uid: curPage.uid, level: 0 },
+      { action: "add", title, page_number: targetPage.page_number, page_uid: targetPage.uid, level: 0 },
       `已新增書籤「${title}」`
     );
     if (input) input.value = "";
+    openBookmarkAddPanel(false);
+  }
+
+  function syncActiveBookmarkHighlight(pageNumber) {
+    const rows = Array.from(document.querySelectorAll("#bookmark-list .bm-row"));
+    if (!rows.length) return;
+    let chosenId = "";
+    if (activeBookmarkId) {
+      const hit = rows.find(
+        (r) => r.dataset.bookmarkId === activeBookmarkId && Number(r.dataset.pageNumber) === pageNumber
+      );
+      if (hit) chosenId = activeBookmarkId;
+    }
+    if (!chosenId) {
+      const firstMatch = rows.find((r) => Number(r.dataset.pageNumber) === pageNumber);
+      if (firstMatch) chosenId = firstMatch.dataset.bookmarkId || "";
+    }
+    rows.forEach((r) => {
+      const act = Boolean(chosenId) && r.dataset.bookmarkId === chosenId;
+      r.classList.toggle("is-active", act);
+      r.querySelector(".bookmark-item")?.classList.toggle("active", act);
+    });
   }
 
   function renderBookmarks() {
     const list = $("bookmark-list");
     const bookmarks = state.doc.bookmarks || [];
+    const toggleBtn = $("btn-bm-toggle-add");
     const addInput = $("bm-new-title");
     const addBtn = $("btn-bm-add");
+    if (toggleBtn) toggleBtn.disabled = !state.doc.has_document;
     if (addInput) addInput.disabled = !state.doc.has_document;
     if (addBtn) addBtn.disabled = !state.doc.has_document;
+    if (!state.doc.has_document) openBookmarkAddPanel(false);
     list.innerHTML = "";
     if (!state.doc.has_document) {
       list.innerHTML = '<div class="empty-hint">尚未開啟文件</div>';
       return;
     }
     if (!bookmarks.length) {
-      list.innerHTML = '<div class="empty-hint">尚無書籤，可於上方新增目前頁為書籤</div>';
+      list.innerHTML = '<div class="empty-hint">尚無書籤，可點上方「＋ 新增書籤」建立</div>';
       return;
     }
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
@@ -1163,40 +1217,31 @@
       const row = document.createElement("div");
       row.className = "bm-row";
       row.dataset.bookmarkId = bm.id || "";
+      row.dataset.bookmarkIndex = String(idx);
+      row.dataset.pageNumber = String(bm.page_number);
 
+      const level = Math.min(3, Math.max(0, bm.level || 0));
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "bookmark-item" + (bm.page_number === curNum ? " active" : "");
+      btn.className = "bookmark-item";
       btn.dataset.pageNumber = String(bm.page_number);
-      btn.style.paddingLeft = `${8 + Math.min(3, bm.level || 0) * 10}px`;
+      btn.style.paddingLeft = `${8 + level * 12}px`;
+      const levelMark = level > 0 ? '<span class="bm-level-mark" aria-hidden="true"></span>' : "";
       btn.innerHTML = `
-        <span class="bookmark-title" title="${escapeHtml(bm.title)}">${escapeHtml(bm.title)}</span>
+        ${levelMark}<span class="bookmark-title" title="${escapeHtml(bm.title)}（雙擊改名 · 長按拖曳排序 · 右鍵更多操作）">${escapeHtml(bm.title)}</span>
         <span class="bookmark-page">P.${bm.page_number}</span>
       `;
+
+      let suppressClick = false;
       btn.addEventListener("click", () => {
+        if (suppressClick) { suppressClick = false; return; }
+        activeBookmarkId = bm.id || "";
+        syncActiveBookmarkHighlight(bm.page_number);
         const target = state.doc.pages[bm.page_number - 1];
         if (target) {
           scrollToPageUid(target.uid, { smooth: true });
         }
       });
-
-      const actions = document.createElement("div");
-      actions.className = "bm-actions";
-
-      const makeAct = (label, titleText, extraClass, onClick, disabled = false) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "bm-act-btn" + (extraClass ? " " + extraClass : "");
-        b.textContent = label;
-        b.title = titleText;
-        b.setAttribute("aria-label", titleText);
-        b.disabled = disabled;
-        b.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          onClick();
-        });
-        return b;
-      };
 
       const startInlineRename = () => {
         const editRow = document.createElement("div");
@@ -1231,18 +1276,223 @@
         inp.select();
       };
 
-      actions.append(
-        makeAct("✎", "重新命名書籤", "", startInlineRename),
-        makeAct("↑", "上移書籤", "", () => mutateBookmark({ action: "move", id: bm.id, direction: "up" }), idx === 0),
-        makeAct("↓", "下移書籤", "", () => mutateBookmark({ action: "move", id: bm.id, direction: "down" }), idx === bookmarks.length - 1),
-        makeAct("⇤", "減少縮排", "", () => mutateBookmark({ action: "level", id: bm.id, delta: -1 }), (bm.level || 0) <= 0),
-        makeAct("⇥", "增加縮排（設為子書籤）", "", () => mutateBookmark({ action: "level", id: bm.id, delta: 1 }), (bm.level || 0) >= 3),
-        makeAct("✕", "刪除書籤", "danger", () => mutateBookmark({ action: "delete", id: bm.id }, `已刪除書籤「${bm.title}」`))
-      );
+      const startInlineSetPage = () => {
+        const editRow = document.createElement("div");
+        editRow.className = "bm-rename-row";
+        const lbl = document.createElement("span");
+        lbl.className = "bm-page-label";
+        lbl.textContent = "跳至第";
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.className = "bm-rename-input bm-page-input";
+        inp.min = "1";
+        inp.max = String(Math.max(1, state.doc.page_count || 1));
+        inp.value = String(bm.page_number);
+        inp.setAttribute("aria-label", "指定書籤目標頁碼");
+        const okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-primary btn-xs";
+        okBtn.textContent = "確定";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-ghost btn-xs";
+        cancelBtn.textContent = "取消";
+        const commit = () => {
+          const num = parseInt(inp.value, 10);
+          if (!Number.isFinite(num) || num < 1 || num > (state.doc.page_count || 1)) {
+            return toast(`請輸入 1 到 ${state.doc.page_count || 1} 之間的頁碼。`, "error");
+          }
+          mutateBookmark({ action: "set_page", id: bm.id, page_number: num }, `已將「${bm.title}」指向第 ${num} 頁`);
+        };
+        okBtn.addEventListener("click", commit);
+        cancelBtn.addEventListener("click", () => renderBookmarks());
+        inp.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") { ev.preventDefault(); commit(); }
+          else if (ev.key === "Escape") { ev.preventDefault(); renderBookmarks(); }
+        });
+        editRow.append(lbl, inp, okBtn, cancelBtn);
+        row.replaceChildren(editRow);
+        inp.focus();
+        inp.select();
+      };
 
-      row.append(btn, actions);
+      const openBookmarkMenu = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const menuEv = ev.clientX || ev.clientY
+          ? ev
+          : (() => {
+            const r = row.getBoundingClientRect();
+            return { clientX: r.right, clientY: r.bottom };
+          })();
+        showContextMenu(
+          menuEv,
+          bm.title,
+          [
+            { ico: "✎", label: "重新命名書籤", action: startInlineRename },
+            { ico: "#", label: `指定目標頁碼…（目前 P.${bm.page_number}）`, action: startInlineSetPage },
+            { sep: true },
+            {
+              ico: "⇥",
+              label: "設為子書籤（增加縮排）",
+              disabled: level >= 3,
+              action: () => mutateBookmark({ action: "level", id: bm.id, delta: 1 }),
+            },
+            {
+              ico: "⇤",
+              label: "移回上層（減少縮排）",
+              disabled: level <= 0,
+              action: () => mutateBookmark({ action: "level", id: bm.id, delta: -1 }),
+            },
+            {
+              ico: "↑",
+              label: "上移書籤",
+              disabled: idx === 0,
+              action: () => mutateBookmark({ action: "move", id: bm.id, direction: "up" }),
+            },
+            {
+              ico: "↓",
+              label: "下移書籤",
+              disabled: idx === bookmarks.length - 1,
+              action: () => mutateBookmark({ action: "move", id: bm.id, direction: "down" }),
+            },
+            { sep: true },
+            {
+              ico: "✕",
+              label: "刪除書籤",
+              danger: true,
+              action: () => mutateBookmark({ action: "delete", id: bm.id }, `已刪除書籤「${bm.title}」`),
+            },
+          ],
+          `第 ${bm.page_number} 頁`
+        );
+      };
+
+      btn.addEventListener("dblclick", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        startInlineRename();
+      });
+      row.addEventListener("contextmenu", openBookmarkMenu);
+
+      // Long-press / vertical drag to reorder bookmarks smoothly
+      btn.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0 || bookmarks.length < 2) return;
+        const startY = ev.clientY;
+        const startX = ev.clientX;
+        let dragging = false;
+        let targetIdx = idx;
+
+        const clearIndicators = () => {
+          list.querySelectorAll(".bm-row").forEach((el) => {
+            el.classList.remove("drop-before", "drop-after", "is-dragging");
+          });
+        };
+
+        const beginDrag = () => {
+          if (dragging) return;
+          dragging = true;
+          suppressClick = true;
+          row.classList.add("is-dragging");
+          try { btn.setPointerCapture(ev.pointerId); } catch (_) {}
+        };
+
+        const holdTimer = setTimeout(beginDrag, 220);
+
+        const updateDropTarget = (clientY) => {
+          const allRows = Array.from(list.querySelectorAll(".bm-row"));
+          allRows.forEach((el) => el.classList.remove("drop-before", "drop-after"));
+          let chosen = null;
+          let after = false;
+          for (const el of allRows) {
+            const rect = el.getBoundingClientRect();
+            const mid = rect.top + rect.height / 2;
+            if (clientY < mid) {
+              chosen = el;
+              after = false;
+              break;
+            }
+            chosen = el;
+            after = true;
+          }
+          if (!chosen) return;
+          chosen.classList.add(after ? "drop-after" : "drop-before");
+          const hoveredIdx = Number(chosen.dataset.bookmarkIndex || 0);
+          let nextIdx = after ? hoveredIdx + 1 : hoveredIdx;
+          if (idx < nextIdx) nextIdx -= 1;
+          targetIdx = Math.max(0, Math.min(bookmarks.length - 1, nextIdx));
+        };
+
+        const onMove = (moveEv) => {
+          const dy = Math.abs(moveEv.clientY - startY);
+          const dx = Math.abs(moveEv.clientX - startX);
+          if (!dragging) {
+            if (dx > 10 && dx > dy) {
+              cleanup(false);
+              return;
+            }
+            if (dy > 8) {
+              clearTimeout(holdTimer);
+              beginDrag();
+            } else {
+              return;
+            }
+          }
+          updateDropTarget(moveEv.clientY);
+        };
+
+        const onKey = (keyEv) => {
+          if (keyEv.key === "Escape") cleanup(false);
+        };
+
+        const cleanup = (commit) => {
+          clearTimeout(holdTimer);
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onCancel);
+          window.removeEventListener("keydown", onKey);
+          try { btn.releasePointerCapture(ev.pointerId); } catch (_) {}
+          const wasDragging = dragging;
+          dragging = false;
+          clearIndicators();
+          if (commit && wasDragging && targetIdx !== idx) {
+            mutateBookmark({ action: "reorder", id: bm.id, target_index: targetIdx }, `已調整書籤「${bm.title}」順序`);
+          }
+          if (wasDragging) {
+            setTimeout(() => { suppressClick = false; }, 50);
+          }
+        };
+
+        const onUp = () => cleanup(true);
+        const onCancel = () => cleanup(false);
+
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onCancel);
+        window.addEventListener("keydown", onKey);
+      });
+
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "bm-more-btn";
+      moreBtn.textContent = "⋯";
+      moreBtn.title = "書籤選項（改名、指定頁碼、縮排、刪除）";
+      moreBtn.setAttribute("aria-label", `更多書籤選項：${bm.title}`);
+      moreBtn.addEventListener("click", (ev) => {
+        const r = moreBtn.getBoundingClientRect();
+        openBookmarkMenu({
+          preventDefault: () => ev.preventDefault(),
+          stopPropagation: () => ev.stopPropagation(),
+          clientX: r.right,
+          clientY: r.bottom + 2,
+        });
+      });
+
+      row.append(btn, moreBtn);
       list.appendChild(row);
     });
+
+    syncActiveBookmarkHighlight(curNum);
   }
 
   function setActivePageIndicator(uid, { scrollThumb = true } = {}) {
@@ -1271,9 +1521,7 @@
         el.scrollIntoView({ block: "nearest" });
       }
     });
-    document.querySelectorAll("#bookmark-list .bookmark-item").forEach((el) => {
-      el.classList.toggle("active", Number(el.dataset.pageNumber) === page.page_number);
-    });
+    syncActiveBookmarkHighlight(page.page_number);
   }
 
   function loadReaderPageImage(img) {
@@ -1570,7 +1818,7 @@
     if (!state.doc.has_document) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
-    files.openPrint();
+    await files.printDirect();
   }
 
   // All file-open paths share the same reader and tool rail setup. Switching
@@ -2714,7 +2962,7 @@
         return;
       }
 
-      if (data.close_requested) workspace.requestExit();
+      if (data.close_requested && !files?.isPrinting?.()) workspace.requestExit();
       if (data.event && data.event.seq && data.event.seq > state.lastEventSeq) {
         state.lastEventSeq = data.event.seq;
         applyMergeQueue(data.merge_queue);
@@ -3681,13 +3929,20 @@
     });
 
     // Bookmark editor toolbar
+    $("btn-bm-toggle-add")?.addEventListener("click", () => openBookmarkAddPanel(true));
+    $("btn-bm-add-cancel")?.addEventListener("click", () => openBookmarkAddPanel(false));
     $("btn-bm-add")?.addEventListener("click", addCurrentPageBookmark);
-    $("bm-new-title")?.addEventListener("keydown", (ev) => {
+    const onBmAddKey = (ev) => {
       if (ev.key === "Enter") {
         ev.preventDefault();
         addCurrentPageBookmark();
+      } else if (ev.key === "Escape") {
+        ev.preventDefault();
+        openBookmarkAddPanel(false);
       }
-    });
+    };
+    $("bm-new-title")?.addEventListener("keydown", onBmAddKey);
+    $("bm-new-page")?.addEventListener("keydown", onBmAddKey);
 
     // Crop & Normalize Page Sizes drawer (PREVIEW FIRST!)
     document.querySelectorAll('input[name="cr-mode"]').forEach((r) => {

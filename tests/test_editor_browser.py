@@ -570,11 +570,30 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             key("Control+d")
             expect(loc("#info-fields")).to_contain_text("report.pdf")
             key("Escape")
+            # Direct Ctrl+P goes straight to system print without extra modal and suppresses close-X exit prompt.
+            key("Control+p")
+            expect(loc("#print-dialog")).to_be_hidden()
+            frame = page.frame_locator("#print-frame")
+            expect(frame.locator("body")).to_have_attribute("data-printed", "yes")
+            assert frame.locator("img").evaluate_all("a => a.map(i => i.alt)") == ["第 1 頁", "第 2 頁", "第 3 頁", "第 4 頁"]
+            assert server.app_state.printing_active.is_set()
+            server.app_state.close_requested.set()
+            # Simulate system print closing (onafterprint -> done): clears printing_active & stray close_requested.
+            with page.expect_response("**/api/doc/print_release"):
+                frame.locator("body").evaluate("() => window.onafterprint && window.onafterprint()")
+            page.wait_for_timeout(600)
+            expect(loc("#exit-dialog")).to_be_hidden()
+            assert not server.app_state.printing_active.is_set()
+            assert not server.app_state.close_requested.is_set()
+
+            # Advanced Print Options modal remains available under File -> 進階列印選項…
             page.click("#btn-toggle-organize")
             thumbs = loc(".org-thumb")
             thumbs.nth(1).click()
             thumbs.nth(3).click(modifiers=["Control"])
-            key("Control+p")
+            page.click("#file-button")
+            page.click("#file-print-advanced")
+            expect(loc("#print-dialog")).to_be_visible()
             expect(loc("#print-scope")).to_have_value("selected")
             expect(loc("#print-count")).to_have_text("共 2 頁")
             expect(loc("#print-go")).to_be_enabled()
@@ -591,7 +610,6 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             if os.environ.get("FOLDPDF_UI_SHOTS"):
                 page.screenshot(path="test-results/print.png")
             page.click("#print-go")
-            frame = page.frame_locator("#print-frame")
             expect(frame.locator("body")).to_have_attribute("data-printed", "yes")
             assert frame.locator("img").evaluate_all("a => a.map(i => i.alt)") == ["第 3 頁", "第 1 頁"]
             # Use the browser's print pipeline to check for spurious blank sheets
@@ -2410,27 +2428,34 @@ def test_bookmark_editor_and_crop_resize_drawer(tmp_path, monkeypatch):
             loc = page.locator
             expect(loc("#splash-overlay")).to_be_hidden()
 
-            # 1. Left bookmark editor: add, inline rename, indent, delete, undo.
+            # 1. Left minimal bookmark panel: collapsible add (with page number), double-click rename,
+            #    context menu set_page/indent/delete, and undo — zero permanent action clutter.
             page.click("#btn-toggle-left")
             page.click('[data-left-tab="bookmarks"]')
             expect(loc("#bookmark-toolbar")).to_be_visible()
+            expect(loc("#bm-add-panel")).to_be_hidden()
+            page.click("#btn-bm-toggle-add")
+            expect(loc("#bm-add-panel")).to_be_visible()
             loc("#bm-new-title").fill("封面")
             with page.expect_response("**/api/doc/bookmarks"):
                 page.click("#btn-bm-add")
+            expect(loc("#bm-add-panel")).to_be_hidden()
             expect(loc("#bookmark-summary")).to_have_text("1")
             expect(loc("#bookmark-list .bookmark-item")).to_have_count(1)
             expect(loc("#bookmark-list .bookmark-item").first).to_contain_text("封面")
+            expect(loc("#bookmark-list .bm-actions")).to_have_count(0)
 
-            page.click("#btn-next-page")
-            expect(loc("#input-page-jump")).to_have_value("2")
+            # Add second bookmark pointing to page 2 directly via target page input.
+            page.click("#btn-bm-toggle-add")
             loc("#bm-new-title").fill("附錄")
+            loc("#bm-new-page").fill("2")
             with page.expect_response("**/api/doc/bookmarks"):
                 loc("#bm-new-title").press("Enter")
             expect(loc("#bookmark-summary")).to_have_text("2")
 
-            # Inline rename second bookmark to 附錄A.
+            # Double-click second bookmark for inline rename to 附錄A.
             second_row = loc("#bookmark-list .bm-row").nth(1)
-            second_row.locator('[aria-label="重新命名書籤"]').click()
+            second_row.locator(".bookmark-item").dblclick()
             rename_inp = second_row.locator(".bm-rename-input")
             expect(rename_inp).to_be_visible()
             rename_inp.fill("附錄A")
@@ -2438,14 +2463,35 @@ def test_bookmark_editor_and_crop_resize_drawer(tmp_path, monkeypatch):
                 rename_inp.press("Enter")
             expect(loc("#bookmark-list .bookmark-item").nth(1)).to_contain_text("附錄A")
 
-            # Indent second bookmark as child.
+            # Use context menu to change target page of 附錄A to page 1, then back to page 2.
+            loc("#bookmark-list .bm-row").nth(1).click(button="right")
+            expect(loc("#pdf-context-menu")).to_be_visible()
+            loc("#pdf-context-menu .ctx-item", has_text="指定目標頁碼").click()
+            page_inp = loc("#bookmark-list .bm-row").nth(1).locator(".bm-page-input")
+            expect(page_inp).to_be_visible()
+            page_inp.fill("1")
             with page.expect_response("**/api/doc/bookmarks"):
-                loc("#bookmark-list .bm-row").nth(1).locator('[aria-label="增加縮排（設為子書籤）"]').click()
+                page_inp.press("Enter")
+            expect(loc("#bookmark-list .bookmark-item").nth(1)).to_contain_text("P.1")
+            # Navigate to P.1; even with 2 bookmarks on P.1, only 1 bookmark row is highlighted active.
+            loc("#bookmark-list .bookmark-item").first.click()
+            expect(loc("#input-page-jump")).to_have_value("1")
+            expect(loc("#bookmark-list .bm-row.is-active")).to_have_count(1)
+            # Undo restores 附錄A back to P.2.
+            with page.expect_response("**/api/doc/undo"):
+                page.click("#btn-undo")
+            expect(loc("#bookmark-list .bookmark-item").nth(1)).to_contain_text("P.2")
+
+            # Use context menu to indent second bookmark as child.
+            loc("#bookmark-list .bm-row").nth(1).click(button="right")
+            with page.expect_response("**/api/doc/bookmarks"):
+                loc("#pdf-context-menu .ctx-item", has_text="設為子書籤").click()
             assert server.app_state.session.bookmarks[1]["level"] == 1
 
-            # Delete second bookmark and verify Undo restores it.
+            # Use context menu to delete second bookmark and verify Undo restores it.
+            loc("#bookmark-list .bm-row").nth(1).click(button="right")
             with page.expect_response("**/api/doc/bookmarks"):
-                loc("#bookmark-list .bm-row").nth(1).locator('[aria-label="刪除書籤"]').click()
+                loc("#pdf-context-menu .ctx-item", has_text="刪除書籤").click()
             expect(loc("#bookmark-summary")).to_have_text("1")
             with page.expect_response("**/api/doc/undo"):
                 page.click("#btn-undo")

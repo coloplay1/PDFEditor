@@ -678,6 +678,37 @@ def test_bookmark_editing_nested_merge_and_crop_resize_api(tmp_path):
         status, body, _ = _req(
             base + "/api/doc/bookmarks",
             app.token,
+            {"action": "set_page", "id": new_id, "page_number": 3},
+        )
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["bookmarks"][-1]["page_number"] == 3
+
+        status, body, _ = _req(
+            base + "/api/doc/bookmarks",
+            app.token,
+            {"action": "reorder", "id": new_id, "target_index": 0},
+        )
+        assert status == 200
+        doc = json.loads(body)["document"]
+        assert doc["bookmarks"][0]["id"] == new_id
+        # Restore back to last index so subsequent assertions stay intact.
+        status, body, _ = _req(
+            base + "/api/doc/bookmarks",
+            app.token,
+            {"action": "reorder", "id": new_id, "target_index": 3},
+        )
+        assert status == 200
+        status, body, _ = _req(
+            base + "/api/doc/bookmarks",
+            app.token,
+            {"action": "set_page", "id": new_id, "page_number": 2},
+        )
+        assert status == 200
+
+        status, body, _ = _req(
+            base + "/api/doc/bookmarks",
+            app.token,
             {"action": "level", "id": new_id, "delta": 1},
         )
         assert status == 200

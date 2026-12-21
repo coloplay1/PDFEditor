@@ -158,6 +158,7 @@ class FoldPDFAppState:
         self.last_heartbeat: float = 0.0
         self.shutdown_event = threading.Event()
         self.close_requested = threading.Event()
+        self.printing_active = threading.Event()
         self.exit_allowed = threading.Event()
         self.destroy_window = None
         self.compare_state: Optional[dict[str, Any]] = None
@@ -626,8 +627,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/state":
                 # The 450 ms IPC poll only needs a full document after a new event.
                 event = self.app_state.last_event
+                close_req = self.app_state.close_requested.is_set() and not self.app_state.printing_active.is_set()
                 if query.get("since") == [str(event.get("seq", 0))]:
-                    self._send_json({"close_requested": self.app_state.close_requested.is_set()})
+                    self._send_json({"close_requested": close_req})
                     return
                 self._send_json(
                     {
@@ -638,7 +640,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         "active_tab_id": self.app_state.active_tab_id,
                         "merge_queue": self.app_state.merge_queue.get_state(),
                         "event": event,
-                        "close_requested": self.app_state.close_requested.is_set(),
+                        "close_requested": close_req,
                     }
                 )
                 return
@@ -731,6 +733,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     session = self.app_state.session
                     params["job"] = self.app_state.prints.prepare(session, {"revision": session.revision})["id"]
                 doc = print_html(self.app_state.prints, self.app_state.token, params)
+                self.app_state.close_requested.clear()
+                self.app_state.printing_active.set()
                 self._send_bytes(doc.encode("utf-8"), "text/html; charset=utf-8")
                 return
 
@@ -1235,6 +1239,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/doc/print_release":
             self.app_state.prints.release(body.get("job"))
+            self.app_state.close_requested.clear()
+            self.app_state.printing_active.clear()
             return {"ok": True}
 
         if path == "/api/tabs/copy_pages":
@@ -1422,6 +1428,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     level=int(body.get("level", 0) or 0),
                     direction=str(body.get("direction", "")),
                     delta=int(body.get("delta", 0) or 0),
+                    target_index=body.get("target_index"),
                 )
             }
 

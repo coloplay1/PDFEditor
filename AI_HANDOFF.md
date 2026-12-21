@@ -44,12 +44,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 暫存與匯出 | `foldpdf/server.py` 的 _file_tool 用個別暫存目錄，_send_file 分段傳輸。下載成品與工具輸入分開保存。閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。異常退出殘留仍待評估。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
-## v0.9.16 兩份 PDF 並排比對對齊、連續捲動翻頁與一鍵清空修正
+## v0.9.16 並排比對修正、極簡書籤面板與一步直達系統列印
 
-- **修正差異標示框偏移與頁尾裁切**：`.compare-scroll` 為直向 Flexbox，先前 `.compare-canvas-wrap` 未設 `flex: 0 0 auto` 導致較高的 A4 頁面容器被壓縮而圖片保持原比例被裁切，使 `.compare-overlay` 高度小於實際影像、標示框由上往下越來越往上偏移。改於 `foldpdf/web/styles.css` 與 `app.js` 設定 `flex: 0 0 auto`、`aspect-ratio`（圖片載入後同步 `naturalWidth / naturalHeight`）與 `img { width: 100%; height: 100% }`，徹底鎖定標示框與頁面 1:1 對齊。
-- **升級連續多頁滑鼠上下捲動翻頁**：於 `foldpdf/web/app.js` 實作 `renderAllComparePages`、`buildComparePageSlot`（左右等高 `.compare-page-slot` 與每頁差異徽章）、`IntersectionObserver` 延遲載入與 `updateVisibleComparePageFromScroll`，滑鼠滾輪可直接上下翻頁並即時同步左右捲動與頁碼指示器。
-- **一鍵清空兩個比對檔案**：於 `foldpdf/web/index.html` 新增 `#btn-cmp-clear-files`（右側抽屜）與 `#btn-cmp-stage-clear-files`（上方比對列），並在 `app.js` 實作 `clearCompareFiles()` 同時清空舊版／新版檔案選取、檔名標示、比對畫面與後端比對狀態。
-- **回歸測試**：擴充 `tests/test_editor_browser.py::test_side_by_side_compare_pdf_browser_workflow`，於 `1280×720` 視窗以完整 A4 合成檔驗證 `.compare-canvas-wrap`／`img`／`.compare-overlay` 高度一致與頁底標示框相對座標（0.80～0.90）、真實滑鼠滾輪翻至第 2 頁＋左右同步捲動、以及一鍵清空兩個比對檔案。
+- **修正並排比對差異標示框偏移與頁尾裁切**：`.compare-scroll` 為直向 Flexbox，先前 `.compare-canvas-wrap` 未設 `flex: 0 0 auto` 導致較高的 A4 頁面容器被壓縮而圖片保持原比例被裁切，使 `.compare-overlay` 高度小於實際影像、標示框由上往下越來越往上偏移。改於 `foldpdf/web/styles.css` 與 `app.js` 設定 `flex: 0 0 auto`、`aspect-ratio`（圖片載入後同步 `naturalWidth / naturalHeight`）與 `img { width: 100%; height: 100% }`，徹底鎖定標示框與頁面 1:1 對齊。
+- **升級並排比對連續多頁滑鼠上下捲動翻頁與一鍵清空**：於 `foldpdf/web/app.js` 實作 `renderAllComparePages`、`buildComparePageSlot`（左右等高 `.compare-page-slot` 與每頁差異徽章）、`IntersectionObserver` 延遲載入與 `updateVisibleComparePageFromScroll`；於 `index.html` 與 `app.js` 新增 `#btn-cmp-clear-files` 與 `#btn-cmp-stage-clear-files`（`clearCompareFiles()`）。
+- **極簡清爽書籤面板**：`foldpdf/session.py` 與 `server.py` 擴充 `/api/doc/bookmarks` 支援 `set_page`（指定目標頁碼）與 `reorder`（拖曳目標索引）；前端 `index.html`、`styles.css`、`app.js` 移除每條書籤下常駐的 6 顆按鈕，改為單行呈現＋單一目前項目左指示條＋可折疊「＋ 新增書籤」（含頁碼），並提供長按拖曳排序、雙擊行內改名與右鍵／「⋯」選單。
+- **一步直達系統列印與列印中主視窗 X 防護**：`foldpdf/web/file_menu.js` 與 `app.js` 新增 `printDirect()` 讓工具列列印與 `Ctrl+P` 自動帶入改字與批註一步進系統列印視窗，原多條件視窗保留於「檔案 → 進階列印選項…」（`#file-print-advanced`）；`foldpdf/server.py` 與 `main.py` 新增 `app_state.printing_active` 事件，於列印視窗開啟期間在 `on_closing()` 忽略主視窗右上角 X 並於 `print_release` 清除殘留 `close_requested`，避免退出列印時誤跳關閉 PDF／程式提示。
+- **回歸測試**：更新 `tests/test_api.py::test_bookmark_editing_nested_merge_and_crop_resize_api` 與 `tests/test_editor_browser.py`（`test_side_by_side_compare_pdf_browser_workflow`、`test_bookmark_editor_and_crop_resize_drawer`、`test_file_menu_and_print_preview`），驗證 A4 頁底標示框對齊、真實滑鼠滾輪翻頁同步、一鍵清空比對檔案、極簡書籤與指定頁碼、以及一步列印＋列印中抑制 `close_requested`。
 
 ## v0.9.15 書籤編輯、頁面裁切與統一尺寸、兩份 PDF 並排比對與工具頁圖示
 
