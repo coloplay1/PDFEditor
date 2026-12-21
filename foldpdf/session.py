@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from .office_converter import convert_office_to_pdf, is_office_file
+from .temp_cleanup import make_owned_temp_dir
 from .pdf_engine import (
     IMAGE_EXTS,
     SUPPORTED_MERGE_EXTS,
@@ -58,7 +59,7 @@ class DocumentSession:
     def __init__(self, work_dir: Optional[Path] = None) -> None:
         self._lock = threading.RLock()
         self._owns_work_dir = work_dir is None
-        self.work_dir = work_dir or Path(tempfile.mkdtemp(prefix="foldpdf_session_"))
+        self.work_dir = work_dir or make_owned_temp_dir("foldpdf_session_")
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
         self.revision = 0
@@ -910,7 +911,7 @@ class MergeQueue:
     def __init__(self, staging_dir: Optional[Path] = None) -> None:
         self._lock = threading.RLock()
         self._owns_dir = staging_dir is None
-        self.staging_dir = staging_dir or Path(tempfile.mkdtemp(prefix="foldpdf_queue_"))
+        self.staging_dir = staging_dir or make_owned_temp_dir("foldpdf_queue_")
         self.staging_dir.mkdir(parents=True, exist_ok=True)
         self.items: list[dict[str, Any]] = []
         self._uploads: set[Path] = set()

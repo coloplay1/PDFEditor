@@ -136,6 +136,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     sheet.style.width = width * fit * zoom + "px";
     sheet.style.height = height * fit * zoom + "px";
     const effDim = { width, height };
+    if (ops.includes("unlock")) hints.push(ops.length === 1 ? "解除密碼 · 處理完成後可查看成品" : "解除密碼");
     if (ops.includes("watermark")) hints.push(watermark(collectOperationOptions("watermark"), effDim));
     if (ops.includes("header_footer")) hints.push(headerFooter(collectOperationOptions("header_footer"), effDim));
     if (ops.includes("compress")) hints.push(ops.length === 1 ? "原稿 · 處理完成後可查看成品" : "壓縮最佳化");
@@ -162,8 +163,8 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     controls();
     if (!item) return;
     message.classList.remove("hidden");
-    if (!item.page_count) {
-      message.textContent = item.encrypted ? "這份 PDF 受密碼保護，請先解鎖再加入。" : "無法讀取這份 PDF，請檢查檔案。";
+    if (!item.page_count && !(mode === "result" && resultJob)) {
+      message.textContent = item.encrypted ? "這份 PDF 受密碼保護，請勾選「1 解除密碼」處理，或先解鎖再加入。" : "無法讀取這份 PDF，請檢查檔案。";
       return;
     }
     message.textContent = "載入預覽中…";

@@ -59,15 +59,18 @@ from .pdf_engine import (
     parse_page_ranges,
     pdf_to_images,
     protect_pdf,
+    read_pdf_metadata,
     render_page_png,
     split_pdf_every_n,
     split_pdf_extract,
     unprotect_pdf,
+    update_pdf_metadata,
 )
 from .workspace import Workspace
 from . import word_export
 from .printing import PrintQueue, print_html
 from .session import DocumentSession, MergeQueue
+from .temp_cleanup import cleanup_orphan_temp_dirs, make_owned_temp_dir, scan_orphan_temp_dirs
 from .shell_integration import (
     get_shell_integration_status,
     install_context_menu,
@@ -148,7 +151,7 @@ class FoldPDFAppState:
         self.tabs: OrderedDict[str, DocumentSession] = OrderedDict([(first_id, self.new_session())])
         self.active_tab_id: str = first_id
         self.merge_queue = MergeQueue()
-        self.export_dir = Path(tempfile.mkdtemp(prefix="foldpdf_exports_"))
+        self.export_dir = make_owned_temp_dir("foldpdf_exports_")
         self.prints = PrintQueue(self.export_dir)
         self.word = word_export.ExportProgress()
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
@@ -168,12 +171,26 @@ class FoldPDFAppState:
         self.exit_allowed = threading.Event()
         self.destroy_window = None
         self.compare_state: Optional[dict[str, Any]] = None
-        self.batch_work_dir = Path(tempfile.mkdtemp(prefix="foldpdf_batch_"))
+        self.batch_work_dir = make_owned_temp_dir("foldpdf_batch_")
         self.batch_manager = BatchManager(
             work_dir=self.batch_work_dir,
             export_dir=self.export_dir,
             register_download=lambda p, name, mime: f"/api/download/{self.register_download(p, name, mime)}?token={urllib.parse.quote(self.token)}",
         )
+        # Non-blocking background cleanup of temp dirs left behind by crashed/killed instances.
+        threading.Thread(
+            target=cleanup_orphan_temp_dirs,
+            kwargs={"active_paths": self._active_temp_dirs()},
+            daemon=True,
+            name="foldpdf-orphan-cleanup",
+        ).start()
+
+    def _active_temp_dirs(self) -> list[Path]:
+        with self._lock:
+            paths = [self.export_dir, self.batch_work_dir, self.merge_queue.staging_dir]
+            for sess in self.tabs.values():
+                paths.append(sess.work_dir)
+            return paths
 
     def is_ocr_enabled(self) -> bool:
         return self.workspace.prefs.get("ocrEnabled", True) is not False
@@ -218,6 +235,7 @@ class FoldPDFAppState:
             if sess.tab_summary()["page_count"]:
                 open_tabs += 1
         rec = self.workspace.recovery_stats()
+        orphans = scan_orphan_temp_dirs(active_paths=self._active_temp_dirs())
         return {
             "cache_items": cache_items,
             "cache_bytes": cache_bytes,
@@ -227,6 +245,8 @@ class FoldPDFAppState:
             "ocr_loaded": is_ocr_loaded(),
             "recovery_files": rec["files"],
             "recovery_bytes": rec["bytes"],
+            "orphan_temp_dirs": orphans["count"],
+            "orphan_temp_bytes": orphans["bytes"],
             "limits": self.session_limits(),
         }
 
@@ -237,10 +257,13 @@ class FoldPDFAppState:
         for sess in sessions:
             sess.release_previews()
         unloaded_ocr = unload_ocr_engine()
+        cleaned = cleanup_orphan_temp_dirs(active_paths=self._active_temp_dirs())
         gc.collect()
         return {
             "freed_cache_bytes": before_bytes,
             "unloaded_ocr": unloaded_ocr,
+            "removed_temp_dirs": cleaned["removed_dirs"],
+            "freed_temp_bytes": cleaned["freed_bytes"],
             "performance": self.performance_stats(),
         }
 
@@ -625,6 +648,29 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/workspace/performance":
                 self._send_json(self.app_state.performance_stats())
+                return
+
+            if path == "/api/batch/presets":
+                self._send_json({"presets": self.app_state.workspace.batch_presets()})
+                return
+
+            if path == "/api/doc/metadata":
+                sess = self.app_state.session
+                with sess._lock:
+                    if not sess.pages:
+                        raise PDFEngineError("目前沒有開啟任何 PDF 文件。")
+                    first_src_id = next((p.get("source_id") for p in sess.pages if p.get("source_id") and not p.get("is_blank")), "")
+                    if first_src_id and first_src_id in sess.sources:
+                        meta_res = read_pdf_metadata(sess.sources[first_src_id], password=sess.source_passwords.get(first_src_id, ""))
+                    else:
+                        meta_res = {
+                            "metadata": {"title": "", "author": "", "subject": "", "keywords": "", "creator": "", "producer": "", "creation_date": "", "mod_date": ""},
+                            "has_xmp": False,
+                            "extra_keys": [],
+                            "pdf_version": "1.7",
+                            "is_encrypted": False,
+                        }
+                self._send_json(meta_res)
                 return
 
             if path == "/api/compare/render":
@@ -1263,6 +1309,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/batch/queue/clear":
             return {"queue": self.app_state.batch_manager.clear_queue()}
 
+        if path == "/api/batch/presets":
+            return {"presets": self.app_state.workspace.batch_presets(body)}
+
         if path == "/api/batch/start":
             job = self.app_state.batch_manager.start_job(
                 operation=str(body.get("operation") or ""),
@@ -1632,6 +1681,36 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     delta=int(body.get("delta", 0) or 0),
                     target_index=body.get("target_index"),
                 )
+            }
+
+        if path == "/api/doc/metadata":
+            strip_all = bool(body.get("strip_all", False))
+            with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as tmp_dir:
+                tmp_root = Path(tmp_dir)
+                assembled = tmp_root / "in.pdf"
+                updated = tmp_root / "out.pdf"
+                session.export_assembled_pdf(assembled)
+                meta_res = update_pdf_metadata(
+                    assembled,
+                    updated,
+                    title=str(body.get("title") or ""),
+                    author=str(body.get("author") or ""),
+                    subject=str(body.get("subject") or ""),
+                    keywords=str(body.get("keywords") or ""),
+                    creator=str(body.get("creator") or ""),
+                    producer=str(body.get("producer") or ""),
+                    strip_all=strip_all,
+                )
+                doc_state = session.replace_with_pdf(
+                    updated,
+                    history_label="清除文件個資與中繼資料" if strip_all else "更新文件屬性",
+                    history_detail="已清空 DocInfo 與 XMP" if strip_all else "已套用 PDF 屬性欄位",
+                )
+            return {
+                "document": doc_state,
+                "metadata": meta_res["metadata"],
+                "has_xmp": meta_res["has_xmp"],
+                "extra_keys": meta_res.get("extra_keys", []),
             }
 
         if path == "/api/doc/save":

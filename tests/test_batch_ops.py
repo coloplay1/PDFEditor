@@ -448,3 +448,81 @@ def test_batch_multi_step_pipeline_and_conflict_validation(tmp_path: Path):
         assert no_pdf_prev.value.code == 400
     finally:
         server.stop()
+
+
+def test_batch_unlock_single_and_pipeline_with_result_preview_and_presets(tmp_path: Path):
+    import pypdf
+    from foldpdf.workspace import Workspace
+
+    src_plain = tmp_path / "plain.pdf"
+    src_enc_raw = tmp_path / "enc_raw.pdf"
+    src_enc = tmp_path / "locked.pdf"
+    _make_pdf(src_plain, "Plain Batch Doc")
+    _make_pdf(src_enc_raw, "Secret Batch Doc")
+    protect_pdf(src_enc_raw, src_enc, user_password="open123")
+
+    out_dir = tmp_path / "unlocked_out"
+    mgr = BatchManager(tmp_path / "batch_work", tmp_path / "batch_export", lambda p, n, m: f"/api/download/{n}")
+    mgr.add_paths([src_plain, src_enc])
+    queue = mgr.get_queue()
+    enc_item = next(it for it in queue if it["name"] == "locked.pdf")
+    assert enc_item["encrypted"] is True
+
+    # 1. Single-step unlock decrypts locked.pdf and passes plain.pdf through cleanly
+    job = mgr.start_job(operation="unlock", options={"password": "open123"}, output_dir=str(out_dir), suffix="_解密")
+    job = _wait_job(mgr, job["job_id"])
+    assert job["status"] == "completed"
+    assert job["succeeded"] == 2 and job["failed"] == 0
+
+    unlocked_pdf = out_dir / "locked_解密.pdf"
+    assert unlocked_pdf.is_file()
+    with pikepdf.open(str(unlocked_pdf)) as pdf:
+        assert not pdf.is_encrypted
+        assert len(pdf.pages) == 1
+
+    # Result preview must succeed for the newly-unlocked PDF even though source was encrypted
+    png_bytes, w, h = mgr.preview(enc_item["id"], 1, job_id=job["job_id"])
+    assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+    assert w > 100 and h > 100
+
+    # 2. Pipeline unlock -> watermark decrypts and stamps locked.pdf in one pass
+    pipe_dir = tmp_path / "pipe_out"
+    pipe_job = mgr.start_job(
+        operation="pipeline",
+        steps=[
+            {"operation": "unlock", "options": {"password": "open123"}},
+            {"operation": "watermark", "options": {"wm_type": "text", "text": "UNLOCKED-WM", "opacity": 0.3, "angle": 0}},
+        ],
+        output_dir=str(pipe_dir),
+        suffix="_解密浮水印",
+    )
+    pipe_job = _wait_job(mgr, pipe_job["job_id"])
+    assert pipe_job["status"] == "completed" and pipe_job["succeeded"] == 2
+    pipe_pdf = pipe_dir / "locked_解密浮水印.pdf"
+    assert pipe_pdf.is_file()
+    extracted = pypdf.PdfReader(str(pipe_pdf)).pages[0].extract_text() or ""
+    assert "UNLOCKED-WM" in extracted
+
+    # 3. Saved batch presets strictly strip password fields from disk persistence
+    ws = Workspace(tmp_path / "ws")
+    saved = ws.batch_presets(
+        {
+            "action": "save",
+            "name": "報價單標準流程",
+            "suffix": "_報價",
+            "steps": [
+                {"operation": "unlock", "options": {"password": "TOP-SECRET-UNLOCK"}},
+                {"operation": "watermark", "options": {"wm_type": "text", "text": "僅供參考", "opacity": 0.25}},
+                {"operation": "protect", "options": {"user_password": "TOP-SECRET-USER", "owner_password": "TOP-SECRET-OWNER", "allow_print": False}},
+            ],
+        }
+    )
+    assert len(saved) == 1
+    raw_disk = (tmp_path / "ws" / "batch_presets.json").read_text(encoding="utf-8")
+    assert "TOP-SECRET" not in raw_disk
+    loaded = json.loads(raw_disk)
+    assert loaded[0]["steps"][0]["options"] == {}
+    assert loaded[0]["steps"][2]["options"] == {"allow_print": False}
+
+    after_del = ws.batch_presets({"action": "delete", "id": saved[0]["id"]})
+    assert after_del == []

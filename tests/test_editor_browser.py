@@ -3591,7 +3591,7 @@ def test_batch_preview_controls_and_password_focus(tmp_path):
             loc('input[data-batch-pipe="watermark"]').uncheck()
             page.click('[data-batch-toggle="protect"]')
             expect(loc("#batch-hint")).to_contain_text("原稿")
-            expect(loc(".secret-input[lang=en]")).to_have_count(6)
+            expect(loc(".secret-input[lang=en]")).to_have_count(7)
             with page.expect_response("**/api/password-focus"):
                 loc("#batch-sec-user-pw").fill("Abc123!測試")
             expect(loc("#batch-sec-user-pw")).to_have_value("Abc123!測試")
@@ -3741,6 +3741,128 @@ def test_batch_pipeline_short_edge_preview_and_per_item_cancel(tmp_path):
             page.click("#btn-batch-clear-ops")
             expect(loc('#batch-pipeline-list input[data-batch-pipe]:checked')).to_have_count(0)
             expect(loc("#batch-file-tbody tr")).to_have_count(2)
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_metadata_sanitizer_batch_unlock_presets_shortcuts_and_temp_stats(tmp_path):
+    import pikepdf
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.pdf_engine import protect_pdf
+
+    # Create a PDF with DocInfo + XMP metadata
+    meta_pdf = tmp_path / "company_quote.pdf"
+    c = Canvas(str(meta_pdf), pagesize=(595.28, 841.89))
+    c.drawString(48, 760, "Company Quote Draft")
+    c.showPage()
+    c.save()
+    with pikepdf.open(str(meta_pdf), allow_overwriting_input=True) as pdf:
+        pdf.docinfo["/Title"] = "內部報價"
+        pdf.docinfo["/Author"] = "業務部王大明"
+        pdf.Root["/Metadata"] = pdf.make_stream(b"<x:xmpmeta>HiddenAuthor</x:xmpmeta>")
+        pdf.save(str(meta_pdf))
+
+    # Create an encrypted PDF for Batch Unlock
+    locked_pdf = tmp_path / "locked_for_batch.pdf"
+    protect_pdf(meta_pdf, locked_pdf, user_password="pass99")
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(meta_pdf)
+    server.app_state.batch_manager.add_paths([locked_pdf])
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1360, "height": 860})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(url)
+            loc = page.locator
+            expect(loc('#stage-reader img[alt="第 1 頁預覽"]')).to_be_visible()
+
+            # 1. Ctrl+D Document Metadata Editor & One-Click PII Sanitizer
+            page.keyboard.press("Control+d")
+            expect(loc("#doc-info")).to_be_visible()
+            expect(loc("#meta-title")).to_have_value("內部報價")
+            expect(loc("#meta-author")).to_have_value("業務部王大明")
+            expect(loc("#meta-xmp-badge")).to_contain_text("XMP")
+
+            loc("#meta-title").fill("對外公開版")
+            page.click("#btn-meta-save")
+            expect(loc("#meta-title")).to_have_value("對外公開版")
+            expect(loc("#meta-xmp-badge")).to_have_text("含文件屬性欄位")
+
+            page.click("#btn-meta-strip")
+            expect(loc("#meta-title")).to_have_value("")
+            expect(loc("#meta-author")).to_have_value("")
+            expect(loc("#meta-xmp-badge")).to_have_text("已清空個資與中繼資料")
+            page.click('#doc-info form[method="dialog"] button')
+            expect(loc("#doc-info")).to_be_hidden()
+
+            # 2. F1 About/Help dialog displays 3-column keyboard shortcuts quick reference
+            page.keyboard.press("F1")
+            expect(loc("#about-dialog")).to_be_visible()
+            expect(loc("#about-shortcuts-details")).to_be_visible()
+            expect(loc("#about-shortcuts-details .about-shortcut-group")).to_have_count(3)
+            expect(loc("#about-shortcuts-details")).to_contain_text("Ctrl+D")
+            page.click("#about-close")
+            expect(loc("#about-dialog")).to_be_hidden()
+
+            # 3. Advanced dialog displays 4th card (#adv-stat-temp)
+            page.click("#file-button")
+            page.click("#file-advanced")
+            expect(loc("#advanced-dialog")).to_be_visible()
+            expect(loc("#adv-stat-temp")).to_be_visible()
+            expect(loc("#adv-stat-temp")).to_have_text(re.compile(r"乾淨（0 個）|\d+\s*個"))
+            page.click("#adv-cancel")
+            expect(loc("#advanced-dialog")).to_be_hidden()
+
+            # 4. Batch Center: Step 1 Unlock + Saved Batch Presets (save -> clear -> apply -> delete)
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            expect(loc("#batch-message")).to_contain_text("1 解除密碼")
+            page.click('[data-batch-toggle="unlock"]')
+            expect(loc('input[data-batch-pipe="unlock"]')).to_be_checked()
+            loc("#batch-unlock-pw").fill("pass99")
+            page.click('[data-batch-toggle="watermark"]')
+            loc("#batch-wm-text").fill("公司機密")
+
+            # Save preset
+            page.click("#btn-batch-preset-save-toggle")
+            expect(loc("#batch-preset-save-row")).to_be_visible()
+            loc("#batch-preset-name").fill("解密加浮水印")
+            page.click("#btn-batch-preset-save")
+            expect(loc("#batch-preset-save-row")).to_be_hidden()
+            expect(loc("#btn-batch-preset-apply")).to_be_enabled()
+            expect(loc("#btn-batch-preset-del")).to_be_visible()
+
+            # Clear all ops, then re-apply saved preset (password must remain empty!)
+            page.click("#btn-batch-clear-ops")
+            expect(loc('#batch-pipeline-list input[data-batch-pipe]:checked')).to_have_count(0)
+            page.click("#btn-batch-preset-apply")
+            expect(loc('input[data-batch-pipe="unlock"]')).to_be_checked()
+            expect(loc('input[data-batch-pipe="watermark"]')).to_be_checked()
+            expect(loc("#batch-wm-text")).to_have_value("公司機密")
+            expect(loc("#batch-unlock-pw")).to_have_value("")
+
+            # Fill password & run unlock + watermark pipeline on encrypted PDF
+            loc("#batch-unlock-pw").fill("pass99")
+            page.click("#btn-batch-run")
+            expect(loc("#batch-progress-title")).to_contain_text("完成", timeout=15000)
+
+            # Inspect decrypted result in Result mode
+            result_btn = loc('[data-batch-mode="result"]')
+            expect(result_btn).to_be_visible()
+            result_btn.click()
+            expect(loc("#batch-sheet")).to_be_visible()
+            expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
+
+            # Delete preset
+            page.click("#btn-batch-preset-del")
+            expect(loc("#btn-batch-preset-apply")).to_be_disabled()
             assert not errors
             browser.close()
     finally:
