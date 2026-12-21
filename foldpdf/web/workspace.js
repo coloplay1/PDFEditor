@@ -356,6 +356,37 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     }
   }
 
+  // Edit tool bar position: sleek horizontal top bar (default) or classic left vertical rail.
+  const editRailEl = $("edit-rail");
+  const editRailPosSel = $("select-edit-rail-pos");
+  const applyEditRailPosition = (pos) => {
+    const mode = pos === "left" ? "left" : "top";
+    if (editRailPosSel) editRailPosSel.value = mode;
+    if (!editRailEl) return;
+    const workspaceEl = document.querySelector?.(".workspace");
+    if (!workspaceEl) return;
+    if (mode === "left") {
+      editRailEl.classList.remove("edit-rail-top");
+      if (editRailEl.parentElement !== workspaceEl) {
+        workspaceEl.prepend(editRailEl);
+      }
+    } else {
+      editRailEl.classList.add("edit-rail-top");
+      if (workspaceEl.parentElement && editRailEl.parentElement !== workspaceEl.parentElement) {
+        workspaceEl.parentElement.insertBefore(editRailEl, workspaceEl);
+      }
+    }
+  };
+  applyEditRailPosition(prefs.editRailPosition || "top");
+  if (editRailPosSel?.addEventListener) {
+    editRailPosSel.addEventListener("change", () => {
+      const mode = editRailPosSel.value === "left" ? "left" : "top";
+      applyEditRailPosition(mode);
+      savePrefs({ editRailPosition: mode });
+      toast(mode === "top" ? "編輯工具列已移至上方精簡列。" : "編輯工具列已切回左側直排。", "info");
+    });
+  }
+
   let config;
   function renderTools(focus) {
     const box = $("custom-tools-list");
@@ -426,19 +457,152 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     $("tools-dialog").close();
   };
 
-  function recentList(rows) {
-    $("recent-section").classList.toggle("hidden", !rows.length || prefs.remember === false);
+  let homeRecentCache = [];
+  let homeFilter = "recent"; // "recent" | "pinned"
+
+  function formatHomeSize(bytes) {
+    if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "—";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function formatHomeTime(epochSec) {
+    if (!epochSec) return "—";
+    const d = new Date(epochSec * 1000);
+    if (Number.isNaN(d.getTime())) return "—";
+    const now = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+      return `今天 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+    if (d.getFullYear() === now.getFullYear()) {
+      return `${d.getMonth() + 1}月${d.getDate()}日`;
+    }
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+  }
+
+  function renderHomeRecentTable() {
+    const rows = Array.isArray(homeRecentCache) ? homeRecentCache : [];
+    const rememberOn = prefs.remember !== false;
+    const pinnedCount = rows.filter(r => r.pinned).length;
+    if ($("home-recent-count")) $("home-recent-count").textContent = String(rememberOn ? rows.length : 0);
+    if ($("home-pinned-count")) $("home-pinned-count").textContent = String(rememberOn ? pinnedCount : 0);
+    if ($("home-recent-title")) {
+      $("home-recent-title").textContent = homeFilter === "pinned" ? "已加星號（釘選）" : "最近開啟";
+    }
+    document.querySelectorAll?.("[data-home-filter]").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.homeFilter === homeFilter);
+    });
+
+    const query = ($("home-recent-search")?.value || "").trim().toLowerCase();
+    const visible = rememberOn
+      ? rows.filter(r => {
+          if (homeFilter === "pinned" && !r.pinned) return false;
+          if (!query) return true;
+          const name = String(r.path || "").split(/[\\/]/).pop().toLowerCase();
+          return name.includes(query);
+        })
+      : [];
+
+    const section = $("recent-section");
     const list = $("recent-list");
+    const cols = $("home-recent-cols");
+    const emptyBox = $("home-recent-empty");
+    const emptyMsg = $("home-recent-empty-msg");
+    const clearBtn = $("clear-recent");
+    // For minimal test harnesses without the redesigned home table elements, keep legacy toggle behavior.
+    if (!emptyBox) {
+      section?.classList.toggle("hidden", !rows.length || !rememberOn);
+    } else {
+      section?.classList.toggle("hidden", false);
+      cols?.classList.toggle("hidden", !visible.length);
+      emptyBox.classList.toggle("hidden", visible.length > 0);
+      if (clearBtn) clearBtn.disabled = !rows.length;
+      if (emptyMsg) {
+        if (!rememberOn) {
+          emptyMsg.textContent = "已停用「記住最近開啟的本機檔案」（可於右上角設定重新啟用）。仍可直接拖曳檔案至此開啟。";
+        } else if (homeFilter === "pinned" && !pinnedCount) {
+          emptyMsg.textContent = "尚未釘選任何檔案。點選最近開啟清單右側的星號即可加入常用釘選。";
+        } else if (query) {
+          emptyMsg.textContent = `找不到名稱包含「${query}」的最近開啟檔案。`;
+        } else {
+          emptyMsg.textContent = "尚無最近開啟的檔案。可直接將 PDF、圖片或 Office 檔案拖曳至此，或點下方按鈕開啟。";
+        }
+      }
+    }
+
+    if (!list) return;
     list.replaceChildren();
-    rows.forEach(({ id, path, pinned }) => {
+    visible.forEach(({ id, path, pinned, opened_at, size_bytes }) => {
+      const fileName = String(path || "").split(/[\\/]/).pop() || path;
+      if (!emptyBox) {
+        const row = document.createElement("div");
+        row.className = "work-row";
+        const file = action(fileName, path, () => openRecent(path));
+        file.classList.toggle("work-file", true);
+        row.append(file, action(pinned ? "取消釘選" : "釘選", pinned ? "取消釘選" : "釘選",
+          () => recent("pin", id)), action("移除", "從清單移除", () => recent("remove", id)));
+        list.append(row);
+        return;
+      }
+
       const row = document.createElement("div");
-      row.className = "work-row";
-      const file = action(path.split(/[\\/]/).pop(), path, () => openRecent(path));
-      file.classList.add("work-file");
-      row.append(file, action(pinned ? "取消釘選" : "釘選", pinned ? "取消釘選" : "釘選",
-        () => recent("pin", id)), action("移除", "從清單移除", () => recent("remove", id)));
+      row.className = "home-recent-row";
+
+      const nameCell = document.createElement("div");
+      nameCell.className = "home-recent-name-cell";
+      const badge = document.createElement("span");
+      badge.className = "home-pdf-badge";
+      const ext = (fileName.match(/\.([^.]+)$/)?.[1] || "PDF").toUpperCase().slice(0, 4);
+      badge.textContent = ext;
+
+      const meta = document.createElement("div");
+      meta.className = "home-recent-name-meta";
+      const fileBtn = action(fileName, path, () => openRecent(path));
+      fileBtn.classList.toggle("work-file", true);
+      const sub = document.createElement("span");
+      sub.className = "home-recent-sub";
+      sub.title = path;
+      sub.textContent = path;
+      meta.append(fileBtn, sub);
+      nameCell.append(badge, meta);
+
+      const timeCell = document.createElement("span");
+      timeCell.className = "home-recent-time";
+      timeCell.textContent = formatHomeTime(opened_at);
+
+      const sizeCell = document.createElement("span");
+      sizeCell.className = "home-recent-size";
+      sizeCell.textContent = formatHomeSize(size_bytes);
+
+      const actCell = document.createElement("div");
+      actCell.className = "home-recent-actions";
+      const pinBtn = action(pinned ? "★ 已釘選" : "☆ 釘選", pinned ? "取消釘選" : "釘選到已加星號", () => recent("pin", id));
+      pinBtn.classList.toggle("home-pin-btn", true);
+      pinBtn.classList.toggle("is-pinned", !!pinned);
+      const rmBtn = action("移除", "從清單移除", () => recent("remove", id));
+      actCell.append(pinBtn, rmBtn);
+
+      row.append(nameCell, timeCell, sizeCell, actCell);
       list.append(row);
     });
+  }
+
+  function recentList(rows) {
+    homeRecentCache = Array.isArray(rows) ? rows : [];
+    renderHomeRecentTable();
+  }
+
+  document.querySelectorAll?.("[data-home-filter]").forEach(btn => {
+    btn.addEventListener?.("click", () => {
+      homeFilter = btn.dataset.homeFilter === "pinned" ? "pinned" : "recent";
+      renderHomeRecentTable();
+    });
+  });
+  const homeSearchEl = $("home-recent-search");
+  if (homeSearchEl?.addEventListener) {
+    homeSearchEl.addEventListener("input", () => renderHomeRecentTable());
   }
 
   async function recent(action, id) {

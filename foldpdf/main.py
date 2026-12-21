@@ -301,10 +301,13 @@ def _bind_desktop_drop(win, url: str) -> None:
     try:
         if win.get_current_url() != url:
             return
-        stage = win.dom.get_element("#center-stage")
-        if stage:
-            stage.on("drop", on_drop)
-            win.run_js("document.getElementById('center-stage').dataset.nativeDrop = '1';")
+        target = getattr(win.dom, "body", None) or win.dom.get_element("#center-stage")
+        if target:
+            target.on("drop", on_drop)
+            win.run_js(
+                "document.body.dataset.nativeDrop = '1';"
+                "const _cs = document.getElementById('center-stage'); if (_cs) _cs.dataset.nativeDrop = '1';"
+            )
     except Exception:
         logging.warning("無法啟用原生拖放路徑，改以檔案內容開啟。", exc_info=True)
 

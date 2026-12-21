@@ -781,7 +781,7 @@ def test_drop_recent_and_close_layout(tmp_path):
             win.get_current_url.return_value = url
             win.run_js.side_effect = lambda script: page.evaluate("() => { " + script + " }")
             _bind_desktop_drop(win, url)
-            on_drop = win.dom.get_element.return_value.on.call_args.args[1]
+            on_drop = (win.dom.body.on.call_args or win.dom.get_element.return_value.on.call_args).args[1]
 
             def drop(path):
                 data = page.evaluate("""async name => {
@@ -2537,9 +2537,12 @@ def test_bookmark_editor_and_crop_resize_drawer(tmp_path, monkeypatch):
             loc("#bookmark-list .bookmark-item").first.click()
             expect(loc("#status-size")).to_have_text("190 × 277 mm")
 
-            # Undo reverts crop cleanly back to A4.
+            # Inline restore button inside the Crop & Resize drawer reverts crop cleanly back to A4
+            # and hides the stale result box.
+            expect(loc("#btn-cr-undo")).to_be_enabled()
             with page.expect_response("**/api/doc/undo"):
-                page.click("#btn-undo")
+                page.click("#btn-cr-undo")
+            expect(loc("#cr-result-box")).to_be_hidden()
             loc("#bookmark-list .bookmark-item").first.click()
             expect(loc("#status-size")).to_have_text("210 × 297 mm")
             browser.close()
@@ -2724,6 +2727,106 @@ def test_tools_hub_long_press_reorder_and_persistence(tmp_path, monkeypatch):
                 page.click("#btn-reset-tools-hub")
             expect(loc("#tools-hub-grid .quick-card").first).to_have_attribute("data-open-drawer", "annotate")
             expect(loc("#btn-reset-tools-hub")).to_be_hidden()
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_window_wide_drop_on_bookmarks_and_top_edit_bar(tmp_path, monkeypatch):
+    import base64
+    from playwright.sync_api import expect, sync_playwright
+
+    monkeypatch.setattr("foldpdf.server.get_runtime_dir", lambda: tmp_path)
+    sample = tmp_path / "dropped-bookmarks.pdf"
+    c = Canvas(str(sample), pagesize=(595, 842))
+    c.bookmarkPage("ch1")
+    c.addOutlineEntry("第一章", "ch1", level=0)
+    c.drawString(50, 760, "Chapter One Content")
+    c.save()
+    pdf_b64 = base64.b64encode(sample.read_bytes()).decode("ascii")
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 760})
+            page.set_default_timeout(9000)
+            url = server.start()
+            page.goto(url)
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            # Open left sidebar -> Bookmarks tab before any document is open.
+            page.click("#btn-toggle-left")
+            page.click('[data-left-tab="bookmarks"]')
+            expect(loc("#bookmark-list")).to_be_visible()
+            # Edit bar stays hidden on Home stage.
+            expect(loc("#edit-rail")).to_be_hidden()
+
+            # Drop PDF directly onto #bookmark-list: dragover must be prevented (no Chrome launch)
+            # and FoldPDF must open the PDF and display its bookmarks.
+            with page.expect_response("**/api/doc/open"):
+                prevented = page.evaluate(
+                    """(b64) => {
+                        const bin = atob(b64);
+                        const bytes = new Uint8Array(bin.length);
+                        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                        const file = new File([bytes], 'dropped-bookmarks.pdf', { type: 'application/pdf' });
+                        const dt = new DataTransfer();
+                        dt.items.add(file);
+                        const target = document.getElementById('bookmark-list');
+                        const over = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt });
+                        target.dispatchEvent(over);
+                        const drop = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+                        target.dispatchEvent(drop);
+                        return { overPrevented: over.defaultPrevented, dropPrevented: drop.defaultPrevented };
+                    }""",
+                    pdf_b64,
+                )
+            assert prevented["overPrevented"] and prevented["dropPrevented"], prevented
+            expect(loc("#stage-reader")).to_be_visible()
+            expect(loc("#bookmark-summary")).to_have_text("1")
+            expect(loc("#bookmark-list .bookmark-item").first).to_contain_text("第一章")
+
+            # Verify default top horizontal edit bar geometry and zero clipped buttons.
+            expect(loc("#edit-rail")).to_be_visible()
+            top_geom = page.evaluate(
+                """() => {
+                    const rail = document.getElementById('edit-rail');
+                    const ws = document.querySelector('.workspace');
+                    const rr = rail.getBoundingClientRect();
+                    const wr = ws.getBoundingClientRect();
+                    const btns = Array.from(rail.querySelectorAll('button'));
+                    return {
+                        isTopClass: rail.classList.contains('edit-rail-top'),
+                        railW: rr.width,
+                        railH: rr.height,
+                        aboveWs: rr.bottom <= wr.top + 2,
+                        noClip: btns.every(b => b.scrollWidth <= b.clientWidth),
+                    };
+                }"""
+            )
+            assert top_geom["isTopClass"] and top_geom["aboveWs"] and top_geom["noClip"], top_geom
+            assert top_geom["railW"] > top_geom["railH"] * 5, top_geom
+
+            # Switch edit bar to left vertical rail in Settings and verify persistence across reload.
+            page.click("#btn-open-settings")
+            with page.expect_response("**/api/workspace/settings"):
+                loc("#select-edit-rail-pos").select_option("left")
+            left_geom = page.evaluate(
+                """() => {
+                    const r = document.getElementById('edit-rail').getBoundingClientRect();
+                    return { w: r.width, h: r.height, isTop: document.getElementById('edit-rail').classList.contains('edit-rail-top') };
+                }"""
+            )
+            assert not left_geom["isTop"] and left_geom["h"] > left_geom["w"] * 3, left_geom
+            assert server.app_state.workspace.prefs.get("editRailPosition") == "left"
+
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc("#edit-rail")).to_be_visible()
+            assert not loc("#edit-rail").evaluate("el => el.classList.contains('edit-rail-top')")
             browser.close()
     finally:
         server.stop()
