@@ -615,38 +615,94 @@
     $("status-selection").textContent = count ? "已選 " + count + " 段" : "";
   }
 
-  // Infer flat paper and ink colors from the displayed PDF, including light
-  // text on dark headers. Ignore photos, gradients and undecoded images.
+  function _parseHexRgb(hexStr) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hexStr || "").trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function _relLuminance(r, g, b) {
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  }
+
+  // Infer paper and ink colors from the displayed PDF, including light text on
+  // flat or gradient dark headers. Ignore busy photos unless ink is light.
   function sampleLineColors(img, block) {
     if (!img?.naturalWidth || block.bg_color) return;
+    const cw = Math.max(4, Math.min(512, Math.ceil(block.nw * img.naturalWidth)));
+    const ch = Math.max(4, Math.min(64, Math.ceil(block.nh * img.naturalHeight)));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.min(512, Math.ceil(block.nw * img.naturalWidth));
-    canvas.height = Math.min(64, Math.ceil(block.nh * img.naturalHeight));
+    canvas.width = cw;
+    canvas.height = ch;
     const ctx = canvas.getContext("2d");
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(img, block.nx * img.naturalWidth, block.ny * img.naturalHeight,
-      block.nw * img.naturalWidth, block.nh * img.naturalHeight, 0, 0, canvas.width, canvas.height);
-    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      block.nw * img.naturalWidth, block.nh * img.naturalHeight, 0, 0, cw, ch);
+    const pixels = ctx.getImageData(0, 0, cw, ch).data;
+    const hex = rgb => "#" + rgb.toString(16).padStart(6, "0");
+
     const counts = new Map();
-    let paper, most = 0;
+    let paper = null, most = 0;
     for (let i = 0; i < pixels.length; i += 4) {
-      const rgb = pixels[i] * 65536 + pixels[i+1] * 256 + pixels[i+2];
+      const rgb = (pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2];
       const count = (counts.get(rgb) || 0) + 1;
       counts.set(rgb, count);
       if (count > most) { most = count; paper = rgb; }
     }
-    if (most < canvas.width * canvas.height * 0.5) return;
-    let ink, contrast = 0;
-    for (const [rgb, count] of counts) {
-      if (count < 2) continue;
-      const distance = Math.abs((rgb >> 16) - (paper >> 16)) +
-        Math.abs((rgb >> 8 & 255) - (paper >> 8 & 255)) + Math.abs((rgb & 255) - (paper & 255));
-      if (distance > contrast) { ink = rgb; contrast = distance; }
+
+    const knownInk = _parseHexRgb(block.ink_color || block.color);
+    const knownInkLum = knownInk ? _relLuminance(knownInk[0], knownInk[1], knownInk[2]) : null;
+    let paperRgb = null;
+
+    if (most >= cw * ch * 0.45 && paper !== null) {
+      paperRgb = [(paper >> 16) & 255, (paper >> 8) & 255, paper & 255];
+    } else {
+      // Smooth gradient, subtle card tint, or JPEG-compressed header: sample perimeter pixels.
+      const rs = [], gs = [], bs = [];
+      const padY = Math.min(2, Math.max(1, Math.floor(ch / 6)));
+      const padX = Math.min(2, Math.max(1, Math.floor(cw / 16)));
+      for (let y = 0; y < ch; y++) {
+        for (let x = 0; x < cw; x++) {
+          if (y >= padY && y < ch - padY && x >= padX && x < cw - padX) continue;
+          const idx = (y * cw + x) * 4;
+          const r = pixels[idx], g = pixels[idx + 1], b = pixels[idx + 2];
+          if (knownInk) {
+            const dInk = Math.abs(r - knownInk[0]) + Math.abs(g - knownInk[1]) + Math.abs(b - knownInk[2]);
+            if (dInk < 48) continue;
+          }
+          rs.push(r); gs.push(g); bs.push(b);
+        }
+      }
+      if (!rs.length) return;
+      rs.sort((a, b) => a - b);
+      gs.sort((a, b) => a - b);
+      bs.sort((a, b) => a - b);
+      const mid = rs.length >> 1;
+      const mr = rs[mid], mg = gs[mid], mb = bs[mid];
+      let devSum = 0;
+      for (let i = 0; i < rs.length; i++) {
+        devSum += Math.abs(rs[i] - mr) + Math.abs(gs[i] - mg) + Math.abs(bs[i] - mb);
+      }
+      const meanDev = devSum / rs.length;
+      const inkDist = knownInk ? Math.abs(mr - knownInk[0]) + Math.abs(mg - knownInk[1]) + Math.abs(mb - knownInk[2]) : 0;
+      // Accept smooth gradients / uniform noisy backgrounds, or any darker background behind light text.
+      if (meanDev > 75 && !(knownInkLum !== null && knownInkLum >= 0.62 && inkDist >= 70)) return;
+      paperRgb = [mr, mg, mb];
+      paper = (mr << 16) | (mg << 8) | mb;
     }
-    if (contrast < 60) return;
-    const hex = rgb => "#" + rgb.toString(16).padStart(6, "0");
+
     block.bg_color = hex(paper);
-    block.color = hex(ink);
+    if (!knownInk) {
+      let ink = null, contrast = 0;
+      for (const [rgb, count] of counts) {
+        if (count < 2) continue;
+        const distance = Math.abs(((rgb >> 16) & 255) - paperRgb[0]) +
+          Math.abs(((rgb >> 8) & 255) - paperRgb[1]) + Math.abs((rgb & 255) - paperRgb[2]);
+        if (distance > contrast) { ink = rgb; contrast = distance; }
+      }
+      if (ink !== null && contrast >= 60) block.color = hex(ink);
+    }
   }
 
   function matchFont(block) {
@@ -663,8 +719,14 @@
   }
 
   function blockStyle(block) {
+    const fg = block.ink_color || block.color || "#202124";
+    let bg = block.bg_color;
+    if (!bg) {
+      const rgb = _parseHexRgb(fg);
+      bg = rgb && _relLuminance(rgb[0], rgb[1], rgb[2]) > 0.72 ? "#1e293b" : "#ffffff";
+    }
     return { font_id: matchFont(block), font_size: block.font_size || 12, bold: !!block.bold,
-      italic: !!block.italic, underline: false, align: "left", color: block.ink_color || block.color || "#202124", bg_color: block.bg_color || "#ffffff" };
+      italic: !!block.italic, underline: false, align: "left", color: fg, bg_color: bg };
   }
 
   function syncSelectionStyle() {

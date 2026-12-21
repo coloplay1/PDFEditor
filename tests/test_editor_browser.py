@@ -3881,3 +3881,177 @@ def test_metadata_sanitizer_batch_unlock_presets_shortcuts_and_temp_stats(tmp_pa
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_dark_banner_text_edit_two_page_org_zoom_and_compare_jump(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    # Build a 6-page PDF where Page 1 has a dark teal-green gradient header with white text
+    old_pdf = tmp_path / "manual_old.pdf"
+    new_pdf = tmp_path / "manual_new.pdf"
+    for target, variant in ((old_pdf, "OLD"), (new_pdf, "NEW")):
+        c = Canvas(str(target), pagesize=(595, 842))
+        for pno in range(1, 7):
+            if pno == 1:
+                # Multi-stop dark green-teal gradient strip (no single RGB reaches 45%)
+                steps = 40
+                strip_w = 595.0 / steps
+                for i in range(steps):
+                    t = i / max(1, steps - 1)
+                    r = (11 + (0 - 11) * t) / 255.0
+                    g = (34 + (105 - 34) * t) / 255.0
+                    b = (57 + (95 - 57) * t) / 255.0
+                    c.setFillColorRGB(r, g, b)
+                    c.rect(i * strip_w, 680, strip_w + 1, 162, stroke=0, fill=1)
+                c.setFillColorRGB(1, 1, 1)
+                c.setFont("Helvetica-Bold", 24)
+                c.drawString(52, 760, "FoldPDF Dark Banner")
+                c.setFillColorRGB(0.1, 0.1, 0.1)
+                c.setFont("Helvetica", 14)
+                c.drawString(52, 580, f"Normal body line page 1 ({variant})")
+            else:
+                c.setFillColorRGB(0.1, 0.1, 0.1)
+                c.setFont("Helvetica", 16)
+                extra = " UPDATED" if (pno == 5 and variant == "NEW") else ""
+                c.drawString(52, 740, f"Compare Page {pno}{extra}")
+            c.showPage()
+        c.save()
+
+    def hex_lum(hex_str: str) -> float:
+        s = hex_str.lstrip("#")
+        r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(old_pdf)
+    server.app_state.open_in_new_tab(new_pdf)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1380, "height": 860})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+
+            # Wait for Page 1 preview image to finish decoding
+            expect(loc(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+            page.wait_for_function(
+                "() => { const i = document.querySelector('.reader-page-item img'); return i && i.complete && i.naturalWidth > 0; }"
+            )
+
+            # 1. Dark gradient banner text edit must sample dark background (never white-on-white!)
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            banner_block = loc(".overlay-text-block").nth(0)
+            expect(banner_block).to_be_visible()
+            banner_block.click()
+            expect(loc(".inline-pdf-text")).to_be_focused()
+            expect(loc(".inline-pdf-text")).to_have_value("FoldPDF Dark Banner")
+            bg_hex = loc("#fmt-bg-color").input_value()
+            fg_hex = loc("#fmt-fg-color").input_value()
+            assert hex_lum(bg_hex) < 0.45, f"Expected dark bg for white text on dark gradient, got {bg_hex}"
+            assert hex_lum(fg_hex) > 0.70, f"Expected light fg for white text on dark gradient, got {fg_hex}"
+            inline_bg = loc(".inline-pdf-text").evaluate("el => getComputedStyle(el).backgroundColor")
+            assert inline_bg != "rgb(255, 255, 255)", f"Inline editor should not be white-on-white: {inline_bg}"
+            page.keyboard.press("Escape")
+
+            # Normal body text on white paper should still sample white background
+            body_block = loc(".overlay-text-block").nth(1)
+            body_block.click()
+            expect(loc(".inline-pdf-text")).to_be_focused()
+            expect(loc(".inline-pdf-text")).to_have_value(re.compile(r"Normal body line"))
+            assert loc("#fmt-bg-color").input_value().lower() == "#ffffff"
+            page.keyboard.press("Escape")
+            # Exit text edit mode back to pan/read
+            page.click('#edit-rail [data-canvas-tool=""]')
+
+            # 2. Reader Two-Page Spread reading mode & Cover-alone toggle
+            expect(loc("#btn-two-page")).to_be_visible()
+            expect(loc("#btn-cover-page")).to_be_hidden()
+            page.click("#btn-two-page")
+            expect(loc("#btn-two-page")).to_have_attribute("aria-pressed", "true")
+            expect(loc("#btn-cover-page")).to_be_visible()
+            expect(loc("#reader-pages-stack")).to_have_class(re.compile(r"\btwo-page\b"))
+
+            p1 = loc(".reader-page-item").nth(0).bounding_box()
+            p2 = loc(".reader-page-item").nth(1).bounding_box()
+            assert abs(p1["y"] - p2["y"]) < 12 and p2["x"] > p1["x"] + 100, f"Expected side-by-side spread: {p1} vs {p2}"
+
+            # Enable cover-alone: Page 1 stands alone, Page 2 & Page 3 sit side-by-side below
+            page.click("#btn-cover-page")
+            expect(loc("#btn-cover-page")).to_have_attribute("aria-pressed", "true")
+            expect(loc("#reader-pages-stack")).to_have_class(re.compile(r"\bcover-alone\b"))
+            p1c = loc(".reader-page-item").nth(0).bounding_box()
+            p2c = loc(".reader-page-item").nth(1).bounding_box()
+            p3c = loc(".reader-page-item").nth(2).bounding_box()
+            assert p2c["y"] > p1c["y"] + p1c["height"] - 5
+            assert abs(p2c["y"] - p3c["y"]) < 12 and p3c["x"] > p2c["x"] + 100
+
+            # Toggle back to single-page mode
+            page.click("#btn-two-page")
+            expect(loc("#btn-two-page")).to_have_attribute("aria-pressed", "false")
+            expect(loc("#btn-cover-page")).to_be_hidden()
+
+            # 3. Organize Pages thumbnail zoom slider / +/- / reset
+            page.click("#btn-toggle-organize")
+            expect(loc("#stage-organize")).to_have_class(re.compile(r"\bactive\b"))
+            expect(loc("#org-zoom-val")).to_have_text("100%")
+            base_h = loc(".org-thumb").first.bounding_box()["height"]
+
+            page.click("#org-zoom-in")
+            page.click("#org-zoom-in")
+            expect(loc("#org-zoom-val")).to_have_text("120%")
+            loc("#org-zoom-slider").fill("160")
+            loc("#org-zoom-slider").dispatch_event("input")
+            expect(loc("#org-zoom-val")).to_have_text("160%")
+            big_h = loc(".org-thumb").first.bounding_box()["height"]
+            assert big_h > base_h * 1.4, f"Expected scaled thumbnail height > 1.4x ({base_h} -> {big_h})"
+            page.wait_for_function(
+                "() => document.querySelector('#organize-grid .org-thumb img')?.src.includes('scale=1')"
+            )
+
+            page.click("#org-zoom-out")
+            expect(loc("#org-zoom-val")).to_have_text("150%")
+            page.click("#org-zoom-val")
+            expect(loc("#org-zoom-val")).to_have_text("100%")
+            page.click("#org-done")
+
+            # 4. Compare PDF page navigation scrolls both panes cleanly without errors
+            page.click('#tool-rail-list [data-open-drawer="compare"]')
+            expect(loc("#drawer-compare")).to_be_visible()
+            page.click("#btn-run-compare")
+            expect(loc("#stage-compare")).to_have_class(re.compile(r"\bactive\b"), timeout=15000)
+            expect(loc("#cmp-page-indicator")).to_have_text("第 1 / 6 頁")
+
+            # Click Next Page 3 times rapidly -> Page 4 & both panes must scroll down
+            for _ in range(3):
+                page.click("#btn-cmp-next-page")
+            expect(loc("#cmp-page-indicator")).to_have_text("第 4 / 6 頁")
+            page.wait_for_function(
+                "() => document.getElementById('cmp-scroll-old').scrollTop > 400 && document.getElementById('cmp-scroll-new').scrollTop > 400"
+            )
+            old_top_p4 = page.evaluate("() => document.getElementById('cmp-scroll-old').scrollTop")
+            new_top_p4 = page.evaluate("() => document.getElementById('cmp-scroll-new').scrollTop")
+            assert old_top_p4 > 400 and new_top_p4 > 400
+
+            # Click Prev Page -> Page 3 & scrolls up
+            page.click("#btn-cmp-prev-page")
+            expect(loc("#cmp-page-indicator")).to_have_text("第 3 / 6 頁")
+            page.wait_for_function(
+                "(prevTop) => document.getElementById('cmp-scroll-old').scrollTop < prevTop - 100",
+                arg=old_top_p4,
+            )
+
+            # Top toolbar next-page button also navigates Compare view cleanly
+            page.click("#btn-next-page")
+            expect(loc("#cmp-page-indicator")).to_have_text("第 4 / 6 頁")
+            page.wait_for_function(
+                "() => document.getElementById('cmp-scroll-old').scrollTop > 400"
+            )
+
+            assert not errors, f"Unexpected page errors: {errors}"
+            browser.close()
+    finally:
+        server.stop()
