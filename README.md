@@ -22,7 +22,7 @@
 | :--- | :--- | :--- |
 | **安裝版（推薦）** | 一般同仁使用：安裝精靈自動固定路徑、建立桌面捷徑，並**自動啟用檔案總管右鍵選單**（不需管理員權限） | **[下載 FoldPDF-Setup.exe](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Setup.exe)** |
 | **免安裝綠色版** | 習慣免安裝或 IT 備用：解壓縮後直接雙擊 `FoldPDF.exe` 即可開啟獨立桌面視窗 | **[下載 FoldPDF-win64-portable.zip](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-win64-portable.zip)** |
-| **完整使用手冊** | 6 大辦公情境教學、實機標號圖解、資安說明與快捷鍵總表（軟體內按 `F1` 亦可離線開啟） | **[線上閱讀手冊](https://coloplay1.github.io/PDFEditor/)** · **[下載 PDF 手冊](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-%E4%BD%BF%E7%94%A8%E6%89%8B%E5%86%8A.pdf)** |
+| **完整使用手冊** | 6 大辦公情境教學、實機標號圖解、資安說明與快捷鍵總表（軟體內按 `F1` 亦可離線開啟） | **[線上閱讀手冊](https://coloplay1.github.io/PDFEditor/)** · **[下載 PDF 手冊](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Manual-zh-TW.pdf)** |
 
 * **[查看所有歷史版本與更新紀錄（Releases）](https://github.com/coloplay1/PDFEditor/releases)** · **[各版本下載次數統計](https://somsubhra.github.io/github-release-stats/?username=coloplay1&repository=PDFEditor)**
 
