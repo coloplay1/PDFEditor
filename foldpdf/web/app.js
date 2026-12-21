@@ -2,7 +2,7 @@
   const BOOT = window.__FOLDPDF_BOOTSTRAP__ || {
     token: "",
     appName: "FoldPDF",
-    version: "0.9.20",
+    version: "0.9.21",
     hasNativeDialogs: false,
   };
   const prefs = BOOT.preferences || {};
@@ -20,6 +20,7 @@
     split: "拆分與抽取",
     "crop-resize": "裁切與頁面尺寸",
     compare: "比對兩份 PDF",
+    batch: "多檔批次處理中心",
     watermark: "浮水印",
     "header-footer": "頁碼與頁首頁尾",
     compress: "壓縮最佳化",
@@ -101,9 +102,9 @@
     wmPreviewActive: false,
     wmBakedTabId: null,
     wmBakedRev: -1,
-    wmPosX: 0.5,
-    wmPosY: 0.5,
-    wmUndoing: false,
+    wmTarget: "text",
+    wmLayers: {},
+    wmUndoing: null,
     unprotectFile: null,
     pendingPasswordCallback: null,
   };
@@ -143,7 +144,10 @@
   function syncTabsFromPayload(data) {
     if (data && Array.isArray(data.tabs)) {
       state.tabs = data.tabs;
-      if (data.active_tab_id !== undefined) state.activeTabId = data.active_tab_id;
+      if (data.active_tab_id !== undefined && state.activeTabId !== data.active_tab_id) {
+        state.activeTabId = data.active_tab_id;
+        if (state.activeDrawer === "watermark") resetWatermarkForm();
+      }
     }
   }
 
@@ -404,7 +408,7 @@
     state.rightOpen = Boolean(open);
     workspace.savePrefs({ rightOpen: state.rightOpen });
     applyRightPaneWidth();
-    onWatermarkDrawerStateChanged();
+    if (state.activeDrawer === "watermark" && !open) resetWatermarkForm();
     if (state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
     }
@@ -430,6 +434,7 @@
       Editor.setMode("text_edit");
       return;
     }
+    if (drawerName === "watermark" || state.activeDrawer === "watermark") resetWatermarkForm();
     state.activeDrawer = drawerName;
     state.rightOpen = true;
     $("right-rail-view").classList.toggle("hidden", Boolean(drawerName));
@@ -446,8 +451,9 @@
       renderDocHistory();
     } else if (drawerName === "compare") {
       refreshCompareSources();
+    } else if (drawerName === "batch") {
+      batchCenter?.onOpened();
     }
-    onWatermarkDrawerStateChanged();
     if (Editor && drawerName) {
       Editor.onDrawerOpened(drawerName);
     }
@@ -659,14 +665,14 @@
       viewName = "home";
     }
     if (viewName === "home") workspace.recent();
-    if (viewName === "organize" || viewName === "compare") {
+    if (viewName === "organize" || viewName === "compare" || viewName === "batch") {
       Editor?.finishInline();
       hidePreviewBanner();
       state.readerObserver?.disconnect();
     }
     state.centerView = viewName;
-    ["home", "tools", "reader", "organize", "compare"].forEach((v) => {
-      $(`stage-${v}`).classList.toggle("active", v === viewName);
+    ["home", "tools", "reader", "organize", "compare", "batch"].forEach((v) => {
+      $(`stage-${v}`)?.classList.toggle("active", v === viewName);
     });
     $("tab-home").classList.toggle("active", viewName === "home");
     $("tab-tools").classList.toggle("active", viewName === "tools");
@@ -715,7 +721,9 @@
     $("bookmark-list").classList.toggle("hidden", tabName !== "bookmarks");
   }
 
-  function askPassword(onSubmit) {
+  function askPassword(onSubmit, path = "") {
+    const name = path.split(/[\\/]/).pop();
+    $("password-file").textContent = name ? `請輸入「${name}」的開啟密碼` : "請輸入開啟密碼以解鎖文件";
     state.pendingPasswordCallback = onSubmit;
     $("modal-password-input").value = "";
     $("password-modal").classList.remove("hidden");
@@ -724,6 +732,7 @@
 
   function closePasswordModal() {
     $("password-modal").classList.add("hidden");
+    $("modal-password-input").value = "";
     state.pendingPasswordCallback = null;
   }
 
@@ -756,7 +765,7 @@
     const crUndoBtn = $("btn-cr-undo");
     if (crUndoBtn) crUndoBtn.disabled = !state.doc.can_undo;
     const wmUndoBtn = $("btn-wm-undo");
-    if (wmUndoBtn) wmUndoBtn.disabled = !state.doc.can_undo;
+    if (wmUndoBtn) wmUndoBtn.disabled = !state.doc.can_undo || !currentWatermarkApplied();
     $("btn-history").disabled = !state.doc.has_document;
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
@@ -1864,7 +1873,7 @@
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
-        askPassword((pw) => openUploadedFile(file, pw, resume, view));
+        askPassword((pw) => openUploadedFile(file, pw, resume, view), file.name);
         return;
       }
       toast(err.message, "error");
@@ -1888,7 +1897,7 @@
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
         if (password) toast("密碼不正確，請重新輸入。", "error");
-        askPassword((pw) => openPathWithPassword(filePath, pw, { resume, view }));
+        askPassword((pw) => openPathWithPassword(filePath, pw, { resume, view }), filePath);
         return;
       }
       toast(err.message, "error");
@@ -1924,7 +1933,7 @@
         const res = await apiPost("/api/dialogs/pick_open_pdf", { new_tab: true });
         if (res.cancelled) return;
         if (res.password_required && res.path) {
-          askPassword((pw) => openPathWithPassword(res.path, pw));
+          askPassword((pw) => openPathWithPassword(res.path, pw), res.path);
           return;
         }
         if (res.document) showOpenedDocument(res.document);
@@ -3001,9 +3010,23 @@
     setCenterView(state.doc.has_document ? "reader" : "home");
   }
 
+  let passwordBusy = false;
+  async function promptExternalUnlock() {
+    if (passwordBusy || state.pendingPasswordCallback ||
+        document.querySelector("dialog[open], .modal-backdrop:not(.hidden), #loading-overlay:not(.hidden)")) return;
+    passwordBusy = true;
+    try {
+      const { path } = await apiPost("/api/ipc/next-unlock");
+      if (path) askPassword((pw) => openPathWithPassword(path, pw), path);
+    } finally {
+      passwordBusy = false;
+    }
+  }
+
   async function syncServerState(initial = false) {
     try {
       const data = await apiGet(initial ? "/api/state" : `/api/state?since=${state.lastEventSeq}`);
+      if (data.unlock_pending) promptExternalUnlock().catch(err => toast(err.message, "error"));
       if (initial) {
         syncTabsFromPayload(data);
         applyMergeQueue(data.merge_queue);
@@ -3476,6 +3499,35 @@
     return set.size ? set : null;
   }
 
+  function watermarkLayer(type = state.wmTarget) {
+    return state.wmLayers[type] ??= { x: 0.5, y: 0.5, opacity: 0.25 };
+  }
+
+  function currentWatermarkApplied() {
+    return state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision;
+  }
+
+  function selectWatermarkLayer(type) {
+    const layer = watermarkLayer(type);
+    state.wmTarget = type;
+    document.querySelector(`input[name="wm-type"][value="${type}"]`).checked = true;
+    $("wm-text-fields").classList.toggle("hidden", type !== "text");
+    $("wm-image-fields").classList.toggle("hidden", type !== "image");
+    $("wm-opacity").value = String(layer.opacity);
+    syncWatermarkControlsUI();
+  }
+
+  function enableWatermarkPair() {
+    $("wm-combine").checked = true;
+    const other = state.wmTarget === "text" ? "image" : "text";
+    const anchor = watermarkLayer();
+    const second = watermarkLayer(other);
+    // Separate the initial anchors so a logo cannot obscure the other mark.
+    if (anchor.x === second.x && anchor.y === second.y) {
+      second.y = anchor.y >= 0.5 ? 0.2 : 0.8;
+    }
+  }
+
   function syncWatermarkControlsUI() {
     const opacity = Number($("wm-opacity")?.value || 0.25);
     const fontSize = Number($("wm-fontsize")?.value || 36);
@@ -3483,8 +3535,9 @@
     const imgScale = Number($("wm-img-scale")?.value || 0.35);
     const imgAngle = Number($("wm-img-angle")?.value || 0);
     const tiled = Boolean($("wm-tiled")?.checked);
-    const px = Math.round(state.wmPosX * 100);
-    const py = Math.round(state.wmPosY * 100);
+    const layer = watermarkLayer();
+    const px = Math.round(layer.x * 100);
+    const py = Math.round(layer.y * 100);
 
     if ($("wm-opacity-val")) $("wm-opacity-val").textContent = `${Math.round(opacity * 100)}%`;
     if ($("wm-fontsize-val")) $("wm-fontsize-val").textContent = `${Math.round(fontSize)} pt`;
@@ -3499,14 +3552,14 @@
 
     document.querySelectorAll("#wm-pos-grid .wm-pos-btn").forEach((btn) => {
       const [gx, gy] = String(btn.dataset.wmPos || "0.5,0.5").split(",").map(Number);
-      const isMatch = Math.abs(gx - state.wmPosX) < 0.025 && Math.abs(gy - state.wmPosY) < 0.025;
+      const isMatch = Math.abs(gx - layer.x) < 0.025 && Math.abs(gy - layer.y) < 0.025;
       btn.classList.toggle("active", !tiled && isMatch);
     });
   }
 
   function setWatermarkPos(nx, ny, { syncLive = true } = {}) {
-    state.wmPosX = Math.max(0.05, Math.min(0.95, Number(nx)));
-    state.wmPosY = Math.max(0.05, Math.min(0.95, Number(ny)));
+    watermarkLayer().x = Math.max(0.05, Math.min(0.95, Number(nx)));
+    watermarkLayer().y = Math.max(0.05, Math.min(0.95, Number(ny)));
     syncWatermarkControlsUI();
     if (syncLive) renderWatermarkLivePreview();
   }
@@ -3516,8 +3569,7 @@
   }
 
   async function undoBakedWatermarkForLiveEdit() {
-    if (state.wmUndoing) return;
-    if (state.wmBakedTabId !== state.activeTabId || state.wmBakedRev !== state.doc.revision) return;
+    if (!currentWatermarkApplied()) return;
     if (!state.doc.can_undo) {
       state.wmBakedRev = -1;
       return;
@@ -3527,42 +3579,53 @@
       state.wmBakedRev = -1;
       return;
     }
-    state.wmUndoing = true;
     try {
-      const res = await apiPost("/api/doc/undo");
+      const res = await apiPost("/api/doc/undo", { expected_tab_id: state.activeTabId });
       state.wmBakedRev = -1;
       state.wmPreviewActive = true;
       hidePreviewBanner();
       applyDocState(res.document);
-    } catch (_) {
-      state.wmBakedRev = -1;
-    } finally {
-      state.wmUndoing = false;
+    } catch (err) {
+      state.wmPreviewActive = false;
+      toast(err.message, "error");
     }
   }
 
   function onWatermarkInputChanged() {
+    watermarkLayer().opacity = Number($("wm-opacity").value);
     syncWatermarkControlsUI();
     state.wmPreviewActive = true;
-    if (state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision) {
-      undoBakedWatermarkForLiveEdit();
+    if (currentWatermarkApplied()) {
+      // Leave the existing PDF intact while waiting for the second layer.
+      if ($("wm-combine").checked && (!state.wmImageBase64 || !$("wm-text").value.trim())) {
+        state.wmPreviewActive = false;
+        return;
+      }
+      state.wmUndoing ??= undoBakedWatermarkForLiveEdit().finally(() => { state.wmUndoing = null; });
     } else {
       renderWatermarkLivePreview();
     }
   }
 
-  function onWatermarkDrawerStateChanged() {
-    const active = state.activeDrawer === "watermark" && state.rightOpen && state.doc.has_document;
-    if (active) {
-      // Only show live overlay when not already viewing the exact baked watermark on this revision.
-      const isShowingBaked = state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision;
-      state.wmPreviewActive = !isShowingBaked;
-      syncWatermarkControlsUI();
-      renderWatermarkLivePreview();
-    } else {
-      state.wmPreviewActive = false;
-      clearWatermarkLivePreview();
+  // Reset only the controls and live overlay. Leaving a drawer must never
+  // undo an applied PDF operation or let a later Cancel undo that operation.
+  function resetWatermarkForm() {
+    state.wmImageBase64 = "";
+    state.wmImageDataUrl = "";
+    state.wmLayers = {};
+    state.wmBakedTabId = null;
+    state.wmBakedRev = -1;
+    state.wmPreviewActive = false;
+    clearWatermarkLivePreview();
+    $("btn-wm-undo").disabled = true;
+    $("wm-combine").checked = false;
+    $("wm-tiled").checked = false;
+    $("input-wm-image").value = "";
+    $("wm-image-label").textContent = "尚未選擇圖片";
+    for (const id of ["wm-text", "wm-ranges", "wm-fontsize", "wm-angle", "wm-img-scale", "wm-img-angle", "wm-color"]) {
+      $(id).value = $(id).defaultValue;
     }
+    selectWatermarkLayer("text");
   }
 
   function renderWatermarkLivePreview() {
@@ -3572,8 +3635,14 @@
     const stack = $("reader-pages-stack");
     if (!stack) return;
 
-    const isImg = document.querySelector('input[name="wm-type"]:checked')?.value === "image";
-    const opacity = Math.max(0.05, Math.min(1.0, Number($("wm-opacity")?.value || 0.25)));
+    const types = $("wm-combine").checked ? ["image", "text"] : [state.wmTarget];
+    for (const type of types) renderWatermarkLayer(stack, type);
+  }
+
+  function renderWatermarkLayer(stack, type) {
+    const isImg = type === "image";
+    const layer = watermarkLayer(type);
+    const opacity = layer.opacity;
     const tiled = Boolean($("wm-tiled")?.checked);
     const wmText = ($("wm-text")?.value || "").trim();
     if (isImg && !state.wmImageDataUrl) return;
@@ -3604,6 +3673,8 @@
 
       const overlay = document.createElement("div");
       overlay.className = "wm-live-overlay" + (tiled ? " is-tiled" : "");
+      overlay.dataset.layer = type;
+      if (type !== state.wmTarget) overlay.classList.add("is-inactive");
 
       const makeItem = (leftPct, topPct) => {
         const el = document.createElement("div");
@@ -3648,10 +3719,14 @@
           }
         }
       } else {
-        const el = makeItem(state.wmPosX * 100, state.wmPosY * 100);
+        const el = makeItem(layer.x * 100, layer.y * 100);
         overlay.appendChild(el);
 
-        // Allow direct click or drag anywhere on the page to reposition the watermark smoothly.
+        if (type !== state.wmTarget) {
+          wrap.appendChild(overlay);
+          return;
+        }
+        // Drag only the layer selected in the drawer.
         let dragging = false;
         let offsetX = 0;
         let offsetY = 0;
@@ -3660,12 +3735,12 @@
           if (!rect.width || !rect.height) return;
           const nx = (ev.clientX - rect.left - (useOffset ? offsetX : 0)) / rect.width;
           const ny = (ev.clientY - rect.top - (useOffset ? offsetY : 0)) / rect.height;
-          state.wmPosX = Math.max(0.05, Math.min(0.95, nx));
-          state.wmPosY = Math.max(0.05, Math.min(0.95, ny));
+          layer.x = Math.max(0.05, Math.min(0.95, nx));
+          layer.y = Math.max(0.05, Math.min(0.95, ny));
           syncWatermarkControlsUI();
-          document.querySelectorAll("#reader-pages-stack .wm-live-overlay:not(.is-tiled) .wm-live-item").forEach((node) => {
-            node.style.left = `${state.wmPosX * 100}%`;
-            node.style.top = `${state.wmPosY * 100}%`;
+          document.querySelectorAll(`#reader-pages-stack .wm-live-overlay[data-layer="${type}"] .wm-live-item`).forEach((node) => {
+            node.style.left = `${layer.x * 100}%`;
+            node.style.top = `${layer.y * 100}%`;
           });
         };
 
@@ -4179,7 +4254,7 @@
     // Retain the File only until its native path arrives or we fall back to bytes.
     document.body.addEventListener("drop", (ev) => {
       const hasNative = Boolean(document.body.dataset.nativeDrop || stage.dataset.nativeDrop);
-      if (hasNative && ev.dataTransfer?.files?.length === 1 && !isInsideMergeDrop(ev.target)) {
+      if (hasNative && ev.dataTransfer?.files?.length === 1 && !isInsideMergeDrop(ev.target) && state.centerView !== "batch") {
         ev.foldpdfDropId = crypto.randomUUID();
       }
     }, true);
@@ -4187,6 +4262,10 @@
       stage.classList.remove("drag-active");
       if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
+      if (state.centerView === "batch") {
+        batchCenter?.uploadFiles(ev.dataTransfer.files);
+        return;
+      }
       if (isInsideMergeDrop(ev.target)) {
         uploadFilesToMergeQueue(ev.dataTransfer.files);
         return;
@@ -4535,20 +4614,32 @@
     bindSyncScroll($("cmp-scroll-old"), $("cmp-scroll-new"));
     bindSyncScroll($("cmp-scroll-new"), $("cmp-scroll-old"));
 
-    // Watermark drawer (LIVE INTERACTIVE PREVIEW + SMART REPLACE + UNDO!)
+    // The radio selects the editing target. Pairing keeps both layers in one preview.
     document.querySelectorAll('input[name="wm-type"]').forEach((r) => {
       r.addEventListener("change", () => {
-        const isImg = document.querySelector('input[name="wm-type"]:checked').value === "image";
-        $("wm-text-fields").classList.toggle("hidden", isImg);
-        $("wm-image-fields").classList.toggle("hidden", !isImg);
-        onWatermarkInputChanged();
+        const pairApplied = !$("wm-combine").checked && currentWatermarkApplied();
+        if (pairApplied) enableWatermarkPair();
+        if (!state.wmLayers[r.value]) state.wmLayers[r.value] = { ...watermarkLayer() };
+        selectWatermarkLayer(r.value);
+        if (pairApplied) onWatermarkInputChanged();
+        else if (!currentWatermarkApplied()) renderWatermarkLivePreview();
       });
+    });
+    $("wm-combine").addEventListener("change", () => {
+      if ($("wm-combine").checked) {
+        enableWatermarkPair();
+        if (!state.wmImageBase64) selectWatermarkLayer("image");
+        else if (!$("wm-text").value.trim()) selectWatermarkLayer("text");
+      }
+      onWatermarkInputChanged();
     });
     $("btn-pick-wm-image").addEventListener("click", () => { $("input-wm-image").value = ""; $("input-wm-image").click(); });
     $("input-wm-image").addEventListener("change", async (ev) => {
       const f = ev.target.files[0];
       if (!f) return;
-      state.wmImageBase64 = await fileToBase64(f);
+      const encoded = await fileToBase64(f);
+      if (ev.target.files[0] !== f) return; // The draft was cleared or replaced while reading.
+      state.wmImageBase64 = encoded;
       const mime = f.type || "image/png";
       state.wmImageDataUrl = `data:${mime};base64,${state.wmImageBase64}`;
       $("wm-image-label").textContent = f.name;
@@ -4561,11 +4652,11 @@
       el.addEventListener("change", onWatermarkInputChanged);
     });
     $("wm-pos-x")?.addEventListener("input", () => {
-      state.wmPosX = Math.max(0.05, Math.min(0.95, Number($("wm-pos-x").value || 50) / 100));
+      watermarkLayer().x = Math.max(0.05, Math.min(0.95, Number($("wm-pos-x").value || 50) / 100));
       onWatermarkInputChanged();
     });
     $("wm-pos-y")?.addEventListener("input", () => {
-      state.wmPosY = Math.max(0.05, Math.min(0.95, Number($("wm-pos-y").value || 50) / 100));
+      watermarkLayer().y = Math.max(0.05, Math.min(0.95, Number($("wm-pos-y").value || 50) / 100));
       onWatermarkInputChanged();
     });
     document.querySelectorAll("#wm-pos-grid .wm-pos-btn").forEach((btn) => {
@@ -4579,22 +4670,38 @@
 
     $("btn-run-watermark").addEventListener("click", async () => {
       if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。", "error");
-      const isImg = document.querySelector('input[name="wm-type"]:checked').value === "image";
-      if (isImg && !state.wmImageBase64) return toast("請先選擇浮水印圖片。", "error");
-      const replacePrevious = state.wmBakedTabId === state.activeTabId && state.wmBakedRev === state.doc.revision;
+      if (state.wmUndoing) await state.wmUndoing;
+      const both = $("wm-combine").checked;
+      const withImage = both || state.wmTarget === "image";
+      const withText = both || state.wmTarget === "text";
+      if (withImage && !state.wmImageBase64) {
+        selectWatermarkLayer("image");
+        return toast("請先選擇浮水印圖片。", "error");
+      }
+      if (withText && !$("wm-text").value.trim()) {
+        selectWatermarkLayer("text");
+        return toast("請先輸入浮水印文字。", "error");
+      }
+      const text = watermarkLayer("text");
+      const image = watermarkLayer("image");
+      const replacePrevious = currentWatermarkApplied();
       setLoading(true, "正在套用浮水印至預覽…");
       try {
         const res = await apiPost("/api/tools/watermark", {
-          text: isImg ? "" : $("wm-text").value,
-          image_base64: isImg ? state.wmImageBase64 : "",
+          text: withText ? $("wm-text").value : "",
+          image_base64: withImage ? state.wmImageBase64 : "",
+          image_angle: Number($("wm-img-angle").value),
+          image_opacity: image.opacity,
+          image_pos_x: image.x,
+          image_pos_y: image.y,
           font_id: ($("wm-font-id") && $("wm-font-id").value) || "",
           font_size: Number($("wm-fontsize").value || 36),
           color: $("wm-color").value,
-          angle: Number(isImg ? $("wm-img-angle").value : $("wm-angle").value),
+          angle: Number($("wm-angle").value),
           image_scale: Number($("wm-img-scale").value || 0.35),
-          opacity: Number($("wm-opacity").value || 0.25),
-          pos_x: state.wmPosX,
-          pos_y: state.wmPosY,
+          opacity: text.opacity,
+          pos_x: text.x,
+          pos_y: text.y,
           ranges: $("wm-ranges").value,
           tiled: $("wm-tiled").checked,
           replace_previous: replacePrevious,
@@ -4615,18 +4722,25 @@
       }
     });
 
-    $("btn-wm-cancel")?.addEventListener("click", () => {
-      state.wmPreviewActive = false;
-      clearWatermarkLivePreview();
+    $("btn-wm-cancel")?.addEventListener("click", async () => {
+      if (state.wmUndoing) await state.wmUndoing;
+      const hadBaked = currentWatermarkApplied();
       openRightDrawer(null);
-      toast("已取消浮水印預覽。", "info");
+      if (hadBaked && state.doc.can_undo) {
+        await doUndo();
+      }
+      toast("已取消並清空浮水印設定。", "info");
     });
 
     $("btn-wm-undo")?.addEventListener("click", async () => {
+      if (state.wmUndoing || !currentWatermarkApplied()) return;
+      state.wmBakedTabId = null;
       state.wmBakedRev = -1;
       state.wmPreviewActive = false;
       clearWatermarkLivePreview();
       await doUndo();
+      state.wmPreviewActive = false;
+      clearWatermarkLivePreview();
     });
 
     // Header & Footer drawer (PREVIEW FIRST!)
@@ -4863,11 +4977,13 @@
 
     // Password modal
     $("btn-pw-cancel").addEventListener("click", closePasswordModal);
-    $("btn-pw-submit").addEventListener("click", () => {
+    $("btn-pw-submit").addEventListener("click", async () => {
       const pw = $("modal-password-input").value;
       const cb = state.pendingPasswordCallback;
       closePasswordModal();
-      if (cb) cb(pw);
+      if (!cb) return;
+      passwordBusy = true;
+      try { await cb(pw); } finally { passwordBusy = false; }
     });
     $("modal-password-input").addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") $("btn-pw-submit").click();
@@ -5097,7 +5213,11 @@
     });
   }
   const reader = window.createReaderTools({ state, Editor, apiGet, apiPost, toast, setCenterView, setActivePageIndicator });
+  const batchCenter = window.createBatchCenter
+    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state })
+    : null;
   bindEvents();
+  batchCenter?.init();
   const workspace = window.createWorkspace({
     state, Editor, prefs, apiPost, toast, openRecent, applyDocState, filterToolRail,
     saveCurrentDocument, switchDocTab,

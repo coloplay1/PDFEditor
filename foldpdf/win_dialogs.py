@@ -197,6 +197,12 @@ def build_native_dialogs() -> dict[str, Callable[..., Any]]:
             title="選擇要合併的檔案（可多選）— FoldPDF",
             allow_multiple=True,
         ),
-        "open_folder": lambda: open_folder_dialog("選擇要合併的資料夾 — FoldPDF"),
+        "open_batch_pdfs": lambda: open_file_dialog(
+            title="選擇要批次處理的 PDF 檔案（可多選）— FoldPDF",
+            filters=[("PDF 檔案 (*.pdf)", "*.pdf"), ("所有檔案 (*.*)", "*.*")],
+            allow_multiple=True,
+        ),
+        "open_folder": lambda: open_folder_dialog("選擇資料夾 — FoldPDF"),
+        "open_output_folder": lambda: open_folder_dialog("選擇批次輸出資料夾 — FoldPDF"),
         "save_file": save_file_dialog,
     }

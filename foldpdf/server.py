@@ -43,6 +43,7 @@ from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_av
 from .ipc import get_runtime_dir
 from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
+from .batch_ops import BATCH_OPERATIONS, BatchManager
 from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
     PDFEngineError,
@@ -154,6 +155,9 @@ class FoldPDFAppState:
         self._download_users: Counter[str] = Counter()
         self.native_dialogs = native_dialogs or {}
         self.on_activate_window = on_activate_window
+        # Keep encrypted Explorer requests separate from last_event: a second
+        # open/merge may arrive before the webview starts or finishes a prompt.
+        self.pending_unlocks: dict[str, None] = {}
         self.event_seq: int = 0
         self.last_event: dict[str, Any] = {}
         self.last_heartbeat: float = 0.0
@@ -163,6 +167,12 @@ class FoldPDFAppState:
         self.exit_allowed = threading.Event()
         self.destroy_window = None
         self.compare_state: Optional[dict[str, Any]] = None
+        self.batch_work_dir = Path(tempfile.mkdtemp(prefix="foldpdf_batch_"))
+        self.batch_manager = BatchManager(
+            work_dir=self.batch_work_dir,
+            export_dir=self.export_dir,
+            register_download=lambda p, name, mime: f"/api/download/{self.register_download(p, name, mime)}?token={urllib.parse.quote(self.token)}",
+        )
 
     def is_ocr_enabled(self) -> bool:
         return self.workspace.prefs.get("ocrEnabled", True) is not False
@@ -267,6 +277,15 @@ class FoldPDFAppState:
         if session.private_source or session.dirty:
             return 1
         return min(len(session.pages), self.workspace.reading_page(session.origin_path)) or 1
+
+    def open_external_file(self, path: str) -> Optional[dict[str, Any]]:
+        """Both command-line startup and IPC defer password entry to the UI."""
+        try:
+            return self.open_in_new_tab(path)
+        except PasswordRequiredError:
+            with self._lock:
+                self.pending_unlocks[str(Path(path).resolve())] = None
+            return None
 
     def open_in_new_tab(
         self,
@@ -377,6 +396,8 @@ class FoldPDFAppState:
             self.tabs.clear()
         self.updates.close()
         self.merge_queue.close()
+        self.batch_manager.cleanup()
+        shutil.rmtree(self.batch_work_dir, ignore_errors=True)
         shutil.rmtree(self.export_dir, ignore_errors=True)
 
     def prune_downloads(self) -> None:
@@ -644,8 +665,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 # The 450 ms IPC poll only needs a full document after a new event.
                 event = self.app_state.last_event
                 close_req = self.app_state.close_requested.is_set() and not self.app_state.printing_active.is_set()
+                flags = {"close_requested": close_req}
+                if self.app_state.pending_unlocks:
+                    flags["unlock_pending"] = True
                 if query.get("since") == [str(event.get("seq", 0))]:
-                    self._send_json({"close_requested": close_req})
+                    self._send_json(flags)
                     return
                 self._send_json(
                     {
@@ -656,7 +680,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         "active_tab_id": self.app_state.active_tab_id,
                         "merge_queue": self.app_state.merge_queue.get_state(),
                         "event": event,
-                        "close_requested": close_req,
+                        **flags,
                     }
                 )
                 return
@@ -752,6 +776,21 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self.app_state.close_requested.clear()
                 self.app_state.printing_active.set()
                 self._send_bytes(doc.encode("utf-8"), "text/html; charset=utf-8")
+                return
+
+            if path == "/api/batch/queue":
+                self._send_json(
+                    {
+                        "queue": self.app_state.batch_manager.get_queue(),
+                        "active_job": self.app_state.batch_manager.get_active_job(),
+                        "operations": BATCH_OPERATIONS,
+                    }
+                )
+                return
+
+            if path.startswith("/api/batch/jobs/"):
+                job_id = path.split("/api/batch/jobs/", 1)[1].strip("/")
+                self._send_json({"job": self.app_state.batch_manager.get_job(job_id)})
                 return
 
             if path.startswith("/api/download/"):
@@ -1021,6 +1060,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"ok": True}
 
         # --- IPC from secondary processes ---
+        if path == "/api/ipc/next-unlock":
+            with self.app_state._lock:
+                pending = self.app_state.pending_unlocks
+                target = next(iter(pending), "")
+                pending.pop(target, None)
+                return {"path": target}
         if path == "/api/ipc/enqueue":
             mode = body.get("mode", "merge")
             paths = [p for p in (body.get("paths") or []) if p]
@@ -1029,10 +1074,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     self.app_state.on_activate_window()
                 return {"ok": True, "mode": "activate"}
             if mode == "open" and len(paths) == 1 and Path(paths[0]).is_file():
-                state = self.app_state.open_in_new_tab(paths[0])
-                self.app_state.emit_event("open", {"path": paths[0]})
+                state = self.app_state.open_external_file(paths[0])
+                if state is not None:
+                    self.app_state.emit_event("open", {"path": paths[0]})
                 if self.app_state.on_activate_window:
                     self.app_state.on_activate_window()
+                if state is None:
+                    return {"ok": True, "mode": "open", "password_required": True}
                 return {"ok": True, "mode": "open", "document": state}
             q_state = queue.add_paths(paths, recursive=False, from_external=True)
             self.app_state.emit_event(
@@ -1123,6 +1171,93 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if p.suffix.lower() != ".pdf":
                 raise PDFEngineError("檔案比對目前僅支援 PDF 檔案。")
             return {"cancelled": False, "path": str(p), "filename": p.name}
+
+        if path == "/api/dialogs/pick_batch_files":
+            picker = self.app_state.native_dialogs.get("open_batch_pdfs") or self.app_state.native_dialogs.get("open_merge_files")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請直接使用檔案選擇器或拖放 PDF。")
+            selected = picker()
+            if not selected:
+                return {"cancelled": True}
+            res = self.app_state.batch_manager.add_paths(list(selected), recursive=False)
+            return {"cancelled": False, **res}
+
+        if path == "/api/dialogs/pick_batch_folder":
+            picker = self.app_state.native_dialogs.get("open_folder")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請直接使用資料夾選擇器或拖放 PDF。")
+            folder = picker()
+            if not folder:
+                return {"cancelled": True}
+            f_path = folder[0] if isinstance(folder, (list, tuple)) else folder
+            res = self.app_state.batch_manager.add_paths(
+                folder=f_path,
+                recursive=bool(body.get("recursive", False)),
+            )
+            return {"cancelled": False, "folder": str(f_path), **res}
+
+        if path == "/api/dialogs/pick_batch_output_dir":
+            picker = self.app_state.native_dialogs.get("open_output_folder") or self.app_state.native_dialogs.get("open_folder")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，結果將自動打包為 ZIP 供下載。")
+            folder = picker()
+            if not folder:
+                return {"cancelled": True}
+            f_path = folder[0] if isinstance(folder, (list, tuple)) else folder
+            return {"cancelled": False, "output_dir": str(f_path)}
+
+        if path == "/api/batch/queue/add_paths":
+            return self.app_state.batch_manager.add_paths(
+                paths=body.get("paths") or [],
+                folder=body.get("folder") or None,
+                recursive=bool(body.get("recursive", False)),
+            )
+
+        if path == "/api/batch/queue/upload":
+            files = body.get("files") or []
+            if not isinstance(files, list) or not files:
+                raise PDFEngineError("請選擇至少一個 PDF 檔案。")
+            return self.app_state.batch_manager.add_uploaded_files(files)
+
+        if path == "/api/batch/queue/remove":
+            item_id = str(body.get("id") or "")
+            return {"queue": self.app_state.batch_manager.remove_item(item_id)}
+
+        if path == "/api/batch/queue/clear":
+            return {"queue": self.app_state.batch_manager.clear_queue()}
+
+        if path == "/api/batch/start":
+            job = self.app_state.batch_manager.start_job(
+                operation=str(body.get("operation") or ""),
+                options=body.get("options") or {},
+                output_dir=str(body.get("output_dir") or ""),
+                suffix=body.get("suffix"),
+                item_ids=body.get("item_ids") or None,
+            )
+            return {"job": job}
+
+        if path.startswith("/api/batch/jobs/") and path.endswith("/cancel"):
+            job_id = path[len("/api/batch/jobs/"):-len("/cancel")].strip("/")
+            return {"job": self.app_state.batch_manager.cancel_job(job_id)}
+
+        if path == "/api/batch/save_zip":
+            job_id = str(body.get("job_id") or "")
+            zip_path, zip_name = self.app_state.batch_manager.get_job_zip(job_id)
+            return self._save_or_download(
+                zip_path,
+                zip_name,
+                target_path=body.get("target_path"),
+                mime="application/zip",
+                use_native_save_dialog=bool(body.get("use_dialog", True)),
+            )
+
+        if path == "/api/batch/open_output_dir":
+            target = Path(str(body.get("output_dir") or ""))
+            if not target.is_dir():
+                raise PDFEngineError("找不到輸出資料夾。")
+            if sys.platform == "win32":
+                os.startfile(str(target))
+            return {"ok": True, "output_dir": str(target)}
 
         if path == "/api/compare/clear":
             self.app_state.clear_compare()
@@ -1795,6 +1930,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 color=str(body.get("color", "#00695F")),
                 tiled=bool(body.get("tiled", False)),
                 image_scale=float(body.get("image_scale", 0.35)),
+                image_angle=body.get("image_angle"),
+                image_opacity=body.get("image_opacity"),
+                image_pos_x=body.get("image_pos_x"),
+                image_pos_y=body.get("image_pos_y"),
                 font_id=body.get("font_id") or None,
                 pos_x=float(body.get("pos_x", 0.5)),
                 pos_y=float(body.get("pos_y", 0.5)),

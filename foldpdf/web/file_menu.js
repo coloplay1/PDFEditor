@@ -68,6 +68,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiPost, toast, workspa
     ["reveal", "開啟檔案所在位置", "", reveal, canReveal],
     null,
     ["compare", "比對兩份 PDF…", "", () => openRightDrawer("compare")],
+    ["batch", "多檔批次處理中心…", "", () => openRightDrawer("batch")],
     ["advanced", "進階…", "", () => openAdvancedDialog?.()],
     null,
     ["reopen", "重新開啟已關閉分頁", "Ctrl+Shift+T", reopenTab, canReopen],

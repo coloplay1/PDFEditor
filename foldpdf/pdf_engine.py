@@ -659,6 +659,10 @@ def _build_watermark_overlay(
     color: str = "#64748b",
     tiled: bool = False,
     image_scale: float = 0.35,
+    image_angle: Optional[float] = None,
+    image_opacity: Optional[float] = None,
+    image_pos_x: Optional[float] = None,
+    image_pos_y: Optional[float] = None,
     font_id: Optional[str] = None,
     pos_x: float = 0.5,
     pos_y: float = 0.5,
@@ -671,14 +675,22 @@ def _build_watermark_overlay(
     anchor_x = width * px_norm
     anchor_y = height * (1.0 - py_norm)
 
+    wm_text = (text or "").strip()
+    if not wm_text and not image_path:
+        raise PDFEngineError("請輸入浮水印文字或選擇浮水印圖片。")
+
+    # Draw the logo first and the text above it in one undoable overlay.
     if image_path:
+        alpha = opacity if image_opacity is None else max(0.03, min(float(image_opacity), 1.0))
+        ix = anchor_x if image_pos_x is None else width * max(0.05, min(float(image_pos_x), 0.95))
+        iy = anchor_y if image_pos_y is None else height * (1 - max(0.05, min(float(image_pos_y), 0.95)))
         img_p = Path(image_path)
         if not img_p.is_file():
             raise PDFEngineError(f"找不到浮水印圖片：{img_p}")
         with Image.open(img_p) as im:
             im_rgba = im.convert("RGBA")
             r, g, b, a = im_rgba.split()
-            a = a.point(lambda px: int(px * opacity))
+            a = a.point(lambda px: int(px * alpha))
             im_rgba.putalpha(a)
             iw, ih = im_rgba.size
             png_buf = io.BytesIO()
@@ -691,18 +703,15 @@ def _build_watermark_overlay(
         positions = (
             [(x, y) for x in (width * 0.25, width * 0.75) for y in (height * 0.25, height * 0.75)]
             if tiled
-            else [(anchor_x, anchor_y)]
+            else [(ix, iy)]
         )
         for cx, cy in positions:
             c.saveState()
             c.translate(cx, cy)
-            c.rotate(float(angle))
+            c.rotate(float(angle if image_angle is None else image_angle))
             c.drawImage(reader, -target_w / 2.0, -target_h / 2.0, width=target_w, height=target_h, mask="auto")
             c.restoreState()
-    else:
-        wm_text = (text or "").strip()
-        if not wm_text:
-            raise PDFEngineError("請輸入浮水印文字或選擇浮水印圖片。")
+    if wm_text:
         font_name = resolve_font_name(font_id)
         c.setFont(font_name, float(font_size))
         try:
@@ -803,13 +812,17 @@ def apply_watermark(
     color: str = "#64748b",
     tiled: bool = False,
     image_scale: float = 0.35,
+    image_angle: Optional[float] = None,
+    image_opacity: Optional[float] = None,
+    image_pos_x: Optional[float] = None,
+    image_pos_y: Optional[float] = None,
     font_id: Optional[str] = None,
     pos_x: float = 0.5,
     pos_y: float = 0.5,
     page_indices: Optional[Sequence[int]] = None,
     password: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Stamp a text or image watermark onto specified (or all) pages."""
+    """Stamp text and/or an image onto specified (or all) pages."""
     target_set = set(page_indices) if page_indices is not None else None
 
     def builder(idx: int, total: int, w: float, h: float) -> Optional[bytes]:
@@ -826,6 +839,10 @@ def apply_watermark(
             color=color,
             tiled=tiled,
             image_scale=image_scale,
+            image_angle=image_angle,
+            image_opacity=image_opacity,
+            image_pos_x=image_pos_x,
+            image_pos_y=image_pos_y,
             font_id=font_id,
             pos_x=pos_x,
             pos_y=pos_y,

@@ -346,6 +346,13 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         )
         return win.create_file_dialog(dlg_open, allow_multiple=True, file_types=file_types)
 
+    def open_batch_pdfs_dialog():
+        win = window_ref.get("win")
+        if not win:
+            return None
+        file_types = ("PDF 檔案 (*.pdf)", "所有檔案 (*.*)")
+        return win.create_file_dialog(dlg_open, allow_multiple=True, file_types=file_types)
+
     def open_folder_dialog():
         win = window_ref.get("win")
         if not win:
@@ -389,7 +396,9 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
     app_state.native_dialogs = {
         "open_pdf": open_pdf_dialog,
         "open_merge_files": open_merge_files_dialog,
+        "open_batch_pdfs": open_batch_pdfs_dialog,
         "open_folder": open_folder_dialog,
+        "open_output_folder": open_folder_dialog,
         "save_file": save_file_dialog,
     }
     app_state.on_activate_window = activate_window
@@ -543,7 +552,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if initial_paths:
             if mode == "open" and len(initial_paths) == 1 and Path(initial_paths[0]).is_file():
                 try:
-                    app_state.open_in_new_tab(initial_paths[0])
+                    app_state.open_external_file(initial_paths[0])
                 except Exception:
                     logging.exception("開啟初始檔案失敗：%s", initial_paths[0])
             else:
