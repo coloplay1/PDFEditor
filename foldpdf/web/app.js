@@ -4614,9 +4614,13 @@
       }
     });
 
-    // Dismiss right-click context menu on outside click, scroll, or Escape
+    // Dismiss right-click context menu on outside click, user scroll, or Escape
     document.addEventListener("click", closePageContextMenu);
-    document.addEventListener("scroll", closePageContextMenu, true);
+    document.addEventListener("scroll", (ev) => {
+      if (ev.target === $("pdf-context-menu")) return;
+      if (Date.now() < state.suppressScrollSyncUntil) return;
+      closePageContextMenu();
+    }, true);
 
     // Keyboard shortcuts
     document.addEventListener("keydown", (ev) => {
