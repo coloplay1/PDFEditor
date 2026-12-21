@@ -3361,10 +3361,15 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#stage-batch")).to_be_visible()
             expect(loc("#drawer-batch")).to_be_visible()
             expect(loc("#btn-batch-run")).to_be_disabled()
+            # All 6 steps start unchecked and collapsed cleanly.
+            expect(loc('#batch-pipeline-list input[data-batch-pipe]:checked')).to_have_count(0)
+            page.click('[data-batch-toggle="watermark"]')
             expect(loc("#batch-wm-text")).to_have_value("")
             loc("#batch-wm-text").fill("Previous batch")
             page.click("#btn-batch-exit")
             page.click('#stage-home [data-open-drawer="batch"]')
+            expect(loc('#batch-pipeline-list input[data-batch-pipe]:checked')).to_have_count(0)
+            page.click('[data-batch-toggle="watermark"]')
             expect(loc("#batch-wm-text")).to_have_value("")
 
             # 2. Upload two PDFs via hidden file input and verify queue table + counters.
@@ -3380,13 +3385,17 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#btn-batch-pick-wm-img")).to_be_visible()
             expect(loc("#batch-wm-image-position")).to_be_visible()
             loc("#batch-wm-text").fill("Do not reuse")
-            loc("#batch-op-select").select_option("resize")
-            loc("#batch-op-select").select_option("watermark")
+            # Clearing & cancelling watermark resets its fields and collapses it cleanly.
+            page.click('[data-batch-reset="watermark"]')
+            expect(loc('input[data-batch-pipe="watermark"]')).not_to_be_checked()
+            expect(loc('.batch-op-panel[data-batch-op="watermark"]')).to_be_hidden()
+            page.click('[data-batch-toggle="watermark"]')
             expect(loc("#batch-wm-text")).to_have_value("")
             expect(loc("#btn-batch-pick-wm-img")).to_be_hidden()
+            page.click('[data-batch-reset="watermark"]')
 
-            # 3. Switch operation to Uniform Page Size (A4) -> suffix auto-updates & panel switches.
-            loc("#batch-op-select").select_option("resize")
+            # 3. Check Uniform Page Size (A4) -> suffix auto-updates & resize card expands.
+            page.click('[data-batch-toggle="resize"]')
             expect(loc("#batch-suffix")).to_have_value("_統一尺寸")
             expect(loc('.batch-op-panel[data-batch-op="resize"]')).to_be_visible()
             expect(loc('.batch-op-panel[data-batch-op="watermark"]')).to_be_hidden()
@@ -3539,7 +3548,7 @@ def test_batch_preview_controls_and_password_focus(tmp_path):
             page.click("#batch-next")
             expect(sheet).to_be_visible()
             assert sheet.bounding_box()["height"] < sheet.bounding_box()["width"]
-            loc("#batch-op-select").select_option("header_footer")
+            page.click('[data-batch-toggle="header_footer"]')
             loc("#batch-hf-start").fill("10")
             expect(loc("#batch-layers text")).to_have_text("第 11 頁 / 共 2 頁")
             page.click('[data-batch-mode="original"]')
@@ -3549,7 +3558,8 @@ def test_batch_preview_controls_and_password_focus(tmp_path):
             page.click("#batch-plus")
             expect(loc("#batch-fit")).to_have_text("125%")
             page.click("#batch-fit")
-            loc("#batch-op-select").select_option("watermark")
+            loc('input[data-batch-pipe="header_footer"]').uncheck()
+            page.click('[data-batch-toggle="watermark"]')
             page.click('input[name="batch-wm-type"][value="both"]')
             loc("#batch-wm-text").fill("DRAFT")
             loc("#input-batch-wm-image").set_input_files(str(mark))
@@ -3578,7 +3588,8 @@ def test_batch_preview_controls_and_password_focus(tmp_path):
                 return ctx.getImageData(140, 25, 1, 1).data[1] < 80;
             }""")
             page.set_viewport_size({"width": 960, "height": 620})
-            loc("#batch-op-select").select_option("protect")
+            loc('input[data-batch-pipe="watermark"]').uncheck()
+            page.click('[data-batch-toggle="protect"]')
             expect(loc("#batch-hint")).to_contain_text("原稿")
             expect(loc(".secret-input[lang=en]")).to_have_count(6)
             with page.expect_response("**/api/password-focus"):
@@ -3633,8 +3644,11 @@ def test_batch_pipeline_short_edge_preview_and_per_item_cancel(tmp_path):
             page.click('#tool-rail-list [data-open-drawer="batch"]')
             sheet = loc("#batch-sheet")
             expect(sheet).to_be_visible()
+            expect(loc('#batch-pipeline-list input[data-batch-pipe]:checked')).to_have_count(0)
 
-            # 1. Batch watermark default rotation angle is 0°
+            # 1. Expand watermark card: default rotation angle is 0°
+            page.click('[data-batch-toggle="watermark"]')
+            expect(loc('input[data-batch-pipe="watermark"]')).to_be_checked()
             expect(loc("#batch-wm-angle")).to_have_value("0")
             expect(loc("#batch-wm-angle-val")).to_have_text("0°")
 
@@ -3657,13 +3671,23 @@ def test_batch_pipeline_short_edge_preview_and_per_item_cancel(tmp_path):
             assert l_ratio == pytest.approx(0.35, abs=0.02)
             assert abs(p_ratio - l_ratio) < 0.02
 
-            # 3. Enable multi-step pipeline: resize (A4 portrait) + watermark (text) + header_footer + compress
+            # 3. Enable multi-step pipeline without overwriting earlier steps; previous cards auto-collapse with 1-line summary
             page.click('input[name="batch-wm-type"][value="text"]')
             loc("#batch-wm-text").fill("STACK-WM")
             loc('input[data-batch-pipe="resize"]').check()
+            # Checking resize keeps watermark checked and auto-collapses watermark into a 1-line summary!
+            expect(loc('input[data-batch-pipe="watermark"]')).to_be_checked()
+            expect(loc('.batch-op-panel[data-batch-op="watermark"]')).to_be_hidden()
+            expect(loc('[data-batch-summary="watermark"]')).to_contain_text("STACK-")
+            expect(loc('.batch-op-panel[data-batch-op="resize"]')).to_be_visible()
             loc("#batch-rs-orient").select_option("portrait")
+            expect(loc('[data-batch-summary="resize"]')).to_contain_text("A4 · 直向")
+
             loc('input[data-batch-pipe="header_footer"]').check()
+            expect(loc('.batch-op-panel[data-batch-op="resize"]')).to_be_hidden()
+            expect(loc('.batch-op-panel[data-batch-op="header_footer"]')).to_be_visible()
             loc('input[data-batch-pipe="compress"]').check()
+            expect(loc('[data-batch-summary="compress"]')).to_have_text("辦公均衡")
 
             expect(loc("#batch-pipeline-summary")).to_contain_text("統一尺寸 → 浮水印 → 頁碼頁首尾 → 壓縮")
             expect(loc("#batch-suffix")).to_have_value("_批次處理")
@@ -3682,16 +3706,18 @@ def test_batch_pipeline_short_edge_preview_and_per_item_cancel(tmp_path):
             loc('input[data-batch-pipe="to_images"]').uncheck()
 
             # 5. Per-operation cancel & clear keeps file queue and other enabled steps intact
-            loc("#batch-op-select").select_option("header_footer")
-            page.click("#btn-batch-reset-current")
+            page.click('[data-batch-toggle="header_footer"]')
+            expect(loc('.batch-op-panel[data-batch-op="header_footer"]')).to_be_visible()
+            page.click('[data-batch-reset="header_footer"]')
             expect(loc('input[data-batch-pipe="header_footer"]')).not_to_be_checked()
-            expect(loc("#batch-hf-fc")).to_have_value("")
+            expect(loc('.batch-op-panel[data-batch-op="header_footer"]')).to_be_hidden()
             expect(loc("#batch-layers text")).to_have_count(0)
             expect(loc("#batch-layers .wm-live-item")).to_have_count(1)
             expect(loc("#batch-file-tbody tr")).to_have_count(2)
 
-            # Re-enable header_footer via quick preset
-            loc("#batch-op-select").select_option("header_footer")
+            # Re-enable header_footer by clicking its collapsed row, then click quick preset
+            page.click('[data-batch-toggle="header_footer"]')
+            expect(loc("#batch-hf-fc")).to_have_value("")
             loc('[data-batch-hf-preset="P.{n}"]').click()
             expect(loc('input[data-batch-pipe="header_footer"]')).to_be_checked()
             expect(loc("#batch-layers text")).to_have_text("P.1")
@@ -3710,6 +3736,11 @@ def test_batch_pipeline_short_edge_preview_and_per_item_cancel(tmp_path):
             expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
             out_box = sheet.bounding_box()
             assert out_box["height"] > out_box["width"]
+
+            # 7. Clear-all ops button unchecks all steps while preserving the file queue
+            page.click("#btn-batch-clear-ops")
+            expect(loc('#batch-pipeline-list input[data-batch-pipe]:checked')).to_have_count(0)
+            expect(loc("#batch-file-tbody tr")).to_have_count(2)
             assert not errors
             browser.close()
     finally:

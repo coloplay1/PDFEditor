@@ -10,6 +10,7 @@ Uses only permissive open-source libraries:
 
 from __future__ import annotations
 
+import gc
 import io
 import math
 import os
@@ -113,13 +114,96 @@ def parse_page_ranges(spec: str, total_pages: int) -> list[int]:
     return result
 
 
-def _open_pikepdf(path: str | Path, password: Optional[str] = None) -> pikepdf.Pdf:
+def _friendly_pdf_open_error(path: Path, exc: Exception) -> str:
+    """Translate low-level pikepdf/qpdf parser errors into friendly Traditional Chinese without leaking temp paths."""
+    if isinstance(exc, pikepdf.PasswordError):
+        return "此 PDF 受密碼保護，請輸入正確密碼。"
     try:
-        return pikepdf.open(str(path), password=password or "")
+        if path.is_file() and path.stat().st_size == 0:
+            return "無法開啟此檔案：檔案內容為空（0 位元組）。"
+    except OSError:
+        pass
+    msg = str(exc).lower()
+    if any(
+        kw in msg
+        for kw in (
+            "trailer",
+            "not a pdf",
+            "invalid",
+            "header",
+            "damaged",
+            "eof",
+            "xref",
+            "dictionary",
+            "syntax",
+            "expected",
+            "object",
+            "stream",
+        )
+    ):
+        return "無法開啟此檔案：檔案不是有效的 PDF 格式，或內容已嚴重損壞。"
+    return "無法開啟此 PDF 檔案：檔案格式無效或無法讀取。"
+
+
+def _open_pikepdf(path: str | Path, password: Optional[str] = None) -> pikepdf.Pdf:
+    p = Path(path)
+    try:
+        return pikepdf.open(str(p), password=password or "")
     except pikepdf.PasswordError as exc:
         raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
     except Exception as exc:
-        raise PDFEngineError(f"無法開啟 PDF 檔案：{exc}") from exc
+        raise PDFEngineError(_friendly_pdf_open_error(p, exc)) from exc
+
+
+def ensure_pdfium_readable(path: str | Path, password: Optional[str] = None) -> bool:
+    """Verify PDFium can open path and load its first page; if not, repair working copy via pikepdf.
+
+    Only call on temporary/working copies, NEVER on the user's original source file.
+    Returns True if the working copy was replaced with a pikepdf-repaired copy.
+    """
+    p = Path(path)
+    if not p.is_file():
+        return False
+
+    def _probe(target: Path, pw: Optional[str]) -> bool:
+        with _PDFIUM_LOCK:
+            try:
+                with open(target, "rb") as fh:
+                    doc = pdfium.PdfDocument(fh, password=pw or None)
+                    try:
+                        if len(doc) <= 0:
+                            return False
+                        pg = doc[0]
+                        try:
+                            w, h = pg.get_size()
+                            return w > 0 and h > 0
+                        finally:
+                            pg.close()
+                    finally:
+                        doc.close()
+            except pdfium.PdfiumError as exc:
+                if "password" in str(exc).lower():
+                    raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
+                return False
+
+    if _probe(p, password):
+        return False
+
+    repaired = p.with_name(f"{p.stem}.repaired{p.suffix}")
+    try:
+        with _open_pikepdf(p, password=password) as pdf:
+            pdf.save(str(repaired))
+        if not _probe(repaired, None):
+            repaired.unlink(missing_ok=True)
+            return False
+        os.replace(repaired, p)
+        return True
+    except PasswordRequiredError:
+        repaired.unlink(missing_ok=True)
+        raise
+    except Exception:
+        repaired.unlink(missing_ok=True)
+        return False
 
 
 def _extract_bookmarks(pdf: pikepdf.Pdf) -> list[dict[str, Any]]:
@@ -201,7 +285,7 @@ def inspect_pdf(path: str | Path, password: Optional[str] = None) -> dict[str, A
     """Inspect basic metadata, bookmarks, and per-page dimensions of a PDF file."""
     p = Path(path)
     if not p.is_file():
-        raise PDFEngineError(f"找不到檔案：{p}")
+        raise PDFEngineError(f"找不到檔案：{p.name}")
     with _open_pikepdf(p, password=password) as pdf:
         pages_info = []
         for idx, page in enumerate(pdf.pages):
@@ -239,35 +323,55 @@ def render_page_png(
     extra_rotation: int = 0,
     password: Optional[str] = None,
 ) -> bytes:
-    """Render a PDF page to PNG bytes using PDFium (thread-safe & Unicode-path-safe)."""
+    """Render a PDF page to PNG bytes using PDFium via streaming file handle (low-memory & Unicode-path-safe)."""
     scale = max(0.2, min(float(scale), 4.0))
     p = Path(path)
     if not p.is_file():
-        raise PDFEngineError(f"找不到要渲染的 PDF 檔案：{p}")
-    pdf_bytes = p.read_bytes()
+        raise PDFEngineError(f"找不到要渲染的 PDF 檔案：{p.name}")
 
-    with _PDFIUM_LOCK:
-        doc = None
-        try:
-            doc = pdfium.PdfDocument(pdf_bytes, password=password or None)
-        except pdfium.PdfiumError as exc:
-            msg = str(exc).lower()
-            if "password" in msg:
-                raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
-            raise PDFEngineError(f"渲染 PDF 失敗：{exc}") from exc
-
-        try:
-            if page_index < 0 or page_index >= len(doc):
-                raise PDFEngineError(f"頁碼索引超出範圍：{page_index}")
-            page = doc[page_index]
+    def _render_from_handle(fh: Any, pw: Optional[str]) -> Image.Image:
+        with _PDFIUM_LOCK:
+            doc = None
             try:
-                bitmap = page.render(scale=scale, rotation=int(extra_rotation) % 360)
-                pil_img = bitmap.to_pil()
+                doc = pdfium.PdfDocument(fh, password=pw or None)
+            except pdfium.PdfiumError as exc:
+                if "password" in str(exc).lower():
+                    raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
+                raise
+
+            try:
+                if page_index < 0 or page_index >= len(doc):
+                    raise PDFEngineError(f"頁碼索引超出範圍：{page_index}")
+                page = doc[page_index]
+                try:
+                    bitmap = page.render(scale=scale, rotation=int(extra_rotation) % 360)
+                    try:
+                        return bitmap.to_pil().copy()
+                    finally:
+                        bitmap.close()
+                finally:
+                    page.close()
             finally:
-                page.close()
-        finally:
-            if doc is not None:
-                doc.close()
+                if doc is not None:
+                    doc.close()
+
+    try:
+        with open(p, "rb") as fh:
+            pil_img = _render_from_handle(fh, password)
+    except (PasswordRequiredError, PDFEngineError):
+        raise
+    except pdfium.PdfiumError as exc:
+        # Fallback for partially damaged PDFs: repair transiently via pikepdf without modifying source.
+        try:
+            with tempfile.TemporaryFile() as tmp:
+                with _open_pikepdf(p, password=password) as repaired:
+                    repaired.save(tmp)
+                tmp.seek(0)
+                pil_img = _render_from_handle(tmp, None)
+        except (PasswordRequiredError, PDFEngineError):
+            raise
+        except Exception as repair_exc:
+            raise PDFEngineError("無法顯示此 PDF 頁面：檔案內容損壞或格式不受支援。") from repair_exc
 
     buf = io.BytesIO()
     pil_img.save(buf, format="PNG", optimize=False)
@@ -276,9 +380,9 @@ def render_page_png(
 
 def render_batch_preview(source, index: int, *, thumbnail: bool = False) -> tuple[bytes, float, float]:
     """Render one visible page without loading the entire document into Python."""
-    with _PDFIUM_LOCK:
-        try:
-            with pdfium.PdfDocument(source) as doc:
+    def _render_once(src_obj) -> tuple[Image.Image, float, float]:
+        with _PDFIUM_LOCK:
+            with pdfium.PdfDocument(src_obj) as doc:
                 if not 0 <= index < len(doc):
                     raise PDFEngineError("預覽頁碼超出範圍。")
                 page = doc[index]
@@ -289,12 +393,31 @@ def render_batch_preview(source, index: int, *, thumbnail: bool = False) -> tupl
                     scale = min(4.0, (112 if thumbnail else 2200) / max(w, h))
                     bitmap = page.render(scale=scale)
                     try:
-                        image = bitmap.to_pil().copy()
+                        return bitmap.to_pil().copy(), w, h
                     finally:
                         bitmap.close()
                 finally:
                     page.close()
-        except pdfium.PdfiumError as exc:
+
+    try:
+        if isinstance(source, (str, Path)):
+            with open(source, "rb") as fh:
+                image, w, h = _render_once(fh)
+        else:
+            image, w, h = _render_once(source)
+    except PDFEngineError:
+        raise
+    except pdfium.PdfiumError as exc:
+        if isinstance(source, (str, Path)):
+            try:
+                with tempfile.TemporaryFile() as tmp:
+                    with _open_pikepdf(source) as repaired:
+                        repaired.save(tmp)
+                    tmp.seek(0)
+                    image, w, h = _render_once(tmp)
+            except Exception:
+                raise PDFEngineError("無法預覽這份 PDF，請確認檔案完整且未加密。") from exc
+        else:
             raise PDFEngineError("無法預覽這份 PDF，請確認檔案完整且未加密。") from exc
     buf = io.BytesIO()
     image.save(buf, format="PNG")
@@ -315,7 +438,7 @@ def image_to_pdf_bytes(image_path: str | Path, page_mode: str = "a4") -> bytes:
     """Convert an image (including multi-frame TIFF) to PDF bytes."""
     p = Path(image_path)
     if not p.is_file():
-        raise PDFEngineError(f"找不到圖片檔案：{p}")
+        raise PDFEngineError(f"找不到圖片檔案：{p.name}")
 
     frames: list[Image.Image] = []
     try:
@@ -333,38 +456,45 @@ def image_to_pdf_bytes(image_path: str | Path, page_mode: str = "a4") -> bytes:
                     frame = frame.convert("RGB")
                 frames.append(frame)
     except Exception as exc:
-        raise PDFEngineError(f"讀取圖片 {p.name} 失敗：{exc}") from exc
+        raise PDFEngineError(f"無法讀取圖片「{p.name}」：格式不支援或檔案已損壞。") from exc
 
     if not frames:
         raise PDFEngineError(f"圖片 {p.name} 沒有有效畫面。")
 
-    if page_mode == "fit":
-        buf = io.BytesIO()
-        frames[0].save(buf, format="PDF", resolution=150.0, save_all=True, append_images=frames[1:])
-        return buf.getvalue()
+    try:
+        if page_mode == "fit":
+            buf = io.BytesIO()
+            frames[0].save(buf, format="PDF", resolution=150.0, save_all=True, append_images=frames[1:])
+            return buf.getvalue()
 
-    # Standard A4 page mode with generous margins and automatic portrait/landscape match
-    buf = io.BytesIO()
-    c = rl_canvas.Canvas(buf)
-    margin = 24.0
-    for frame in frames:
-        iw, ih = frame.size
-        page_w, page_h = (A4[1], A4[0]) if iw > ih else (A4[0], A4[1])
-        c.setPageSize((page_w, page_h))
-        avail_w = page_w - 2 * margin
-        avail_h = page_h - 2 * margin
-        ratio = min(avail_w / iw, avail_h / ih)
-        draw_w = iw * ratio
-        draw_h = ih * ratio
-        x = (page_w - draw_w) / 2.0
-        y = (page_h - draw_h) / 2.0
-        img_buf = io.BytesIO()
-        frame.save(img_buf, format="JPEG", quality=92)
-        img_buf.seek(0)
-        c.drawImage(ImageReader(img_buf), x, y, width=draw_w, height=draw_h)
-        c.showPage()
-    c.save()
-    return buf.getvalue()
+        # Standard A4 page mode with generous margins and automatic portrait/landscape match
+        buf = io.BytesIO()
+        c = rl_canvas.Canvas(buf)
+        margin = 24.0
+        for frame in frames:
+            iw, ih = frame.size
+            page_w, page_h = (A4[1], A4[0]) if iw > ih else (A4[0], A4[1])
+            c.setPageSize((page_w, page_h))
+            avail_w = page_w - 2 * margin
+            avail_h = page_h - 2 * margin
+            ratio = min(avail_w / iw, avail_h / ih)
+            draw_w = iw * ratio
+            draw_h = ih * ratio
+            x = (page_w - draw_w) / 2.0
+            y = (page_h - draw_h) / 2.0
+            img_buf = io.BytesIO()
+            frame.save(img_buf, format="JPEG", quality=92)
+            img_buf.seek(0)
+            c.drawImage(ImageReader(img_buf), x, y, width=draw_w, height=draw_h)
+            c.showPage()
+        c.save()
+        return buf.getvalue()
+    finally:
+        for frame in frames:
+            try:
+                frame.close()
+            except Exception:
+                pass
 
 
 def create_blank_pdf_bytes(width_pt: float = 595.28, height_pt: float = 841.89) -> bytes:
@@ -397,7 +527,7 @@ def merge_files(
     skip_errors: bool = False,
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
 ) -> dict[str, Any]:
-    """Merge PDFs, images, and Office documents into a single PDF."""
+    """Merge PDFs, images, and Office documents into a single PDF with bounded memory."""
     if not file_paths:
         raise PDFEngineError("請至少選擇一個要合併的檔案。")
 
@@ -408,7 +538,6 @@ def merge_files(
     results: list[MergeItemResult] = []
     bookmarks: list[dict[str, Any]] = []
     out_pdf = pikepdf.Pdf.new()
-    temp_pdfs: list[pikepdf.Pdf] = []
     total = len(file_paths)
 
     with tempfile.TemporaryDirectory(prefix="foldpdf_merge_") as tmp_dir:
@@ -426,7 +555,7 @@ def merge_files(
                     progress_cb(idx, total, custom_title)
 
                 if not src.is_file():
-                    err = f"找不到檔案：{src}"
+                    err = f"找不到檔案：{src.name}"
                     if skip_errors:
                         results.append(MergeItemResult(str(src), src.name, kind, 0, "error", err))
                         continue
@@ -444,25 +573,26 @@ def merge_files(
                     src_bookmarks: list[dict[str, Any]] = []
                     if kind == "pdf":
                         pw = pw_map.get(str(src), "")
-                        src_pdf = _open_pikepdf(src, password=pw)
-                        temp_pdfs.append(src_pdf)
-                        if add_bookmarks:
-                            src_bookmarks = _extract_bookmarks(src_pdf)
-                        added = len(src_pdf.pages)
-                        out_pdf.pages.extend(src_pdf.pages)
+                        with _open_pikepdf(src, password=pw) as src_pdf:
+                            if add_bookmarks:
+                                src_bookmarks = _extract_bookmarks(src_pdf)
+                            added = len(src_pdf.pages)
+                            out_pdf.pages.extend(src_pdf.pages)
                     elif kind == "image":
                         pdf_bytes = image_to_pdf_bytes(src, page_mode=image_page_mode)
-                        src_pdf = pikepdf.open(io.BytesIO(pdf_bytes))
-                        temp_pdfs.append(src_pdf)
-                        added = len(src_pdf.pages)
-                        out_pdf.pages.extend(src_pdf.pages)
+                        with pikepdf.open(io.BytesIO(pdf_bytes)) as src_pdf:
+                            added = len(src_pdf.pages)
+                            out_pdf.pages.extend(src_pdf.pages)
+                        del pdf_bytes
                     elif kind == "office":
                         converted = tmp_root / f"office_{idx:04d}.pdf"
-                        convert_office_to_pdf(src, converted)
-                        src_pdf = _open_pikepdf(converted)
-                        temp_pdfs.append(src_pdf)
-                        added = len(src_pdf.pages)
-                        out_pdf.pages.extend(src_pdf.pages)
+                        try:
+                            convert_office_to_pdf(src, converted)
+                            with _open_pikepdf(converted) as src_pdf:
+                                added = len(src_pdf.pages)
+                                out_pdf.pages.extend(src_pdf.pages)
+                        finally:
+                            converted.unlink(missing_ok=True)
                     else:
                         added = 0
 
@@ -492,12 +622,8 @@ def merge_files(
 
             out_pdf.save(str(out_path))
         finally:
-            for pdf_obj in temp_pdfs:
-                try:
-                    pdf_obj.close()
-                except Exception:
-                    pass
             out_pdf.close()
+            gc.collect()
 
     return {
         "output_path": str(out_path),
@@ -1315,18 +1441,20 @@ def _rasterize_pdf_to_compressed(
     """Re-render every page to JPEG-backed PDF pages for stubborn heavy scans/vectors."""
     target_dpi = max(72, min(int(dpi or 120), 300))
     scale = target_dpi / 72.0
-    pdf_bytes = input_path.read_bytes()
 
     rendered_pages: list[tuple[float, float, bytes]] = []
-    with _PDFIUM_LOCK:
-        doc = pdfium.PdfDocument(pdf_bytes, password=password or None)
+    with _PDFIUM_LOCK, open(input_path, "rb") as fh:
+        doc = pdfium.PdfDocument(fh, password=password or None)
         try:
             for idx in range(len(doc)):
                 page = doc[idx]
                 try:
                     w_pt, h_pt = page.get_size()
                     bitmap = page.render(scale=scale)
-                    pil_img = bitmap.to_pil()
+                    try:
+                        pil_img = bitmap.to_pil().copy()
+                    finally:
+                        bitmap.close()
                 finally:
                     page.close()
                 img_conv = pil_img.convert("L") if grayscale else pil_img.convert("RGB")
@@ -1595,14 +1723,13 @@ def pdf_to_images(
     out_dir.mkdir(parents=True, exist_ok=True)
     created: list[Path] = []
 
-    pdf_bytes = Path(input_path).read_bytes()
-    with _PDFIUM_LOCK:
+    with _PDFIUM_LOCK, open(input_path, "rb") as fh:
         try:
-            doc = pdfium.PdfDocument(pdf_bytes, password=password or None)
+            doc = pdfium.PdfDocument(fh, password=password or None)
         except pdfium.PdfiumError as exc:
             if "password" in str(exc).lower():
                 raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
-            raise PDFEngineError(f"無法讀取 PDF：{exc}") from exc
+            raise PDFEngineError("無法讀取此 PDF 檔案：檔案可能已損壞或格式無效。") from exc
 
         try:
             total = len(doc)
@@ -1615,7 +1742,10 @@ def pdf_to_images(
                 page = doc[idx]
                 try:
                     bitmap = page.render(scale=scale)
-                    pil_img = bitmap.to_pil()
+                    try:
+                        pil_img = bitmap.to_pil().copy()
+                    finally:
+                        bitmap.close()
                 finally:
                     page.close()
 

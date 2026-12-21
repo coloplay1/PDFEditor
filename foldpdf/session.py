@@ -21,6 +21,7 @@ from .pdf_engine import (
     PDFEngineError,
     assemble_document,
     classify_file,
+    ensure_pdfium_readable,
     image_to_pdf_bytes,
     inspect_pdf,
     natural_sort_key,
@@ -276,6 +277,7 @@ class DocumentSession:
         src_id = uuid.uuid4().hex[:10]
         local_copy = self.work_dir / f"src_{src_id}.pdf"
         kind = classify_file(path)
+        repaired = False
         try:
             if kind == "pdf":
                 shutil.copyfile(path, local_copy)
@@ -286,6 +288,10 @@ class DocumentSession:
             else:
                 raise PDFEngineError(f"不支援開啟此檔案格式：{path.suffix or '(無副檔名)'}")
             info = inspect_pdf(local_copy, password=password)
+            if kind == "pdf" and info.get("page_count", 0) > 0:
+                repaired = ensure_pdfium_readable(local_copy, password=password)
+                if repaired:
+                    info["size_bytes"] = local_copy.stat().st_size
         except Exception:
             local_copy.unlink(missing_ok=True)
             raise
@@ -293,14 +299,14 @@ class DocumentSession:
             self._clear_doc_state()
         self.private_source |= bool(info.get("is_encrypted") or password)
         self.sources[src_id] = local_copy
-        if password:
+        if password and not repaired:
             self.source_passwords[src_id] = password
         return src_id, info
 
     def open_path(self, path: str | Path, password: str = "", display_name: Optional[str] = None) -> dict[str, Any]:
         p = Path(path)
         if not p.is_file():
-            raise PDFEngineError(f"找不到檔案：{p}")
+            raise PDFEngineError(f"找不到檔案：{display_name or p.name}")
         with self._lock:
             stamp = self.file_stamp(p) if not display_name else None
             tmp_id, info = self._register_source_pdf(p, password=password, replace=True)
