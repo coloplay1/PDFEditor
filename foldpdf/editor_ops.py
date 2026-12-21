@@ -471,8 +471,11 @@ def reader_text(path, index, password, rotation):
             try:
                 textpage = page.get_textpage()
                 try:
+                    left, bottom, right, top = page.get_bbox()
                     return {"blocks": _visual_lines(textpage, page, reader=True),
-                            "rotation": (page.get_rotation() + rotation) % 360}
+                            "rotation": (page.get_rotation() + rotation) % 360,
+                            "page_width": max(1.0, float(right - left)),
+                            "page_height": max(1.0, float(top - bottom))}
                 finally:
                     textpage.close()
             finally:

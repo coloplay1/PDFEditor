@@ -277,6 +277,21 @@ class FoldPDFAppState:
         mark_dirty: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
+            if not display_name and not mark_dirty:
+                target_key = os.path.normcase(os.path.abspath(str(path)))
+                for tid, sess in self.tabs.items():
+                    if sess.private_source or not sess.origin_path:
+                        continue
+                    if not sess.tab_summary()["page_count"]:
+                        continue
+                    if os.path.normcase(os.path.abspath(str(sess.origin_path))) == target_key:
+                        self._activate_tab(tid)
+                        self.workspace.remember(path)
+                        st = sess.get_state()
+                        st["resume_page"] = self.resume_page(sess)
+                        st["resume_view"] = self.resume_view(sess)
+                        st["already_open"] = True
+                        return st
             cur = self.session
             if not cur.tab_summary()["page_count"]:
                 st = cur.open_path(path, password=password, display_name=display_name)
@@ -924,9 +939,20 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                                 ws.reading_page(target.origin_path, number, body.get("view"))
                 return {"ok": True}
             if path == "/api/workspace/recent":
+                target_path = None
                 if body:
-                    ws.update_recent(body.get("action"), body.get("id"))
-                return {"recent": ws.recent_entries()}
+                    action = body.get("action")
+                    target_path = body.get("path")
+                    if action == "pin_path" and not target_path:
+                        with app._lock:
+                            cur = app.session
+                            if cur and not cur.private_source and cur.origin_path:
+                                target_path = str(cur.origin_path)
+                    ws.update_recent(action, body.get("id"), path=target_path)
+                res = {"recent": ws.recent_entries()}
+                if target_path:
+                    res["pinned"] = ws.is_pinned(target_path)
+                return res
             if path == "/api/workspace/recoveries":
                 return {"recoveries": ws.available()}
             if path == "/api/workspace/checkpoint":

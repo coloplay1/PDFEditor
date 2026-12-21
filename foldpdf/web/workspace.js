@@ -260,12 +260,23 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
         hubDrag.placeAfter = after;
       };
 
+      const moveHubGhost = (d, clientX, clientY) => {
+        if (!d?.ghost) return;
+        const x = Math.round(clientX - d.offsetX);
+        const y = Math.round(clientY - d.offsetY);
+        d.ghost.style.transform = `translate3d(${x}px, ${y}px, 0) scale(1.03)`;
+      };
+
       const endHubDrag = (commit) => {
         if (!hubDrag) return;
         const d = hubDrag;
         hubDrag = null;
         if (d.timer) clearTimeout(d.timer);
         clearHubDrop();
+        if (d.ghost) {
+          d.ghost.remove();
+          d.ghost = null;
+        }
         d.card.classList.remove("hub-card-dragging");
         hubGrid.classList.remove("hub-reordering");
         try {
@@ -292,6 +303,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
         if (!card || !hubGrid.contains(card)) return;
         const key = card.dataset.openDrawer || card.dataset.action;
         if (!key || !hubCards.has(key)) return;
+        const rect = card.getBoundingClientRect();
         const d = {
           card,
           key,
@@ -300,6 +312,11 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
           startY: ev.clientY,
           lastX: ev.clientX,
           lastY: ev.clientY,
+          offsetX: ev.clientX - rect.left,
+          offsetY: ev.clientY - rect.top,
+          width: rect.width,
+          height: rect.height,
+          ghost: null,
           active: false,
           targetKey: null,
           placeAfter: false,
@@ -310,6 +327,17 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
           d.active = true;
           card.classList.add("hub-card-dragging");
           hubGrid.classList.add("hub-reordering");
+          if (document.body && typeof card.cloneNode === "function") {
+            const ghost = card.cloneNode(true);
+            ghost.classList.remove("hub-card-dragging", "hub-drop-before", "hub-drop-after");
+            ghost.classList.add("hub-drag-ghost");
+            ghost.setAttribute("aria-hidden", "true");
+            ghost.style.width = `${Math.round(d.width)}px`;
+            ghost.style.height = `${Math.round(d.height)}px`;
+            document.body.appendChild(ghost);
+            d.ghost = ghost;
+            moveHubGhost(d, d.lastX, d.lastY);
+          }
           try { card.setPointerCapture?.(d.pointerId); } catch (_e) {}
           updateHubDropTarget(d.lastX, d.lastY);
         }, 220);
@@ -327,6 +355,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
           return;
         }
         ev.preventDefault();
+        moveHubGhost(hubDrag, ev.clientX, ev.clientY);
         updateHubDropTarget(ev.clientX, ev.clientY);
       });
 
@@ -357,33 +386,203 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
   }
 
   // Edit tool bar position: sleek horizontal top bar (default) or classic left vertical rail.
+  // Edit rail position (left default | right | top | bottom) + long-press/grip 4-edge drag-to-dock.
   const editRailEl = $("edit-rail");
   const editRailPosSel = $("select-edit-rail-pos");
+  const editDockOverlay = $("edit-dock-overlay");
+  const DOCK_LABELS = { left: "左側直排", right: "右側直排", top: "上方橫排", bottom: "下方橫排" };
+  let currentEditDock = "left";
+
   const applyEditRailPosition = (pos) => {
-    const mode = pos === "left" ? "left" : "top";
+    const mode = ["left", "right", "top", "bottom"].includes(pos) ? pos : "left";
+    currentEditDock = mode;
     if (editRailPosSel) editRailPosSel.value = mode;
     if (!editRailEl) return;
     const workspaceEl = document.querySelector?.(".workspace");
     if (!workspaceEl) return;
+    const shellEl = workspaceEl.parentElement;
+    const isHorizontal = mode === "top" || mode === "bottom";
+    editRailEl.classList.toggle("edit-rail-horizontal", isHorizontal);
+    editRailEl.classList.toggle("edit-rail-top", mode === "top");
+    editRailEl.classList.toggle("edit-rail-bottom", mode === "bottom");
+    editRailEl.classList.toggle("edit-rail-right", mode === "right");
     if (mode === "left") {
-      editRailEl.classList.remove("edit-rail-top");
-      if (editRailEl.parentElement !== workspaceEl) {
+      if (editRailEl.parentElement !== workspaceEl || workspaceEl.firstElementChild !== editRailEl) {
         workspaceEl.prepend(editRailEl);
       }
-    } else {
-      editRailEl.classList.add("edit-rail-top");
-      if (workspaceEl.parentElement && editRailEl.parentElement !== workspaceEl.parentElement) {
-        workspaceEl.parentElement.insertBefore(editRailEl, workspaceEl);
+    } else if (mode === "right") {
+      const rightToggle = $("btn-toggle-right");
+      if (rightToggle && rightToggle.parentElement === workspaceEl) {
+        workspaceEl.insertBefore(editRailEl, rightToggle);
+      } else {
+        workspaceEl.append(editRailEl);
+      }
+    } else if (mode === "top" && shellEl) {
+      shellEl.insertBefore(editRailEl, workspaceEl);
+    } else if (mode === "bottom" && shellEl) {
+      if (editDockOverlay && editDockOverlay.parentElement === shellEl) {
+        shellEl.insertBefore(editRailEl, editDockOverlay);
+      } else {
+        shellEl.append(editRailEl);
       }
     }
   };
-  applyEditRailPosition(prefs.editRailPosition || "top");
+  applyEditRailPosition(prefs.editRailPosition || "left");
+
+  const commitEditRailPosition = (mode) => {
+    const clean = ["left", "right", "top", "bottom"].includes(mode) ? mode : "left";
+    applyEditRailPosition(clean);
+    savePrefs({ editRailPosition: clean });
+    toast(`編輯工具列已停靠至${DOCK_LABELS[clean]}。`, "info");
+  };
+
   if (editRailPosSel?.addEventListener) {
     editRailPosSel.addEventListener("change", () => {
-      const mode = editRailPosSel.value === "left" ? "left" : "top";
-      applyEditRailPosition(mode);
-      savePrefs({ editRailPosition: mode });
-      toast(mode === "top" ? "編輯工具列已移至上方精簡列。" : "編輯工具列已切回左側直排。", "info");
+      commitEditRailPosition(editRailPosSel.value);
+    });
+  }
+
+  if (editRailEl?.addEventListener) {
+    const DOCK_HOLD_MS = 240;
+    let dockDrag = null;
+    let suppressRailClickUntil = 0;
+
+    const positionDockOverlay = () => {
+      if (!editDockOverlay) return null;
+      const ws = document.querySelector?.(".workspace");
+      const actionBar = document.querySelector?.(".actionbar");
+      if (!ws) return null;
+      const wsRect = ws.getBoundingClientRect();
+      const top = actionBar ? Math.round(actionBar.getBoundingClientRect().bottom) : Math.round(wsRect.top);
+      const bottom = Math.round(window.innerHeight);
+      const left = Math.round(wsRect.left);
+      const width = Math.max(200, Math.round(wsRect.width));
+      const height = Math.max(160, bottom - top);
+      editDockOverlay.style.top = `${top}px`;
+      editDockOverlay.style.left = `${left}px`;
+      editDockOverlay.style.width = `${width}px`;
+      editDockOverlay.style.height = `${height}px`;
+      return { top, left, width, height };
+    };
+
+    const pickDockEdge = (clientX, clientY, box) => {
+      if (!box) return currentEditDock;
+      const nx = Math.max(0, Math.min(1, (clientX - box.left) / box.width));
+      const ny = Math.max(0, Math.min(1, (clientY - box.top) / box.height));
+      const dists = [
+        ["left", nx],
+        ["right", 1 - nx],
+        ["top", ny],
+        ["bottom", 1 - ny],
+      ];
+      dists.sort((a, b) => a[1] - b[1]);
+      return dists[0][0];
+    };
+
+    const setHighlightedZone = (edge) => {
+      if (!editDockOverlay) return;
+      editDockOverlay.querySelectorAll(".edit-dock-zone").forEach((z) => {
+        z.classList.toggle("is-target", z.dataset.dock === edge);
+      });
+    };
+
+    const activateDockDrag = () => {
+      if (!dockDrag || dockDrag.active) return;
+      dockDrag.active = true;
+      try { editRailEl.setPointerCapture?.(dockDrag.pointerId); } catch (_) {}
+      dockDrag.box = positionDockOverlay();
+      dockDrag.target = pickDockEdge(dockDrag.curX, dockDrag.curY, dockDrag.box);
+      editRailEl.classList.toggle("edit-rail-dragging", true);
+      editDockOverlay?.classList.toggle("hidden", false);
+      setHighlightedZone(dockDrag.target);
+    };
+
+    const cleanupDockDrag = (commit) => {
+      if (!dockDrag) return;
+      const d = dockDrag;
+      dockDrag = null;
+      clearTimeout(d.timer);
+      try {
+        if (editRailEl.hasPointerCapture?.(d.pointerId)) {
+          editRailEl.releasePointerCapture(d.pointerId);
+        }
+      } catch (_) {}
+      editRailEl.classList.toggle("edit-rail-dragging", false);
+      editDockOverlay?.classList.toggle("hidden", true);
+      setHighlightedZone(null);
+      if (d.active) {
+        suppressRailClickUntil = Date.now() + 320;
+        if (commit && d.target && d.target !== currentEditDock) {
+          commitEditRailPosition(d.target);
+        }
+      }
+    };
+
+    editRailEl.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || dockDrag) return;
+      const onGrip = !!ev.target.closest?.(".edit-rail-grip");
+      dockDrag = {
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        curX: ev.clientX,
+        curY: ev.clientY,
+        onGrip,
+        active: false,
+        box: null,
+        target: currentEditDock,
+        timer: null,
+      };
+      if (onGrip) {
+        try { editRailEl.setPointerCapture?.(ev.pointerId); } catch (_) {}
+      } else {
+        dockDrag.timer = setTimeout(activateDockDrag, DOCK_HOLD_MS);
+      }
+    });
+
+    editRailEl.addEventListener("pointermove", (ev) => {
+      if (!dockDrag || ev.pointerId !== dockDrag.pointerId) return;
+      dockDrag.curX = ev.clientX;
+      dockDrag.curY = ev.clientY;
+      const moved = Math.hypot(ev.clientX - dockDrag.startX, ev.clientY - dockDrag.startY);
+      if (!dockDrag.active) {
+        if (dockDrag.onGrip && moved >= 6) {
+          activateDockDrag();
+        } else if (!dockDrag.onGrip && moved >= 10) {
+          cleanupDockDrag(false);
+        }
+        return;
+      }
+      ev.preventDefault();
+      const edge = pickDockEdge(ev.clientX, ev.clientY, dockDrag.box);
+      if (edge !== dockDrag.target) {
+        dockDrag.target = edge;
+        setHighlightedZone(edge);
+      }
+    });
+
+    editRailEl.addEventListener("pointerup", (ev) => {
+      if (!dockDrag || ev.pointerId !== dockDrag.pointerId) return;
+      cleanupDockDrag(true);
+    });
+
+    editRailEl.addEventListener("pointercancel", (ev) => {
+      if (!dockDrag || ev.pointerId !== dockDrag.pointerId) return;
+      cleanupDockDrag(false);
+    });
+
+    editRailEl.addEventListener("click", (ev) => {
+      if (Date.now() < suppressRailClickUntil) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    }, true);
+
+    window.addEventListener?.("keydown", (ev) => {
+      if (ev.key === "Escape" && dockDrag?.active) {
+        ev.preventDefault();
+        cleanupDockDrag(false);
+      }
     });
   }
 
@@ -589,9 +788,32 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     });
   }
 
+  const normPathKey = (p) => String(p || "").trim().replace(/\//g, "\\").toLowerCase();
+
+  function syncDocStarButton() {
+    const btn = $("btn-doc-star");
+    if (!btn || !btn.setAttribute) return;
+    const hasDoc = Boolean(state.doc?.has_document);
+    const origin = hasDoc && state.doc?.origin_path ? String(state.doc.origin_path) : "";
+    if (!origin) {
+      btn.disabled = true;
+      btn.classList.toggle("is-starred", false);
+      btn.setAttribute("aria-pressed", "false");
+      btn.title = hasDoc ? "請先儲存為本機檔案後即可加入星號" : "請先開啟本機檔案後即可加入星號";
+      return;
+    }
+    const key = normPathKey(origin);
+    const starred = homeRecentCache.some((r) => r.pinned && normPathKey(r.path) === key);
+    btn.disabled = false;
+    btn.classList.toggle("is-starred", starred);
+    btn.setAttribute("aria-pressed", starred ? "true" : "false");
+    btn.title = starred ? "已加入星號（點此取消釘選）" : "加入星號（釘選至首頁「已加星號」）";
+  }
+
   function recentList(rows) {
     homeRecentCache = Array.isArray(rows) ? rows : [];
     renderHomeRecentTable();
+    syncDocStarButton();
   }
 
   document.querySelectorAll?.("[data-home-filter]").forEach(btn => {
@@ -610,6 +832,18 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       const result = await send("recent", action ? { action, id } : {});
       recentList(result.recent);
     } catch (err) { report(err); }
+  }
+  const docStarBtn = $("btn-doc-star");
+  if (docStarBtn?.addEventListener) {
+    docStarBtn.addEventListener("click", async () => {
+      const origin = state.doc?.has_document && state.doc?.origin_path ? String(state.doc.origin_path) : "";
+      if (!origin) return toast("請先儲存為本機檔案後即可加入星號。", "info");
+      try {
+        const result = await send("recent", { action: "pin_path", path: origin });
+        recentList(result.recent);
+        toast(result.pinned ? "已加入星號，可於首頁「已加星號」快速開啟。" : "已取消此文件的星號釘選。", "success");
+      } catch (err) { report(err); }
+    });
   }
   $("clear-recent").onclick = () => {
     if (confirm("清除所有開啟紀錄，包含釘選項目？原始檔案會保留。")) recent("clear");
@@ -792,5 +1026,5 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
   layout();
   recent();
   recoveries();
-  return { recent, saveAll, savePrefs, requestExit, dirtyTabs, isExiting: () => exiting };
+  return { recent, saveAll, savePrefs, requestExit, dirtyTabs, isExiting: () => exiting, syncDocStarButton };
 };

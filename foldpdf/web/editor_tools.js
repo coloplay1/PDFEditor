@@ -928,7 +928,7 @@
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", String(active));
     });
-    $("status-tip").textContent = meta?.hint || "選擇左側工具開始編輯";
+    $("status-tip").textContent = "";
     host?.draftsChanged?.();
     syncFontFormatUI();
     renderHistory();

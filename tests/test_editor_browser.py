@@ -1343,8 +1343,13 @@ def test_recent_restores_collapsed_tool_rail(tmp_path, monkeypatch):
         c.drawString(44, 720, "Report " + str(i))
         c.showPage()
     c.save()
+    other = tmp_path / "other.pdf"
+    c2 = Canvas(str(other))
+    c2.drawString(44, 720, "Second Report")
+    c2.save()
     server = FoldPDFServer()
     ws = server.app_state.workspace
+    ws.remember(other)
     ws.remember(source)
     ws.reading_page(source, 2)
     ws.preferences({"rightOpen": False, "compact": True})
@@ -1356,7 +1361,7 @@ def test_recent_restores_collapsed_tool_rail(tmp_path, monkeypatch):
             loc = page.locator
             pane = loc("#right-pane")
             expect(pane).to_have_css("width", "0px")
-            loc("#recent-list .work-file").click()
+            loc("#recent-list .work-file", has_text="recent.pdf").click()
             expect(loc("#input-page-jump")).to_have_value("2")
             expect(pane).to_have_css("width", "54px")
             expect(loc("#btn-toggle-right")).to_have_attribute("aria-expanded", "true")
@@ -1367,13 +1372,19 @@ def test_recent_restores_collapsed_tool_rail(tmp_path, monkeypatch):
             page.fill("#tool-search-input", "missing tool")
             page.click("#btn-toggle-right")
             expect(pane).to_have_css("width", "0px")
+            # Re-opening the same already-open file switches to existing tab (still 1 tab) and restores right rail.
             page.click("#file-button")
             loc("#file-recent").click()
-            loc("#file-sub button").first.click()
-            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(2)
+            loc("#file-sub button", has_text="recent.pdf").click()
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(1)
             expect(pane).to_have_css("width", "212px")
             expect(loc("#tool-search-input")).to_have_value("")
             expect(loc('#tool-rail-list [data-open-drawer="merge"]')).to_be_visible()
+            # Opening a distinct recent file creates tab 2.
+            page.click("#file-button")
+            loc("#file-recent").click()
+            loc("#file-sub button", has_text="other.pdf").click()
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(2)
             browser.close()
     finally:
         server.stop()
@@ -2176,22 +2187,41 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome")
-            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page = browser.new_page(viewport={"width": 1280, "height": 840},
+                                    permissions=["clipboard-read", "clipboard-write"])
             page.set_default_timeout(9000)
             page.goto(server.start())
             loc = page.locator
             expect(loc("#splash-overlay")).to_be_hidden()
 
-            # 1. Page right-click menu removes right/left-rail duplicates but keeps Print and page actions.
+            # 1. Page right-click menu removes right/left-rail duplicates, keeps Print/page actions, and adds Copy Text.
             loc(".preview-canvas-wrap").first.click(button="right", position={"x": 100, "y": 100})
             menu = loc("#pdf-context-menu")
             expect(menu).to_be_visible()
             for removed in ("印章與簽核…", "改字…", "敏感資料永久塗黑…", "加入浮水印…", "加入頁碼與頁首頁尾…", "壓縮最佳化…"):
                 expect(menu.locator(".ctx-item").filter(has_text=removed)).to_have_count(0)
-            for kept in ("列印目前文件…", "向右旋轉 90°", "擷取第 1 頁至新分頁繼續編輯", "刪除第 1 頁"):
+            for kept in ("複製選取文字", "複製第 1 頁全部文字", "列印目前文件…", "向右旋轉 90°", "擷取第 1 頁至新分頁繼續編輯", "刪除第 1 頁"):
                 expect(menu.locator(".ctx-item").filter(has_text=kept)).to_have_count(1)
+            expect(menu.locator(".ctx-item").filter(has_text="複製選取文字")).to_be_disabled()
             page.keyboard.press("Escape")
             expect(menu).to_be_hidden()
+
+            # Selecting text in the reader text layer enables "複製選取文字" and copies it cleanly.
+            expect(loc(".reader-text span").first).to_have_text("Page One")
+            page.evaluate("""() => {
+                const span = document.querySelector('.reader-text span');
+                const range = document.createRange();
+                range.selectNodeContents(span);
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+            }""")
+            loc(".preview-canvas-wrap").first.click(button="right", position={"x": 100, "y": 100})
+            copy_btn = menu.locator(".ctx-item").filter(has_text="複製選取文字")
+            expect(copy_btn).to_be_enabled()
+            copy_btn.click()
+            expect(loc(".toast").filter(has_text="已複製選取文字")).to_be_visible()
+            assert page.evaluate("() => navigator.clipboard.readText()") == "Page One"
 
             # 2. Long-press directly on right tool rail to drag an item up and persist order across reload.
             def rail_keys():
@@ -2701,13 +2731,20 @@ def test_tools_hub_long_press_reorder_and_persistence(tmp_path, monkeypatch):
             cmp_box = compare_card.bounding_box()
             assert first_box and cmp_box
 
-            # Long-press (>220ms) compare card, drag onto left side of first card, and release.
+            # Long-press (>220ms) compare card, verify floating ghost card follows cursor, drag onto first card, and release.
             page.mouse.move(cmp_box["x"] + cmp_box["width"] / 2, cmp_box["y"] + cmp_box["height"] / 2)
             page.mouse.down()
             page.wait_for_timeout(300)
+            ghost = loc(".hub-drag-ghost")
+            expect(ghost).to_be_visible()
+            ghost_start = ghost.bounding_box()
             page.mouse.move(first_box["x"] + 16, first_box["y"] + first_box["height"] / 2, steps=8)
+            ghost_moved = ghost.bounding_box()
+            assert ghost_start and ghost_moved
+            assert abs(ghost_moved["x"] - ghost_start["x"]) > 40 or abs(ghost_moved["y"] - ghost_start["y"]) > 40
             with page.expect_response("**/api/workspace/settings"):
                 page.mouse.up()
+            expect(ghost).to_have_count(0)
 
             # Compare card is now first, right drawer did NOT accidentally open, and reset button appears.
             expect(loc("#tools-hub-grid .quick-card").first).to_have_attribute("data-open-drawer", "compare")
@@ -2789,44 +2826,101 @@ def test_window_wide_drop_on_bookmarks_and_top_edit_bar(tmp_path, monkeypatch):
             expect(loc("#bookmark-summary")).to_have_text("1")
             expect(loc("#bookmark-list .bookmark-item").first).to_contain_text("第一章")
 
-            # Verify default top horizontal edit bar geometry and zero clipped buttons.
+            # Verify default left vertical edit rail geometry and zero clipped buttons.
             expect(loc("#edit-rail")).to_be_visible()
-            top_geom = page.evaluate(
+            left_geom = page.evaluate(
+                """() => {
+                    const rail = document.getElementById('edit-rail');
+                    const r = rail.getBoundingClientRect();
+                    const btns = Array.from(rail.querySelectorAll('button'));
+                    return {
+                        isHoriz: rail.classList.contains('edit-rail-horizontal'),
+                        w: r.width,
+                        h: r.height,
+                        noClip: btns.every(b => b.scrollWidth <= b.clientWidth),
+                    };
+                }"""
+            )
+            assert not left_geom["isHoriz"] and left_geom["h"] > left_geom["w"] * 3 and left_geom["noClip"], left_geom
+
+            # Long-press on #edit-rail and drag to Bottom edge -> docks horizontally at bottom & persists.
+            rail_box = loc("#edit-rail").bounding_box()
+            assert rail_box
+            page.mouse.move(rail_box["x"] + rail_box["width"] / 2, rail_box["y"] + 80)
+            page.mouse.down()
+            page.wait_for_timeout(320)
+            expect(loc("#edit-dock-overlay")).to_be_visible()
+            page.mouse.move(640, 740, steps=8)
+            expect(loc('.edit-dock-zone[data-dock="bottom"]')).to_have_class(re.compile(r"is-target"))
+            with page.expect_response("**/api/workspace/settings"):
+                page.mouse.up()
+            expect(loc("#edit-dock-overlay")).to_be_hidden()
+            assert server.app_state.workspace.prefs.get("editRailPosition") == "bottom"
+            bot_geom = page.evaluate(
                 """() => {
                     const rail = document.getElementById('edit-rail');
                     const ws = document.querySelector('.workspace');
                     const rr = rail.getBoundingClientRect();
                     const wr = ws.getBoundingClientRect();
-                    const btns = Array.from(rail.querySelectorAll('button'));
                     return {
-                        isTopClass: rail.classList.contains('edit-rail-top'),
-                        railW: rr.width,
-                        railH: rr.height,
-                        aboveWs: rr.bottom <= wr.top + 2,
-                        noClip: btns.every(b => b.scrollWidth <= b.clientWidth),
+                        isBot: rail.classList.contains('edit-rail-bottom'),
+                        belowWs: rr.top >= wr.bottom - 2,
+                        w: rr.width,
+                        h: rr.height,
                     };
                 }"""
             )
-            assert top_geom["isTopClass"] and top_geom["aboveWs"] and top_geom["noClip"], top_geom
-            assert top_geom["railW"] > top_geom["railH"] * 5, top_geom
+            assert bot_geom["isBot"] and bot_geom["belowWs"] and bot_geom["w"] > bot_geom["h"] * 5, bot_geom
 
-            # Switch edit bar to left vertical rail in Settings and verify persistence across reload.
-            page.click("#btn-open-settings")
+            # Drag grip handle to Right edge -> docks vertically on the right side of the document.
+            grip_box = loc("#edit-rail-grip").bounding_box()
+            assert grip_box
+            page.mouse.move(grip_box["x"] + grip_box["width"] / 2, grip_box["y"] + grip_box["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(1180, 380, steps=10)
+            expect(loc('.edit-dock-zone[data-dock="right"]')).to_have_class(re.compile(r"is-target"))
             with page.expect_response("**/api/workspace/settings"):
-                loc("#select-edit-rail-pos").select_option("left")
-            left_geom = page.evaluate(
-                """() => {
-                    const r = document.getElementById('edit-rail').getBoundingClientRect();
-                    return { w: r.width, h: r.height, isTop: document.getElementById('edit-rail').classList.contains('edit-rail-top') };
-                }"""
-            )
-            assert not left_geom["isTop"] and left_geom["h"] > left_geom["w"] * 3, left_geom
-            assert server.app_state.workspace.prefs.get("editRailPosition") == "left"
+                page.mouse.up()
+            assert server.app_state.workspace.prefs.get("editRailPosition") == "right"
+            assert loc("#edit-rail").evaluate("el => el.classList.contains('edit-rail-right')")
 
+            # Reload confirms persisted right dock position and settings dropdown sync.
             page.reload()
             expect(loc("#splash-overlay")).to_be_hidden()
             expect(loc("#edit-rail")).to_be_visible()
-            assert not loc("#edit-rail").evaluate("el => el.classList.contains('edit-rail-top')")
+            assert loc("#edit-rail").evaluate("el => el.classList.contains('edit-rail-right')")
+            page.click("#btn-open-settings")
+            expect(loc("#select-edit-rail-pos")).to_have_value("right")
+
+            # Verify in-document star toggle + Home recent tab reuse (no duplicate tabs).
+            local_pdf = tmp_path / "starred-local.pdf"
+            c2 = Canvas(str(local_pdf), pagesize=(595, 842))
+            c2.drawString(50, 760, "Starred Document")
+            c2.save()
+            server.app_state.open_in_new_tab(local_pdf)
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(2)
+            expect(loc("#btn-doc-star")).to_be_enabled()
+            expect(loc("#btn-doc-star")).to_have_attribute("aria-pressed", "false")
+            with page.expect_response("**/api/workspace/recent"):
+                page.click("#btn-doc-star")
+            expect(loc("#btn-doc-star")).to_have_attribute("aria-pressed", "true")
+
+            # Go to Home -> Starred tab shows starred-local.pdf; clicking it reuses existing tab (count stays 2).
+            page.click("#tab-home")
+            expect(loc("#home-pinned-count")).to_have_text("1")
+            page.click('[data-home-filter="pinned"]')
+            expect(loc("#recent-list .work-file")).to_have_text("starred-local.pdf")
+            with page.expect_response("**/api/doc/open"):
+                loc("#recent-list .work-file").click()
+            expect(loc("#stage-reader")).to_be_visible()
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(2)
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("starred-local.pdf")
+            # Unstar directly from the open document.
+            with page.expect_response("**/api/workspace/recent"):
+                page.click("#btn-doc-star")
+            expect(loc("#btn-doc-star")).to_have_attribute("aria-pressed", "false")
             browser.close()
     finally:
         server.stop()

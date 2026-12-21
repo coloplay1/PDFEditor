@@ -52,16 +52,32 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
         left: rotate === 90 || rotate === 180 ? "100%" : "0",
         top: rotate >= 180 ? "100%" : "0", transform: "rotate(" + rotate + "deg)",
       });
+      const pageH = Number(data.page_height) || 0;
       const lines = data.blocks.map(b => {
         const el = document.createElement("span");
         el.textContent = b.text;
-        Object.assign(el.style, { left: percent(b.nx), top: percent(b.ny), fontSize: b.nh * height + "px" });
+        const boxH = b.nh * height;
+        const trueFontPx = pageH > 0 && b.font_size > 0 ? (b.font_size / pageH) * height : boxH;
+        const fontPx = Math.max(4, Math.min(boxH, trueFontPx));
+        let topPx = b.ny * height;
+        if (typeof b.baseline === "number" && b.baseline > 0 && fontPx < boxH * 0.98) {
+          const baselinePx = (b.ny + b.baseline) * height;
+          const idealTop = baselinePx - fontPx * 0.82;
+          topPx = Math.max(b.ny * height, Math.min(idealTop, (b.ny + b.nh) * height - fontPx * 0.8));
+        }
+        Object.assign(el.style, {
+          left: (b.nx * width) + "px",
+          top: topPx + "px",
+          fontSize: fontPx + "px",
+        });
         layer.append(el);
         return el;
       });
       const widths = lines.map(el => el.offsetWidth);
       lines.forEach((el, i) => {
-        el.style.transform = "scaleX(" + (data.blocks[i].nw * width / (widths[i] || 1)) + ")";
+        const targetW = data.blocks[i].nw * width;
+        const scale = targetW / (widths[i] || 1);
+        el.style.transform = `scaleX(${scale})`;
       });
     } catch {
       // A damaged text layer or a tab change must not prevent viewing the image.
