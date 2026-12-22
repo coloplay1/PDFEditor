@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-22（台灣）。前一版為 [v1.0.5](releases/RELEASE-1.0.5.md)，本次版本為 **[v1.0.6](releases/RELEASE-1.0.6.md)**。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-22（台灣）。前一版為 [v1.0.6](releases/RELEASE-1.0.6.md)，本次版本為 **[v1.0.7](releases/RELEASE-1.0.7.md)**。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.0.6) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.0.6 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.6) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.0.7) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.0.7 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.7) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -38,12 +38,14 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.2](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.2) 已由 [PR #34](https://github.com/coloplay1/PDFEditor/pull/34) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50825778838)。
 - [v1.0.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.3) 已由 [PR #35](https://github.com/coloplay1/PDFEditor/pull/35) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50831551873)。
 - [v1.0.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.4) 已由 [PR #36](https://github.com/coloplay1/PDFEditor/pull/36) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50911847329)。
-- [v1.0.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.5) 已由 [PR #37](https://github.com/coloplay1/PDFEditor/pull/37) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50935785181)。本輪推出 **[v1.0.6](releases/RELEASE-1.0.6.md)**。
+- [v1.0.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.5) 已由 [PR #37](https://github.com/coloplay1/PDFEditor/pull/37) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50935785181)。
+- [v1.0.6](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.6) 已由 [PR #38](https://github.com/coloplay1/PDFEditor/pull/38) 合併發布，三份下載檔案可公開下載，建置紀錄本輪未核對。本輪準備 **[v1.0.7](releases/RELEASE-1.0.7.md)**，已開 [PR #39](https://github.com/coloplay1/PDFEditor/pull/39)，使用者於 2026-12-22 試用多輪測試版後同意發布。發布與回下載驗證結果請看 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml)。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.0.6`：在 Chrome 風格分割檢視下連續按 `＋` 開新分頁，確認原本 `[ 左檔名 | 右檔名 ]` 配對膠囊穩穩留在原位且未被覆蓋、新分頁獨立開在後方，點膠囊可秒回原雙頁。
-2. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
+1. 在 Windows 實機驗收 `v1.0.7`：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
+2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
+3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 
 ## 程式位置與限制
 
@@ -59,6 +61,50 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 暫存與匯出 | `foldpdf/temp_cleanup.py`（`make_owned_temp_dir` 於前綴編碼 PID、`scan_orphan_temp_dirs`、`cleanup_orphan_temp_dirs`）於啟動背景與 `檔案 → 進階…` 回收已結束程序殘留的 FoldPDF 暫存目錄；`foldpdf/server.py` 的 `_file_tool` 用個別暫存目錄，`_send_file` 分段傳輸。下載成品與工具輸入分開保存，閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。 |
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v1.0.7 分割檢視操作對象、左右各自頁次與標題精簡
+
+- **操作對象**：`isRightPaneActive()` 是唯一判斷依據（分割中、焦點在右、且正在閱讀畫面）。檔案選單與其快捷鍵經 `file_menu.js` 的 `resolve()` 與 `rightPaneCommands()` 交給子視窗，搜尋／復原／翻頁鍵由 `forwardKeyToRightPane()` 轉送。子視窗按下的分頁類快捷鍵由 `forwardKeyToHost()` 轉回主視窗。
+- **左右各自頁次**：`.split-pane-bar` 與 `syncSplitPagers()`，分割時隱藏上方共用頁次。
+- **編輯工具併入頁次列**：`syncPaneTools()` 依欄寬切換 `.pane-tools`（≥560px 同列）與 `.is-roomy`（≥720px 直接顯示顏色）。`#word-format-bar`、`#editor-floating-bar` 只在焦點側顯示，子視窗由 `setActive()` 切換 `.is-pane-active`，`#wf-more` 收納其餘選項。過窄時退回獨立一列。
+- **✕ 關閉後保留分割**：`closeSplitPaneDoc()` 只清空該側。左側以 `/api/tabs/close` 的 `keep_slot` 原位清空，右側以 `state.splitRightVacant` 避免自動帶入其他分頁。頂部分頁的 ✕ 與 `Ctrl+W` 維持原行為（回到單頁）。
+- **拖入左側**：`openFileInLeftPane()` 以 `keep_active` 開檔後再換到左側，原左側文件留為一般分頁。
+- **儲存並關閉**：右側改由子視窗 `save()` 儲存後再關閉。
+- **標題**：原生視窗標題改為 `FoldPDF`，移除頁首 `.brand-mini`。
+- **測試**：`tests/organize_gestures.js` 自 v1.0.1 起因缺少 `localStorage`／`location` 而失敗，會讓 `test.yml` 停在語法檢查步驟，已補上。新增 `test_split_commands_follow_the_document_in_use`、`test_split_panes_have_own_pages_and_close_without_unsplitting`、`test_close_tab_keep_slot_leaves_active_side_empty` 與標題測試。
+- **右側文件的工具面板**：`DOCUMENT_TOOLS` 列出單一文件工具。焦點在右時 `openRightTools()` 改由子視窗顯示自己的 `#right-pane`，位置與主面板重疊（`--tools-w`），切換焦點由 `handOverTools()` 交接，版面不位移。合併、批次、比對與設定固定留在主視窗。新增單一文件工具時要加入這個清單。
+- **印章／簽名／圖片**：`Editor.placement()` 與 `mirrorMode()` 讓備妥的內容在兩側都能放置。
+- **組織頁面上下並列**：`syncSplitView()` 切換 `.split-organize`，上半為 `#stage-organize`，下半為子視窗的組織頁面。
+- **右側留在背景**：`parkSplitPane()` 離開配對時保留子視窗與尺寸，`resume()` 比對 revision 與草稿後直接沿用，不符才重新讀取。配對消失時由 `renderDocTabs()` 釋放，省記憶體模式不保留。`onChildUpdate` 只更新右側自己的分頁資料。
+- **分割配對**：`switchDocTab()` 遇到已收起的配對成員會呼叫 `restoreSplitPair()`，只有逐份處理的工作才用 `solo`。分頁順序與分組統一由 `tabGroups()` 提供。
+- **全部儲存**：`saveTab()` 會讓右側文件由子視窗儲存，`rememberTabView()` 在完成後恢復原畫面。
+- **取代空白檔**：`DocumentSession.is_untouched_blank()` 與前端 `untouchedBlank()` 都成立時，`_place_session()` 在原分頁開檔並保留分頁編號與位置。檔案總管開檔由輪詢的 `blank` 參數回報目前是否為未使用的空白檔。
+- **離開工具**：`endToolMode()` 依 `TOOL_MODES` 結束蓋章／簽名／圖片／塗黑。切換左右側的交接不會結束模式。
+- **工具面板寬度與精簡**：清單與面板共用 `rightRailWidth`（230–480），只有批次中心使用 `rightDrawerWidth`。長說明加上 `.drawer-help` 就會自動收進「ⓘ」，少用設定放在 `details.drawer-more`。
+- **組織頁面分隔線**：`#split-org-divider` 調整 `--organize-top`（20–80），可用滑鼠、方向鍵或點兩下重設。
+- **開新分頁的結果**：右側抽取頁面或 OCR 產生的新分頁由 `openResultTab()` 在主視窗開啟。後端 OCR 改以 `X-FoldPDF-Tab` 判斷來源分頁，修正右側 OCR 必定失敗的問題。
+- **縮圖與書籤跟著操作側**：子視窗載入後由 `hostPagePanel()` 把自己的 `#left-pane` 移到主視窗（`.hosted`），事件仍由子視窗處理，`syncPagePanel()` 依焦點切換顯示。子視窗的 `$()` 會到移出的面板內找元素，新增面板內的查詢請用 `$()` 或 `pagePanel`，不要用 `document.querySelector`。快捷選單由主視窗的 `showContextMenu()` 顯示。
+- **從右側拖曳縮圖到分頁**：`draggedPages()` 會讀取子視窗的拖曳資料，`/api/tabs/copy_pages` 改以 `expected_tab_id` 對應的文件為來源。
+- **重新開啟已關閉分頁**：以 `replace_blank: false` 固定新增分頁，不取代空白檔。
+- **首頁與工具頁**：首頁只放開檔與檔案清單，工具入口只有右側工具列與「工具」頁，不要再加重複捷徑。兩頁以 CSS 隱藏文件工具列與左側面板，「工具」頁在沒有開啟工具時隱藏右側工具列。
+- **大尺寸頁面**：手動縮放範圍 10–220%，「適合」模式下限 2%（`computeEffectiveZoom()` 的 `fit`），`workspace.py` 的閱讀位置範圍同步放寬。
+- **開檔補上空側**：右側空著時作用分頁改變，`syncTabsFromPayload()` 會記下 `vacantSplit`，`showOpenedDocument()` 再以 `restoreSplitPair()` 把新文件放到右側。`applyDocState()` 會清除記號，避免 `＋` 等其他操作誤用。
+- **分割空側的分頁**：不在分割畫面時，點 `.is-placeholder` 只回到分割；已在分割畫面才開啟選檔。
+- **轉灰階／黑白**：`foldpdf/mono_ops.py`。灰階由 `_GrayRewriter` 改寫內容串流、圖片、漸層、特別色、註解與表單顏色，轉換後逐頁檢查，仍有顏色或明暗差異過大的頁面才以 300 DPI 重畫。黑白一律以 600 DPI 繪製，`_cut_map()` 依色塊內文字的深淺決定底色，避免文字消失，並以 `_text_only()` 在圖片下方保留可搜尋的文字。低於 `COARSE_DPI`（190）的圖片另以 300 DPI、16 階平滑邊緣疊在上層（`_page_to_black_white()`），其餘文字仍為 600 DPI 1 位元。
+- **拖曳資料夾**：`collectDroppedFiles()` 必須在 drop 事件內同步取得 entry，再逐層讀取。批次大量檔案以每 24 MB 分段上傳。
+- **批次預覽**：`mono` 由 `/api/batch/preview?mono=…` 實際轉換該頁，不用 CSS 濾鏡模擬。縮放以 `offsetWidth` 計算，避免捲軸反覆出現與消失造成晃動。
+- **批次子資料夾**：佇列項目的 `subfolder` 是相對於所選資料夾的路徑，經 `_clean_subfolder()` 清理後用於輸出位置。`output_name` 是相對輸出根目錄的路徑，也是 ZIP 內的名稱。
+- **批次存到資料夾**：`/api/batch/save_folder` 由 `save_results()` 把結果 ZIP 解到所選位置下的新資料夾，同名時加編號，不覆寫既有檔案。只有桌面版（有原生對話框）顯示。使用者曾回報 ZIP 解壓後子資料夾仍像壓縮檔，之後重新解壓確認正常。
+- **右側空白檔取代**：`openFileInSplitPane()` 會先等右側回報 `splitChildState`（最多 2 秒），否則剛切換文件就拖入檔案會多開一個分頁。
+- **轉換進度**：`convert_pdf_to_mono(progress=…)` 回報完成比例。灰階分改寫與檢查兩輪，各佔一半。單檔以 `progress_id` 輪詢 `/api/tool_progress`，批次寫入作業的 `current_page`／`percent`。
+- **批次圖片與勾選**：批次項目新增 `kind`，圖片與 `mono` 以外的步驟搭配時先轉成 PDF。前端以 `bState.skipped` 記錄未勾選項目，經 `item_ids` 送出。壓縮會略過 1 位元圖片。
+- **首頁空白分割**：`openBlankSplit()` 先呼叫 `/api/tabs/empty_slot` 取得空的左側，再以 `blank` 開啟分割，不帶入既有分頁。已有配對時改為回到該配對。
+- **恢復各半**：`#btn-split-even`、`#btn-split-even-menu`、`#btn-org-even` 與點兩下分隔線，比例為 50 時隱藏或停用。
+- **縮放**：`setZoom()` 是唯一入口（`in`／`out`／百分比／`fit-*`），`#zoom-control` 由 `syncZoomControl()` 依焦點側同步，非固定比例以 `data-exact` 選項插入選單。右側經 `exec("zoom")` 交給子視窗。曾試過左右各一條拉條，因會擠壓同列的編輯工具，依使用者意見改回上方單一拉條。
+- **未儲存圓點**：`syncEditControls()` 以 `data-tab-id` 找目前文件的 `.dirty-dot`（分割的半邊沒有 `.active`），顏色與 `#status-save.unsaved` 一致。
+- **手冊截圖**：`capture_manual_screenshots.py` 改設 `XDG_CACHE_HOME`，在 Linux 上也不會混入既有的最近開啟紀錄。
+- **驗證**：完整測試 189 項通過（Linux、Chrome）。
+- **待處理**：「組織頁面」中兩份文件的頁面不能互相拖曳。`test_dual_pane_split_live_editing` 的偶發失敗已確認是測試點到先載入的第 2 頁，已改為指定第 1 頁。Windows 實機尚未驗收。
 
 ## v1.0.6 分割檢視按 `＋` 開新分頁與膠囊定位修正
 

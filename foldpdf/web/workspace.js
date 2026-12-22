@@ -1,6 +1,17 @@
 /* Local workspace controls. Server-owned data persists across loopback ports. */
 window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openRecent,
-  applyDocState, filterToolRail, saveCurrentDocument, switchDocTab, isBusy }) {
+  applyDocState, filterToolRail, saveCurrentDocument, switchDocTab, isBusy,
+  saveTab = async id => {
+    if (state.activeTabId !== id) await switchDocTab(id);
+    return state.activeTabId === id && saveCurrentDocument();
+  },
+  rememberTabView = () => {
+    const original = state.activeTabId;
+    return async () => {
+      if (state.activeTabId !== original && state.tabs.some(t => t.tab_id === original)) await switchDocTab(original);
+    };
+  },
+  hasSplitChanges = () => false }) {
   const $ = id => document.getElementById(id);
   const send = (name, payload) => apiPost("/api/workspace/" + name, payload);
   const report = err => toast(err.message, "error");
@@ -939,7 +950,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     };
   }
 
-  const dirtyTabs = () => state.tabs.filter(t => t.dirty || Editor.pending(t.tab_id).total);
+  const dirtyTabs = () => state.tabs.filter(t => t.dirty || Editor.pending(t.tab_id).total || hasSplitChanges(t.tab_id));
   const dialog = $("exit-dialog");
   let showing = false, closingTabs = false, bulkSaving = false;
   const normalHint = $("exit-hint").textContent;
@@ -949,17 +960,14 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
   async function saveAll(except = null) {
     if (bulkSaving || isBusy()) return false;
     Editor.finishInline();
-    const original = state.activeTabId;
+    const restoreView = rememberTabView();
     const changed = dirtyTabs().filter(t => t.tab_id !== except);
     bulkSaving = true;
     try {
       for (const { tab_id: id } of changed) {
-        if (state.activeTabId !== id) await switchDocTab(id);
-        if (state.activeTabId !== id || !await saveCurrentDocument()) return false;
+        if (!await saveTab(id)) return false;
       }
-      if (state.activeTabId !== original && state.tabs.some(t => t.tab_id === original)) {
-        await switchDocTab(original);
-      }
+      await restoreView();
       if (!showing) toast(changed.length ? "已儲存 " + changed.length + " 份文件。" : "沒有待儲存的變更。");
       return true;
     } finally { bulkSaving = false; }

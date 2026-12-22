@@ -350,7 +350,11 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         win = window_ref.get("win")
         if not win:
             return None
-        file_types = ("PDF 檔案 (*.pdf)", "所有檔案 (*.*)")
+        file_types = (
+            "PDF 與圖片 (*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.webp)",
+            "PDF 檔案 (*.pdf)",
+            "圖片檔案 (*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.webp)",
+        )
         return win.create_file_dialog(dlg_open, allow_multiple=True, file_types=file_types)
 
     def open_folder_dialog():
@@ -404,7 +408,7 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
     app_state.on_activate_window = activate_window
 
     win = webview.create_window(
-        f"{APP_NAME} v{APP_VERSION}",
+        APP_NAME,
         url=url,
         width=1320,
         height=860,

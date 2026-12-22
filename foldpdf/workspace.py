@@ -47,7 +47,7 @@ def _preferences(data):
         clean["historyLimit"] = data["historyLimit"]
     if data.get("editRailPosition") in ("left", "right", "top", "bottom"):
         clean["editRailPosition"] = data["editRailPosition"]
-    for key, low, high in (("railWidth", 150, 360), ("drawerWidth", 260, 560)):
+    for key, low, high in (("railWidth", 230, 480), ("drawerWidth", 260, 560)):
         if type(data.get(key)) is int:
             clean[key] = max(low, min(high, data[key]))
     for key in ("order", "hidden", "favorites", "hubOrder"):
@@ -61,7 +61,7 @@ def _reading_view(view):
     if not isinstance(view, dict) or view.get("mode") not in ("custom", "fit-page", "fit-width"):
         return None
     clean = {"mode": view["mode"]}
-    for key, low, high in (("zoom", .4, 2.2), ("x", 0, 1), ("y", -1, 1)):
+    for key, low, high in (("zoom", .02, 2.2), ("x", 0, 1), ("y", -1, 1)):
         value = view.get(key)
         if type(value) not in (int, float) or not low <= value <= high:
             return None
@@ -266,7 +266,7 @@ class Workspace:
 
     def batch_presets(self, data=None):
         """Persist up to 20 reusable batch processing presets without ever saving passwords."""
-        valid_ops = {"unlock", "resize", "watermark", "header_footer", "compress", "protect", "to_images"}
+        valid_ops = {"unlock", "resize", "watermark", "header_footer", "mono", "compress", "protect", "to_images"}
         secret_keys = {"password", "user_password", "owner_password"}
 
         def _sanitize_preset(raw):
@@ -278,7 +278,7 @@ class Workspace:
                 return None
             clean_steps = []
             seen = set()
-            for entry in steps_in[:7]:
+            for entry in steps_in[:8]:
                 if not isinstance(entry, dict):
                     continue
                 op = str(entry.get("operation") or "").strip()

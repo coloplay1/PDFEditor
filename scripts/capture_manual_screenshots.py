@@ -299,7 +299,7 @@ def capture_all() -> list[Path]:
         protect_pdf(quote_v1, locked_pdf, user_password="demo")
 
         # Isolated workspace dir so screenshots never expose local user history
-        os.environ["XDG_DATA_HOME"] = str(tmp_dir / "xdg_data")
+        os.environ["XDG_CACHE_HOME"] = str(tmp_dir / "xdg_cache")
         os.environ["LOCALAPPDATA"] = str(tmp_dir / "local_appdata")
         server = FoldPDFServer()
         app = server.app_state
@@ -380,7 +380,7 @@ def capture_all() -> list[Path]:
                     [
                         {"num": 1, "box": _box(page, "#edit-rail"), "pos": "bottom-right"},
                         {"num": 2, "box": _box(page, "#left-pane"), "pos": "top-right"},
-                        {"num": 3, "box": _box(page, "#zoom-select") or _box(page, "#page-num-input"), "pos": "bottom-left"},
+                        {"num": 3, "box": _box(page, "#zoom-control"), "pos": "bottom-left"},
                         {"num": 4, "box": _box(page, "#tool-rail-list"), "pos": "top-left"},
                     ],
                     scale=1.5,

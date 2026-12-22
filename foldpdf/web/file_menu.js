@@ -1,7 +1,7 @@
 /* Desktop File menu and snapshot-based print preview. */
 window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, workspace, applyDocState,
   openNativeOrBrowserFile, openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab,
-  reopenTab, canReopen, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions }) {
+  reopenTab, canReopen, rightPaneCommands, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions }) {
   const $ = id => document.getElementById(id);
   const trigger = $("file-button"), menu = $("file-menu"), sub = $("file-sub");
   const hasDoc = () => state.doc.has_document;
@@ -145,6 +145,18 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     ["close-all", "關閉所有文件", "Ctrl+Shift+W", () => workspace.requestExit(true), hasDoc],
     ["exit", "結束 FoldPDF", "Alt+F4", () => workspace.requestExit(), () => BOOT.nativeExit],
   ];
+  const wordEntry = ["word", "Word 文件（.docx）", "", openWord, hasDoc];
+  const documentCommands = new Set(["save", "save-as", "print", "print-advanced", "info", "reveal", "word", "close"]);
+  // In split view a focused right pane receives document commands. Everything else stays with this window.
+  function resolve(entry) {
+    const right = rightPaneCommands?.();
+    if (!right) return entry;
+    const [id, title, shortcut] = entry;
+    if (id === "export") return [id, title, shortcut, null, () => right.can("word")];
+    if (!documentCommands.has(id)) return entry;
+    return [id, title, shortcut, () => right.run(id), () => right.can(id)];
+  }
+  const commandById = id => id === "word" ? wordEntry : entries.find(row => row?.[0] === id);
   let parentItem = null;
   function hideSub() {
     sub.hidden = true;
@@ -157,14 +169,15 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     trigger.setAttribute("aria-expanded", "false");
     if (restore) trigger.focus();
   }
-  function run(entry) {
+  function run(command) {
+    const entry = resolve(command);
     dismiss(true);
     Editor.finishInline();
     if (entry[4] && !entry[4]()) return;
     Promise.resolve(entry[3]()).catch(err => toast(err.message, "error"));
   }
   function item(entry) {
-    const [id, title, shortcut, handler, enabled] = entry;
+    const [id, title, shortcut, handler, enabled] = resolve(entry);
     const button = document.createElement("button");
     button.id = "file-" + id;
     button.setAttribute("role", "menuitem");
@@ -199,10 +212,11 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
         if (!recent.length) sub.append(item(["empty", "尚無開啟紀錄", "", () => {}, () => false]));
       } catch (err) { dismiss(); toast(err.message, "error"); return; }
     } else {
-      sub.append(item(["word", "Word 文件（.docx）", "", openWord, hasDoc]));
+      sub.append(item(wordEntry));
+      const right = rightPaneCommands?.();
       for (const [drawer, label] of [["to-images", "圖片（PNG／JPG）"], ["ocr", "可搜尋 PDF（OCR）"],
         ["compress", "壓縮 PDF"], ["split", "擷取指定頁面為 PDF"]]) {
-        sub.append(item([drawer, label, "", () => openRightDrawer(drawer), hasDoc]));
+        sub.append(item([drawer, label, "", () => openRightDrawer(drawer), () => right ? right.can("word") : hasDoc()]));
       }
     }
     const pos = button.getBoundingClientRect();
@@ -595,5 +609,10 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       message.textContent = "部分頁面載入失敗，已停止列印。";
     }
   });
-  return { handleKey, openPrint, printDirect, isPrinting: () => printing || directPrinting };
+  const canRun = id => {
+    const entry = commandById(id);
+    return Boolean(entry && (!entry[4] || entry[4]()));
+  };
+  const runById = id => run(commandById(id));
+  return { handleKey, canRun, runById, openPrint, printDirect, isPrinting: () => printing || directPrinting };
 };

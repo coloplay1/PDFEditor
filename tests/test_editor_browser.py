@@ -329,7 +329,7 @@ def test_default_tool_rail_and_search():
             search = loc("#tool-search-input")
             expect(loc("#splash-overlay")).to_be_hidden()
             expect(pane).to_have_css("width", "54px")
-            expect(cards).to_have_count(16)
+            expect(cards).to_have_count(17)
             expect(search).to_be_hidden()
             assert cards.evaluate_all("items => items.every(b => b.title && b.getAttribute('aria-label') === b.title)")
             if os.environ.get("FOLDPDF_UI_SHOTS"):
@@ -339,7 +339,7 @@ def test_default_tool_rail_and_search():
             expect(cards).to_have_count(1)
             page.click("#btn-right-compact")
             expect(search).to_be_hidden()
-            expect(cards).to_have_count(16)
+            expect(cards).to_have_count(17)
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             expect(loc("#drawer-merge")).to_be_visible()
             page.click("#btn-drawer-back")
@@ -504,7 +504,7 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.goto(second.start())
             loc = page.locator
             expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
-            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(15)
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(16)
             expect(loc("#recent-list")).to_contain_text("test.pdf")
             page.click('#recover-list [aria-label="復原草稿"]')
             expect(loc("#status-save")).to_have_text("尚未儲存")
@@ -1334,7 +1334,9 @@ def test_reader_find_copy_style_and_tabs(tmp_path, monkeypatch):
             expect(loc("#input-page-jump")).to_have_value("1")
             loc("#find-prev").click()
             expect(loc("#input-page-jump")).to_have_value("3")
-            loc("#btn-zoom-in").click()
+            expect(loc("#btn-zoom-in")).to_be_disabled()  # The small page already fills the width at 220%.
+            loc("#btn-zoom-out").click()
+            expect(loc("#zoom-select")).to_have_value("210")
             expect(loc(".reader-page-item.is-current .find-hit.current")).to_be_visible()
             page.keyboard.press("Escape")
             expect(loc(".find-hit")).to_have_count(0)
@@ -1408,7 +1410,7 @@ def test_recent_restores_collapsed_tool_rail(tmp_path, monkeypatch):
             loc("#file-recent").click()
             loc("#file-sub button", has_text="recent.pdf").click()
             expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(1)
-            expect(pane).to_have_css("width", "212px")
+            expect(pane).to_have_css("width", "230px")
             expect(loc("#tool-search-input")).to_have_value("")
             expect(loc('#tool-rail-list [data-open-drawer="merge"]')).to_be_visible()
             # Opening a distinct recent file creates tab 2.
@@ -2762,7 +2764,7 @@ def test_tools_hub_long_press_reorder_and_persistence(tmp_path, monkeypatch):
 
             page.click("#tab-tools")
             expect(loc("#stage-tools")).to_be_visible()
-            expect(loc("#tools-hub-grid .quick-card")).to_have_count(17)
+            expect(loc("#tools-hub-grid .quick-card")).to_have_count(18)
             expect(loc("#btn-reset-tools-hub")).to_be_hidden()
 
             first_card = loc("#tools-hub-grid .quick-card").first
@@ -2834,12 +2836,15 @@ def test_window_wide_drop_on_bookmarks_and_top_edit_bar(tmp_path, monkeypatch):
             loc = page.locator
             expect(loc("#splash-overlay")).to_be_hidden()
 
-            # Open left sidebar -> Bookmarks tab before any document is open.
+            # Home shows no document, so neither the edit bar nor the page panel is there.
+            expect(loc("#edit-rail")).to_be_hidden()
+            expect(loc("#btn-toggle-left")).to_be_hidden()
+
+            # Open left sidebar -> Bookmarks tab on a new blank sheet.
+            page.click("#btn-home-new-blank")
             page.click("#btn-toggle-left")
             page.click('[data-left-tab="bookmarks"]')
             expect(loc("#bookmark-list")).to_be_visible()
-            # Edit bar stays hidden on Home stage.
-            expect(loc("#edit-rail")).to_be_hidden()
 
             # Drop PDF directly onto #bookmark-list: dragover must be prevented (no Chrome launch)
             # and FoldPDF must open the PDF and display its bookmarks.
@@ -3366,7 +3371,7 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#splash-overlay")).to_be_hidden()
 
             # 1. Launch Batch Processing Center directly from Home left nav (no PDF open required).
-            page.click('#stage-home [data-open-drawer="batch"]')
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
             expect(loc("#stage-batch")).to_be_visible()
             expect(loc("#drawer-batch")).to_be_visible()
             expect(loc("#btn-batch-run")).to_be_disabled()
@@ -3376,7 +3381,7 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             expect(loc("#batch-wm-text")).to_have_value("")
             loc("#batch-wm-text").fill("Previous batch")
             page.click("#btn-batch-exit")
-            page.click('#stage-home [data-open-drawer="batch"]')
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
             expect(loc('#batch-pipeline-list input[data-batch-pipe]:checked')).to_have_count(0)
             page.click('[data-batch-toggle="watermark"]')
             expect(loc("#batch-wm-text")).to_have_value("")
@@ -3385,7 +3390,7 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             with page.expect_response("**/api/batch/queue/upload"):
                 loc("#input-batch-files").set_input_files([str(pdf_a), str(pdf_b)])
             expect(loc("#batch-file-tbody tr")).to_have_count(2)
-            expect(loc("#batch-stage-meta")).to_contain_text("共 2 份 PDF")
+            expect(loc("#batch-stage-meta")).to_contain_text("共 2 份檔案")
             expect(loc("#btn-batch-run")).to_be_enabled()
             expect(loc("#btn-batch-run")).to_contain_text("共 2 份")
 
@@ -3590,7 +3595,7 @@ def test_batch_preview_controls_and_password_focus(tmp_path):
             assert (options["pos_x"], options["pos_y"]) == pytest.approx((0.3, 0.8), abs=0.02)
             page.click('[data-batch-mode="result"]')
             expect(sheet).to_be_visible()
-            expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
+            expect(loc("#batch-hint")).to_have_text("已輸出的檔案")
             assert loc("#batch-page-image").evaluate("""img => {
                 const ctx = document.createElement('canvas').getContext('2d');
                 ctx.drawImage(img, 0, 0, 200, 100);
@@ -3742,7 +3747,7 @@ def test_batch_pipeline_short_edge_preview_and_per_item_cancel(tmp_path):
             result_btn = loc('[data-batch-mode="result"]')
             expect(result_btn).to_be_visible()
             result_btn.click()
-            expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
+            expect(loc("#batch-hint")).to_have_text("已輸出的檔案")
             out_box = sheet.bounding_box()
             assert out_box["height"] > out_box["width"]
 
@@ -3872,7 +3877,7 @@ def test_metadata_sanitizer_batch_unlock_presets_shortcuts_and_temp_stats(tmp_pa
             expect(result_btn).to_be_visible()
             result_btn.click()
             expect(loc("#batch-sheet")).to_be_visible()
-            expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
+            expect(loc("#batch-hint")).to_have_text("已輸出的檔案")
 
             # Delete preset
             page.click("#btn-batch-preset-del")
@@ -4111,7 +4116,7 @@ def test_dual_pane_split_live_editing(tmp_path):
             expect(loc("#split-left-empty")).to_be_visible()
             expect(loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")).to_have_text("alpha_contract.pdf")
             expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
-            expect(loc("#page-total-label")).to_have_text("3")
+            expect(loc("#split-right-total")).to_have_text("3")
 
             # Close Split View via Chrome-style split popover menu
             page.click("#btn-split-view")
@@ -4161,25 +4166,29 @@ def test_dual_pane_split_live_editing(tmp_path):
             # Focus-follows-click: click Right half of paired tab -> shared top actionbar controls Right PDF!
             loc(".doc-tab-split-group.active .split-half-right").click()
             expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
-            expect(loc("#page-total-label")).to_have_text("3")
-            expect(loc("#input-page-jump")).to_have_value("1")
-            page.click("#btn-next-page")
-            expect(loc("#input-page-jump")).to_have_value("2")
+            # Each pane shows its own page position; the shared one is hidden so it is not repeated.
+            expect(loc("#input-page-jump")).to_be_hidden()
+            expect(loc("#split-right-total")).to_have_text("3")
+            expect(loc("#input-split-right-page")).to_have_value("1")
+            page.click("#btn-split-right-next")
+            expect(loc("#input-split-right-page")).to_have_value("2")
+            expect(loc("#input-split-left-page")).to_have_value("1")
 
             # Click Left pane -> shared top actionbar immediately mirrors Left PDF (still on page 1)!
             loc(".doc-tab-split-group.active .split-half-left").click()
             expect(loc("#reader-main-col")).to_have_class(re.compile(r"\bis-split-focused\b"))
-            expect(loc("#input-page-jump")).to_have_value("1")
+            expect(loc("#input-split-left-page")).to_have_value("1")
+            expect(loc("#input-split-right-page")).to_have_value("2")
 
             # Switch back to Right and return Right to page 1 for editing test
             loc(".doc-tab-split-group.active .split-half-right").click()
-            expect(loc("#input-page-jump")).to_have_value("2")
-            page.click("#btn-prev-page")
-            expect(loc("#input-page-jump")).to_have_value("1")
+            page.click("#btn-split-right-prev")
+            expect(loc("#input-split-right-page")).to_have_value("1")
 
             # 1. Click '改字' ONCE on shared main Left edit rail -> edit BOTH Left and Right PDFs!
             page.click('#edit-rail [data-canvas-tool="text_edit"]')
-            loc(".overlay-text-block").first.click()
+            # Text loads page by page; name page 1 so a faster page 2 cannot scroll the view away.
+            loc(".reader-page-item").first.locator(".overlay-text-block").first.click()
             expect(loc("#reader-main-col")).to_have_class(re.compile(r"\bis-split-focused\b"))
             expect(loc(".inline-pdf-text")).to_be_focused()
             loc(".inline-pdf-text").fill("BETA EDITED LEFT")
@@ -4187,7 +4196,7 @@ def test_dual_pane_split_live_editing(tmp_path):
             expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
 
             # Clicking inside Right iframe automatically focuses Right pane too!
-            right.locator(".overlay-text-block").first.click()
+            right.locator(".reader-page-item").first.locator(".overlay-text-block").first.click()
             expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
             expect(right.locator(".inline-pdf-text")).to_be_focused()
             right.locator(".inline-pdf-text").fill("ALPHA EDITED RIGHT")
@@ -4288,6 +4297,1719 @@ def test_dual_pane_split_live_editing(tmp_path):
             expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
 
             assert not errors, f"Unexpected page errors: {errors}"
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_panes_have_own_pages_and_close_without_unsplitting(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    docs = {}
+    for name, pages in (("alpha", 3), ("gamma", 5), ("beta", 4)):
+        docs[name] = tmp_path / f"{name}.pdf"
+        c = Canvas(str(docs[name]), pagesize=(500, 680))
+        for pno in range(1, pages + 1):
+            c.setFont("Helvetica-Bold", 20)
+            c.drawString(48, 600, f"{name} page {pno}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    for name in docs:
+        server.app_state.open_in_new_tab(docs[name])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 860})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            right = page.frame_locator("#split-pane-frame")
+            left_name = loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")
+            right_name = loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")
+
+            def pages(left, right_side):
+                expect(loc("#input-split-left-page")).to_have_value(str(left[0]))
+                expect(loc("#split-left-total")).to_have_text(str(left[1]))
+                expect(loc("#input-split-right-page")).to_have_value(str(right_side[0]))
+                expect(loc("#split-right-total")).to_have_text(str(right_side[1]))
+
+            # Outside split view the original toolbar page control is still the only one.
+            expect(loc("#input-page-jump")).to_be_visible()
+            expect(loc("#split-left-bar")).to_be_hidden()
+
+            page.click("#btn-split-view")
+            expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+            pages((1, 4), (1, 3))
+
+            # Controls act on their own side even when the other pane was focused.
+            page.click("#btn-split-right-next")
+            pages((1, 4), (2, 3))
+            page.click("#btn-split-left-next")
+            pages((2, 4), (2, 3))
+            loc("#input-split-right-page").fill("3")
+            page.keyboard.press("Enter")
+            pages((2, 4), (3, 3))
+            expect(loc("#btn-split-right-next")).to_be_disabled()
+            loc("#input-split-left-page").fill("4")
+            page.keyboard.press("Enter")
+            pages((4, 4), (3, 3))
+            loc("#input-split-left-page").fill("99")
+            page.keyboard.press("Enter")
+            pages((4, 4), (3, 3))
+
+            # After using the right page control, the keyboard belongs to the right document.
+            page.click("#btn-split-right-prev")
+            with page.expect_download() as info:
+                page.keyboard.press("Control+s")
+            assert info.value.suggested_filename == "alpha.pdf"
+
+            # Right edit + pane ✕ -> cancel keeps it, "save and close" saves it, then only that side empties.
+            page.click("#btn-split-right-prev")
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            right.locator(".overlay-text-block").first.click()
+            right.locator(".inline-pdf-text").fill("RIGHT SAVED")
+            right.locator(".inline-pdf-text").press("Enter")
+            expect(right.locator(".source-edit")).to_have_text("RIGHT SAVED")
+            page.click("#btn-split-right-close")
+            page.click("#btn-close-tab-cancel")
+            expect(right.locator(".source-edit")).to_have_text("RIGHT SAVED")
+            page.click("#btn-split-right-close")
+            with page.expect_download() as info:
+                page.click("#btn-close-tab-save-and-close")
+            # Text overlays load per visible page, so the first editable line may be on any page.
+            texts = [b["text"] for n in range(3) for b in extract_page_text_blocks(info.value.path(), n)["blocks"]]
+            assert "RIGHT SAVED" in texts, texts
+            expect(loc("#split-empty-state")).to_be_visible()
+            expect(loc("#split-pane-frame")).to_be_hidden()
+            expect(loc("#reader-split-body")).to_have_class(re.compile(r"\bis-split\b"))
+            expect(loc("#btn-split-right-close")).to_be_hidden()
+            expect(left_name).to_have_text("beta.pdf")
+            expect(right_name).to_have_text("＋ 選擇右側…")
+            expect(loc("#input-split-left-page")).to_have_value("4")
+            expect(loc(".doc-tab", has_text="alpha.pdf")).to_have_count(0)
+            # The remaining gamma tab must not be pulled in on its own, including after later state updates.
+            page.wait_for_timeout(1000)
+            page.click("#btn-rotate-right")
+            page.wait_for_timeout(700)
+            expect(loc("#split-empty-state")).to_be_visible()
+
+            # Refill the vacant side from the menu, then close the left side.
+            page.click("#btn-split-view")
+            loc("#split-tab-select").select_option(label="gamma.pdf（5 頁）")
+            expect(right_name).to_have_text("gamma.pdf")
+            expect(loc("#split-right-total")).to_have_text("5")
+            page.click("#btn-split-right-next")
+            page.click("#btn-split-left-close")
+            page.click("#btn-close-tab-confirm")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc("#split-pane-host")).to_be_visible()
+            expect(left_name).to_have_text("＋ 選擇左側…")
+            expect(right_name).to_have_text("gamma.pdf")
+            expect(loc("#input-split-right-page")).to_have_value("2")
+            expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
+
+            # Opening a file fills the empty left side, starting on its own first page.
+            loc("#input-open-pdf").set_input_files(str(docs["alpha"]))
+            expect(left_name).to_have_text("alpha.pdf")
+            expect(right_name).to_have_text("gamma.pdf")
+            pages((1, 3), (2, 5))
+
+            # Closing both sides still leaves an empty split, not the home page.
+            for side in ("left", "right"):
+                page.click(f"#btn-split-{side}-close")
+                if loc("#btn-close-tab-confirm").is_visible():
+                    page.click("#btn-close-tab-confirm")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc("#split-empty-state")).to_be_visible()
+            assert server.app_state.get_tabs_state() == []
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_commands_follow_the_document_in_use(tmp_path):
+    """Shortcuts, File menu and dropped files must never act on the pane that is not highlighted."""
+    import base64
+
+    from playwright.sync_api import expect, sync_playwright
+
+    docs = {}
+    for name, pages in (("alpha", 3), ("gamma", 5), ("beta", 4), ("delta", 2)):
+        docs[name] = tmp_path / f"{name}.pdf"
+        c = Canvas(str(docs[name]), pagesize=(500, 680))
+        for pno in range(1, pages + 1):
+            c.drawString(48, 600, f"{name} page {pno}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    for name in ("alpha", "gamma", "beta"):
+        server.app_state.open_in_new_tab(docs[name])
+
+    def turned():
+        return {s.doc_name: s.get_state()["pages"][0]["rotation"] for s in server.app_state.tabs.values() if s.doc_name}
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 860})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            right = page.frame_locator("#split-pane-frame")
+            pill = ".doc-tab-split-group.active .split-half-"
+            left_name, right_name = loc(f"{pill}left .doc-tab-title"), loc(f"{pill}right .doc-tab-title")
+
+            def focus(side):
+                # The tab pill leaves the keyboard in the main window, which is what used to misroute commands.
+                loc(f"{pill}{side}").click()
+                pane = "#split-pane-host" if side == "right" else "#reader-main-col"
+                expect(loc(pane)).to_have_class(re.compile(r"\bis-split-focused\b"))
+
+            def saved(action):
+                with page.expect_download() as info:
+                    action()
+                expect(loc("#loading-overlay")).to_be_hidden()
+                expect(right.locator("#loading-overlay")).to_be_hidden()
+                return info.value.suggested_filename
+
+            def from_menu(entry):
+                page.click("#file-button")
+                page.click(entry)
+
+            page.click("#btn-split-view")
+            expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+
+            for side, name in (("right", "alpha.pdf"), ("left", "beta.pdf")):
+                focus(side)
+                assert saved(lambda: page.keyboard.press("Control+s")) == name
+                focus(side)
+                assert saved(lambda: from_menu("#file-save")) == name
+                focus(side)
+                assert saved(lambda: page.click("#btn-top-save")) == name
+
+            # Undo/redo and page keys.
+            focus("left")
+            page.click("#btn-rotate-right")
+            expect(loc("#btn-undo")).to_be_enabled()
+            focus("right")
+            page.click("#btn-rotate-right")
+            expect(loc("#btn-undo")).to_be_enabled()
+            assert turned() == {"alpha.pdf": 90, "gamma.pdf": 0, "beta.pdf": 90}
+            page.keyboard.press("Control+z")
+            expect(loc("#btn-redo")).to_be_enabled()
+            assert turned() == {"alpha.pdf": 0, "gamma.pdf": 0, "beta.pdf": 90}
+            focus("right")
+            page.keyboard.press("PageDown")
+            expect(loc("#input-split-right-page")).to_have_value("2")
+            expect(loc("#input-split-left-page")).to_have_value("1")
+            focus("right")
+            page.keyboard.press("Control+f")
+            expect(right.locator("#find-query")).to_be_focused()
+            expect(loc("#find-query")).to_be_hidden()
+            page.keyboard.press("Escape")
+
+            # Export commands stay available for the right document.
+            focus("right")
+            page.click("#file-button")
+            page.click("#file-export")
+            expect(loc("#file-word")).to_be_enabled()
+            expect(loc("#file-compress")).to_be_enabled()
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+
+            # Organize shows both documents, so the toolbar keeps following the highlighted one.
+            focus("right")
+            page.click("#btn-toggle-organize")
+            expect(loc("#stage-organize")).to_have_class(re.compile(r"\bactive\b"))
+            expect(loc("#btn-primary-cta")).to_have_text("儲存右側 PDF")
+            assert saved(lambda: page.click("#btn-top-save")) == "alpha.pdf"
+            loc("#stage-organize .organize-header strong").click()
+            expect(loc("#btn-primary-cta")).to_have_text("儲存左側 PDF")
+            page.click("#btn-undo")
+            expect(loc("#btn-redo")).to_be_enabled()
+            assert turned() == {"alpha.pdf": 0, "gamma.pdf": 0, "beta.pdf": 0}
+            assert saved(lambda: page.click("#btn-top-save")) == "beta.pdf"
+            page.click("#btn-toggle-organize")
+
+            # A file dropped on the left stays in the split; the previous left document becomes a normal tab.
+            def drop(name, target):
+                page.evaluate(
+                    """([data, name, sel]) => {
+                        const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+                        const dt = new DataTransfer();
+                        dt.items.add(new File([bytes], name, {type: "application/pdf"}));
+                        const el = document.querySelector(sel);
+                        for (const type of ["dragover", "drop"])
+                            el.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer: dt}));
+                    }""",
+                    [base64.b64encode(docs[name].read_bytes()).decode(), f"{name}.pdf", target],
+                )
+
+            drop("delta", "#split-drop-left")
+            expect(left_name).to_have_text("delta.pdf")
+            expect(right_name).to_have_text("alpha.pdf")
+            expect(loc("#split-left-total")).to_have_text("2")
+            expect(loc("#split-pane-host")).to_be_visible()
+            expect(loc(".doc-tab:not(.split-half)", has_text="beta.pdf")).to_have_count(1)
+            expect(loc("#loading-overlay")).to_be_hidden()
+
+            # Ctrl+W closes the highlighted document, from the main window or from inside the right pane.
+            # An unsaved change makes the confirmation appear and name its target.
+            focus("right")
+            page.click("#btn-rotate-right")
+            expect(loc("#btn-undo")).to_be_enabled()
+            focus("right")
+            page.keyboard.press("Control+w")
+            expect(loc("#close-tab-message")).to_contain_text("alpha.pdf")
+            page.click("#btn-close-tab-cancel")
+            right.locator(".preview-canvas-wrap").first.click()
+            page.keyboard.press("Control+w")
+            expect(loc("#close-tab-message")).to_contain_text("alpha.pdf")
+            page.click("#btn-close-tab-confirm")
+            expect(loc(".doc-tab", has_text="alpha.pdf")).to_have_count(0)
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("delta.pdf")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_tools_share_page_row_of_the_pane_in_use(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name in ("alpha", "beta"):
+        path = tmp_path / f"{name}.pdf"
+        c = Canvas(str(path), pagesize=(500, 680))
+        c.setFont("Helvetica", 20)
+        c.drawString(48, 600, f"{name} text")
+        c.save()
+        server.app_state.open_in_new_tab(path)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1650, "height": 860})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            right = page.frame_locator("#split-pane-frame")
+
+            # A single document keeps every format option in the row.
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            expect(loc("#btn-te-select-page")).to_be_visible()
+            expect(loc("#wf-more-btn")).to_be_hidden()
+            page.click('#edit-rail [data-canvas-tool=""]')
+
+            page.click("#btn-split-view")
+            expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+            expect(loc("#reader-main-col")).to_have_class(re.compile(r"\bpane-tools\b"))
+
+            def tops():
+                return [round(p.locator(".preview-canvas-wrap").first.bounding_box()["y"]) for p in (page, right)]
+
+            def shown(bar, side):
+                panes = {"left": page, "right": right}
+                for name, pane in panes.items():
+                    check = expect(pane.locator(bar))
+                    check.to_be_visible() if name == side else check.to_be_hidden()
+
+            before = tops()
+            for tool, bar in (("text_edit", "#word-format-bar"), ("highlight", "#editor-floating-bar")):
+                page.click(f'#edit-rail [data-canvas-tool="{tool}"]')
+                for side in ("right", "left"):
+                    loc(f".doc-tab-split-group.active .split-half-{side}").click()
+                    shown(bar, side)
+                    # Pages must not move when tools appear or the side changes, or the next click would miss.
+                    assert tops() == before, (tool, side)
+
+            # Folded options work on their own side, and the menu closes when the other side is used.
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            right.locator("#wf-more-btn").click()
+            right.locator('[data-fmt-align="center"]').click()
+            expect(right.locator('[data-fmt-align="center"]')).to_have_class(re.compile(r"\bactive\b"))
+            expect(loc('[data-fmt-align="left"]')).to_have_class(re.compile(r"\bactive\b"))
+            loc(".doc-tab-split-group.active .split-half-left").click()
+            expect(right.locator("#wf-more")).not_to_have_class(re.compile(r"\bopen\b"))
+            loc("#wf-more-btn").click()
+            loc("#btn-te-select-page").click()
+            expect(loc("#btn-te-clear-sel")).to_be_enabled()
+            page.keyboard.press("Escape")
+            expect(loc("#wf-more")).to_be_hidden()
+            loc("#font-preview-trigger").click()
+            expect(loc("#font-preview-menu")).to_be_visible()
+            right.locator(".reader-scroll").click(position={"x": 5, "y": 300})
+            expect(loc("#font-preview-menu")).to_be_hidden()
+
+            # Unsplitting restores the full row.
+            page.click("#btn-split-view")
+            page.click("#btn-split-close")
+            expect(loc("#reader-main-col")).not_to_have_class(re.compile(r"\bpane-tools\b"))
+            expect(loc("#btn-te-select-page")).to_be_visible()
+            expect(loc("#wf-more-btn")).to_be_hidden()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+def _open_split(pw, server, tmp_path, docs, viewport=None):
+    """Open documents and enter split view. The last one is on the left, the first one on the right."""
+    from playwright.sync_api import expect
+
+    for name, pages in docs:
+        path = tmp_path / f"{name}.pdf"
+        c = Canvas(str(path), pagesize=(500, 680))
+        for pno in range(1, pages + 1):
+            c.setFont("Helvetica", 20)
+            c.drawString(48, 600, f"{name} SECRET {pno}")
+            if pno == 1:
+                c.acroForm.textfield(name="field", x=50, y=400, width=200, height=24, value=name)
+            c.showPage()
+        c.save()
+        server.app_state.open_in_new_tab(path)
+    browser = pw.chromium.launch(channel="chrome")
+    page = browser.new_page(viewport=viewport or {"width": 1650, "height": 900})
+    page.set_default_timeout(12000)
+    page.goto(server.start())
+    page.click("#btn-split-view")
+    right = page.frame_locator("#split-pane-frame")
+    expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+    return browser, page, right
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_organize_stacks_both_documents(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 4), ("beta", 3)])
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            loc = page.locator
+            sessions = {s.doc_name: s for s in server.app_state.tabs.values()}
+
+            def rotations(name):
+                return [p["rotation"] for p in sessions[name].get_state()["pages"]]
+
+            page.click("#btn-toggle-organize")
+            top, bottom = loc("#organize-grid .org-card"), right.locator("#organize-grid .org-card")
+            expect(top).to_have_count(3)
+            expect(bottom).to_have_count(4)
+            expect(loc("#org-doc-name")).to_have_text("beta.pdf")
+            expect(right.locator("#org-doc-name")).to_have_text("alpha.pdf")
+            upper, lower = loc("#stage-organize").bounding_box(), loc("#split-pane-host").bounding_box()
+            assert upper["y"] + upper["height"] <= lower["y"], (upper, lower)
+            assert abs(upper["height"] - lower["height"]) < 24, (upper, lower)
+
+            # The line between them can be dragged, stops before hiding either half, and resets on double click.
+            line = loc("#split-org-divider").bounding_box()
+            x, y = line["x"] + 300, line["y"] + line["height"] / 2
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x, y + 150, steps=5)
+            page.mouse.up()
+            taller = loc("#stage-organize").bounding_box()["height"]
+            assert abs(taller - upper["height"] - 150) < 14, (upper, taller)
+            line = loc("#split-org-divider").bounding_box()
+            page.mouse.move(x, line["y"] + 6)
+            page.mouse.down()
+            page.mouse.move(x, 890, steps=5)
+            page.mouse.up()
+            assert loc("#split-pane-host").bounding_box()["height"] > 100
+            loc("#split-org-divider").dblclick()
+            assert abs(loc("#stage-organize").bounding_box()["height"] - upper["height"]) <= 1
+
+            # Each half works on its own document.
+            bottom.nth(1).click()
+            right.locator("#org-rot-r").click()
+            expect(loc("#btn-undo")).to_be_enabled()
+            assert (rotations("alpha.pdf"), rotations("beta.pdf")) == ([0, 90, 0, 0], [0, 0, 0])
+            top.nth(2).click()
+            loc("#org-rot-r").click()
+            expect(loc("#btn-undo")).to_be_enabled()
+            assert (rotations("alpha.pdf"), rotations("beta.pdf")) == ([0, 90, 0, 0], [0, 0, 90])
+            bottom.nth(3).click()
+            right.locator("#org-delete").click()
+            expect(bottom).to_have_count(3)
+            expect(top).to_have_count(3)
+            before = [p["uid"] for p in sessions["alpha.pdf"].get_state()["pages"]]
+            bottom.nth(0).drag_to(bottom.nth(2))
+            page.wait_for_timeout(700)
+            after = [p["uid"] for p in sessions["alpha.pdf"].get_state()["pages"]]
+            assert sorted(after) == sorted(before) and after != before
+
+            # Viewing a page from either half returns both documents to reading, at that page.
+            bottom.nth(2).locator(".org-view-btn").click()
+            expect(loc("#split-pane-host")).to_be_visible()
+            expect(loc("#reader-main-col")).to_be_visible()
+            expect(loc("#input-split-right-page")).to_have_value("3")
+            expect(loc("#input-split-left-page")).to_have_value("3")
+
+            # Extracting from the lower half opens a separate tab; the source pane keeps its document.
+            page.click("#btn-toggle-organize")
+            bottom.nth(0).click()
+            right.locator("#org-extract").click()
+            expect(loc(".doc-tab.active:not(.split-half)")).to_contain_text("alpha")
+            expect(loc("#page-total-label")).to_have_text("1")
+            loc(".doc-tab-split-group .split-half-right").click()
+            expect(loc("#split-right-total")).to_have_text("3")
+
+            # An empty right side leaves the full height to the left document.
+            page.click("#btn-split-right-close")
+            page.click("#btn-close-tab-confirm")
+            page.click("#btn-toggle-organize")
+            expect(loc("#split-pane-host")).to_be_hidden()
+            expect(top).to_have_count(3)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_document_tools_follow_the_pane_in_use(tmp_path):
+    """Every document tool used to change the left file, whichever pane was highlighted."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 3), ("beta", 4)])
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            loc = page.locator
+            sessions = {s.doc_name: s for s in server.app_state.tabs.values()}
+            focus = lambda side: loc(f".doc-tab-split-group.active .split-half-{side}").click()
+
+            def spot(pane):
+                box = pane.locator(".preview-canvas-wrap").first.bounding_box()
+                return [round(box[k]) for k in ("x", "y", "width")]
+
+            def fill(pane, selector, text):
+                pane.locator(selector).first.fill(text)
+
+            tools = [
+                ("watermark", "#btn-run-watermark", lambda p: fill(p, "#drawer-watermark input[type=text]", "WM")),
+                ("header-footer", "#btn-run-hf", lambda p: fill(p, "#drawer-header-footer input[type=text]", "HF")),
+                ("compress", "#btn-run-compress", None),
+                ("crop-resize", "#btn-run-resize", None),
+                ("forms", "#btn-apply-forms", None),
+            ]
+            for side, pane, name in (("right", right, "alpha.pdf"), ("left", page, "beta.pdf")):
+                other = sessions["beta.pdf" if side == "right" else "alpha.pdf"]
+                focus(side)
+                for tool, run, prepare in tools:
+                    page.click(f'#tool-rail-list [data-open-drawer="{tool}"]')
+                    expect(pane.locator(f"#drawer-{tool}")).to_be_visible()
+                    expect(pane.locator("#drawer-doc-name")).to_have_text(name)
+                    if prepare:
+                        prepare(pane)
+                    mine, theirs = sessions[name].revision, other.revision
+                    pane.locator(run).click()
+                    for _ in range(60):
+                        if sessions[name].revision != mine:
+                            break
+                        page.wait_for_timeout(100)
+                    assert sessions[name].revision != mine, (side, tool)
+                    assert other.revision == theirs, (side, tool)
+                    expect(pane.locator("#loading-overlay")).to_be_hidden()
+                    pane.locator("#btn-drawer-back").click()
+                    expect(loc("#right-rail-view")).to_be_visible()
+
+            # The open tool follows the pane in use, and nothing under the pointer moves.
+            focus("left")
+            page.click('#tool-rail-list [data-open-drawer="annotate"]')
+            page.wait_for_timeout(600)
+            before = spot(page), spot(right)
+            focus("right")
+            expect(right.locator("#drawer-annotate")).to_be_visible()
+            expect(loc("#right-pane")).to_be_hidden()
+            page.wait_for_timeout(400)
+            after = spot(page), spot(right)
+            assert all(abs(a - b) <= 1 for x, y in zip(before, after) for a, b in zip(x, y)), (before, after)
+
+            # A stamp or picture prepared on one side can be placed on either side.
+            counts = """() => [FoldPDFEditor.pending().edits,
+                document.getElementById('split-pane-frame').contentWindow.FoldPDFEditor.pending().edits]"""
+
+            def place(pane, dx, dy):
+                box = pane.locator(".preview-canvas-wrap").first.bounding_box()
+                page.mouse.click(box["x"] + dx, box["y"] + dy)
+
+            right.locator("#stamp-custom-text").fill("RIGHT")
+            right.locator("#btn-place-custom-stamp").click()
+            place(right, 300, 300)
+            assert page.evaluate(counts) == [0, 1]
+            right.locator("#btn-place-custom-stamp").click()
+            place(page, 300, 300)
+            assert page.evaluate(counts) == [1, 1]
+            expect(loc("#drawer-annotate")).to_be_visible()
+            loc("#input-overlay-image").evaluate("el => { el.dataset.kind = 'image'; }")
+            loc("#input-overlay-image").set_input_files("brand/AppIcon.png")
+            expect(loc("#quick-sign")).to_be_visible()
+            page.wait_for_function("() => FoldPDFEditor.getMode() === 'image'")
+            place(right, 300, 450)
+            assert page.evaluate(counts) == [1, 2]
+
+            # The tool list and an open tool have the same width, on either side.
+            focus("left")
+            loc("#btn-drawer-back").click()
+            page.click("#btn-right-compact")
+            page.wait_for_timeout(400)
+            width = loc("#right-pane").bounding_box()["width"]
+            page.click('#tool-rail-list [data-open-drawer="annotate"]')
+            page.wait_for_timeout(400)
+            assert abs(loc("#right-pane").bounding_box()["width"] - width) <= 1
+            focus("right")
+            assert abs(right.locator("#right-pane").bounding_box()["width"] - width) <= 1
+
+            # Long explanations open on request.
+            hint = right.locator("#drawer-annotate .drawer-help")
+            expect(hint).to_be_hidden()
+            right.locator("#drawer-annotate .help-toggle").click()
+            expect(hint).to_be_visible()
+
+            # The highlight frames the page area only, not the tool panel beside it.
+            focus("right")
+            frame = page.evaluate("""() => {
+                const host = document.getElementById('split-pane-host');
+                return host.getBoundingClientRect().right - parseFloat(getComputedStyle(host, '::after').right);
+            }""")
+            assert frame < right.locator("#right-pane").bounding_box()["x"]
+
+            # Tools stay armed when switching sides, and end when leaving the tool on either side.
+            modes = """() => [FoldPDFEditor.getMode(),
+                document.getElementById('split-pane-frame').contentWindow.FoldPDFEditor.getMode()]"""
+            right.locator("#btn-place-custom-stamp").click()
+            focus("left")
+            assert page.evaluate(modes) == ["stamp", "stamp"]
+            loc("#btn-drawer-back").click()
+            assert page.evaluate(modes) == ["", ""]
+            expect(loc('#edit-rail [data-canvas-tool=""]')).to_have_class(re.compile(r"\bactive\b"))
+            page.wait_for_timeout(500)
+            place(page, 200, 500)
+            assert page.evaluate(counts) == [1, 2]
+            focus("right")
+            page.click('#tool-rail-list [data-open-drawer="redact"]')
+            assert page.evaluate(modes) == ["redact", "redact"]
+            right.locator("#btn-drawer-back").click()
+            assert page.evaluate(modes) == ["", ""]
+
+            # Merge belongs to the main window whichever pane is highlighted.
+            page.click('#tool-rail-list [data-open-drawer="merge"]')
+            focus("right")
+            expect(loc("#drawer-merge")).to_be_visible()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_dropped_file_replaces_untouched_blank_and_close_button_is_right_aligned(tmp_path):
+    import base64
+
+    from playwright.sync_api import expect, sync_playwright
+
+    docs = {}
+    for name, pages in (("a", 1), ("b", 3), ("c", 2), ("d", 4), ("e", 5)):
+        docs[name] = tmp_path / f"{name}.pdf"
+        c = Canvas(str(docs[name]), pagesize=(500, 680))
+        for pno in range(1, pages + 1):
+            c.drawString(48, 600, f"{name} page {pno}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(docs["a"])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 880})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            titles = loc("#doc-tabs-strip .doc-tab-title")
+
+            def drop(name, target):
+                page.evaluate(
+                    """([data, name, sel]) => {
+                        const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+                        const dt = new DataTransfer();
+                        dt.items.add(new File([bytes], name, {type: "application/pdf"}));
+                        const el = document.querySelector(sel);
+                        for (const type of ["dragover", "drop"])
+                            el.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer: dt}));
+                    }""",
+                    [base64.b64encode(docs[name].read_bytes()).decode(), f"{name}.pdf", target],
+                )
+
+            # ✕ sits at the right edge even when a short title leaves room.
+            tab = loc(".doc-tab.active").bounding_box()
+            cross = loc(".doc-tab.active .tab-close").bounding_box()
+            assert tab["x"] + tab["width"] - cross["x"] - cross["width"] < 14, (tab, cross)
+
+            page.click("#btn-new-tab")
+            expect(titles).to_have_text(["a.pdf", "未命名文件.pdf"])
+            drop("b", "#reader-scroll")
+            expect(titles).to_have_text(["a.pdf", "b.pdf"])
+            expect(loc("#page-total-label")).to_have_text("3")
+            expect(loc("#btn-undo")).to_be_disabled()
+
+            # Work that only exists on screen also protects the sheet.
+            page.click("#btn-new-tab")
+            expect(titles).to_have_text(["a.pdf", "b.pdf", "未命名文件.pdf"])
+            page.click('#edit-rail [data-canvas-tool="rect"]')
+            box = loc(".preview-canvas-wrap").first.bounding_box()
+            page.mouse.move(box["x"] + 60, box["y"] + 60)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 200, box["y"] + 160, steps=4)
+            page.mouse.up()
+            assert page.evaluate("() => FoldPDFEditor.pending().edits") == 1
+            page.click('#edit-rail [data-canvas-tool=""]')
+            drop("c", "#reader-scroll")
+            expect(titles).to_have_text(["a.pdf", "b.pdf", "未命名文件.pdf", "c.pdf"])
+
+            # Split view: a blank sheet on either side is replaced in place and the split stays.
+            page.click("#btn-new-tab")
+            expect(titles).to_have_count(5)
+            page.click("#btn-split-view")
+            page.click("#btn-split-view")
+            loc("#split-tab-select").select_option(label="b.pdf（3 頁）")
+            left, right = (loc(f".doc-tab-split-group .split-half-{side} .doc-tab-title") for side in ("left", "right"))
+            expect(left).to_contain_text("未命名文件 (2)")
+            expect(right).to_have_text("b.pdf")
+            drop("d", "#split-drop-left")
+            expect(left).to_have_text("d.pdf")
+            expect(right).to_have_text("b.pdf")
+            expect(loc("#split-left-total")).to_have_text("4")
+            expect(titles).to_have_count(5)
+            page.click("#btn-split-view")
+            page.click("#btn-split-close")
+            page.click("#btn-new-tab")
+            expect(titles).to_have_count(6)
+            loc(".doc-tab", has_text="d.pdf").click()
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("d.pdf")
+            expect(loc("#page-total-label")).to_have_text("4")
+            page.click("#btn-split-view")
+            page.click("#btn-split-view")
+            loc("#split-tab-select").select_option(label="未命名文件 (2).pdf（1 頁）")
+            # Without waiting: the right side has not reported yet that it shows a blank sheet.
+            drop("e", "#split-drop-right")
+            expect(right).to_have_text("e.pdf")
+            expect(left).to_have_text("d.pdf")
+            expect(loc("#split-right-total")).to_have_text("5")
+            expect(titles).to_have_count(6)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_pair_stays_together_when_reached_from_elsewhere(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            # Strip order: [ delta | alpha ] beta gamma
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 2), ("beta", 3), ("gamma", 1), ("delta", 4)])
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            loc = page.locator
+            left_name = loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")
+            right_name = loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")
+            single = loc(".doc-tab.active:not(.split-half)")
+
+            def paired(side):
+                expect(left_name).to_have_text("delta.pdf")
+                expect(right_name).to_have_text("alpha.pdf")
+                pane = "#split-pane-host" if side == "right" else "#reader-main-col"
+                expect(loc(pane)).to_have_class(re.compile(r"\bis-split-focused\b"))
+
+            def leave():
+                loc(".doc-tab:not(.split-half)", has_text="beta.pdf").click()
+                expect(single).to_contain_text("beta.pdf")
+                expect(loc("#split-pane-host")).to_be_hidden()
+
+            paired("left")
+            leave()
+
+            # The list follows the tab strip and frames the pair.
+            page.click("#tab-search-button")
+            expect(loc("#tab-results button span")).to_have_text(["delta.pdf", "alpha.pdf", "beta.pdf", "gamma.pdf"])
+            expect(loc(".tab-result-pair button")).to_have_count(2)
+            expect(loc('#tab-results [aria-current="true"]')).to_contain_text("beta.pdf")
+            loc(".tab-result-pair button", has_text="alpha.pdf").click()
+            paired("right")
+            page.click("#tab-search-button")
+            expect(loc('#tab-results [aria-current="true"]')).to_contain_text("alpha.pdf")
+            loc(".tab-result-pair button", has_text="delta.pdf").click()
+            paired("left")
+
+            # Searching for one half shows both, and Enter opens the one that was typed.
+            leave()
+            page.click("#tab-search-button")
+            loc("#tab-query").fill("alpha")
+            expect(loc("#tab-results button")).to_have_count(2)
+            loc("#tab-query").press("Enter")
+            paired("right")
+
+            # Ctrl+Tab treats the pair as one stop.
+            page.click("#btn-new-tab")
+            page.click('.doc-tab.active .tab-close')
+            loc(".doc-tab:not(.split-half)", has_text="gamma.pdf").click()
+            expect(single).to_contain_text("gamma.pdf")
+            page.keyboard.press("Control+Tab")
+            paired("left")
+            page.keyboard.press("Control+Tab")
+            expect(single).to_contain_text("beta.pdf")
+            page.keyboard.press("Control+Shift+Tab")
+            paired("left")
+
+            # Opening a file that is already half of the pair returns to the split as well.
+            leave()
+            page.click("#tab-home")
+            loc("#recent-list").get_by_text("alpha.pdf", exact=True).click()
+            paired("right")
+
+            # Save all includes unsaved work on the right side and on other tabs, then returns to the split.
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            for pane, text in ((page, "DELTA NEW"), (right, "ALPHA NEW")):
+                pane.locator(".reader-page-item").first.locator(".overlay-text-block").first.click()
+                pane.locator(".inline-pdf-text").fill(text)
+                pane.locator(".inline-pdf-text").press("Enter")
+                expect(pane.locator(".source-edit")).to_have_text(text)
+            page.click('#edit-rail [data-canvas-tool=""]')
+            downloads = []
+            page.on("download", downloads.append)
+            page.click("#file-button")
+            page.click("#file-save-all")
+            expect(loc(".toast", has_text="已儲存 2 份文件")).to_be_visible()
+            page.wait_for_timeout(500)
+            files = {item.suggested_filename: item.path() for item in downloads}
+            assert set(files) == {"alpha.pdf", "delta.pdf"}, files
+            for name, text in (("alpha.pdf", "ALPHA NEW"), ("delta.pdf", "DELTA NEW")):
+                blocks = extract_page_text_blocks(files[name], 0)["blocks"]
+                assert text in " ".join(b["text"] for b in blocks), name
+            paired("right")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_right_document_stays_loaded_between_tabs(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 6), ("beta", 2), ("gamma", 3)])
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            loc = page.locator
+            ids = {s.doc_name: tid for tid, s in server.app_state.tabs.items()}
+            alpha = server.app_state.tabs[ids["alpha.pdf"]]
+            marked = lambda: right.locator("body").evaluate("() => window.loadedOnce === true")
+            position = lambda: right.locator("#reader-scroll").evaluate("e => Math.round(e.scrollTop)")
+
+            def leave():
+                loc("#doc-tabs-strip > .doc-tab", has_text="beta.pdf").click()
+                expect(loc("#split-pane-host")).to_be_hidden()
+
+            def back():
+                loc(".doc-tab-split-group .split-half-right").click()
+                expect(loc("#split-pane-host")).to_be_visible()
+
+            # Page, scroll position, unsaved edits and undo survive, because nothing is loaded again.
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            right.locator(".reader-page-item").first.locator(".overlay-text-block").first.click()
+            right.locator(".inline-pdf-text").fill("KEPT")
+            right.locator(".inline-pdf-text").press("Enter")
+            page.click('#edit-rail [data-canvas-tool=""]')
+            loc("#input-split-right-page").fill("4")
+            page.keyboard.press("Enter")
+            expect(loc("#input-split-right-page")).to_have_value("4")
+            page.wait_for_timeout(600)
+            right.locator("body").evaluate("() => { window.loadedOnce = true; }")
+            place = position()
+            requests = []
+            page.on("request", lambda r: requests.append(r.url))
+            for away in (leave, lambda: page.click("#tab-home")):
+                away()
+                page.wait_for_timeout(300)
+                back()
+                assert marked()
+                expect(loc("#input-split-right-page")).to_have_value("4")
+                assert abs(position() - place) <= 2
+                expect(right.locator(".source-edit")).to_have_text("KEPT")
+                expect(loc("#btn-undo")).to_be_enabled()
+            assert not [u for u in requests if "split=1" in u]
+
+            # Tabs opened meanwhile are not lost when the right window reports its own state.
+            page.click("#btn-new-tab")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_contain_text("未命名")
+            back()
+            page.click("#btn-split-right-prev")
+            expect(loc("#input-split-right-page")).to_have_value("3")
+            expect(loc("#doc-tabs-strip > .doc-tab")).to_have_count(2)
+
+            # A change made to the document in the meantime is shown, not the old pages.
+            leave()
+            alpha.insert_blank_page(at_index=0)
+            page.click("#btn-new-tab")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_contain_text("未命名")
+            back()
+            expect(loc("#split-right-total")).to_have_text("7")
+            expect(right.locator(".source-edit")).to_have_count(1)
+
+            # Once the pair is gone, its hidden document is released.
+            leave()
+            assert "split=1" in loc("#split-pane-frame").get_attribute("src")
+            loc(".doc-tab-split-group .split-half-left .tab-close").click()
+            if loc("#btn-close-tab-confirm").is_visible():
+                page.click("#btn-close-tab-confirm")
+            expect(loc(".doc-tab-split-group")).to_have_count(0)
+            expect(loc("#split-pane-frame")).to_have_attribute("src", "about:blank")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_thumbnails_and_bookmarks_follow_the_pane_in_use(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 5), ("beta", 3)])
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            loc = page.locator
+            sessions = {s.doc_name: s for s in server.app_state.tabs.values()}
+            alpha, beta = sessions["alpha.pdf"], sessions["beta.pdf"]
+            uids = lambda s: [p["uid"] for p in s.get_state()["pages"]]
+            titles = lambda s: [b["title"] for b in s.get_state()["bookmarks"]]
+            focus = lambda side: loc(f".doc-tab-split-group.active .split-half-{side}").click()
+            panel = {"left": "#left-pane:not(.hosted) ", "right": "#left-pane.hosted "}
+
+            page.click("#btn-toggle-left")
+            page.wait_for_timeout(500)
+            before = loc("#reader-main-col").bounding_box()
+            for side, other, count in (("right", "left", 5), ("left", "right", 3)):
+                focus(side)
+                expect(loc(panel[side] + ".thumb-item")).to_have_count(count)
+                expect(loc(panel[side])).to_be_visible()
+                expect(loc(panel[other])).to_be_hidden()
+                expect(loc(panel[side] + "#thumb-summary")).to_have_text(str(count))
+                assert loc("#reader-main-col").bounding_box() == before
+
+            # Clicking a page moves only that document, and scrolling marks the current thumbnail.
+            focus("right")
+            thumbs = loc(panel["right"] + ".thumb-item")
+            expect(thumbs.first.locator("img")).to_be_visible()
+            assert thumbs.first.locator("img").evaluate("async e => { await e.decode(); return e.naturalWidth > 0; }")
+            thumbs.nth(3).click()
+            expect(loc("#input-split-right-page")).to_have_value("4")
+            expect(loc("#input-split-left-page")).to_have_value("1")
+            expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
+            page.click("#btn-split-right-prev")
+            expect(thumbs.nth(2)).to_have_class(re.compile(r"\bactive\b"))
+
+            # Reordering and the page menu change the right file; the menu opens at the pointer.
+            a, b = uids(alpha), uids(beta)
+            thumbs.nth(0).drag_to(thumbs.nth(1))
+            expect(loc("#btn-undo")).to_be_enabled()
+            assert uids(alpha)[:2] == [a[1], a[0]] and uids(beta) == b
+            thumbs.nth(1).click(button="right")
+            menu = loc("#pdf-context-menu")
+            expect(menu).to_be_visible()
+            spot, target = menu.bounding_box(), thumbs.nth(1).bounding_box()
+            assert abs(spot["x"] - target["x"] - target["width"] / 2) < 20, (spot, target)
+            menu.get_by_text("向右旋轉 90°", exact=False).click()
+            page.wait_for_timeout(700)
+            assert [p["rotation"] for p in alpha.get_state()["pages"]] == [0, 90, 0, 0, 0]
+            assert not any(p["rotation"] for p in beta.get_state()["pages"])
+
+            # Arrow keys used in the panel move the document it belongs to.
+            thumbs.nth(1).click()
+            expect(loc("#input-split-right-page")).to_have_value("2")
+            page.keyboard.press("ArrowRight")
+            expect(loc("#input-split-right-page")).to_have_value("3")
+            expect(loc("#input-split-left-page")).to_have_value("1")
+
+            # A thumbnail dropped on another tab is copied there and the source keeps its page.
+            thumbs.nth(0).drag_to(loc(".doc-tab-split-group.active .split-half-left"))
+            expect(loc("#split-left-total")).to_have_text("4")
+            expect(loc("#input-split-left-page")).to_have_value("4")
+            assert len(uids(alpha)) == 5 and len(uids(beta)) == 4
+            focus("right")
+            expect(thumbs).to_have_count(5)
+
+            # Bookmarks: the chosen tab is shared, the bookmarks are not.
+            loc(panel["right"] + '[data-left-tab="bookmarks"]').click()
+            for title in ("one", "two"):
+                loc(panel["right"] + "#btn-bm-toggle-add").click()
+                loc(panel["right"] + "#bm-new-title").fill(title)
+                page.keyboard.press("Enter")
+                expect(loc(panel["right"] + ".bookmark-title", has_text=title)).to_be_visible()
+            assert titles(alpha) == ["one", "two"] and titles(beta) == []
+            rows = loc(panel["right"] + ".bookmark-item")
+            start, end = rows.nth(1).bounding_box(), rows.nth(0).bounding_box()
+            page.mouse.move(start["x"] + 40, start["y"] + 10)
+            page.mouse.down()
+            page.mouse.move(end["x"] + 40, end["y"] + 2, steps=8)
+            page.mouse.up()
+            page.wait_for_timeout(600)
+            assert titles(alpha) == ["two", "one"]
+            rows.nth(0).dblclick()
+            loc(panel["right"] + ".bm-rename-input").fill("renamed")
+            page.keyboard.press("Enter")
+            expect(rows.nth(0)).to_contain_text("renamed")
+            loc(panel["right"] + ".bm-more-btn").first.click()
+            menu.get_by_text("刪除書籤").click()
+            expect(rows).to_have_count(1)
+            focus("left")
+            expect(loc(panel["left"] + "#bookmark-list")).to_contain_text("尚無書籤")
+
+            # The panel is still right after another tab was shown, and goes away with the split.
+            page.click("#btn-new-tab")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_contain_text("未命名")
+            expect(loc(panel["right"])).to_be_hidden()
+            loc(".doc-tab-split-group .split-half-right").click()
+            expect(loc(panel["right"] + ".bookmark-item")).to_have_count(1)
+            expect(loc(panel["right"])).to_be_visible()
+            page.click("#btn-split-view")
+            page.click("#btn-split-close")
+            expect(loc("#left-pane")).to_have_count(1)
+            expect(loc("#left-pane")).to_be_visible()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_home_and_tools_pages_offer_each_command_once(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        server.app_state.workspace.preferences({"rightOpen": True})
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 870})
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click("#btn-home-new-blank")
+            expect(loc("#stage-reader")).to_be_visible()
+            expect(loc(".actionbar")).to_be_visible()
+
+            # Home opens and finds files. Tools are only in the tool list on the right.
+            page.click("#tab-home")
+            expect(loc("#stage-home [data-open-drawer]")).to_have_count(0)
+            for hidden in (".actionbar", "#btn-toggle-left", "#edit-rail"):
+                expect(loc(hidden)).to_be_hidden()
+            expect(loc("#right-pane")).to_be_visible()
+
+            # The tools page is the list itself; the panel appears once a tool is chosen.
+            page.click("#tab-tools")
+            expect(loc("#right-pane")).to_be_hidden()
+            expect(loc("#btn-toggle-right")).to_be_hidden()
+            page.click('#tools-hub-grid [data-open-drawer="merge"]')
+            expect(loc("#drawer-merge")).to_be_visible()
+            page.click("#btn-drawer-back")
+            expect(loc("#right-pane")).to_be_hidden()
+
+            # Everything is back with the document.
+            page.click("#doc-tabs-strip .doc-tab")
+            expect(loc(".actionbar")).to_be_visible()
+            expect(loc("#right-pane")).to_be_visible()
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_unsaved_dot_follows_edits_on_both_split_sides(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 2), ("beta", 2)])
+            loc = page.locator
+            dots = {side: loc(f".doc-tab-split-group .split-half-{side} .dirty-dot") for side in ("left", "right")}
+            for side, other, scope in (("left", "right", page), ("right", "left", right)):
+                loc(f".doc-tab-split-group .split-half-{side}").click()
+                expect(dots[side]).to_be_hidden()
+                page.click('#edit-rail [data-canvas-tool="rect"]')
+                box = scope.locator(".preview-canvas-wrap").first.bounding_box()
+                page.mouse.move(box["x"] + 60, box["y"] + 60)
+                page.mouse.down()
+                page.mouse.move(box["x"] + 160, box["y"] + 120, steps=4)
+                page.mouse.up()
+                page.click('#edit-rail [data-canvas-tool=""]')
+                expect(dots[side]).to_be_visible()
+                expect(dots[other]).to_be_hidden()
+                page.keyboard.press("Control+z")
+                expect(dots[side]).to_be_hidden()
+
+            # The dot reports unsaved work, so it must not look like the mark of the current tab.
+            page.keyboard.press("Control+y")
+            expect(dots["right"]).to_be_visible()
+            dot = dots["right"].evaluate("e => getComputedStyle(e).backgroundColor")
+            mark = loc(".split-half.is-focused").evaluate("e => getComputedStyle(e, '::after').backgroundColor")
+            assert dot != mark
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_zoom_shows_exact_percentage_of_the_pane_in_use(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 2), ("beta", 2)])
+            loc = page.locator
+            focus = lambda side: loc(f".doc-tab-split-group .split-half-{side}").click()
+            select, slider = loc("#zoom-select"), loc("#zoom-slider")
+            text = lambda: select.evaluate("e => e.selectedOptions[0].text")
+            left_zoom, right_zoom = loc("#status-zoom"), right.locator("#status-zoom")
+
+            focus("left")
+            select.select_option("150")
+            expect(left_zoom).to_have_text("150%")
+
+            # Buttons leave the listed steps, and the list shows where they really are.
+            focus("right")
+            select.select_option("150")
+            page.click("#btn-zoom-in")
+            expect(right_zoom).to_have_text("160%")
+            expect(select).to_have_value("160")
+            assert text() == "160%"
+            assert select.evaluate("e => [...e.options].map(o => o.text)")[-3:] == ["150%", "160%", "200%"]
+            expect(left_zoom).to_have_text("150%")
+
+            # Dragging the handle changes only the pane in use, and the control follows the focus.
+            slider.fill("85")
+            expect(right_zoom).to_have_text("85%")
+            assert text() == "85%"
+            expect(left_zoom).to_have_text("150%")
+            focus("left")
+            expect(select).to_have_value("150")
+            expect(slider).to_have_value("150")
+            focus("right")
+            expect(select).to_have_value("85")
+            slider.fill("220")
+            expect(loc("#btn-zoom-in")).to_be_disabled()
+            select.select_option("fit-width")
+            assert text() == "適合頁寬"
+
+            # Ctrl + wheel uses the same steps.
+            focus("left")
+            box = loc("#reader-scroll").bounding_box()
+            page.mouse.move(box["x"] + 150, box["y"] + 200)
+            page.keyboard.down("Control")
+            page.mouse.wheel(0, 100)
+            page.keyboard.up("Control")
+            expect(select).to_have_value("140")
+
+            # The full font name fits beside the page controls when there is room.
+            page.set_viewport_size({"width": 1700, "height": 850})
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            font = loc("#font-preview-trigger")
+            expect(font).to_be_visible()
+            assert font.bounding_box()["width"] >= 200
+            assert font.evaluate("e => e.scrollWidth <= e.clientWidth")
+            bar, pager = loc("#word-format-bar").bounding_box(), loc("#split-left-bar").bounding_box()
+            assert bar["x"] + bar["width"] <= pager["x"] + 1
+            page.click('#edit-rail [data-canvas-tool=""]')
+
+            # Arrow keys on the handle change the zoom and do not turn pages.
+            page.click("#btn-split-view")
+            page.click("#btn-split-close")
+            expect(select).to_have_value("140")
+            slider.focus()
+            page.keyboard.press("ArrowRight")
+            expect(select).to_have_value("145")
+            expect(loc("#input-page-jump")).to_have_value("1")
+
+            # Short file names fit, so the tab strip does not scroll.
+            expect(loc("#tab-scroll-left")).to_be_hidden()
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_home_split_starts_blank_and_sides_can_be_made_even(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    docs = {}
+    for name, pages in (("single", 2), ("other", 3)):
+        docs[name] = tmp_path / f"{name}.pdf"
+        c = Canvas(str(docs[name]), pagesize=(500, 680))
+        for n in range(pages):
+            c.drawString(60, 600, f"{name} {n + 1}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(docs["single"])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 850})
+            page.set_default_timeout(9000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#stage-reader")).to_be_visible()
+            single = loc(".doc-tab:not(.split-half)", has_text="single.pdf")
+
+            # Unsaved work on the open document has to survive as well.
+            page.click('#edit-rail [data-canvas-tool="rect"]')
+            box = loc(".preview-canvas-wrap").first.bounding_box()
+            page.mouse.move(box["x"] + 60, box["y"] + 60)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 160, box["y"] + 120, steps=4)
+            page.mouse.up()
+            page.click('#edit-rail [data-canvas-tool=""]')
+
+            # Both sides start empty and the open document keeps its own tab.
+            page.click("#tab-home")
+            page.click("#btn-home-split")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc("#split-empty-state")).to_be_visible()
+            expect(single).to_have_count(1)
+            single.click()
+            expect(loc("#page-total-label")).to_have_text("2")
+            assert page.evaluate("() => FoldPDFEditor.pending().edits") == 1
+
+            # The empty split can be filled from both sides.
+            page.click("#tab-home")
+            page.click("#btn-home-split")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc("#edit-status")).to_be_hidden()
+            loc("#input-split-open").set_input_files(str(docs["other"]))
+            expect(loc("#split-right-total")).to_have_text("3")
+            expect(loc("#split-left-empty")).to_be_visible()
+            single.drag_to(loc("#split-left-empty"))
+            expect(loc("#split-left-total")).to_have_text("2")
+            assert page.evaluate("() => FoldPDFEditor.pending().edits") == 1
+
+            # With a pair in place, Home returns to it instead of taking it apart.
+            page.click("#tab-home")
+            page.click("#btn-home-split")
+            expect(loc("#split-left-total")).to_have_text("2")
+            expect(loc("#split-right-total")).to_have_text("3")
+
+            # Every way back to equal sides.
+            width = lambda sel: loc(sel).bounding_box()["width"]
+            even = loc("#btn-split-even")
+
+            def drag():
+                grip = loc("#split-divider").bounding_box()
+                page.mouse.move(grip["x"] + 4, grip["y"] + 60)
+                page.mouse.down()
+                page.mouse.move(grip["x"] - 180, grip["y"] + 60, steps=5)
+                page.mouse.up()
+                expect(even).to_be_visible()
+                assert width("#split-pane-host") - width("#reader-main-col") > 200
+
+            def by_menu():
+                page.click("#btn-split-view")
+                page.click("#btn-split-even-menu")
+
+            expect(even).to_be_hidden()
+            for reset in (even.click, by_menu, lambda: loc("#split-divider").dblclick(position={"x": 4, "y": 60})):
+                drag()
+                reset()
+                expect(even).to_be_hidden()
+                assert abs(width("#split-pane-host") - width("#reader-main-col")) <= 4
+            page.click("#btn-split-view")
+            expect(loc("#btn-split-even-menu")).to_be_disabled()
+            page.keyboard.press("Escape")
+            assert page.evaluate("() => localStorage.getItem('foldpdf.splitRatio')") == "50"
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_large_landscape_pages_fit_in_split_and_single_view(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name in ("slides", "poster"):
+        source = tmp_path / f"{name}.pdf"
+        c = Canvas(str(source), pagesize=(1920, 1080))
+        for n in range(2):
+            c.rect(20, 20, 1880, 1040)
+            c.drawString(100, 900, f"{name} {n + 1}")
+            c.showPage()
+        c.save()
+        server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#stage-reader")).to_be_visible()
+
+            def fits(scope):
+                area = scope.locator("#reader-scroll")
+                expect(scope.locator(".preview-canvas-wrap").first).to_be_visible()
+                page.wait_for_timeout(500)
+                inside, sheet = area.bounding_box(), scope.locator(".preview-canvas-wrap").first.bounding_box()
+                assert area.evaluate("e => e.scrollWidth <= e.clientWidth"), (inside, sheet)
+                assert sheet["x"] >= inside["x"] and sheet["x"] + sheet["width"] <= inside["x"] + inside["width"]
+                assert sheet["width"] / sheet["height"] == pytest.approx(1920 / 1080, rel=.01)
+
+            page.click("#btn-split-view")
+            right = page.frame_locator("#split-pane-frame")
+            for scope in (page, right):
+                fits(scope)
+            for side, scope in (("left", page), ("right", right)):
+                loc(f".doc-tab-split-group .split-half-{side}").click()
+                page.click("#btn-fit-page")
+                fits(scope)
+                page.click("#btn-fit-width")
+                fits(scope)
+                percent = int(scope.locator("#status-zoom").inner_text().rstrip("%"))
+                assert percent < 40
+                expect(loc("#zoom-slider")).to_have_value(str(round(percent / 5) * 5))
+                page.click("#btn-zoom-in")
+                expect(scope.locator("#status-zoom")).to_have_text(f"{percent // 10 * 10 + 10}%")
+                page.click("#btn-fit-width")
+
+            loc(".doc-tab-split-group .split-half-left").click()
+            page.click("#btn-split-view")
+            page.click("#btn-split-close")
+            page.set_viewport_size({"width": 900, "height": 700})
+            fits(page)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_files_opened_from_explorer_fill_the_split_and_keep_it(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    docs = {}
+    for pages, name in enumerate("abcde", start=1):
+        docs[name] = tmp_path / f"{name}.pdf"
+        c = Canvas(str(docs[name]), pagesize=(500, 680))
+        for n in range(pages):
+            c.drawString(60, 600, f"{name} {n + 1}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    app = server.app_state
+
+    def explorer(name):
+        opened = app.open_external_file(str(docs[name]))
+        app.emit_event("open", {"already_open": bool(opened.get("already_open")),
+                                "replaced_blank": bool(opened.get("replaced_blank"))})
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 850})
+            page.set_default_timeout(9000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            left = loc(".doc-tab-split-group .split-half-left .doc-tab-title")
+            right = loc(".doc-tab-split-group .split-half-right .doc-tab-title")
+            active = loc(".doc-tab-split-group.active")
+
+            # An empty split can be left and reached again from the tab strip without choosing a file.
+            page.click("#btn-home-split")
+            choosers = []
+            page.on("filechooser", choosers.append)
+            for away in ("#tab-home", "#tab-tools"):
+                for half in (left, right):
+                    expect(loc("#split-left-empty")).to_be_visible()
+                    page.click(away)
+                    expect(loc("#stage-reader")).to_be_hidden()
+                    half.click()
+                    expect(loc("#split-left-empty")).to_be_visible()
+                    expect(active).to_be_visible()
+            page.wait_for_timeout(300)
+            assert not choosers
+            with page.expect_file_chooser():
+                right.click()
+
+            # It takes the first two files, left side first.
+            explorer("a")
+            expect(left).to_have_text("a.pdf", timeout=8000)
+            explorer("b")
+            expect(right).to_have_text("b.pdf", timeout=8000)
+            expect(left).to_have_text("a.pdf")
+            expect(active).to_be_visible()
+            expect(loc("#split-left-total")).to_have_text("1")
+            expect(loc("#split-right-total")).to_have_text("2")
+
+            # With both sides in use the next file gets its own tab and the pair stays together.
+            explorer("c")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("c.pdf", timeout=8000)
+            expect(loc("#page-total-label")).to_have_text("3")
+            expect(left).to_have_text("a.pdf")
+            expect(right).to_have_text("b.pdf")
+            left.click()
+            expect(active).to_be_visible()
+
+            # A side emptied with its ✕ is filled the same way from inside the program.
+            page.click("#btn-split-right-close")
+            expect(loc("#split-empty-state")).to_be_visible()
+            loc("#input-open-pdf").set_input_files(str(docs["d"]))
+            expect(right).to_have_text("d.pdf")
+            expect(left).to_have_text("a.pdf")
+            expect(loc("#split-right-total")).to_have_text("4")
+
+            # The same from Home, where the split is only visible in the tab strip.
+            page.click("#btn-split-right-close")
+            expect(loc("#split-empty-state")).to_be_visible()
+            page.click("#tab-home")
+            loc("#input-open-pdf").set_input_files(str(docs["b"]))
+            expect(active).to_be_visible()
+            expect(right).to_have_text("b.pdf")
+            expect(left).to_have_text("a.pdf")
+            page.click("#btn-split-right-close")
+            expect(loc("#split-empty-state")).to_be_visible()
+            page.click("#btn-split-left-close")
+            expect(loc("#split-left-empty")).to_be_visible()
+            for name, side in (("a", left), ("d", right)):
+                page.click("#tab-home")
+                explorer(name)
+                expect(side).to_have_text(f"{name}.pdf", timeout=8000)
+                expect(active).to_be_visible()
+
+            # A new tab does not count as an opened file, and a file opened there later stays there.
+            page.click("#btn-split-right-close")
+            expect(loc("#split-empty-state")).to_be_visible()
+            page.click("#btn-new-tab")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_contain_text("未命名")
+            page.wait_for_timeout(1500)
+            explorer("e")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("e.pdf", timeout=8000)
+            expect(loc(".doc-tab-split-group")).to_have_count(0)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_grayscale_tool_and_choosing_batch_files(tmp_path):
+    from PIL import Image
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "color.pdf"
+    c = Canvas(str(source), pagesize=(500, 680))
+    c.setFillColorRGB(0.8, 0.1, 0.1)
+    c.setFont("Helvetica-Bold", 40)
+    c.drawString(60, 560, "Colored")
+    c.rect(60, 300, 300, 200, fill=1, stroke=0)
+    c.showPage()
+    c.save()
+    for name in ("one.png", "two.jpg"):
+        Image.new("RGB", (300, 200), (30, 90, 200)).save(tmp_path / name)
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 880})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            def colored():
+                image = loc(".reader-page-item img").first
+                expect(image).to_have_attribute("data-loaded", "1")
+                return image.evaluate("""e => {
+                    const k = document.createElement("canvas"); k.width = 100; k.height = 136;
+                    const x = k.getContext("2d"); x.drawImage(e, 0, 0, 100, 136);
+                    const d = x.getImageData(0, 0, 100, 136).data; let top = 0;
+                    for (let i = 0; i < d.length; i += 4) top = Math.max(top, Math.max(d[i], d[i+1], d[i+2]) - Math.min(d[i], d[i+1], d[i+2]));
+                    return top;
+                }""")
+
+            # The open document is converted in place and can be undone.
+            assert colored() > 100
+            page.click('#tool-rail-list [data-open-drawer="mono"]')
+            expect(loc("#mono-gray-options")).to_be_visible()
+            for mode in ("gray", "bw"):
+                loc(f'input[name="mono-mode"][value="{mode}"]').check()
+                expect(loc(f"#mono-{mode}-options")).to_be_visible()
+                page.click("#btn-run-mono")
+                expect(loc("#btn-undo")).to_be_enabled()
+                expect(loc("#loading-overlay")).to_be_hidden()
+                page.wait_for_timeout(400)
+                assert colored() < 6
+                page.click("#btn-undo")
+                expect(loc("#btn-undo")).to_be_disabled()
+                page.wait_for_timeout(400)
+                assert colored() > 100
+
+            # The batch center opens ready for the same job and takes pictures as well.
+            page.click("#btn-mono-batch")
+            expect(loc('input[data-batch-pipe="mono"]')).to_be_checked()
+            expect(loc("#batch-suffix")).to_have_value("_灰階")
+            loc('input[name="batch-mono-mode"][value="bw"]').check()
+            expect(loc("#batch-suffix")).to_have_value("_黑白")
+            loc("#input-batch-files").set_input_files([str(tmp_path / n) for n in ("color.pdf", "one.png", "two.jpg")])
+            boxes, every, run = loc(".batch-col-check input"), loc("#batch-check-all"), loc("#btn-batch-run")
+            expect(boxes).to_have_count(3)
+            expect(every).to_be_checked()
+            expect(run).to_contain_text("共 3 份")
+
+            # Choosing files: all, none, some.
+            every.click()
+            expect(run).to_be_disabled()
+            expect(loc("#batch-check-count")).to_have_text("已勾選 0 / 3")
+            boxes.nth(0).check()
+            boxes.nth(2).check()
+            assert every.evaluate("e => e.indeterminate")
+            expect(run).to_contain_text("共 2 份")
+            run.click()
+            expect(loc("#btn-batch-download-zip")).to_be_visible(timeout=30000)
+            states = loc(".batch-status-pill")
+            expect(states).to_have_text(["已完成", "待處理", "已完成"])
+            job = server.app_state.batch_manager.get_active_job()
+            assert [i["output_name"] for i in job["items"]] == ["color_黑白.pdf", "two_黑白.png"]
+            every.click()
+            expect(boxes.nth(1)).to_be_checked()
+
+            # A file added later joins in without changing the other choices.
+            boxes.nth(1).uncheck()
+            loc("#input-batch-files").set_input_files(str(tmp_path / "one.png"))
+            expect(boxes).to_have_count(4)
+            expect(boxes.nth(1)).not_to_be_checked()
+            expect(boxes.nth(3)).to_be_checked()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_dropped_folder_adds_its_files(tmp_path):
+    from PIL import Image
+    from playwright.sync_api import expect, sync_playwright
+
+    folder, inner, empty = tmp_path / "contracts", tmp_path / "contracts" / "older", tmp_path / "nothing"
+    inner.mkdir(parents=True)
+    empty.mkdir()
+    for path in (folder / "file10.pdf", folder / "file2.pdf", inner / "deep.pdf"):
+        c = Canvas(str(path), pagesize=(200, 200))
+        c.drawString(20, 100, path.stem)
+        c.showPage()
+        c.save()
+    Image.new("RGB", (40, 40)).save(folder / "logo.png")
+    (folder / "notes.txt").write_text("x")
+    (empty / "notes.txt").write_text("x")
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 880})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            cdp = page.context.new_cdp_session(page)
+
+            def drop(target, path):
+                box = loc(target).bounding_box()
+                spot = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
+                for kind in ("dragEnter", "dragOver", "drop"):
+                    cdp.send("Input.dispatchDragEvent", {
+                        "type": kind, **spot, "data": {"items": [], "files": [str(path)], "dragOperationsMask": 1}})
+
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            names = loc(".batch-file-title")
+            drop("#batch-dropzone", folder)
+            expect(names).to_have_text(["file2.pdf", "file10.pdf"])
+            drop("#batch-dropzone", empty)
+            expect(loc(".toast").last).to_contain_text("沒有 PDF 或圖片")
+            page.click("#btn-batch-clear-queue")
+            expect(names).to_have_count(0)
+            loc("#chk-batch-recursive").check()
+            loc("#chk-batch-images").check()
+            drop("#batch-dropzone", folder)
+            expect(names).to_have_count(4)
+            assert {"logo.png", "deep.pdf"} <= set(names.all_inner_texts())
+            places = {i["name"]: i["subfolder"] for i in server.app_state.batch_manager.get_queue()}
+            assert places == {"file2.pdf": "", "file10.pdf": "", "logo.png": "", "deep.pdf": "older"}
+            page.click("#btn-batch-clear-queue")
+            expect(names).to_have_count(0)
+            loc("#input-batch-folder").set_input_files(str(folder))
+            expect(names).to_have_count(4)
+            assert places == {i["name"]: i["subfolder"] for i in server.app_state.batch_manager.get_queue()}
+
+            # Anywhere else a folder means several files, which go to the merge list.
+            page.click("#btn-batch-exit")
+            page.click("#tab-home")
+            drop("#recent-section", folder)
+            expect(loc("#drawer-merge")).to_be_visible()
+            expect(loc("#drawer-merge .merge-row")).to_have_count(3)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_batch_preview_is_steady_at_every_zoom_and_shows_real_black_white(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "steady.pdf"
+    c = Canvas(str(source), pagesize=(595, 842))
+    c.setFillColorRGB(0.2, 0.3, 0.6)
+    for i in range(40):
+        c.drawString(50, 780 - i * 18, f"Line {i} with small colored text")
+    c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            # Real scroll bars take space, as they do on Windows.
+            browser = pw.chromium.launch(channel="chrome", ignore_default_args=["--hide-scrollbars"])
+            page = browser.new_page(viewport={"width": 1440, "height": 880})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            loc("#input-batch-files").set_input_files(str(source))
+            expect(loc("#batch-sheet")).to_be_visible()
+            watch = """async () => {
+                const sheet = document.querySelector("#batch-sheet"), seen = new Set();
+                for (let i = 0; i < 20; i++) {
+                    await new Promise(requestAnimationFrame);
+                    seen.add(sheet.offsetWidth + "x" + sheet.offsetHeight);
+                }
+                return seen.size;
+            }"""
+            page.click("#batch-plus")
+            page.click("#batch-plus")
+            page.click("#batch-plus")
+            # The sideways bar takes height, which made the page smaller, which removed the bar again.
+            resize = "(e, w) => { e.style.flex = 'none'; e.style.height = '620px'; e.style.width = w + 'px'; }"
+            loc("#batch-viewport").evaluate(resize, 700)
+            page.wait_for_timeout(100)
+            width = round(loc("#batch-sheet").bounding_box()["width"])
+            for size in range(width - 6, width + 72, 4):
+                loc("#batch-viewport").evaluate(resize, size)
+                page.wait_for_timeout(60)
+                assert page.evaluate(watch) == 1, size
+            loc("#batch-viewport").evaluate("e => e.removeAttribute('style')")
+            page.click("#batch-fit")
+            before = loc("#batch-page-image").get_attribute("src")
+            loc('input[data-batch-pipe="mono"]').check()
+            with page.expect_response(lambda r: "mono=bw" in r.url and r.ok):
+                loc('input[name="batch-mono-mode"][value="bw"]').check()
+            expect(loc("#batch-message")).to_be_hidden()
+            assert loc("#batch-page-image").get_attribute("src") != before
+            assert loc("#batch-page-image").evaluate("e => getComputedStyle(e).filter") == "none"
+            with page.expect_response(lambda r: "/api/batch/preview" in r.url and "mono" not in r.url):
+                page.click('[data-batch-mode="original"]')
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_long_conversion_shows_pages_and_results_go_to_a_folder(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    (tmp_path / "in" / "2025").mkdir(parents=True)
+    (tmp_path / "out").mkdir()
+    source = tmp_path / "in" / "2025" / "long.pdf"
+    c = Canvas(str(source), pagesize=(595, 842))
+    for number in range(16):
+        c.drawString(60, 700, f"Synthetic page {number + 1}")
+        c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.native_dialogs["open_output_folder"] = lambda: str(tmp_path / "out")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 860})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+
+            # One open document.
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.set_input_files("#input-open-pdf", str(source))
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(1)
+            page.click('#tool-rail-list [data-open-drawer="mono"]')
+            loc('input[name="mono-mode"][value="bw"]').check()
+            page.click("#btn-run-mono")
+            expect(loc("#loading-progress-text")).to_have_text(re.compile(r"^第 ([2-9]|1\d) / 16 頁$"), timeout=20000)
+            expect(loc("#loading-progress")).to_be_visible()
+            page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "1.png")
+            expect(loc("#loading-overlay")).to_be_hidden(timeout=60000)
+            expect(loc("#loading-progress")).to_be_hidden()
+            assert server.app_state.tool_progress == {}
+
+            # The batch.
+            server.app_state.batch_manager.add_paths(folder=tmp_path / "in", recursive=True)
+            page.click("#btn-mono-batch")
+            loc('input[name="batch-mono-mode"][value="bw"]').check()
+            page.click("#btn-batch-run")
+            expect(loc("#batch-progress-meta")).to_have_text(re.compile(r"long\.pdf（第 ([2-9]|1\d) / 16 頁）"), timeout=20000)
+            expect(loc(".batch-detail")).to_have_text(re.compile(r"第 \d+ / 16 頁"))
+            assert 0 < float(loc("#batch-progress-fill").evaluate("e => parseFloat(e.style.width)")) < 100
+            page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "2.png")
+            expect(loc("#btn-batch-save-folder")).to_be_visible(timeout=60000)
+            expect(loc("#btn-batch-open-out")).to_be_hidden()
+            page.click("#btn-batch-save-folder")
+            expect(loc("#btn-batch-open-out")).to_be_visible()
+            page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "3.png")
+            made = [f.relative_to(tmp_path / "out").parts for f in (tmp_path / "out").rglob("*") if f.is_file()]
+            assert len(made) == 1 and made[0][1:] == ("2025", "long_黑白.pdf")
+            assert not errors, errors
             browser.close()
     finally:
         server.stop()

@@ -434,8 +434,8 @@ def render_blank_page_png(width_pt: float = 595.28, height_pt: float = 841.89, s
     return buf.getvalue()
 
 
-def image_to_pdf_bytes(image_path: str | Path, page_mode: str = "a4") -> bytes:
-    """Convert an image (including multi-frame TIFF) to PDF bytes."""
+def image_to_pdf_bytes(image_path: str | Path, page_mode: str = "a4", *, quality: int = 75) -> bytes:
+    """Convert an image (including multi-frame TIFF) to PDF bytes. quality applies to page_mode "fit"."""
     p = Path(image_path)
     if not p.is_file():
         raise PDFEngineError(f"找不到圖片檔案：{p.name}")
@@ -464,7 +464,7 @@ def image_to_pdf_bytes(image_path: str | Path, page_mode: str = "a4") -> bytes:
     try:
         if page_mode == "fit":
             buf = io.BytesIO()
-            frames[0].save(buf, format="PDF", resolution=150.0, save_all=True, append_images=frames[1:])
+            frames[0].save(buf, format="PDF", resolution=150.0, quality=quality, save_all=True, append_images=frames[1:])
             return buf.getvalue()
 
         # Standard A4 page mode with generous margins and automatic portrait/landscape match
@@ -1223,6 +1223,8 @@ def _recompress_xobject_dict(
             continue
         if "/Mask" in obj:
             continue  # Keep stencil/chroma-key masks intact
+        if obj.get("/ImageMask", False) or int(obj.get("/BitsPerComponent", 8)) == 1 or "/FoldMono" in obj:
+            continue  # Black-and-white pictures are small already, and JPEG would only blur their edges.
         objgen = obj.objgen
         if objgen != (0, 0):
             if objgen in seen_objgens:

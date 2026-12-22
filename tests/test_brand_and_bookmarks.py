@@ -6,6 +6,7 @@ import json
 import urllib.request
 from pathlib import Path
 
+import pytest
 from PIL import Image
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas as rl_canvas
@@ -102,6 +103,32 @@ def test_server_serves_brand_assets_and_animation_modules():
             assert len(resp.read()) > 100
     finally:
         server.stop()
+
+
+def test_product_name_appears_once_in_native_title_bar(monkeypatch):
+    """The OS title bar carries the name (no version); the page must not repeat it."""
+    import sys
+    from types import SimpleNamespace
+
+    from foldpdf import main
+
+    titles = []
+
+    def create_window(title, **_kwargs):
+        titles.append(title)
+        raise RuntimeError("stop before opening a real window")
+
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(
+        create_window=create_window, FileDialog=SimpleNamespace(OPEN=1, FOLDER=2, SAVE=3), settings={},
+    ))
+    with pytest.raises(RuntimeError, match="stop before"):
+        main._launch_desktop_window("http://127.0.0.1:1/", SimpleNamespace())
+    assert titles == ["FoldPDF"]
+
+    html = (ROOT / "foldpdf" / "web" / "index.html").read_text(encoding="utf-8")
+    header = html.split('<header class="tabstrip">', 1)[1].split("</header>", 1)[0]
+    assert "/brand/Logo.svg" not in header and "wm-pdf" not in header
+    assert 'id="app-version"' in header
 
 
 def test_document_icon_badge_distinguishes_it_from_executable():

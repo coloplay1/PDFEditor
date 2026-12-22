@@ -49,10 +49,6 @@
     <!-- ROW 1: Compact Document Tab Strip -->
     <header class="tabstrip">
       <div class="tabstrip-left">
-        <div class="brand-mini" title="FoldPDF">
-          <img class="brand-mark" src="/brand/Logo.svg" alt="FoldPDF" />
-          <span class="brand-name"><span class="wm-fold">Fold</span><span class="wm-pdf">PDF</span></span>
-        </div>
         <button class="doc-tab" id="file-button" aria-haspopup="menu" aria-controls="file-menu" aria-expanded="false" title="檔案 (Alt+F)">檔案<svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>
         <button class="doc-tab active" id="tab-home" data-center="home">首頁</button>
         <button class="doc-tab" id="tab-tools" data-center="tools">工具</button>
@@ -137,22 +133,22 @@
 
         <span class="bar-sep"></span>
 
-        <button class="btn btn-ghost btn-icon" id="btn-zoom-out" disabled title="縮小">
-          <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-        </button>
-        <button class="btn btn-ghost btn-icon" id="btn-zoom-in" disabled title="放大">
-          <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-        </button>
-        <select class="zoom-select" id="zoom-select" disabled aria-label="縮放比例">
-          <option value="fit-width" selected>適合頁寬</option>
-          <option value="fit-page">適合整頁</option>
-          <option value="50">50%</option>
-          <option value="75">75%</option>
-          <option value="100">100%</option>
-          <option value="125">125%</option>
-          <option value="150">150%</option>
-          <option value="200">200%</option>
-        </select>
+        <div class="zoom-control" id="zoom-control" role="group" aria-label="縮放">
+          <button type="button" class="btn btn-ghost btn-icon" id="btn-zoom-out" disabled title="縮小（Ctrl＋滾輪）" aria-label="縮小"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
+          <input type="range" class="zoom-slider" id="zoom-slider" min="10" max="220" step="5" value="100" disabled aria-label="縮放比例" />
+          <button type="button" class="btn btn-ghost btn-icon" id="btn-zoom-in" disabled title="放大（Ctrl＋滾輪）" aria-label="放大"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
+          <select class="zoom-select" id="zoom-select" disabled aria-label="縮放比例選單">
+            <option value="fit-width" selected>適合頁寬</option>
+            <option value="fit-page">適合整頁</option>
+            <option value="25">25%</option>
+            <option value="50">50%</option>
+            <option value="75">75%</option>
+            <option value="100">100%</option>
+            <option value="125">125%</option>
+            <option value="150">150%</option>
+            <option value="200">200%</option>
+          </select>
+        </div>
         <button class="btn btn-ghost btn-icon" id="btn-fit-page" disabled title="適合整頁">
           <svg class="ico" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><polyline points="9 8 12 5 15 8"/><polyline points="15 16 12 19 9 16"/></svg>
         </button>
@@ -175,6 +171,7 @@
             <button type="button" class="split-menu-item" id="btn-split-open" role="menuitem">＋ 開啟 PDF 至右側…</button>
             <input type="file" id="input-split-open" accept=".pdf,application/pdf" class="hidden" />
             <button type="button" class="split-menu-item" id="btn-split-swap" role="menuitem">⇄ 左右互換畫面</button>
+            <button type="button" class="split-menu-item" id="btn-split-even-menu" role="menuitem">↔ 恢復左右各半</button>
             <label class="split-menu-item split-menu-check"><input type="checkbox" id="chk-split-sync-scroll" /> 同步上下捲動兩份文件</label>
             <div class="split-menu-sep"></div>
             <button type="button" class="split-menu-item split-menu-danger" id="btn-split-close" role="menuitem">✕ 解除分割（拆回獨立分頁）</button>
@@ -268,16 +265,23 @@
           </div>
         </div>
 
-        <!-- Center View 1: Home (Acrobat-style Left Nav + Top Quick Tools Strip + Recent Table) -->
+        <!-- Center View 1: Home. Opens and finds files; tools live in the right tool list and on the tools page. -->
         <section class="stage-view active" id="stage-home">
           <div class="home-shell">
             <aside class="home-nav" aria-label="首頁導覽">
-              <div class="home-nav-brand">
-                <img src="/brand/Logo.svg" alt="FoldPDF" class="home-nav-logo" />
-                <div>
-                  <strong>FoldPDF</strong>
-                  <span class="muted">100% 離線安全</span>
-                </div>
+              <div class="home-nav-group">
+                <button type="button" class="home-nav-btn home-nav-primary" id="btn-home-open">
+                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                  <span>開啟檔案…</span>
+                </button>
+                <button type="button" class="home-nav-btn" id="btn-home-new-blank">
+                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+                  <span>新增空白 PDF</span>
+                </button>
+                <button type="button" class="home-nav-btn" id="btn-home-split">
+                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><line x1="12" y1="3.5" x2="12" y2="20.5"/><line x1="5.5" y1="8.5" x2="9.5" y2="8.5"/><line x1="5.5" y1="12" x2="9.5" y2="12"/><line x1="14.5" y1="8.5" x2="18.5" y2="8.5"/><line x1="14.5" y1="12" x2="18.5" y2="12"/></svg>
+                  <span>雙文件並排編輯…</span>
+                </button>
               </div>
               <div class="home-nav-group">
                 <div class="home-nav-label">檔案</div>
@@ -292,74 +296,12 @@
                   <span class="home-nav-count" id="home-pinned-count">0</span>
                 </button>
               </div>
-              <div class="home-nav-group">
-                <div class="home-nav-label">本機操作</div>
-                <button type="button" class="home-nav-btn" id="btn-home-open">
-                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
-                  <span>開啟本機檔案…</span>
-                </button>
-                <button type="button" class="home-nav-btn" id="btn-home-merge">
-                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg>
-                  <span>資料夾多檔合併…</span>
-                </button>
-                <button type="button" class="home-nav-btn" data-open-drawer="compare">
-                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M10 9h4M10 15h4"/></svg>
-                  <span>比對兩份 PDF…</span>
-                </button>
-                <button type="button" class="home-nav-btn" data-open-drawer="batch">
-                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><path d="M7 9h6M7 13h4"/></svg>
-                  <span>多檔批次處理中心…</span>
-                </button>
-                <button type="button" class="home-nav-btn" id="btn-home-split">
-                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><line x1="12" y1="3.5" x2="12" y2="20.5"/><line x1="5.5" y1="8.5" x2="9.5" y2="8.5"/><line x1="5.5" y1="12" x2="9.5" y2="12"/><line x1="14.5" y1="8.5" x2="18.5" y2="8.5"/><line x1="14.5" y1="12" x2="18.5" y2="12"/></svg>
-                  <span>雙文件並排編輯…</span>
-                </button>
-                <button type="button" class="home-nav-btn" id="btn-home-new-blank">
-                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-                  <span>新增空白 PDF</span>
-                </button>
-              </div>
               <div class="home-nav-tip">
                 直接拖曳 PDF、圖片或 Office 檔到視窗任意位置即可開啟；拖曳多檔會自動進入合併清單。
               </div>
             </aside>
 
             <div class="home-main">
-              <!-- Top Compact Quick-Tools Strip -->
-              <div class="home-tools-strip" aria-label="常用工具捷徑">
-                <div class="home-tools-items">
-                  <button type="button" class="home-tool-pill" data-open-drawer="create">
-                    <span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg></span>
-                    <span>建立 PDF</span>
-                  </button>
-                  <button type="button" class="home-tool-pill" data-open-drawer="merge">
-                    <span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg></span>
-                    <span>合併檔案</span>
-                  </button>
-                  <button type="button" class="home-tool-pill" data-open-drawer="split">
-                    <span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg></span>
-                    <span>拆分抽取</span>
-                  </button>
-                  <button type="button" class="home-tool-pill" data-open-drawer="annotate">
-                    <span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 14h14a2 2 0 0 1 2 2v2H3v-2a2 2 0 0 1 2-2Zm5 0v-2c0-2-2-3-2-6a4 4 0 0 1 8 0c0 3-2 4-2 6v2M5 21h14"/></svg></span>
-                    <span>印章簽核</span>
-                  </button>
-                  <button type="button" class="home-tool-pill" data-open-drawer="watermark">
-                    <span class="rail-ico ri-amber"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg></span>
-                    <span>浮水印</span>
-                  </button>
-                  <button type="button" class="home-tool-pill" data-open-drawer="compress">
-                    <span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg></span>
-                    <span>壓縮最佳化</span>
-                  </button>
-                  <button type="button" class="home-tool-pill" data-open-drawer="security">
-                    <span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
-                    <span>保護密碼</span>
-                  </button>
-                </div>
-                <button type="button" class="btn btn-secondary btn-xs" id="btn-home-all-tools">檢視所有工具</button>
-              </div>
-
               <div class="home-queue-callout hidden" id="home-queue-callout">
                 <div>
                   <strong id="home-queue-title">合併清單已匯入檔案</strong>
@@ -392,7 +334,6 @@
                   <p id="home-recent-empty-msg">尚無最近開啟的檔案。可直接將 PDF、圖片或 Office 檔案拖曳至此，或點下方按鈕開啟。</p>
                   <div class="btn-row" style="justify-content:center;">
                     <button type="button" class="btn btn-primary" id="btn-home-empty-open">開啟 PDF 或文件</button>
-                    <button type="button" class="btn btn-secondary" id="btn-home-empty-merge">資料夾多檔合併 PDF</button>
                   </div>
                 </div>
               </section>
@@ -406,7 +347,7 @@
             <div class="tools-hub-head">
               <div>
                 <h2 style="margin: 0 0 6px; font-size: 18px;">FoldPDF 所有工具</h2>
-                <p class="muted" style="margin: 0;">點選任意工具將於右側展開設定面板；長按卡片可拖曳調整位置，變更會自動儲存在這台電腦。</p>
+                <p class="muted" style="margin: 0;">點選工具後，設定面板會在右側展開；長按卡片可拖曳調整位置，變更會自動儲存在這台電腦。</p>
               </div>
               <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-reset-tools-hub" title="將所有工具卡片還原為預設排列順序">還原預設順序</button>
             </div>
@@ -471,6 +412,10 @@
                 <span class="quick-card-head"><span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg></span><strong>壓縮最佳化</strong></span>
                 <span class="quick-card-desc">五種方案與詳細自訂：DPI、畫質滑桿、灰階、清中繼資料與強力重壓</span>
               </button>
+              <button class="quick-card" data-open-drawer="mono">
+                <span class="quick-card-head"><span class="rail-ico ri-slate"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></span><strong>轉灰階／黑白</strong></span>
+                <span class="quick-card-desc">文字與線條保持清晰，可去除掃描底色，也能批次轉換 PDF 與圖片</span>
+              </button>
               <button class="quick-card" data-open-drawer="to-images">
                 <span class="quick-card-head"><span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span><strong>轉存為圖片</strong></span>
                 <span class="quick-card-desc">輸出 150–300 DPI 高畫質 PNG / JPG 圖片壓縮包</span>
@@ -484,15 +429,25 @@
         </section>
 
         <!-- Center View 3: Document Preview & Continuous Multi-Page Reader -->
+        <div class="split-org-divider" id="split-org-divider" role="separator" aria-orientation="horizontal" aria-label="調整上下兩份文件的高度" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" tabindex="0" title="上下拖曳調整高度，點兩下恢復各半"><button type="button" class="split-even" id="btn-org-even" title="恢復上下各半" aria-label="恢復上下各半" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg></button></div>
         <section class="stage-view" id="stage-reader">
           <div class="reader-split-body" id="reader-split-body">
             <div class="reader-main-col" id="reader-main-col">
+            <div class="split-pane-bar" id="split-left-bar" role="group" aria-label="左側文件頁次">
+              <div class="split-pane-pager">
+                <button type="button" class="btn btn-ghost btn-icon" id="btn-split-left-prev" disabled title="左側上一頁" aria-label="左側上一頁"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg></button>
+                <button type="button" class="btn btn-ghost btn-icon" id="btn-split-left-next" disabled title="左側下一頁" aria-label="左側下一頁"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+                <input type="text" inputmode="numeric" class="page-jump-input" id="input-split-left-page" value="0" disabled aria-label="左側目前頁碼" />
+                <span>/ <span id="split-left-total">0</span></span>
+              </div>
+              <button type="button" class="btn btn-ghost btn-icon split-pane-close" id="btn-split-left-close" title="關閉左側文件（保留分割）" aria-label="關閉左側文件，保留分割"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+            </div>
           <div class="editor-floating-bar hidden" id="editor-floating-bar">
             <strong id="editor-mode-pill"></strong>
-            <label class="wf-color-chip" id="draw-color">顏色<input type="color" id="ann-color" value="#FDE047" /></label>
-            <label id="brush-settings">線寬 <input type="number" id="brush-width" min="0.8" max="18" step="0.1" value="2" /> pt</label>
-            <label id="draw-opacity">不透明度 <input type="range" min="15" max="100" id="brush-opacity" value="100" /><output id="opacity-value">100%</output></label>
-            <label id="draw-pattern">線條 <select class="wf-select" id="brush-pattern"><option value="solid">實線</option><option value="dash">虛線</option></select></label>
+            <label class="wf-color-chip" id="draw-color" title="顏色">顏色<input type="color" id="ann-color" value="#FDE047" /></label>
+            <label id="brush-settings" title="線寬（pt）">線寬 <input type="number" id="brush-width" min="0.8" max="18" step="0.1" value="2" /> pt</label>
+            <label id="draw-opacity" title="不透明度">不透明度 <input type="range" min="15" max="100" id="brush-opacity" value="100" /><output id="opacity-value">100%</output></label>
+            <label id="draw-pattern" title="線條樣式">線條 <select class="wf-select" id="brush-pattern"><option value="solid">實線</option><option value="dash">虛線</option></select></label>
             <span id="editor-mode-hint"></span>
             <button class="btn btn-danger btn-xs" id="btn-canvas-commit">永久塗黑</button>
             <button class="btn btn-ghost btn-xs" id="btn-canvas-exit">完成</button>
@@ -533,14 +488,17 @@
               <button type="button" class="wf-btn" id="btn-fmt-italic" title="斜體 (Italic)"><em>I</em></button>
               <button type="button" class="wf-btn" id="btn-fmt-underline" title="底線 (Underline)"><u>U</u></button>
             </div>
+            <!-- Inline normally. A split pane folds these into a small menu so one row is enough. -->
+            <button type="button" class="wf-btn" id="wf-more-btn" title="更多格式" aria-label="更多格式" aria-haspopup="true" aria-controls="wf-more" aria-expanded="false">⋯</button>
+            <div class="wf-more" id="wf-more">
             <span class="wf-sep"></span>
-            <div class="wf-group">
+            <div class="wf-group" id="wf-align-group">
               <button type="button" class="wf-btn active" data-fmt-align="left" title="靠左對齊">靠左</button>
               <button type="button" class="wf-btn" data-fmt-align="center" title="置中對齊">置中</button>
               <button type="button" class="wf-btn" data-fmt-align="right" title="靠右對齊">靠右</button>
             </div>
             <span class="wf-sep"></span>
-            <div class="wf-group">
+            <div class="wf-group" id="wf-color-group">
               <label class="wf-color-chip" title="文字顏色">
                 <span>字</span>
                 <input type="color" id="fmt-fg-color" value="#202124" />
@@ -557,6 +515,7 @@
               <button type="button" class="btn btn-ghost btn-xs" id="btn-te-clear-sel" title="取消選取" disabled>取消<span>選取</span></button>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-te-cover" data-canvas-tool="text_cover" title="區域遮蓋：以底色覆蓋框選範圍，再輸入替代文字"><span>區域</span>遮蓋</button>
               <button type="button" class="wf-btn" id="toggle-bounds" title="顯示可編輯區域" aria-pressed="false"><span>顯示</span>框線</button>
+            </div>
             </div>
           </div>
           <div id="line-ocr-result" role="status" hidden>
@@ -601,8 +560,17 @@
           </footer>
           <div class="split-drop-shield" id="split-drop-left"><span>放開以於左側檢視與編輯</span></div>
             </div>
-            <div class="split-divider hidden" id="split-divider" title="左右拖曳調整並排寬度"></div>
+            <div class="split-divider hidden" id="split-divider" title="左右拖曳調整寬度，點兩下恢復各半"><button type="button" class="split-even" id="btn-split-even" title="恢復左右各半" aria-label="恢復左右各半" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg></button></div>
             <div class="split-pane-host hidden" id="split-pane-host">
+            <div class="split-pane-bar" id="split-right-bar" role="group" aria-label="右側文件頁次">
+              <div class="split-pane-pager">
+                <button type="button" class="btn btn-ghost btn-icon" id="btn-split-right-prev" disabled title="右側上一頁" aria-label="右側上一頁"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg></button>
+                <button type="button" class="btn btn-ghost btn-icon" id="btn-split-right-next" disabled title="右側下一頁" aria-label="右側下一頁"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></button>
+                <input type="text" inputmode="numeric" class="page-jump-input" id="input-split-right-page" value="0" disabled aria-label="右側目前頁碼" />
+                <span>/ <span id="split-right-total">0</span></span>
+              </div>
+              <button type="button" class="btn btn-ghost btn-icon split-pane-close" id="btn-split-right-close" title="關閉右側文件（保留分割）" aria-label="關閉右側文件，保留分割"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+            </div>
               <div class="split-empty-state hidden" id="split-empty-state">
                 <p><strong>右側文件：拖曳 PDF 檔案或上方分頁至此</strong></p>
                 <p class="muted">點哪一側就由上方工具列控制哪一側，左右皆可直接改字、畫螢光筆與獨立存檔。</p>
@@ -619,6 +587,7 @@
           <div class="organize-header">
             <div class="btn-row">
               <strong>組織頁面</strong>
+              <span id="org-doc-name"></span>
               <span class="muted" id="org-selection" aria-live="polite"></span>
             </div>
             <div class="btn-row">
@@ -690,9 +659,10 @@
               <span class="muted" id="batch-stage-meta">尚未加入檔案</span>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn btn-primary btn-xs" id="btn-batch-add-files">＋ 選擇多個 PDF</button>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-batch-add-files">＋ 選擇 PDF 或圖片</button>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-add-folder">＋ 選擇資料夾</button>
               <label class="check-row" style="margin:0; font-size:12px;"><input type="checkbox" id="chk-batch-recursive" /> 包含子資料夾</label>
+              <label class="check-row" style="margin:0; font-size:12px;" title="選擇資料夾時一併加入 PNG、JPG、TIFF、BMP、WebP"><input type="checkbox" id="chk-batch-images" /> 包含圖片</label>
               <button type="button" class="btn btn-ghost btn-xs" id="btn-batch-clear-queue" disabled>清空清單</button>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-exit">結束批次</button>
             </div>
@@ -709,7 +679,8 @@
                 <div class="btn-row">
                   <button type="button" class="btn btn-secondary btn-xs btn-danger-text hidden" id="btn-batch-cancel-job">中止剩餘檔案</button>
                   <button type="button" class="btn btn-secondary btn-xs hidden" id="btn-batch-open-out">開啟輸出資料夾</button>
-                  <button type="button" class="btn btn-primary btn-xs hidden" id="btn-batch-download-zip">下載結果壓縮包 (.zip)</button>
+                  <button type="button" class="btn btn-secondary btn-xs hidden" id="btn-batch-download-zip">下載 ZIP 壓縮檔</button>
+                  <button type="button" class="btn btn-primary btn-xs hidden" id="btn-batch-save-folder" title="直接存成一般資料夾並保留子資料夾，不必解壓縮">存到資料夾…</button>
                 </div>
               </div>
               <div class="batch-progress-track">
@@ -721,11 +692,14 @@
             <div class="batch-dropzone" id="batch-dropzone">
               <div class="batch-empty-state" id="batch-empty-state">
                 <svg class="ico" style="width:36px;height:36px;color:var(--brand-primary);" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><path d="M7 9h6M7 13h4"/></svg>
-                <h3>將多份 PDF 拖曳至此，或按上方按鈕加入檔案／資料夾</h3>
-                <p class="muted">100% 本機離線處理：支援批次加浮水印、加頁碼、壓縮瘦身、密碼保護、統一紙張尺寸（如 A4）與轉存圖片，絕不覆蓋原始 PDF。</p>
+                <h3>將多份 PDF 或圖片拖曳至此，或按上方按鈕加入檔案／資料夾</h3>
+                <p class="muted">100% 本機離線處理：支援批次加浮水印、加頁碼、轉灰階／黑白、壓縮瘦身、密碼保護、統一紙張尺寸（如 A4）與轉存圖片，絕不覆蓋原始檔案。</p>
               </div>
               <div class="batch-table-wrap hidden" id="batch-table-wrap">
-                <div class="batch-list-head">檔案清單 <span class="muted">點選切換預覽</span></div>
+                <div class="batch-list-head">
+                  <label class="batch-check-all"><input type="checkbox" id="batch-check-all" checked /> <span id="batch-check-label">全選</span></label>
+                  <span class="muted" id="batch-check-count"></span>
+                </div>
                 <div id="batch-file-scroll">
                   <table class="batch-table" aria-label="批次檔案清單"><tbody id="batch-file-tbody"></tbody></table>
                 </div>
@@ -832,6 +806,10 @@
               <span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg></span>
               <span>壓縮最佳化</span>
             </button>
+            <button class="rail-item" data-open-drawer="mono" data-keywords="灰階 黑白 黑階 單色 去色 掃描 grayscale mono">
+              <span class="rail-ico ri-slate"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></span>
+              <span>轉灰階／黑白</span>
+            </button>
             <button class="rail-item" data-open-drawer="to-images" data-keywords="轉存 匯出 圖片 png jpg">
               <span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span>
               <span>轉存為圖片</span>
@@ -841,23 +819,23 @@
               <span>保護與解密</span>
             </button>
           </div>
-          <div class="rail-footer">
-            FoldPDF 本機離線處理引擎<br/>所有編輯皆先預覽，確認後再列印或儲存。
-          </div>
         </div>
 
         <!-- Mode B: Active Tool Setting Drawer -->
         <div class="drawer-wrap hidden" id="right-drawer-view">
           <div class="drawer-head">
-            <button class="btn btn-ghost" id="btn-drawer-back">← 工具清單</button>
-            <span class="drawer-head-title" id="drawer-title">工具</span>
+            <button class="btn btn-ghost btn-icon" id="btn-drawer-back" title="返回工具清單" aria-label="返回工具清單"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+            <div class="drawer-titles">
+              <span class="drawer-head-title" id="drawer-title">工具</span>
+              <span id="drawer-doc-name" class="hidden"></span>
+            </div>
           </div>
           <div class="drawer-body">
             <!-- Drawer: Create PDF -->
             <div class="drawer-section" id="drawer-create">
               <div class="sub-card">
                 <h4>從圖片或 Office 建立 PDF</h4>
-                <p class="muted" style="margin:0 0 10px;">選取 JPG / PNG / TIFF 或 Word / Excel / PowerPoint，將直接轉換並載入中央預覽畫布供編輯、列印或儲存。</p>
+                <p class="muted drawer-help" style="margin:0 0 10px;">選取 JPG / PNG / TIFF 或 Word / Excel / PowerPoint，將直接轉換並載入中央預覽畫布供編輯、列印或儲存。</p>
                 <button class="btn btn-primary btn-block" id="btn-drawer-create-open">選擇檔案並預覽</button>
               </div>
             </div>
@@ -918,13 +896,13 @@
             <!-- Drawer: Crop & Normalize Page Sizes -->
             <div class="drawer-section" id="drawer-crop-resize">
               <div class="radio-row" style="margin-bottom:10px;">
-                <label class="radio-pill"><input type="radio" name="cr-mode" value="resize" checked /> 統一頁面尺寸</label>
+                <label class="radio-pill"><input type="radio" name="cr-mode" value="resize" checked /> 統一尺寸</label>
                 <label class="radio-pill"><input type="radio" name="cr-mode" value="crop" /> 裁切邊距</label>
               </div>
 
               <div id="cr-resize-panel" class="sub-card">
                 <h4>統一為標準紙張（等比例置中）</h4>
-                <p class="muted" style="margin:0 0 10px;">將混合來源的異形頁面等比例縮放至標準紙張，保留向量文字清晰度不失真。</p>
+                <p class="muted drawer-help" style="margin:0 0 10px;">將混合來源的異形頁面等比例縮放至標準紙張，保留向量文字清晰度不失真。</p>
                 <div class="form-field">
                   <label for="cr-target-size">目標紙張尺寸</label>
                   <select id="cr-target-size">
@@ -942,7 +920,7 @@
                     <option value="portrait">全部轉為直向</option>
                     <option value="landscape">全部轉為橫向</option>
                   </select>
-                  <div class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.45;">註：此項會將紙張畫布調整為直向或橫向並把內容等比例置中；若要將頁面內容旋轉 90°，請使用上方工具列的旋轉按鈕。</div>
+                  <div class="muted drawer-help" style="font-size:11.5px;margin-top:4px;line-height:1.45;">註：此項會將紙張畫布調整為直向或橫向並把內容等比例置中；若要將頁面內容旋轉 90°，請使用上方工具列的旋轉按鈕。</div>
                 </div>
                 <div class="form-field">
                   <label for="cr-margin-mm">額外留白邊距（mm）</label>
@@ -965,7 +943,7 @@
 
               <div id="cr-crop-panel" class="sub-card hidden">
                 <h4>裁切頁面邊距（去除掃描黑邊／白邊）</h4>
-                <p class="muted" style="margin:0 0 8px;">依畫面上看到的上、下、左、右方向裁切指定公釐（mm），可隨時復原或從歷史紀錄回復。</p>
+                <p class="muted drawer-help" style="margin:0 0 8px;">依畫面上看到的上、下、左、右方向裁切指定公釐（mm），可隨時復原或從歷史紀錄回復。</p>
                 <div class="btn-row" style="margin-bottom:10px; flex-wrap:wrap;">
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="5">四邊 5 mm</button>
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="10">四邊 10 mm</button>
@@ -1013,7 +991,7 @@
             <div class="drawer-section" id="drawer-compare">
               <div class="sub-card">
                 <h4>選擇要比對的兩份 PDF</h4>
-                <p class="muted" style="margin:0 0 10px;">100% 本機離線比對文字增刪改與影像變動，不修改原始檔案。</p>
+                <p class="muted drawer-help" style="margin:0 0 10px;">100% 本機離線比對文字增刪改與影像變動，不修改原始檔案。</p>
 
                 <div class="form-field">
                   <label for="cmp-old-source">舊版文件（左側）</label>
@@ -1282,12 +1260,50 @@
                   </div>
                 </div>
 
-                <!-- Step 5: Compress -->
+                <!-- Step 5: Grayscale / Black and white -->
+                <div class="batch-step-card" data-batch-card="mono">
+                  <div class="batch-step-head">
+                    <label class="batch-step-check" title="勾選或取消「轉灰階／黑白」">
+                      <input type="checkbox" data-batch-pipe="mono" />
+                      <span class="batch-step-num">5</span>
+                    </label>
+                    <button type="button" class="batch-step-toggle" data-batch-toggle="mono" aria-expanded="false">
+                      <span class="batch-step-title">轉灰階／黑白</span>
+                      <span class="batch-step-summary" data-batch-summary="mono"></span>
+                      <span class="batch-step-chevron" aria-hidden="true">▸</span>
+                    </button>
+                  </div>
+                  <div class="batch-op-panel batch-step-body hidden" data-batch-op="mono">
+                <div class="mono-choice" role="radiogroup" aria-label="轉換方式">
+                  <label><input type="radio" name="batch-mono-mode" value="gray" checked /> <span><strong>灰階</strong><small class="muted">保留深淺層次，適合圖表與照片</small></span></label>
+                  <label><input type="radio" name="batch-mono-mode" value="bw" /> <span><strong>黑白</strong><small class="muted">只有純黑與純白，適合文件與掃描檔</small></span></label>
+                </div>
+                <div id="batch-mono-gray-options">
+                  <label class="check-row"><input type="checkbox" id="batch-mono-enhance" /> 加深文字、去除掃描底色</label>
+                </div>
+                <div id="batch-mono-bw-options" class="hidden">
+                  <div class="form-field">
+                    <label for="batch-mono-level">文字濃度</label>
+                    <select id="batch-mono-level">
+                      <option value="light">淡（只留較深的線條）</option>
+                      <option value="normal" selected>標準</option>
+                      <option value="dark">濃（保留淡色文字與細線）</option>
+                    </select>
+                  </div>
+                  <label class="check-row"><input type="checkbox" id="batch-mono-dots" /> 用網點保留照片層次（檔案較大）</label>
+                </div>
+                    <div class="batch-step-foot">
+                      <button type="button" class="btn btn-ghost btn-xs" data-batch-reset="mono">清空並取消此項</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Step 6: Compress -->
                 <div class="batch-step-card" data-batch-card="compress">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「壓縮最佳化」">
                       <input type="checkbox" data-batch-pipe="compress" />
-                      <span class="batch-step-num">5</span>
+                      <span class="batch-step-num">6</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="compress" aria-expanded="false">
                       <span class="batch-step-title">壓縮最佳化</span>
@@ -1311,12 +1327,12 @@
                   </div>
                 </div>
 
-                <!-- Step 6: Protect -->
+                <!-- Step 7: Protect -->
                 <div class="batch-step-card" data-batch-card="protect">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「密碼保護」">
                       <input type="checkbox" data-batch-pipe="protect" />
-                      <span class="batch-step-num">6</span>
+                      <span class="batch-step-num">7</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="protect" aria-expanded="false">
                       <span class="batch-step-title">密碼保護（AES-256）</span>
@@ -1342,12 +1358,12 @@
                   </div>
                 </div>
 
-                <!-- Step 7: Export to Images -->
+                <!-- Step 8: Export to Images -->
                 <div class="batch-step-card" data-batch-card="to_images">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「轉存圖片」">
                       <input type="checkbox" data-batch-pipe="to_images" />
-                      <span class="batch-step-num">7</span>
+                      <span class="batch-step-num">8</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="to_images" aria-expanded="false">
                       <span class="batch-step-title">轉存圖片（PNG／JPG）</span>
@@ -1391,9 +1407,9 @@
                   <label>輸出位置</label>
                   <div class="btn-row" style="margin-bottom:6px;">
                     <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-pick-out" style="flex:1;">指定輸出資料夾…</button>
-                    <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-batch-clear-out">改回 ZIP</button>
+                    <button type="button" class="btn btn-ghost btn-xs hidden" id="btn-batch-clear-out">取消指定</button>
                   </div>
-                  <div class="muted" id="batch-out-dir-label" style="font-size:11px;word-break:break-all;">預設打包為單一 ZIP 壓縮檔下載（不覆蓋原檔）</div>
+                  <div class="muted" id="batch-out-dir-label" style="font-size:11px;word-break:break-all;">未指定時，完成後可存到資料夾或下載 ZIP（不覆蓋原檔）</div>
                 </div>
               </div>
 
@@ -1403,19 +1419,19 @@
             <!-- Drawer: Watermark -->
             <div class="drawer-section" id="drawer-watermark">
               <div class="radio-row">
-                <label class="radio-pill"><input type="radio" name="wm-type" value="text" checked /> 文字浮水印</label>
-                <label class="radio-pill"><input type="radio" name="wm-type" value="image" /> 圖片浮水印</label>
+                <label class="radio-pill"><input type="radio" name="wm-type" value="text" checked /> 文字</label>
+                <label class="radio-pill"><input type="radio" name="wm-type" value="image" /> 圖片</label>
               </div>
               <label class="check-row"><input type="checkbox" id="wm-combine" /> 同時套用文字與圖片</label>
-              <p class="muted">勾選後，切換上方選項可分別調整位置、角度和透明度。兩者共用頁碼範圍與平鋪設定。</p>
+              <p class="muted drawer-help">勾選後，切換上方選項可分別調整位置、角度和透明度。兩者共用頁碼範圍與平鋪設定。</p>
               <div id="wm-text-fields">
                 <div class="form-field">
-                  <label for="wm-text">浮水印文字（支援繁中）</label>
+                  <label for="wm-text">文字</label>
                   <input type="text" id="wm-text" autocomplete="off" placeholder="請輸入浮水印文字" />
                 </div>
                 <div class="form-grid-2">
                   <div class="form-field">
-                    <label for="wm-font-id">浮水印字型</label>
+                    <label for="wm-font-id">字型</label>
                     <select id="wm-font-id" data-font-picker></select>
                   </div>
                   <div class="form-field">
@@ -1424,7 +1440,7 @@
                   </div>
                 </div>
                 <div class="form-field wm-slider-field">
-                  <div class="wm-slider-head"><label for="wm-fontsize">字級大小</label><strong id="wm-fontsize-val">36 pt</strong></div>
+                  <div class="wm-slider-head"><label for="wm-fontsize">字級</label><strong id="wm-fontsize-val">36 pt</strong></div>
                   <input type="range" id="wm-fontsize" value="36" min="10" max="140" step="1" />
                 </div>
                 <div class="form-field wm-slider-field">
@@ -1448,7 +1464,7 @@
               </div>
 
               <div class="form-field wm-slider-field">
-                <div class="wm-slider-head"><label for="wm-opacity">不透明度（即時深淺）</label><strong id="wm-opacity-val">25%</strong></div>
+                <div class="wm-slider-head"><label for="wm-opacity">不透明度</label><strong id="wm-opacity-val">25%</strong></div>
                 <input type="range" id="wm-opacity" value="0.25" step="0.01" min="0.05" max="1.0" />
               </div>
 
@@ -1468,6 +1484,10 @@
                   <button type="button" class="wm-pos-btn" data-wm-pos="0.50,0.84" title="中下">↓</button>
                   <button type="button" class="wm-pos-btn" data-wm-pos="0.82,0.84" title="右下">↘</button>
                 </div>
+              </div>
+
+              <details class="drawer-more">
+                <summary>更多選項</summary>
                 <div class="form-grid-2" style="margin-top:8px;">
                   <div class="form-field wm-slider-field" style="margin-bottom:0;">
                     <div class="wm-slider-head"><label for="wm-pos-x">水平 X</label><strong id="wm-pos-x-val">50%</strong></div>
@@ -1478,17 +1498,16 @@
                     <input type="range" id="wm-pos-y" value="50" min="5" max="95" step="1" />
                   </div>
                 </div>
-              </div>
-
               <div class="form-field">
-                <label for="wm-ranges">頁碼範圍（留空為全部頁面，例如 1-3, 5）</label>
-                <input type="text" id="wm-ranges" placeholder="全部" />
+                <label for="wm-ranges">頁碼範圍</label>
+                <input type="text" id="wm-ranges" placeholder="全部，或例如 1-3, 5" />
               </div>
               <label class="check-row"><input type="checkbox" id="wm-tiled" /> 全頁平鋪浮水印</label>
+              </details>
               <button type="button" class="btn btn-primary btn-block" id="btn-run-watermark">套用並寫入 PDF 預覽</button>
               <div class="btn-row" style="margin-top:8px;">
-                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-cancel">取消並清空浮水印</button>
-                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-undo" disabled>復原已套用浮水印</button>
+                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-cancel" title="取消並清空浮水印">清空</button>
+                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-undo" title="復原已套用浮水印" disabled>復原</button>
               </div>
             </div>
 
@@ -1513,6 +1532,8 @@
                 <div class="inline-field-row"><label for="hf-fc">中</label><input type="text" id="hf-fc" value="第 {n} 頁 / 共 {total} 頁" /></div>
                 <div class="inline-field-row"><label for="hf-fr">右</label><input type="text" id="hf-fr" placeholder="頁尾靠右文字" /></div>
               </div>
+              <details class="drawer-more">
+                <summary>字型、頁碼範圍與更多選項</summary>
               <div class="form-field">
                 <label for="hf-font-id">頁首頁尾字型</label>
                 <select id="hf-font-id" data-font-picker></select>
@@ -1526,6 +1547,7 @@
                 <div class="form-field"><label for="hf-color">文字顏色</label><input type="color" id="hf-color" value="#202124" /></div>
                 <div class="form-field"><label for="hf-ranges">套用頁碼（留空全頁）</label><input type="text" id="hf-ranges" placeholder="例如：2-10" /></div>
               </div>
+              </details>
               <button class="btn btn-primary btn-block" id="btn-run-hf">套用到預覽（可復原）</button>
             </div>
 
@@ -1548,6 +1570,8 @@
                 <div class="muted" id="cmp-preset-desc" style="margin-top:2px;">均衡縮放內嵌大圖，兼顧閱讀清晰度與瘦身效果。</div>
               </div>
 
+              <details class="drawer-more" id="cmp-more">
+                <summary>自訂畫質與進階設定</summary>
               <div class="sub-card">
                 <h4>圖片與畫質設定</h4>
                 <div class="form-field">
@@ -1573,7 +1597,7 @@
                   <label for="cmp-color">色彩模式</label>
                   <select id="cmp-color">
                     <option value="keep" selected>維持原始色彩</option>
-                    <option value="grayscale">轉為灰階（黑白掃描檔可大幅瘦身）</option>
+                    <option value="grayscale">轉為灰階（以瘦身為主；要清晰請用「轉灰階／黑白」）</option>
                   </select>
                 </div>
               </div>
@@ -1586,8 +1610,38 @@
                 <label class="check-row"><input type="checkbox" id="cmp-rasterize" /> 強力全頁重繪壓縮（適合難瘦身的掃描／複雜向量檔；文字將轉影像）</label>
               </div>
 
+              </details>
               <button class="btn btn-primary btn-block" id="btn-run-compress">壓縮並載入預覽（可復原）</button>
               <div class="result-box hidden" id="cmp-result-box"></div>
+            </div>
+
+            <!-- Drawer: Grayscale / Black and white -->
+            <div class="drawer-section" id="drawer-mono">
+              <div class="sub-card">
+                <h4>轉換方式</h4>
+                <p class="muted drawer-help" style="margin:0 0 10px;">灰階會保留向量文字與原始圖片解析度。黑白以 600 DPI 轉換，仍可搜尋與複製文字，表單與註解會併入頁面。</p>
+                <div class="mono-choice" role="radiogroup" aria-label="轉換方式">
+                  <label><input type="radio" name="mono-mode" value="gray" checked /> <span><strong>灰階</strong><small class="muted">保留深淺層次，適合圖表與照片</small></span></label>
+                  <label><input type="radio" name="mono-mode" value="bw" /> <span><strong>黑白</strong><small class="muted">只有純黑與純白，適合文件與掃描檔</small></span></label>
+                </div>
+                <div id="mono-gray-options">
+                  <label class="check-row"><input type="checkbox" id="mono-enhance" /> 加深文字、去除掃描底色</label>
+                </div>
+                <div id="mono-bw-options" class="hidden">
+                  <div class="form-field">
+                    <label for="mono-level">文字濃度</label>
+                    <select id="mono-level">
+                      <option value="light">淡（只留較深的線條）</option>
+                      <option value="normal" selected>標準</option>
+                      <option value="dark">濃（保留淡色文字與細線）</option>
+                    </select>
+                  </div>
+                  <label class="check-row"><input type="checkbox" id="mono-dots" /> 用網點保留照片層次（檔案較大）</label>
+                </div>
+              </div>
+              <button class="btn btn-primary btn-block" id="btn-run-mono">轉換並載入預覽（可復原）</button>
+              <div class="result-box hidden" id="mono-result-box"></div>
+              <button class="btn btn-ghost btn-block" id="btn-mono-batch">一次轉換多份 PDF 或圖片…</button>
             </div>
 
             <!-- Drawer: PDF to Images -->
@@ -1693,15 +1747,15 @@
                   <select id="stamp-presets"></select>
                 </div>
                 <div class="btn-row">
-                  <button class="btn btn-secondary btn-xs" id="stamp-save">儲存目前設定</button>
-                  <button class="btn btn-primary btn-xs" id="stamp-use" disabled>套用並蓋章</button>
+                  <button class="btn btn-secondary btn-xs" id="stamp-save" title="將目前的印章設定存為常用章">儲存設定</button>
+                  <button class="btn btn-primary btn-xs" id="stamp-use" title="套用選取的常用章並開始蓋章" disabled>套用</button>
                   <button class="btn btn-ghost btn-xs btn-danger-text" id="stamp-delete" disabled>刪除</button>
                 </div>
               </div>
 
               <div class="sub-card">
                 <h4>手寫簽名</h4>
-                <p class="muted" style="margin:0 0 8px;">選擇已儲存的簽名或開啟簽名板，再點選頁面放置。</p>
+                <p class="muted drawer-help" style="margin:0 0 8px;">選擇已儲存的簽名或開啟簽名板，再點選頁面放置。</p>
                 <div class="saved-sig-list" id="saved-sig-list"></div>
                 <button class="btn btn-primary btn-block" id="btn-open-sig-modal">開啟手寫簽名板</button>
               </div>
@@ -1709,7 +1763,7 @@
             </div>
 
             <div class="drawer-section" id="drawer-history">
-              <div class="history-intro">點選任一步驟即可直接回復或重做。紀錄僅在本次開啟期間暫存，關閉分頁自動清除、不增加原 PDF 體積。</div>
+              <div class="history-intro drawer-help">點選任一步驟即可直接回復或重做。紀錄僅在本次開啟期間暫存，關閉分頁自動清除、不增加原 PDF 體積。</div>
               <div class="history-group" id="doc-history-section">
                 <div class="history-group-head">
                   <span>文件與頁面紀錄</span>
@@ -1730,7 +1784,7 @@
             <div class="drawer-section" id="drawer-forms">
               <div class="sub-card">
                 <h4>PDF 表單填寫</h4>
-                <p class="muted" style="margin:0 0 8px;">自動偵測文件中的互動表單欄位（文字框、核取方塊、單選鈕、下拉選單），支援繁體中文直接寫入與平面化鎖定。</p>
+                <p class="muted drawer-help" style="margin:0 0 8px;">自動偵測文件中的互動表單欄位（文字框、核取方塊、單選鈕、下拉選單），支援繁體中文直接寫入與平面化鎖定。</p>
                 <button class="btn btn-secondary btn-block" id="btn-reload-forms">重新掃描表單欄位</button>
               </div>
               <div class="forms-fields-list" id="forms-fields-list">
@@ -1746,7 +1800,7 @@
             <div class="drawer-section" id="drawer-redact">
               <div class="sub-card">
                 <h4>真正的敏感資料塗黑（Redaction）</h4>
-                <p class="muted" style="margin:0 0 8px;">不只是蓋上黑框！執行塗黑時會將受影響頁面徹底重繪並<strong>永久清除底層文字與原始物件</strong>，確保無法搜尋或複製出個資。</p>
+                <p class="muted" style="margin:0 0 8px;"><strong>永久清除底層文字與原始物件</strong>，執行後無法再搜尋或複製。</p>
                 <button class="btn btn-secondary btn-block" id="btn-start-redact-draw">在頁面上框選塗黑區域</button>
               </div>
               <div class="sub-card">
@@ -1780,8 +1834,8 @@
             <!-- Drawer: Offline OCR -->
             <div class="drawer-section" id="drawer-ocr">
               <div class="sub-card">
-                <h4>掃描檔全離線 OCR（繁體中文／英文）</h4>
-                <p class="muted" style="margin:0 0 10px;">使用 RapidOCR 在本機辨識，全程不上傳雲端。結果會在新分頁開啟，保留原始畫面並加入可搜尋、可複製的文字層。</p>
+                <h4>離線辨識（繁中／英文）</h4>
+                <p class="muted drawer-help" style="margin:0 0 10px;">使用 RapidOCR 在本機辨識，全程不上傳雲端。結果會在新分頁開啟，保留原始畫面並加入可搜尋、可複製的文字層。</p>
                 <div class="form-field">
                   <label for="ocr-ranges">頁碼範圍（留空＝全部頁面）</label>
                   <input type="text" id="ocr-ranges" placeholder="留空處理全部頁面，例如：1-5" />
@@ -2501,7 +2555,13 @@
   <div class="loading-overlay hidden" id="loading-overlay">
     <div class="loading-box">
       <div class="spinner"></div>
-      <div id="loading-message">處理中，請稍候…</div>
+      <div class="loading-text">
+        <div id="loading-message">處理中，請稍候…</div>
+        <div class="loading-progress hidden" id="loading-progress" role="progressbar" aria-label="處理進度" aria-valuemin="0" aria-valuemax="100">
+          <div class="batch-progress-track"><div class="batch-progress-fill" id="loading-progress-fill"></div></div>
+          <span id="loading-progress-text"></span>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -2512,7 +2572,7 @@
   <div class="toast-stack" id="toast-stack"></div>
 
   <!-- Hidden file inputs for Batch Processing Center -->
-  <input type="file" id="input-batch-files" accept=".pdf,application/pdf" multiple hidden />
+  <input type="file" id="input-batch-files" accept=".pdf,application/pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" multiple hidden />
   <input type="file" id="input-batch-folder" webkitdirectory directory multiple hidden />
   <input type="file" id="input-batch-wm-image" accept="image/png,image/jpeg,image/webp" hidden />
 

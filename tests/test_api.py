@@ -948,3 +948,121 @@ def test_metadata_editor_api_batch_presets_and_orphan_temp_stats(tmp_path: Path)
         assert "removed_temp_dirs" in rel_data and "freed_temp_bytes" in rel_data
     finally:
         server.stop()
+
+
+def test_close_tab_keep_slot_leaves_active_side_empty(tmp_path: Path):
+    state = FoldPDFAppState()
+    try:
+        ids = []
+        for n in range(3):
+            path = tmp_path / f"doc{n}.pdf"
+            path.write_bytes(_make_pdf_bytes(n + 1))
+            ids.append(state.open_in_new_tab(path)["tab_id"])
+
+        # The active side empties in place instead of pulling in a neighbour.
+        assert state.close_tab(ids[2], keep_slot=True)["has_document"] is False
+        assert state.active_tab_id == ids[2]
+        assert [t["tab_id"] for t in state.get_tabs_state()] == ids[:2]
+
+        # The next file fills that same side.
+        path = tmp_path / "next.pdf"
+        path.write_bytes(_make_pdf_bytes(1))
+        assert state.open_in_new_tab(path)["tab_id"] == ids[2]
+
+        # Leaving an empty side drops it, so a later close cannot land on a blank tab.
+        state.close_tab(ids[2], keep_slot=True)
+        state.switch_tab(ids[0])
+        assert list(state.tabs) == ids[:2]
+        assert state.close_tab(ids[0])["has_document"] is True
+        assert state.active_tab_id == ids[1]
+    finally:
+        state.close()
+
+
+def test_ocr_of_right_split_document_opens_result(tmp_path: Path, monkeypatch):
+    """The right pane is not the active tab, so OCR must check its own tab before opening the result."""
+    import shutil
+
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+    try:
+        ids = []
+        for name in ("right", "left"):
+            path = tmp_path / f"{name}.pdf"
+            path.write_bytes(_make_pdf_bytes(1))
+            ids.append(state.open_in_new_tab(path)["tab_id"])
+
+        def fake_ocr(src, out, **_kwargs):
+            shutil.copyfile(src, out)
+            return {"ocr_pages": 1, "total_lines": 1}
+
+        monkeypatch.setattr("foldpdf.server.ocr_pdf_to_searchable", fake_ocr)
+        req = urllib.request.Request(
+            f"{base}/api/tools/ocr", data=json.dumps({"preview_only": True, "expected_tab_id": ids[0]}).encode(),
+            headers={"X-FoldPDF-Token": state.token, "X-FoldPDF-Tab": ids[0], "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read())
+        assert result["document"]["doc_name"].startswith("right_OCR")
+        assert result["document"]["tab_id"] not in ids
+        assert [t["tab_id"] for t in state.get_tabs_state()][:2] == ids
+    finally:
+        server.stop()
+
+
+def test_open_replaces_only_an_untouched_blank_sheet(tmp_path: Path):
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+
+    def post(route, **payload):
+        return json.loads(_req(f"{base}/api/{route}", token=state.token, payload=payload)[1])
+
+    def names():
+        return [t["doc_name"] for t in state.get_tabs_state()]
+
+    try:
+        paths = {}
+        for name in "abcdefg":
+            paths[name] = tmp_path / f"{name}.pdf"
+            paths[name].write_bytes(_make_pdf_bytes(1))
+        state.open_in_new_tab(paths["a"])
+        blank = post("doc/new")["active_tab_id"]
+        post("doc/open", path=str(paths["b"]), new_tab=True, keep_active=True)
+        assert names() == ["a.pdf", "未命名文件.pdf", "b.pdf"]
+
+        # A file that cannot be opened must leave the sheet alone.
+        broken = tmp_path / "broken.pdf"
+        broken.write_bytes(b"not a pdf")
+        with pytest.raises(urllib.error.HTTPError):
+            post("doc/open", path=str(broken), new_tab=True, replace_blank=True)
+        assert names() == ["a.pdf", "未命名文件.pdf", "b.pdf"]
+
+        # The file takes the sheet's own tab, so the order does not change.
+        opened = post("doc/open", path=str(paths["c"]), new_tab=True, replace_blank=True)
+        assert opened["document"]["replaced_blank"] and opened["active_tab_id"] == blank
+        assert names() == ["a.pdf", "c.pdf", "b.pdf"]
+
+        # A normal document is never replaced.
+        post("doc/open", path=str(paths["d"]), new_tab=True, replace_blank=True)
+        assert names() == ["a.pdf", "c.pdf", "b.pdf", "d.pdf"]
+
+        # Neither is a sheet that was changed, even if the change was undone.
+        post("doc/new")
+        post("doc/insert_blank", at_index=1)
+        post("doc/undo")
+        post("doc/open", path=str(paths["e"]), new_tab=True, replace_blank=True)
+        assert names()[-2:] == ["未命名文件.pdf", "e.pdf"]
+
+        # Files opened from Explorer replace the sheet only while the window reports it as unused.
+        sheet = post("doc/new")["active_tab_id"]
+        seq = (state.last_event or {}).get("seq", 0)
+        _req(f"{base}/api/state?since={seq}&blank=", token=state.token)
+        assert not state.open_external_file(str(paths["f"])).get("replaced_blank")
+        state.switch_tab(sheet)
+        _req(f"{base}/api/state?since={seq}&blank={sheet}", token=state.token)
+        assert state.open_external_file(str(paths["g"]))["replaced_blank"]
+        assert "g.pdf" in names() and state.active_tab_id == sheet
+    finally:
+        server.stop()

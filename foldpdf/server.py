@@ -44,6 +44,7 @@ from .ipc import get_runtime_dir
 from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
 from .batch_ops import BATCH_OPERATIONS, BatchManager
+from .mono_ops import convert_pdf_to_mono
 from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
     PAPER_SIZES_PT,
@@ -172,6 +173,7 @@ class FoldPDFAppState:
         self.export_dir = make_owned_temp_dir("foldpdf_exports_")
         self.prints = PrintQueue(self.export_dir)
         self.word = word_export.ExportProgress()
+        self.tool_progress: dict[str, tuple[float, int]] = {}  # request id -> (finished share, pages)
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
         self._download_used: OrderedDict[str, float] = OrderedDict()
         self._download_users: Counter[str] = Counter()
@@ -180,6 +182,7 @@ class FoldPDFAppState:
         # Keep encrypted Explorer requests separate from last_event: a second
         # open/merge may arrive before the webview starts or finishes a prompt.
         self.pending_unlocks: dict[str, None] = {}
+        self.blank_tab = ""
         self.event_seq: int = 0
         self.last_event: dict[str, Any] = {}
         self.last_heartbeat: float = 0.0
@@ -307,7 +310,11 @@ class FoldPDFAppState:
         # Called with the app lock held. Keep undo history but drop cached PNG previews.
         old = self.tabs.get(self.active_tab_id)
         if old is not None and tab_id != self.active_tab_id:
-            old.release_previews()
+            if old.tab_summary()["page_count"]:
+                old.release_previews()
+            else:
+                # An empty split pane is never listed as a tab, so nothing can return to it.
+                self.tabs.pop(self.active_tab_id).close()
         self.active_tab_id = tab_id
 
     def resume_view(self, session):
@@ -323,7 +330,7 @@ class FoldPDFAppState:
     def open_external_file(self, path: str) -> Optional[dict[str, Any]]:
         """Both command-line startup and IPC defer password entry to the UI."""
         try:
-            return self.open_in_new_tab(path)
+            return self.open_in_new_tab(path, replace_blank=bool(self.blank_tab) and self.blank_tab == self.active_tab_id)
         except PasswordRequiredError:
             with self._lock:
                 self.pending_unlocks[str(Path(path).resolve())] = None
@@ -337,6 +344,8 @@ class FoldPDFAppState:
         display_name: Optional[str] = None,
         mark_dirty: bool = False,
         activate: bool = True,
+        replace_blank: bool = False,
+        replace_tab: str = "",
     ) -> dict[str, Any]:
         with self._lock:
             if not display_name and not mark_dirty:
@@ -390,11 +399,10 @@ class FoldPDFAppState:
             except Exception:
                 new_sess.close()
                 raise
-            new_tid = f"tab_{uuid.uuid4().hex[:8]}"
-            self.tabs[new_tid] = new_sess
-            if activate:
-                self._activate_tab(new_tid)
+            new_tid, replaced = self._place_session(new_sess, activate, replace_blank, replace_tab)
             st["tab_id"] = new_tid
+            if replaced:
+                st["replaced_blank"] = True
             return st
 
     def open_bytes_in_new_tab(
@@ -404,6 +412,8 @@ class FoldPDFAppState:
         *,
         password: str = "",
         activate: bool = True,
+        replace_blank: bool = False,
+        replace_tab: str = "",
     ) -> dict[str, Any]:
         with self._lock:
             cur = self.session
@@ -417,12 +427,37 @@ class FoldPDFAppState:
             except Exception:
                 new_sess.close()
                 raise
-            new_tid = f"tab_{uuid.uuid4().hex[:8]}"
-            self.tabs[new_tid] = new_sess
+            new_tid, replaced = self._place_session(new_sess, activate, replace_blank, replace_tab)
+            st["tab_id"] = new_tid
+            if replaced:
+                st["replaced_blank"] = True
+            return st
+
+    def _place_session(
+        self, session: DocumentSession, activate: bool, replace_blank: bool, replace_tab: str
+    ) -> tuple[str, bool]:
+        """Add an opened document, taking over an untouched blank sheet's place when asked.
+
+        Called with the app lock held. The caller vouches for edits that only the window knows about.
+        """
+        target = self.active_tab_id if activate and replace_blank else replace_tab
+        blank = self.tabs.get(target) if target else None
+        new_tid = f"tab_{uuid.uuid4().hex[:8]}"
+        if blank is None or not blank.is_untouched_blank():
+            self.tabs[new_tid] = session
             if activate:
                 self._activate_tab(new_tid)
-            st["tab_id"] = new_tid
-            return st
+            return new_tid, False
+        self.workspace.delete(blank.recovery_id)
+        if activate:
+            # Keep the tab itself, so its position and a split view stay as they are.
+            new_tid = target
+            self.tabs[target] = session
+        else:
+            self.tabs = {new_tid if tid == target else tid: session if tid == target else sess
+                         for tid, sess in self.tabs.items()}
+        blank.close()
+        return new_tid, True
 
     def switch_tab(self, tab_id: str) -> dict[str, Any]:
         with self._lock:
@@ -431,14 +466,15 @@ class FoldPDFAppState:
             self._activate_tab(tab_id)
             return self.tabs[tab_id].get_state()
 
-    def close_tab(self, tab_id: Optional[str] = None) -> dict[str, Any]:
+    def close_tab(self, tab_id: Optional[str] = None, *, keep_slot: bool = False) -> dict[str, Any]:
+        """Close one document. keep_slot leaves an active tab empty instead of activating a neighbour."""
         with self._lock:
             target = tab_id or self.active_tab_id
             if target not in self.tabs:
                 return self.session.get_state()
             self.workspace.delete(self.tabs[target].recovery_id)
             tab_ids = list(self.tabs.keys())
-            if len(tab_ids) <= 1:
+            if len(tab_ids) <= 1 or (keep_slot and target == self.active_tab_id):
                 return self.tabs[target].close_document()
             idx = tab_ids.index(target)
             old_sess = self.tabs.pop(target)
@@ -700,6 +736,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(self.app_state.performance_stats())
                 return
 
+            if path == "/api/tool_progress":
+                done, pages = self.app_state.tool_progress.get((query.get("id") or [""])[0], (0, 0))
+                self._send_json({"done": done, "pages": pages})
+                return
+
             if path == "/api/batch/presets":
                 self._send_json({"presets": self.app_state.workspace.batch_presets()})
                 return
@@ -776,6 +817,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 flags = {"close_requested": close_req}
                 if self.app_state.pending_unlocks:
                     flags["unlock_pending"] = True
+                # Files opened from Explorer arrive without the window, so it reports an unused blank sheet here.
+                if "since" in query:
+                    self.app_state.blank_tab = (query.get("blank") or [""])[0]
                 if query.get("since") == [str(event.get("seq", 0))]:
                     self._send_json(flags)
                     return
@@ -899,6 +943,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 png, width, height = self.app_state.batch_manager.preview(
                     query.get("id", [""])[0], number, thumbnail=query.get("thumb") == ["1"],
                     job_id=query.get("job", [""])[0],
+                    mono={"mode": query["mono"][0], "level": query.get("level", ["normal"])[0],
+                          "dots": query.get("dots") == ["1"], "enhance": query.get("enhance") == ["1"]}
+                    if query.get("mono") else None,
                 )
                 try:
                     self._send_bytes(png, "image/png", extra_headers={
@@ -1224,7 +1271,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if mode == "open" and len(paths) == 1 and Path(paths[0]).is_file():
                 state = self.app_state.open_external_file(paths[0])
                 if state is not None:
-                    self.app_state.emit_event("open", {"path": paths[0], "already_open": bool(state.get("already_open"))})
+                    self.app_state.emit_event("open", {
+                        "path": paths[0], "already_open": bool(state.get("already_open")),
+                        "replaced_blank": bool(state.get("replaced_blank")),
+                    })
                 if self.app_state.on_activate_window:
                     self.app_state.on_activate_window()
                 if state is None:
@@ -1250,9 +1300,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             p = selected[0] if isinstance(selected, (list, tuple)) else selected
             use_new_tab = bool(body.get("new_tab", False))
             keep_active = bool(body.get("keep_active", False))
+            blank_options = {"replace_blank": bool(body.get("replace_blank")), "replace_tab": str(body.get("replace_tab") or "")}
             try:
                 state = (
-                    self.app_state.open_in_new_tab(p, activate=not keep_active)
+                    self.app_state.open_in_new_tab(p, activate=not keep_active, **blank_options)
                     if (use_new_tab or keep_active)
                     else session.open_path(p)
                 )
@@ -1347,6 +1398,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             res = self.app_state.batch_manager.add_paths(
                 folder=f_path,
                 recursive=bool(body.get("recursive", False)),
+                images=bool(body.get("images", False)),
             )
             return {"cancelled": False, "folder": str(f_path), **res}
 
@@ -1365,6 +1417,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 paths=body.get("paths") or [],
                 folder=body.get("folder") or None,
                 recursive=bool(body.get("recursive", False)),
+                images=bool(body.get("images", False)),
             )
 
         if path == "/api/batch/queue/upload":
@@ -1408,6 +1461,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 mime="application/zip",
                 use_native_save_dialog=bool(body.get("use_dialog", True)),
             )
+
+        if path == "/api/batch/save_folder":
+            job_id = str(body.get("job_id") or "")
+            self.app_state.batch_manager.get_job_zip(job_id)
+            picker = self.app_state.native_dialogs.get("open_output_folder") or self.app_state.native_dialogs.get("open_folder")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請改為下載 ZIP。")
+            folder = picker()
+            if not folder:
+                return {"cancelled": True}
+            chosen = folder[0] if isinstance(folder, (list, tuple)) else folder
+            return {"cancelled": False, "saved_path": str(self.app_state.batch_manager.save_results(job_id, chosen))}
 
         if path == "/api/batch/open_output_dir":
             target = Path(str(body.get("output_dir") or ""))
@@ -1574,8 +1639,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise PDFEngineError("請重新選取要複製的頁面。")
             with app._lock:
                 target = app.tabs.get(target_id)
-                if (not target or target is session or body.get("expected_tab_id") != app.active_tab_id
-                        or session is not app.session):
+                # The source is the main document or, in split view, the right one named by the request.
+                if (not target or target is session
+                        or app.tabs.get(str(body.get("expected_tab_id") or "")) is not session):
                     raise PDFEngineError("請拖曳至另一份已開啟的 PDF。")
                 with session._lock, target._lock, tempfile.TemporaryDirectory(dir=app.export_dir) as folder:
                     if (body.get("revision") != session.revision or not target.pages
@@ -1606,6 +1672,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     app._activate_tab(target_id)
                     return {"document": document, "first": first, "copied": len(indices),
                             "tabs": app.get_tabs_state(), "active_tab_id": target_id}
+
+        if path == "/api/tabs/empty_slot":
+            # A blank split starts without a left document. Open documents stay in their own tabs.
+            app = self.app_state
+            with app._lock:
+                if app.session.pages:
+                    slot = "tab_" + uuid.uuid4().hex[:8]
+                    app.tabs[slot] = app.new_session()
+                    app._activate_tab(slot)
+                return {"document": app.session.get_state(), "tabs": app.get_tabs_state(),
+                        "active_tab_id": app.active_tab_id}
 
         if path == "/api/tabs/reorder":
             app = self.app_state
@@ -1649,8 +1726,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/tabs/close":
             tab_id = str(body.get("tab_id") or "").strip() or None
             app = self.app_state
+            keep_slot = bool(body.get("keep_slot", False))
             if "clean_revision" not in body:
-                return {"document": app.close_tab(tab_id)}
+                return {"document": app.close_tab(tab_id, keep_slot=keep_slot)}
             with app._lock:
                 target = app.tabs.get(tab_id or app.active_tab_id)
                 if not target:
@@ -1658,7 +1736,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 with target._lock:
                     if target.dirty or target.revision != body["clean_revision"]:
                         raise PDFEngineError("分頁已有變更，請重新確認後再關閉。")
-                    return {"document": app.close_tab(tab_id)}
+                    return {"document": app.close_tab(tab_id, keep_slot=keep_slot)}
 
         # --- Document open & page management ---
         if path == "/api/doc/close":
@@ -1668,9 +1746,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             password = str(body.get("password", ""))
             use_new_tab = bool(body.get("new_tab", False))
             keep_active = bool(body.get("keep_active", False))
+            blank_options = {"replace_blank": bool(body.get("replace_blank")), "replace_tab": str(body.get("replace_tab") or "")}
             if body.get("path"):
                 if use_new_tab or keep_active:
-                    doc = self.app_state.open_in_new_tab(body["path"], password=password, activate=not keep_active)
+                    doc = self.app_state.open_in_new_tab(
+                        body["path"], password=password, activate=not keep_active, **blank_options)
                     out = {"document": doc}
                     if keep_active and doc.get("tab_id"):
                         out["split_tab_id"] = doc["tab_id"]
@@ -1682,7 +1762,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raw = base64.b64decode(body["data_base64"])
                 name = str(body.get("filename") or "document.pdf")
                 if use_new_tab or keep_active:
-                    doc = self.app_state.open_bytes_in_new_tab(raw, name, password=password, activate=not keep_active)
+                    doc = self.app_state.open_bytes_in_new_tab(
+                        raw, name, password=password, activate=not keep_active, **blank_options)
                     out = {"document": doc}
                     if keep_active and doc.get("tab_id"):
                         out["split_tab_id"] = doc["tab_id"]
@@ -1904,7 +1985,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if (preview_only or body.get("open_after_merge")) and not res.get("cancelled"):
                 if body.get("open_in_new_tab"):
                     res["document"] = self.app_state.open_in_new_tab(
-                        out_tmp, display_name=default_name, mark_dirty=True
+                        out_tmp, display_name=default_name, mark_dirty=True,
+                        replace_blank=bool(body.get("replace_blank")),
                     )
                 else:
                     res["document"] = session.open_path(out_tmp, display_name=default_name)
@@ -2244,6 +2326,36 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 )
             return res
 
+        if path == "/api/tools/mono":
+            out_tmp = self.app_state.export_dir / f"mono_{uuid.uuid4().hex[:10]}.pdf"
+            mode = str(body.get("mode") or "gray")
+            progress_id = str(body.get("progress_id") or "")[:64]
+            running = self.app_state.tool_progress
+            try:
+                summary = convert_pdf_to_mono(
+                    snap,
+                    out_tmp,
+                    mode=mode,
+                    level=str(body.get("level") or "normal"),
+                    dots=bool(body.get("dots", False)),
+                    enhance=bool(body.get("enhance", False)),
+                    progress=(lambda done, pages: running.__setitem__(progress_id, (done, pages))) if progress_id else None,
+                )
+            finally:
+                running.pop(progress_id, None)
+            label = "灰階" if mode == "gray" else "黑白"
+            res = self._save_or_download(
+                out_tmp, f"{Path(session.doc_name or 'document').stem}_{label}.pdf",
+                target_path=None, use_native_save_dialog=False)
+            res["summary"] = {**summary, "original_bytes": Path(snap).stat().st_size}
+            res["document"] = session.replace_with_pdf(
+                out_tmp,
+                display_name=session.doc_name or "document.pdf",
+                history_label=f"轉為{label}",
+                history_detail=f"共 {summary['pages']} 頁",
+            )
+            return res
+
         if path == "/api/tools/protect":
             out_tmp = self.app_state.export_dir / f"enc_{uuid.uuid4().hex[:10]}.pdf"
             summary = protect_pdf(
@@ -2441,7 +2553,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
                 with app._lock, session._lock:
-                    if app.session is not session or session.revision != source_revision:
+                    # The right split document runs OCR while the left one stays active.
+                    headers = getattr(self, "headers", None)
+                    pinned = ((headers.get("X-FoldPDF-Tab") if headers else None) or "").strip()
+                    current = app.tabs.get(pinned) if pinned else app.session
+                    if current is not session or session.revision != source_revision:
                         if preview_only:
                             raise PDFEngineError("來源文件已切換或變更，請回到原分頁重新執行 OCR。")
                         return res
