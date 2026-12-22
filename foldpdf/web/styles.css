@@ -4278,6 +4278,11 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   font-size: 11px;
   line-height: 1.45;
 }
+.batch-picture-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
 .batch-pipeline-summary {
   margin: 0 0 8px;
   padding: 6px 9px;

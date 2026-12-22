@@ -174,6 +174,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     if (runBtn) {
       const running = bState.job?.status === "running";
       const ops = getEnabledOperations();
+      syncPictureNote(ops);
       runBtn.disabled = running || chosen === 0 || ops.length === 0;
       if (running) {
         runBtn.textContent = `批次處理中（${bState.job.completed} / ${bState.job.total}）…`;
@@ -510,13 +511,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
     const summary = $("batch-pipeline-summary");
     if (summary) {
-      if (ops.length >= 2) {
-        summary.textContent = `串接順序（${ops.length} 項）：${ops.map((o) => OP_SHORT[o] || o).join(" → ")}`;
-        summary.classList.remove("hidden");
-      } else {
-        summary.textContent = "";
-        summary.classList.add("hidden");
-      }
+      summary.textContent = ops.length >= 2 ? `串接順序（${ops.length} 項）：${ops.map((o) => OP_SHORT[o] || o).join(" → ")}` : "";
+      summary.classList.toggle("hidden", ops.length < 2);
     }
 
     const suffixInp = $("batch-suffix");
@@ -526,6 +522,16 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       else suffixInp.value = "_已處理";
     }
     syncQueueBadge();
+  }
+
+  // Pictures stay pictures only when nothing but their colors changes.
+  function syncPictureNote(ops = getEnabledOperations()) {
+    const note = $("batch-picture-note");
+    const pictures = chosenItems().filter((item) => item.kind === "image").length;
+    note.classList.toggle("hidden", !pictures || !ops.length);
+    note.textContent = ops.join() === "mono" ? `${pictures} 張圖片轉換後仍是圖片。`
+      : ops.includes("to_images") ? `${pictures} 張圖片處理後會輸出成圖片。`
+        : `${pictures} 張圖片會輸出成 PDF。只勾選「轉灰階／黑白」時才會保留圖片格式。`;
   }
 
   function enableOperationWithGuard(op) {
@@ -1363,6 +1369,19 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     uploadFiles,
     dropFiles,
     refreshQueue,
+    // A document that is already open: its file on disk, or the dropped file itself.
+    async addSource({ path, file }) {
+      if (file) return uploadFiles([file]);
+      try {
+        const res = await apiPost("/api/batch/queue/add_paths", { paths: [path] });
+        bState.queue = res.queue || [];
+        if (bState.job && bState.job.status !== "running") bState.job = null;
+        renderTable();
+        renderJobProgress();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    },
     enable(op) {
       enableOperationWithGuard(op);
       bState.expandedOp = op;

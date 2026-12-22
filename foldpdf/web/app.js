@@ -1407,10 +1407,31 @@
     if (state.centerView === "organize") return pageFeedback(message);
     $("preview-banner-text").textContent = message;
     $("preview-banner").classList.remove("hidden");
+    setBannerButtons(false);
     $("banner-btn-undo").disabled = !state.doc.can_undo;
     if (Anim && feedbackKind) {
       Anim.showFeedback(feedbackKind, feedbackMsg || message);
     }
+  }
+
+  function setBannerButtons(forPicture) {
+    for (const id of ["banner-btn-undo", "banner-btn-print"]) $(id).classList.toggle("hidden", forPicture);
+    $("banner-btn-batch").classList.toggle("hidden", !forPicture);
+  }
+
+  // Pictures and Office files become PDF pages here, while the batch can keep pictures as pictures.
+  function showConvertedNotice({ kind, name }) {
+    const picture = kind === "image";
+    showPreviewBanner(`已將「${name}」轉成 PDF 開啟，原檔不會改變。` +
+      (picture ? "只想轉灰階／黑白並保留圖片格式，請改用批次處理。" : ""));
+    setBannerButtons(picture);
+  }
+
+  async function sendPictureToBatch() {
+    const source = tabSources.get(state.activeTabId);
+    if (!source) return;
+    openMonoBatch();
+    await batchCenter.addSource(source);
   }
 
   function hidePreviewBanner() {
@@ -2760,6 +2781,8 @@
     if (alreadyOpen) {
       toast(`已切換至已開啟的分頁：${doc.doc_name}`, "info");
       restoreActivePair();
+    } else if (doc.converted) {
+      showConvertedNotice(doc.converted);
     } else if (Anim && !initial) {
       Anim.showFeedback("open", `已開啟 ${doc.doc_name}`);
     }
@@ -5957,6 +5980,7 @@
       saveCurrentDocument();
     });
     $("banner-btn-save").addEventListener("click", saveCurrentDocument);
+    $("banner-btn-batch").addEventListener("click", sendPictureToBatch);
     $("btn-primary-cta").addEventListener("click", () => {
       if (isRightPaneActive() && state.splitChildState?.hasDoc) {
         getSplitChild()?.exec?.("save");

@@ -6349,3 +6349,70 @@ def test_split_only_takes_what_is_put_into_it(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_opened_picture_explains_the_pdf_and_offers_the_batch(tmp_path):
+    from PIL import Image
+    from playwright.sync_api import expect, sync_playwright
+
+    for name, color in (("photo.jpg", (200, 40, 40)), ("scan.png", (40, 90, 200))):
+        Image.new("RGB", (600, 400), color).save(tmp_path / name)
+    c = Canvas(str(tmp_path / "plain.pdf"), pagesize=(300, 400))
+    c.drawString(40, 300, "plain")
+    c.save()
+    originals = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1400, "height": 860})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            banner, text, to_batch = loc("#preview-banner"), loc("#preview-banner-text"), loc("#banner-btn-batch")
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.set_input_files("#input-open-pdf", str(tmp_path / "photo.jpg"))
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("photo.pdf")
+            expect(text).to_contain_text("已將「photo.jpg」轉成 PDF 開啟，原檔不會改變。")
+            page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "5.png")
+
+            # An ordinary PDF needs no explanation, and results keep their own buttons.
+            page.set_input_files("#input-open-pdf", str(tmp_path / "plain.pdf"))
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("plain.pdf")
+            expect(banner).to_be_hidden()
+            page.click('#tool-rail-list [data-open-drawer="mono"]')
+            page.click("#btn-run-mono")
+            expect(text).to_contain_text("已轉為灰階")
+            expect(to_batch).to_be_hidden()
+            expect(loc("#banner-btn-undo")).to_be_visible()
+
+            # A picture opened from disk goes to the batch and stays a picture there.
+            server.app_state.open_external_file(str(tmp_path / "scan.png"))
+            server.app_state.emit_event("open", {})
+            expect(text).to_contain_text("已將「scan.png」轉成 PDF 開啟", timeout=8000)
+            to_batch.click()
+            note = loc("#batch-picture-note")
+            expect(loc("#batch-file-tbody tr")).to_have_count(1)
+            expect(loc("#batch-file-tbody")).to_contain_text("scan.png")
+            expect(note).to_have_text("1 張圖片轉換後仍是圖片。")
+            loc('input[data-batch-pipe="compress"]').check()
+            expect(note).to_contain_text("1 張圖片會輸出成 PDF。")
+            page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "6.png")
+            loc('input[data-batch-pipe="compress"]').uncheck()
+            loc("#batch-check-all").uncheck()
+            expect(note).to_be_hidden()
+
+            # The same for a dropped file, of which only the content is known.
+            loc(".doc-tab", has_text="photo.pdf").click()
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("photo.pdf")
+            page.evaluate("document.querySelector('#banner-btn-batch').click()")
+            expect(loc("#batch-file-tbody tr")).to_have_count(2)
+            expect(loc("#batch-file-tbody")).to_contain_text("photo.jpg")
+            assert {p: p.read_bytes() for p in originals} == originals
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

@@ -69,9 +69,10 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **雙頁閱讀**：`tabSpreads`（分頁 ID → `{cover}`）取代原本共用的 `localStorage`，`applyDocState()` 依目前文件還原。分割的子視窗經 `spreads()` 共用主視窗的清單，互換左右時設定跟著文件。不跨重新啟動保存。測試為 `test_two_page_reading_stays_with_its_document`。
 - **中止**：`OperationCancelled` 由 `progress` 回呼丟出，停在兩頁之間，結果檔與工作文件都還沒寫入。單檔經 `/api/tool_cancel`（編號記在 `tool_stops`）與伺服器的 `_tracked()`，前端為 `followProgress()` 的 `#btn-loading-stop`。批次由 `report()` 檢查 `cancel_ev`，會移除做到一半的圖片資料夾與空的子資料夾。加浮水印、頁碼、加密等較快的步驟沒有逐頁回報，批次會在該步驟結束後停止。測試為 `test_stopping_a_tool_changes_nothing`、`test_stopping_a_batch_keeps_finished_files_only`、`test_long_work_can_be_stopped`。
 - **分割只收主動放入的文件**：`splitPair` 可記住空的一側，`syncTabsFromPayload()` 在其他文件開啟時一律保留分割並離開。左側空位由 `emptyLeftSide()` 建立，明確放入左側走 `openFileInLeftPane()`。`syncSplitSelector()` 不再自動挑選右側文件，空的一側由 `renderSplitChoices()` 列出已開啟的 PDF。測試為 `test_split_only_takes_what_is_put_into_it`。
+- **圖片轉成 PDF 的提示**：`session.converted` 記錄來源種類與檔名，`showConvertedNotice()` 只在新開檔時顯示。「改用批次處理」經 `batchCenter.addSource()` 以路徑或拖入的檔案加入清單。批次的輸出格式說明在 `syncPictureNote()`。
 - **處理文件**：`syncDrawerTarget()` 在首頁、「工具」頁等看不到文件的畫面，於文件類工具（`DOCUMENT_TOOLS`）面板上方顯示 `#drawer-target`。選擇後經 `switchDocTab()` 顯示該文件並保留面板。「改字」與「組織頁面」列在 `START_TOOLS`，選好文件就開始。測試為 `test_tool_panel_names_its_document_when_none_is_shown`。
 - **使用手冊**：新增 2.2 分割檢視、5.2 轉灰階／黑白與圖 5-2 批次結果。截圖腳本的 `_shoot()` 會把暫存路徑顯示成 `D:\範例文件\`，編號畫在框外。列印樣式避免標題落單與步驟跨頁。
-- **驗證**：完整測試 205 項通過（Linux）。
+- **驗證**：完整測試 206 項通過（Linux）。
 
 ## v1.0.7 分割檢視操作對象、左右各自頁次與標題精簡
 

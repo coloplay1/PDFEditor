@@ -70,6 +70,7 @@ class DocumentSession:
         self.ocr_source_path = ""
         self.untitled = False
         self.origin_stamp = None
+        self.converted: Optional[dict[str, str]] = None  # The picture or Office file this PDF was made from
         self.save_stamp = None
         self.sources: dict[str, Path] = {}
         self.source_passwords: dict[str, str] = {}
@@ -150,6 +151,7 @@ class DocumentSession:
         self.ocr_source_path = ""
         self.untitled = False
         self.origin_stamp = None
+        self.converted = None
         self.save_stamp = None
         # Only discard copies registered by this session, never the source PDF.
         for sid, path in self.sources.items():
@@ -315,6 +317,8 @@ class DocumentSession:
             self.origin_stamp = stamp
             self.doc_name = display_name or (p.stem + ".pdf")
             self.origin_path = str(p.resolve()) if not display_name else ""
+            kind = classify_file(p)
+            self.converted = {"kind": kind, "name": p.name} if kind != "pdf" else None
             for page_info in info["pages"]:
                 self.pages.append(
                     {
@@ -336,7 +340,10 @@ class DocumentSession:
         staged = self.work_dir / f"upload_{uuid.uuid4().hex[:10]}{safe_ext}"
         try:
             staged.write_bytes(data)
-            return self.open_path(staged, password=password, display_name=Path(filename).stem + ".pdf")
+            self.open_path(staged, password=password, display_name=Path(filename).stem + ".pdf")
+            if self.converted:
+                self.converted["name"] = Path(filename).name  # Not the name of the staged copy
+            return self.get_state()
         finally:
             staged.unlink(missing_ok=True)
 
@@ -876,6 +883,7 @@ class DocumentSession:
                 "has_document": len(self.pages) > 0,
                 "doc_name": self.doc_name,
                 "origin_path": self.origin_path,
+                "converted": self.converted,
                 "untitled": self.untitled,
                 "page_count": len(self.pages),
                 "size_bytes": est_size,

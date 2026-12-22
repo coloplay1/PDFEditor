@@ -261,6 +261,7 @@
             <button class="btn btn-secondary" id="banner-btn-undo">復原</button>
             <button class="btn btn-secondary" id="banner-btn-print">列印</button>
             <button class="btn btn-primary" id="banner-btn-save">儲存 PDF</button>
+            <button class="btn btn-secondary hidden" id="banner-btn-batch" title="把這張圖片加入批次處理，轉灰階或黑白後仍是圖片">改用批次處理</button>
             <button class="btn btn-ghost" id="banner-btn-close" title="關閉提示">✕</button>
           </div>
         </div>
@@ -297,7 +298,7 @@
                 </button>
               </div>
               <div class="home-nav-tip">
-                直接拖曳 PDF、圖片或 Office 檔到視窗任意位置即可開啟；拖曳多檔會自動進入合併清單。
+                直接拖曳 PDF、圖片或 Office 檔到視窗任意位置即可開啟。圖片與 Office 檔會轉成 PDF，原檔不變。拖曳多檔會進入合併清單。
               </div>
             </aside>
 
@@ -1083,6 +1084,7 @@
               </div>
               <p class="muted batch-steps-hint">點選項目即可勾選並展開設定，可複選多項串接而不互蓋。</p>
               <div class="batch-pipeline-summary muted hidden" id="batch-pipeline-summary"></div>
+              <div class="batch-picture-note muted hidden" id="batch-picture-note" role="status"></div>
 
               <div class="batch-step-list" id="batch-pipeline-list" role="group" aria-label="勾選要串接執行的批次項目">
                 <!-- Step 1: Unlock Password-Protected PDFs -->
