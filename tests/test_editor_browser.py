@@ -4088,7 +4088,7 @@ def test_dual_pane_split_live_editing(tmp_path):
             c.showPage()
         c.save()
 
-    # Part A: Blank Dual-Pane Split Mode directly from Home + opening PDF straight into Right pane
+    # Part A: Blank Split View directly from Home + opening PDF straight into Right pane
     blank_server = FoldPDFServer()
     try:
         with sync_playwright() as pw:
@@ -4103,21 +4103,26 @@ def test_dual_pane_split_live_editing(tmp_path):
             expect(loc("#reader-split-body")).to_have_class(re.compile(r"\bis-split\b"))
             expect(loc("#split-left-empty")).to_be_visible()
             expect(loc("#split-empty-state")).to_be_visible()
+            expect(loc(".doc-tab-split-group.active")).to_be_visible()
 
             # Importing a PDF via Right pane's file input MUST load it into Right pane while Left stays empty!
             loc("#input-split-open").set_input_files(str(doc_a))
             expect(loc("#split-empty-state")).to_be_hidden()
             expect(loc("#split-left-empty")).to_be_visible()
-            expect(loc("#split-tab-select")).to_contain_text("alpha_contract.pdf")
-            expect(loc("#split-page-total")).to_have_text("3")
+            expect(loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")).to_have_text("alpha_contract.pdf")
+            expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
+            expect(loc("#page-total-label")).to_have_text("3")
 
+            # Close Split View via Chrome-style split popover menu
+            page.click("#btn-split-view")
+            expect(loc("#split-view-menu")).to_be_visible()
             page.click("#btn-split-close")
             expect(loc("#stage-home")).to_have_class(re.compile(r"\bactive\b"))
             browser.close()
     finally:
         blank_server.stop()
 
-    # Part B: Dual-Pane Live Editing with unified single-row right header, right-pane import, and top-tab drag-drop
+    # Part B: Chrome-Style Split View (paired tab pill, symmetrical aligned panes, focus-follows-click shared actionbar)
     server = FoldPDFServer()
     server.app_state.open_in_new_tab(doc_a)
     server.app_state.open_in_new_tab(doc_c)
@@ -4135,44 +4140,62 @@ def test_dual_pane_split_live_editing(tmp_path):
             expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("beta_quote.pdf")
             expect(loc("#btn-split-view")).to_be_enabled()
 
-            # Open Split View: Left = beta_quote.pdf, Right = alpha_contract.pdf
+            # Open Split View: paired pill [ beta_quote.pdf | alpha_contract.pdf ]
             page.click("#btn-split-view")
             expect(loc("#reader-split-body")).to_have_class(re.compile(r"\bis-split\b"))
             expect(loc("#split-pane-host")).to_be_visible()
-            expect(loc("#split-tab-select")).to_contain_text("alpha_contract.pdf")
+            expect(loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")).to_have_text("beta_quote.pdf")
+            expect(loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")).to_have_text("alpha_contract.pdf")
+
+            # Symmetrical top alignment: zero secondary right header bar!
+            left_box = loc("#reader-main-col").bounding_box()
+            right_box = loc("#split-pane-host").bounding_box()
+            assert abs(left_box["y"] - right_box["y"]) <= 1.5, f"Panes not level: {left_box} vs {right_box}"
 
             right = page.frame_locator("#split-pane-frame")
             expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
-            # Duplicate top tabstrip, child actionbar, and edit rail MUST ALL be hidden inside right split pane!
             expect(right.locator("header.tabstrip")).to_be_hidden()
             expect(right.locator(".actionbar")).to_be_hidden()
             expect(right.locator("#edit-rail")).to_be_hidden()
 
-            # Unified single-row right header page controls work directly against the right PDF
-            expect(loc("#split-page-total")).to_have_text("3")
-            expect(loc("#input-split-page")).to_have_value("1")
-            page.click("#btn-split-next")
-            expect(loc("#input-split-page")).to_have_value("2")
-            page.click("#btn-split-prev")
-            expect(loc("#input-split-page")).to_have_value("1")
+            # Focus-follows-click: click Right half of paired tab -> shared top actionbar controls Right PDF!
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
+            expect(loc("#page-total-label")).to_have_text("3")
+            expect(loc("#input-page-jump")).to_have_value("1")
+            page.click("#btn-next-page")
+            expect(loc("#input-page-jump")).to_have_value("2")
 
-            # 1. Click '改字' ONCE on the shared main Left edit rail -> BOTH panes enter text_edit!
+            # Click Left pane -> shared top actionbar immediately mirrors Left PDF (still on page 1)!
+            loc(".doc-tab-split-group.active .split-half-left").click()
+            expect(loc("#reader-main-col")).to_have_class(re.compile(r"\bis-split-focused\b"))
+            expect(loc("#input-page-jump")).to_have_value("1")
+
+            # Switch back to Right and return Right to page 1 for editing test
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            expect(loc("#input-page-jump")).to_have_value("2")
+            page.click("#btn-prev-page")
+            expect(loc("#input-page-jump")).to_have_value("1")
+
+            # 1. Click '改字' ONCE on shared main Left edit rail -> edit BOTH Left and Right PDFs!
             page.click('#edit-rail [data-canvas-tool="text_edit"]')
             loc(".overlay-text-block").first.click()
+            expect(loc("#reader-main-col")).to_have_class(re.compile(r"\bis-split-focused\b"))
             expect(loc(".inline-pdf-text")).to_be_focused()
             loc(".inline-pdf-text").fill("BETA EDITED LEFT")
             page.keyboard.press("Enter")
             expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
 
-            # Immediately click text block on Right PDF without clicking any separate right edit rail!
+            # Clicking inside Right iframe automatically focuses Right pane too!
             right.locator(".overlay-text-block").first.click()
+            expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
             expect(right.locator(".inline-pdf-text")).to_be_focused()
             right.locator(".inline-pdf-text").fill("ALPHA EDITED RIGHT")
             right.locator(".inline-pdf-text").press("Enter")
             expect(right.locator(".source-edit")).to_have_text("ALPHA EDITED RIGHT")
-            expect(loc("#btn-split-undo")).to_be_enabled()
+            expect(loc("#btn-undo")).to_be_enabled()
 
-            # 2. Click '螢光筆' ONCE on the shared main Left edit rail -> draw highlights on BOTH panes!
+            # 2. Click '螢光筆' ONCE on shared Left edit rail -> draw highlights on BOTH panes!
             page.click('#edit-rail [data-canvas-tool="highlight"]')
             lbox = loc(".preview-canvas-wrap").first.bounding_box()
             page.mouse.move(lbox["x"] + 50, lbox["y"] + 150)
@@ -4189,39 +4212,53 @@ def test_dual_pane_split_live_editing(tmp_path):
             assert page.evaluate(
                 "() => document.getElementById('split-pane-frame').contentWindow.FoldPDFEditor.pending().edits"
             ) == 2
+            expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
 
-            # 3. Save Right PDF via unified #btn-split-save -> verify saved PDF has Right's edit, NOT Left's
+            # 3. Save Right PDF using the ONE shared #btn-top-save while Right pane is focused!
             with page.expect_download() as dl_info:
-                page.click("#btn-split-save")
+                page.click("#btn-top-save")
             saved_blocks = extract_page_text_blocks(dl_info.value.path(), 0)["blocks"]
             saved_texts = " ".join(b["text"] for b in saved_blocks)
             assert "ALPHA EDITED RIGHT" in saved_texts, f"Expected Right edit in saved PDF: {saved_texts}"
             assert "BETA EDITED LEFT" not in saved_texts
             expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
 
-            # 4. Import a brand-new PDF via Right pane (#input-split-open): Left stays beta_quote.pdf, Right loads delta_invoice.pdf!
-            loc("#input-split-open").set_input_files(str(doc_d))
-            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("beta_quote.pdf")
-            expect(loc("#split-tab-select")).to_contain_text("delta_invoice.pdf")
-            delta_tab = loc(".doc-tab", has_text="delta_invoice.pdf")
-            expect(loc("#split-tab-select")).to_have_value(delta_tab.get_attribute("data-tab-id"))
+            # 4. Chrome-style tab switching: clicking a 3rd tab hides split canvas while KEEPING the paired pill!
+            loc(".doc-tab", has_text="gamma_spec.pdf").click()
+            expect(loc("#split-pane-host")).to_be_hidden()
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("gamma_spec.pdf")
+            expect(loc(".doc-tab-split-group")).to_be_visible()
+            # Click paired pill to jump straight back into [ beta_quote.pdf | alpha_contract.pdf ] Split View!
+            loc(".doc-tab-split-group .split-half-left").click()
+            expect(loc("#split-pane-host")).to_be_visible()
+            expect(loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")).to_have_text("beta_quote.pdf")
+            expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
 
-            # 5. Drag top tab 'gamma_spec.pdf' directly into Right split pane!
+            # 5. Import brand-new PDF via Right pane (#input-split-open): Left stays beta_quote.pdf, Right loads delta_invoice.pdf!
+            loc("#input-split-open").set_input_files(str(doc_d))
+            expect(loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")).to_have_text("beta_quote.pdf")
+            expect(loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")).to_have_text("delta_invoice.pdf")
+
+            # 6. Drag top tab 'gamma_spec.pdf' directly into Right split pane!
             gamma_tab = loc(".doc-tab", has_text="gamma_spec.pdf")
             gamma_tab.drag_to(loc("#split-pane-host"))
-            expect(loc("#split-tab-select")).to_have_value(gamma_tab.get_attribute("data-tab-id"))
-            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("beta_quote.pdf")
+            expect(loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")).to_have_text("gamma_spec.pdf")
+            expect(loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")).to_have_text("beta_quote.pdf")
 
-            # 6. Swap Left <-> Right: Left's unapplied draft transfers cleanly to Right pane!
+            # 7. Swap Left <-> Right via Split View popover: Left's unapplied draft transfers cleanly to Right pane!
+            page.click("#btn-split-view")
+            expect(loc("#split-view-menu")).to_be_visible()
             page.click("#btn-split-swap")
-            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("gamma_spec.pdf")
-            expect(loc("#split-tab-select")).to_contain_text("beta_quote.pdf")
+            expect(loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")).to_have_text("gamma_spec.pdf")
+            expect(loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")).to_have_text("beta_quote.pdf")
             expect(right.locator(".source-edit")).to_have_text("BETA EDITED LEFT")
 
-            # 7. Close Split View and switch to beta_quote.pdf -> draft STILL preserved!
+            # 8. Unsplit via popover and switch to beta_quote.pdf -> draft STILL preserved!
+            page.click("#btn-split-view")
             page.click("#btn-split-close")
             expect(loc("#split-pane-host")).to_be_hidden()
-            loc('.doc-tab', has_text="beta_quote.pdf").click()
+            expect(loc(".doc-tab-split-group")).to_have_count(0)
+            loc(".doc-tab", has_text="beta_quote.pdf").click()
             expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
 
             assert not errors, f"Unexpected page errors: {errors}"

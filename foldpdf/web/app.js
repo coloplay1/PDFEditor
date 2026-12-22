@@ -170,6 +170,9 @@
     orgZoom: Math.max(60, Math.min(200, Number(localStorage.getItem("foldpdf.orgZoom")) || 100)),
     splitOpen: false,
     splitTabId: "",
+    splitPair: null,
+    splitFocusedSide: "left",
+    splitChildState: null,
     splitRatio: Math.max(28, Math.min(72, Number(localStorage.getItem("foldpdf.splitRatio")) || 50)),
     splitSyncScroll: false,
     splitSyncing: false,
@@ -645,14 +648,25 @@
       ev.preventDefault();
       Editor.finishInline();
       const tabInfo = (state.tabs || []).find(t => t.tab_id === id);
-      showContextMenu(ev, el.querySelector(".doc-tab-title").textContent, [
-        { ico: "◫", label: "在右側並排編輯", disabled: id === state.activeTabId || !tabInfo?.page_count || !state.doc.has_document,
-          action: () => openSplitView(id) },
+      const inSplit = !IS_SPLIT_PANE && state.splitOpen && (id === state.activeTabId || id === state.splitTabId);
+      const items = [];
+      if (inSplit) {
+        items.push(
+          { ico: "⇄", label: "左右互換分割畫面", disabled: !state.splitTabId || !state.doc.has_document, action: () => swapSplitPanes() },
+          { ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => closeSplitView() },
+        );
+      } else {
+        items.push(
+          { ico: "◫", label: "加入分割檢視（右側並排）", disabled: id === state.activeTabId || !tabInfo?.page_count, action: () => openSplitView(id, "right") },
+        );
+      }
+      items.push(
         { ico: "✕", label: "關閉這個分頁", action: () => requestCloseDocTab(id) },
         { ico: "⊟", label: "關閉其他分頁", disabled: state.tabs.length < 2,
           action: () => workspace.requestExit(true, null, id) },
         { ico: "↶", label: "重新開啟已關閉分頁", disabled: !closedTabs.length, action: reopenTab },
-      ]);
+      );
+      showContextMenu(ev, el.querySelector(".doc-tab-title").textContent, items);
     });
     el.addEventListener("mousedown", ev => {
       if (ev.button === 1) ev.preventDefault();
@@ -809,6 +823,25 @@
     });
   }
 
+  function getActiveSplitPairIds() {
+    if (IS_SPLIT_PANE) return null;
+    const validIds = new Set((state.tabs || []).map((t) => t.tab_id));
+    if (state.splitOpen) {
+      const leftId = state.doc.has_document && validIds.has(state.activeTabId) ? state.activeTabId : "";
+      const rightId = state.splitTabId && validIds.has(state.splitTabId) && state.splitTabId !== leftId ? state.splitTabId : "";
+      if (leftId && rightId) state.splitPair = { left: leftId, right: rightId };
+      return { left: leftId, right: rightId, live: true };
+    }
+    if (state.splitPair) {
+      const { left, right } = state.splitPair;
+      if (left && right && left !== right && validIds.has(left) && validIds.has(right)) {
+        return { left, right, live: false };
+      }
+      state.splitPair = null;
+    }
+    return null;
+  }
+
   function renderDocTabs() {
     const strip = $("doc-tabs-strip");
     if (!strip) return;
@@ -816,9 +849,92 @@
     const before = strip.querySelector(".active")?.dataset.tabId;
     strip.innerHTML = "";
     const inDocView = state.centerView === "reader" || state.centerView === "organize";
-    (state.tabs || []).forEach((tab) => {
+    const tabsById = new Map((state.tabs || []).map((t) => [t.tab_id, t]));
+    const pair = getActiveSplitPairIds();
+
+    const makeSplitHalf = (tab, side, groupActive) => {
       const el = document.createElement("div");
-      const isAct = Boolean(tab.active) && inDocView;
+      const isFocused = Boolean(groupActive && state.splitFocusedSide === side);
+      const isPlaceholder = !tab;
+      el.className = `doc-tab split-half split-half-${side}${isFocused ? " is-focused" : ""}${isPlaceholder ? " is-placeholder" : ""}`;
+      el.setAttribute("role", "tab");
+      if (tab) {
+        el.dataset.tabId = tab.tab_id;
+        bindDocTab(el, tab.tab_id, strip);
+        el.title = `${tab.doc_name}（${tab.page_count} 頁）· ${side === "left" ? "左側分割" : "右側分割"}`;
+        const isDirty = tab.dirty || Editor?.pending(tab.tab_id).total ||
+          (side === "right" && state.splitOpen && state.splitTabId === tab.tab_id && (state.splitChildState?.dirty || state.splitChildState?.pending));
+        el.innerHTML = `
+          <span class="dirty-dot ${isDirty ? "" : "hidden"}" title="有尚未儲存的編輯"></span>
+          <span class="doc-tab-title">${escapeHtml(tab.doc_name)}</span>
+          <button class="tab-close" type="button" title="關閉此分頁">✕</button>
+        `;
+        el.addEventListener("click", async (ev) => {
+          if (ev.target.classList.contains("tab-close")) return;
+          if (state.splitOpen) {
+            if (state.centerView !== "reader") setCenterView("reader");
+            setSplitFocus(side);
+          } else if (pair) {
+            await restoreSplitPair(side);
+          }
+        });
+        el.querySelector(".tab-close").addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          requestCloseDocTab(tab.tab_id);
+        });
+      } else {
+        const label = side === "left" ? "＋ 選擇左側…" : "＋ 選擇右側…";
+        el.title = side === "left" ? "點此挑選左側 PDF" : "點此挑選右側 PDF";
+        el.innerHTML = `
+          <span class="doc-tab-title">${label}</span>
+          <button class="tab-close" type="button" title="關閉分割檢視">✕</button>
+        `;
+        el.addEventListener("click", (ev) => {
+          if (ev.target.classList.contains("tab-close")) return;
+          setSplitFocus(side);
+          if (side === "right") openFileInSplitPane();
+          else openNativeOrBrowserFile();
+        });
+        el.querySelector(".tab-close").addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          closeSplitView();
+        });
+      }
+      return el;
+    };
+
+    const appendSplitGroup = () => {
+      if (!pair) return;
+      const leftTab = pair.left ? tabsById.get(pair.left) || null : null;
+      const rightTab = pair.right ? tabsById.get(pair.right) || null : null;
+      const groupActive = Boolean(pair.live && inDocView);
+      const group = document.createElement("div");
+      group.className = "doc-tab-split-group" + (groupActive ? " active" : "");
+      group.dataset.splitPair = `${pair.left || ""}|${pair.right || ""}`;
+      const sep = document.createElement("span");
+      sep.className = "split-tab-sep";
+      group.appendChild(makeSplitHalf(leftTab, "left", groupActive));
+      group.appendChild(sep);
+      group.appendChild(makeSplitHalf(rightTab, "right", groupActive));
+      strip.appendChild(group);
+    };
+
+    let splitRendered = false;
+    (state.tabs || []).forEach((tab) => {
+      if (pair && pair.left && tab.tab_id === pair.left) {
+        appendSplitGroup();
+        splitRendered = true;
+        return;
+      }
+      if (pair && pair.right && tab.tab_id === pair.right) {
+        if (!pair.left && !splitRendered) {
+          appendSplitGroup();
+          splitRendered = true;
+        }
+        return;
+      }
+      const el = document.createElement("div");
+      const isAct = Boolean(tab.active) && inDocView && !state.splitOpen;
       el.className = "doc-tab" + (isAct ? " active" : "");
       el.dataset.tabId = tab.tab_id;
       bindDocTab(el, tab.tab_id, strip);
@@ -831,7 +947,7 @@
       `;
       el.addEventListener("click", (ev) => {
         if (ev.target.classList.contains("tab-close")) return;
-        if (tab.active && inDocView) return;
+        if (tab.active && inDocView && !state.splitOpen) return;
         switchDocTab(tab.tab_id);
       });
       el.querySelector(".tab-close").addEventListener("click", (ev) => {
@@ -840,6 +956,10 @@
       });
       strip.appendChild(el);
     });
+    if (pair && !splitRendered) {
+      appendSplitGroup();
+    }
+
     layoutTabs(before !== strip.querySelector(".active")?.dataset.tabId, previousLeft);
     if ($("tab-search").open) {
       if (state.tabs.length < 2) $("tab-search").close();
@@ -847,10 +967,29 @@
     }
   }
 
-  async function switchDocTab(tabId, { fromSwap = false } = {}) {
-    if (!fromSwap && !IS_SPLIT_PANE && state.splitOpen && state.doc.has_document && tabId && tabId === state.splitTabId) {
-      await swapSplitPanes();
-      return;
+  async function restoreSplitPair(focusSide = "left") {
+    if (IS_SPLIT_PANE || !state.splitPair) return;
+    const { left, right } = state.splitPair;
+    if (left && left !== state.activeTabId) {
+      await switchDocTab(left, { fromSplitDrop: true });
+    }
+    openSplitView(right, focusSide);
+  }
+
+  async function switchDocTab(tabId, { fromSwap = false, fromSplitDrop = false } = {}) {
+    if (!fromSwap && !fromSplitDrop && !IS_SPLIT_PANE && state.splitOpen) {
+      if (tabId && tabId === state.splitTabId) {
+        if (state.centerView !== "reader") setCenterView("reader");
+        setSplitFocus("right");
+        return;
+      }
+      if (tabId && tabId === state.activeTabId) {
+        if (state.centerView !== "reader") setCenterView("reader");
+        setSplitFocus("left");
+        return;
+      }
+      // Clicking a normal tab outside the split pair preserves the paired pill in the tab bar (Chrome Split View style)
+      closeSplitView({ preservePair: true, stayInReader: true });
     }
     try {
       const res = await apiPost("/api/tabs/switch", { tab_id: tabId });
@@ -866,6 +1005,15 @@
   }
 
   async function closeDocTab(tabId, cleanRevision) {
+    const closingRightSplit = !IS_SPLIT_PANE && state.splitOpen && tabId && tabId === state.splitTabId;
+    const closingLeftSplit = !IS_SPLIT_PANE && state.splitOpen && tabId && tabId === state.activeTabId;
+    const savedRightTabId = closingLeftSplit ? state.splitTabId : "";
+    if (!IS_SPLIT_PANE && state.splitPair && (state.splitPair.left === tabId || state.splitPair.right === tabId)) {
+      state.splitPair = null;
+    }
+    if (closingRightSplit || closingLeftSplit) {
+      closeSplitView({ stayInReader: true });
+    }
     try {
       const res = await apiPost("/api/tabs/close", { tab_id: tabId, clean_revision: cleanRevision });
       state.selectedUids.clear();
@@ -875,6 +1023,10 @@
       if (cmpBox) cmpBox.classList.add("hidden");
       if (!res.document.has_document) {
         state.docFromMerge = false;
+      }
+      if (savedRightTabId && (state.tabs || []).some((t) => t.tab_id === savedRightTabId) && state.activeTabId !== savedRightTabId) {
+        await switchDocTab(savedRightTabId, { fromSplitDrop: true });
+        return;
       }
       applyDocState(res.document, { switchToReader: res.document.has_document });
       if (!res.document.has_document) setCenterView("home");
@@ -1026,6 +1178,8 @@
     if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
     if (IS_SPLIT_PANE && splitPinnedTabId) {
       notifySplitParentState();
+    } else if (state.splitOpen && state.splitFocusedSide === "right") {
+      syncSharedActionBar();
     }
   }
 
@@ -1127,7 +1281,7 @@
     }
 
     const hasDoc = docState.has_document;
-    document.body.classList.toggle("no-document", !hasDoc);
+    document.body.classList.toggle("no-document", !hasDoc && !state.splitOpen);
     $("btn-top-save").disabled = !hasDoc;
     $("btn-top-print").disabled = !hasDoc;
     workspace?.syncDocStarButton?.();
@@ -1172,7 +1326,11 @@
       if (state.centerView === "organize" || (state.centerView === "reader" && !state.splitOpen)) {
         setCenterView("home");
       }
-    } else if (switchToReader && state.centerView !== "reader") {
+    }
+    if (!IS_SPLIT_PANE && state.splitOpen && state.splitFocusedSide === "right") {
+      syncSharedActionBar();
+    }
+    if (hasDoc && switchToReader && state.centerView !== "reader") {
       if (state.centerView === "batch") batchCenter?.onClosed();
       state.centerView = "reader";
       if (state.activeDrawer === "batch") openRightDrawer(null);
@@ -1857,6 +2015,7 @@
     });
     syncActiveBookmarkHighlight(page.page_number);
     if (IS_SPLIT_PANE && splitPinnedTabId) notifySplitParentState();
+    else if (state.splitOpen && state.splitFocusedSide === "right") syncSharedActionBar();
   }
 
   function loadReaderPageImage(img) {
@@ -3378,7 +3537,7 @@
     }
   }
 
-  // --- Dual-Pane Live Split Editor (Two Different PDFs Editable Side-by-Side) ---
+  // --- Chrome-Style Dual-Pane Live Split View (Paired Tabs + Focus-Follows-Click Shared Actionbar) ---
   function getSplitChild() {
     try {
       return $("split-pane-frame")?.contentWindow?.__foldpdfSplitChild || null;
@@ -3406,39 +3565,120 @@
     });
   }
 
-  function syncSplitHeaderControls(info) {
+  function closeSplitViewMenu() {
+    const menu = $("split-view-menu");
+    const btn = $("btn-split-view");
+    if (menu) menu.classList.add("hidden");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleSplitViewMenu(forceOpen = null) {
+    const menu = $("split-view-menu");
+    const btn = $("btn-split-view");
+    if (!menu || !btn) return;
+    const shouldOpen = forceOpen === null ? menu.classList.contains("hidden") : Boolean(forceOpen);
+    menu.classList.toggle("hidden", !shouldOpen);
+    btn.setAttribute("aria-expanded", String(shouldOpen));
+  }
+
+  function syncSharedActionBar() {
     if (IS_SPLIT_PANE) return;
-    const hasDoc = Boolean(info && info.hasDoc && state.splitTabId);
-    const page = hasDoc ? Number(info.page || 1) : 0;
-    const total = hasDoc ? Number(info.total || 0) : 0;
-    const saveBtn = $("btn-split-save");
-    const undoBtn = $("btn-split-undo");
-    const redoBtn = $("btn-split-redo");
-    const findBtn = $("btn-split-find");
-    const prevBtn = $("btn-split-prev");
-    const nextBtn = $("btn-split-next");
-    const pageInput = $("input-split-page");
-    const totalEl = $("split-page-total");
-    const zoomSel = $("split-zoom-select");
-    if (saveBtn) saveBtn.disabled = !hasDoc;
-    if (undoBtn) undoBtn.disabled = !(hasDoc && info.canUndo);
-    if (redoBtn) redoBtn.disabled = !(hasDoc && info.canRedo);
-    if (findBtn) findBtn.disabled = !hasDoc;
-    if (prevBtn) prevBtn.disabled = !hasDoc || page <= 1;
-    if (nextBtn) nextBtn.disabled = !hasDoc || page >= total;
-    if (pageInput) {
-      pageInput.disabled = !hasDoc;
-      if (document.activeElement !== pageInput) pageInput.value = String(page);
-    }
-    if (totalEl) totalEl.textContent = String(total);
-    if (zoomSel) {
-      zoomSel.disabled = !hasDoc;
-      if (hasDoc && info.zoomValue && zoomSel.value !== info.zoomValue) {
-        zoomSel.value = info.zoomValue;
+    document.body.classList.toggle("no-document", !state.doc.has_document && !state.splitOpen);
+    const rightFocused = Boolean(state.splitOpen && state.splitFocusedSide === "right");
+    if (rightFocused) {
+      const info = state.splitTabId ? state.splitChildState : null;
+      const hasDoc = Boolean(info?.hasDoc && state.splitTabId);
+      const page = hasDoc ? Number(info.page || 1) : 0;
+      const total = hasDoc ? Number(info.total || 0) : 0;
+      $("btn-top-save").disabled = !hasDoc;
+      $("btn-top-print").disabled = !hasDoc;
+      $("btn-undo").disabled = !(hasDoc && info.canUndo);
+      $("btn-redo").disabled = !(hasDoc && info.canRedo);
+      if ($("btn-find")) $("btn-find").disabled = !hasDoc;
+      $("btn-prev-page").disabled = !hasDoc || page <= 1;
+      $("btn-next-page").disabled = !hasDoc || page >= total;
+      $("input-page-jump").disabled = !hasDoc;
+      if (document.activeElement !== $("input-page-jump")) {
+        $("input-page-jump").value = String(page);
+      }
+      $("page-total-label").textContent = String(total);
+      $("zoom-select").disabled = !hasDoc;
+      if (hasDoc && info.zoomValue && $("zoom-select").value !== info.zoomValue) {
+        $("zoom-select").value = info.zoomValue;
       } else if (!hasDoc) {
-        zoomSel.value = "fit-width";
+        $("zoom-select").value = "fit-width";
+      }
+      $("btn-zoom-in").disabled = !hasDoc;
+      $("btn-zoom-out").disabled = !hasDoc;
+      $("btn-fit-page").disabled = !hasDoc;
+      $("btn-fit-width").disabled = !hasDoc;
+      $("btn-rotate-left").disabled = !hasDoc;
+      $("btn-rotate-right").disabled = !hasDoc;
+      $("btn-insert-blank").disabled = !hasDoc;
+      $("btn-insert-file").disabled = !hasDoc;
+      $("btn-primary-cta").textContent = hasDoc ? "儲存右側 PDF" : "合併檔案";
+      return;
+    }
+
+    // Restore shared top actionbar to reflect Left (parent) document state
+    const hasDoc = Boolean(state.doc.has_document);
+    const history = Editor?.historyState?.();
+    const pending = Editor?.pending?.().total || 0;
+    const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
+    const pageNum = curPage ? curPage.page_number : (hasDoc ? 1 : 0);
+    $("btn-top-save").disabled = !hasDoc;
+    $("btn-top-print").disabled = !hasDoc;
+    $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
+    $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
+    if ($("btn-find")) $("btn-find").disabled = !hasDoc;
+    $("btn-prev-page").disabled = !hasDoc || pageNum <= 1;
+    $("btn-next-page").disabled = !hasDoc || pageNum >= state.doc.page_count;
+    $("input-page-jump").disabled = !hasDoc;
+    if (document.activeElement !== $("input-page-jump")) {
+      $("input-page-jump").value = String(pageNum);
+    }
+    $("page-total-label").textContent = String(state.doc.page_count || 0);
+    $("zoom-select").disabled = !hasDoc;
+    if (hasDoc) {
+      if (state.zoomMode === "fit-width" || state.zoomMode === "fit-page") {
+        $("zoom-select").value = state.zoomMode;
+      } else {
+        const nearest = [50, 75, 100, 125, 150, 200].reduce((a, b) =>
+          Math.abs(b - Math.round(state.zoom * 100)) < Math.abs(a - Math.round(state.zoom * 100)) ? b : a
+        );
+        $("zoom-select").value = String(nearest);
       }
     }
+    $("btn-zoom-in").disabled = !hasDoc;
+    $("btn-zoom-out").disabled = !hasDoc;
+    $("btn-fit-page").disabled = !hasDoc;
+    $("btn-fit-width").disabled = !hasDoc;
+    $("btn-rotate-left").disabled = !hasDoc;
+    $("btn-rotate-right").disabled = !hasDoc;
+    $("btn-insert-blank").disabled = !hasDoc;
+    $("btn-insert-file").disabled = !hasDoc;
+    $("btn-primary-cta").textContent = hasDoc ? "儲存 PDF" : "合併檔案";
+  }
+
+  function setSplitFocus(side) {
+    if (IS_SPLIT_PANE) return;
+    const next = side === "right" ? "right" : "left";
+    state.splitFocusedSide = next;
+    $("reader-main-col")?.classList.toggle("is-split-focused", Boolean(state.splitOpen && next === "left"));
+    $("split-pane-host")?.classList.toggle("is-split-focused", Boolean(state.splitOpen && next === "right"));
+    document.querySelectorAll(".doc-tab-split-group.active .split-half-left").forEach((el) => {
+      el.classList.toggle("is-focused", next === "left");
+    });
+    document.querySelectorAll(".doc-tab-split-group.active .split-half-right").forEach((el) => {
+      el.classList.toggle("is-focused", next === "right");
+    });
+    syncSharedActionBar();
+  }
+
+  function forwardIfRightFocused(cmd, val) {
+    if (IS_SPLIT_PANE || !state.splitOpen || state.splitFocusedSide !== "right") return false;
+    getSplitChild()?.exec?.(cmd, val);
+    return true;
   }
 
   function pullSplitDraftToParent() {
@@ -3476,13 +3716,14 @@
       sel.appendChild(opt);
       sel.disabled = true;
       state.splitTabId = "";
+      state.splitChildState = null;
       if (emptyEl) emptyEl.classList.remove("hidden");
       if (frame) {
         frame.classList.add("hidden");
         if (frame.src && frame.src !== "about:blank") frame.src = "about:blank";
       }
       if (swapBtn) swapBtn.disabled = true;
-      syncSplitHeaderControls(null);
+      syncSharedActionBar();
       return;
     }
     sel.disabled = false;
@@ -3507,6 +3748,7 @@
     const frame = $("split-pane-frame");
     if (!frame) return;
     state.splitTabId = tabId;
+    state.splitChildState = null;
     if (emptyEl) emptyEl.classList.add("hidden");
     frame.classList.remove("hidden");
     const draftToSend = explicitDraft !== undefined ? explicitDraft : Editor?.exportTabDraft?.(tabId);
@@ -3554,18 +3796,26 @@
       state.splitTabId = tabId;
       loadSplitTabInFrame(tabId);
       syncSplitSelector();
-      pageFeedback(`已將「${tab.doc_name}」載入右側並排編輯`);
+      renderDocTabs();
+      setSplitFocus("right");
+      pageFeedback(`已將「${tab.doc_name}」載入右側分割檢視`);
     } else {
-      if (tabId === state.activeTabId) return;
-      await switchDocTab(tabId);
+      if (tabId === state.activeTabId && state.doc.has_document) {
+        setSplitFocus("left");
+        return;
+      }
+      await switchDocTab(tabId, { fromSplitDrop: true });
       syncSplitLeftEmptyState();
       syncSplitSelector();
-      pageFeedback(`已將「${tab.doc_name}」載入左側編輯`);
+      renderDocTabs();
+      setSplitFocus("left");
+      pageFeedback(`已將「${tab.doc_name}」載入左側分割檢視`);
     }
   }
 
-  function openSplitView(preferredTabId = "") {
+  function openSplitView(preferredTabId = "", focusSide = "") {
     if (IS_SPLIT_PANE) return;
+    closeSplitViewMenu();
     state.splitOpen = true;
     if (state.centerView !== "reader") setCenterView("reader");
     const body = $("reader-split-body");
@@ -3588,30 +3838,42 @@
     if (chosen) {
       loadSplitTabInFrame(chosen);
     }
+    const initialFocus = focusSide || (!state.doc.has_document && chosen ? "right" : "left");
+    renderDocTabs();
+    setSplitFocus(initialFocus);
     if (state.doc.has_document) {
       requestAnimationFrame(() => renderMainPreview(false, { scrollToCurrent: true }));
     }
     pageFeedback(
       chosen
-        ? "已開啟雙文件並排編輯（左右共用編輯工具列，皆可直接改字、畫重點）"
-        : "已開啟雙文件空白並排模式，可拖曳 PDF 檔案或上方分頁進入左右視窗"
+        ? "已開啟分割檢視（點選左／右側畫面即可由上方工具列控制該側，左右皆可直接編輯）"
+        : "已開啟空白分割檢視，可拖曳 PDF 檔案或上方分頁進入左右視窗"
     );
   }
 
-  function closeSplitView() {
+  function closeSplitView({ preservePair = false, stayInReader = false } = {}) {
     if (IS_SPLIT_PANE || !state.splitOpen) return;
+    closeSplitViewMenu();
     pullSplitDraftToParent();
     clearSplitDropState();
+    if (preservePair && state.doc.has_document && state.splitTabId && state.activeTabId !== state.splitTabId) {
+      state.splitPair = { left: state.activeTabId, right: state.splitTabId };
+    } else if (!preservePair) {
+      state.splitPair = null;
+    }
     state.splitOpen = false;
     state.splitTabId = "";
+    state.splitChildState = null;
+    state.splitFocusedSide = "left";
     pendingSplitDraftForChild = null;
-    syncSplitHeaderControls(null);
     const body = $("reader-split-body");
     const divider = $("split-divider");
     const host = $("split-pane-host");
     const frame = $("split-pane-frame");
     const btn = $("btn-split-view");
     body?.classList.remove("is-split");
+    $("reader-main-col")?.classList.remove("is-split-focused");
+    host?.classList.remove("is-split-focused");
     divider?.classList.add("hidden");
     host?.classList.add("hidden");
     btn?.setAttribute("aria-pressed", "false");
@@ -3620,15 +3882,18 @@
       frame.classList.add("hidden");
       frame.src = "about:blank";
     }
-    if (!state.doc.has_document) {
+    renderDocTabs();
+    syncSharedActionBar();
+    if (!state.doc.has_document && !stayInReader) {
       setCenterView("home");
-    } else if (state.centerView === "reader") {
+    } else if (state.centerView === "reader" && state.doc.has_document) {
       requestAnimationFrame(() => renderMainPreview(false, { scrollToCurrent: true }));
     }
   }
 
   async function swapSplitPanes() {
     if (IS_SPLIT_PANE || !state.splitOpen || !state.splitTabId || !state.activeTabId || !state.doc.has_document) return;
+    closeSplitViewMenu();
     const leftId = state.activeTabId;
     const rightId = state.splitTabId;
     if (leftId === rightId) return;
@@ -3641,16 +3906,19 @@
     await switchDocTab(rightId, { fromSwap: true });
     loadSplitTabInFrame(leftId, leftDraft);
     syncSplitSelector();
+    renderDocTabs();
+    setSplitFocus(state.splitFocusedSide === "left" ? "right" : "left");
   }
 
   async function openFileInSplitPane(fileObj = null, pathOverride = "", password = "") {
     if (IS_SPLIT_PANE) return;
+    closeSplitViewMenu();
     try {
       let res = null;
       if (pathOverride) {
         res = await apiPost("/api/doc/open", { path: pathOverride, password, new_tab: true, keep_active: true });
       } else if (fileObj) {
-        setLoading(true, `正在載入「${fileObj.name}」至右側並排…`);
+        setLoading(true, `正在載入「${fileObj.name}」至右側分割檢視…`);
         const b64 = await fileToBase64(fileObj);
         res = await apiPost("/api/doc/open", {
           filename: fileObj.name,
@@ -3676,24 +3944,29 @@
       }
       if (res?.tabs) {
         state.tabs = res.tabs;
-        renderDocTabs();
       }
       const newTid = res?.split_tab_id || res?.tab_id || res?.document?.tab_id || "";
-      if (!newTid) return;
+      if (!newTid) {
+        renderDocTabs();
+        return;
+      }
       if (newTid === state.activeTabId && state.doc.has_document) {
+        renderDocTabs();
         toast("這份 PDF 目前已在左側開啟。", "info");
         return;
       }
       if (!state.splitOpen) {
-        openSplitView(newTid);
+        openSplitView(newTid, "right");
       } else {
         pullSplitDraftToParent();
         state.splitTabId = newTid;
         syncSplitSelector();
         loadSplitTabInFrame(newTid);
+        renderDocTabs();
+        setSplitFocus("right");
       }
       if (res?.document?.doc_name) {
-        pageFeedback(`已將「${res.document.doc_name}」載入右側並排編輯`);
+        pageFeedback(`已將「${res.document.doc_name}」載入右側分割檢視`);
       }
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
@@ -3724,6 +3997,10 @@
         const activeMode = Editor?.getMode?.();
         if (activeMode) getSplitChild()?.setMode?.(activeMode);
       },
+      onChildFocus(tabId) {
+        if (!state.splitOpen || tabId !== state.splitTabId) return;
+        if (state.splitFocusedSide !== "right") setSplitFocus("right");
+      },
       onChildUpdate(tabId, info) {
         const tabsChanged = Array.isArray(info?.tabs) && tabsSignature(info.tabs) !== tabsSignature(state.tabs);
         if (tabsChanged) {
@@ -3733,7 +4010,10 @@
         const dot = document.querySelector(`.doc-tab[data-tab-id="${tabId}"] .dirty-dot`);
         if (dot) dot.classList.toggle("hidden", !info?.dirty && !info?.pending);
         if (state.splitOpen && tabId === state.splitTabId) {
-          syncSplitHeaderControls(info);
+          state.splitChildState = info;
+          if (state.splitFocusedSide === "right") {
+            syncSharedActionBar();
+          }
           if (tabsChanged) syncSplitSelector();
           else {
             const sel = $("split-tab-select");
@@ -4814,8 +5094,14 @@
       });
     });
 
-    // Open / Save / Print
-    $("btn-top-open").addEventListener("click", openNativeOrBrowserFile);
+    // Open / Save / Print (routes to whichever split pane is currently focused!)
+    $("btn-top-open").addEventListener("click", () => {
+      if (!IS_SPLIT_PANE && state.splitOpen && state.splitFocusedSide === "right") {
+        openFileInSplitPane();
+        return;
+      }
+      openNativeOrBrowserFile();
+    });
     $("btn-home-open").addEventListener("click", openNativeOrBrowserFile);
     $("btn-home-empty-open")?.addEventListener("click", openNativeOrBrowserFile);
     $("btn-drawer-create-open").addEventListener("click", openNativeOrBrowserFile);
@@ -4823,23 +5109,44 @@
     $("btn-home-empty-merge")?.addEventListener("click", () => openRightDrawer("merge"));
     $("btn-home-all-tools")?.addEventListener("click", () => setCenterView("tools"));
     $("btn-home-split")?.addEventListener("click", () => openSplitView());
-    $("btn-split-left-open")?.addEventListener("click", openNativeOrBrowserFile);
+    $("btn-split-left-open")?.addEventListener("click", () => {
+      setSplitFocus("left");
+      openNativeOrBrowserFile();
+    });
     $("btn-home-new-blank")?.addEventListener("click", () => $("btn-new-tab")?.click());
     $("input-open-pdf").addEventListener("change", (ev) => {
       const f = ev.target.files[0];
       if (f) openUploadedFile(f);
     });
 
-    $("btn-top-save").addEventListener("click", saveCurrentDocument);
+    $("btn-top-save").addEventListener("click", () => {
+      if (forwardIfRightFocused("save")) return;
+      saveCurrentDocument();
+    });
     $("banner-btn-save").addEventListener("click", saveCurrentDocument);
     $("btn-primary-cta").addEventListener("click", () => {
+      if (!IS_SPLIT_PANE && state.splitOpen && state.splitFocusedSide === "right" && state.splitChildState?.hasDoc) {
+        getSplitChild()?.exec?.("save");
+        return;
+      }
       if (state.doc.has_document) saveCurrentDocument();
       else openRightDrawer("merge");
     });
 
-    $("btn-top-print").addEventListener("click", printCurrentDocument);
+    $("btn-top-print").addEventListener("click", () => {
+      if (forwardIfRightFocused("print")) return;
+      printCurrentDocument();
+    });
     $("banner-btn-print").addEventListener("click", printCurrentDocument);
     $("banner-btn-close").addEventListener("click", hidePreviewBanner);
+
+    // Capture-phase forwarding for Find so shared #btn-find opens Right's find bar when Right is focused
+    $("btn-find")?.addEventListener("click", (ev) => {
+      if (forwardIfRightFocused("find")) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+      }
+    }, true);
 
     // Undo / Redo
     const doUndo = async () => {
@@ -4872,10 +5179,16 @@
         toast(err.message, "error");
       }
     };
-    $("btn-undo").addEventListener("click", doUndo);
+    $("btn-undo").addEventListener("click", () => {
+      if (forwardIfRightFocused("undo")) return;
+      doUndo();
+    });
     $("banner-btn-undo").addEventListener("click", doUndo);
     $("btn-cr-undo")?.addEventListener("click", doUndo);
-    $("btn-redo").addEventListener("click", doRedo);
+    $("btn-redo").addEventListener("click", () => {
+      if (forwardIfRightFocused("redo")) return;
+      doRedo();
+    });
 
     // Page navigation & jump (smooth continuous scrolling)
     const navigate = page => {
@@ -4908,10 +5221,21 @@
         navigate(state.doc.pages[next]);
       }
     };
-    $("btn-prev-page").addEventListener("click", () => stepPage(-1));
-    $("btn-next-page").addEventListener("click", () => stepPage(1));
+    $("btn-prev-page").addEventListener("click", () => {
+      if (forwardIfRightFocused("prev")) return;
+      stepPage(-1);
+    });
+    $("btn-next-page").addEventListener("click", () => {
+      if (forwardIfRightFocused("next")) return;
+      stepPage(1);
+    });
     $("input-page-jump").addEventListener("keydown", (ev) => {
       if (ev.key !== "Enter") return;
+      if (forwardIfRightFocused("jump", ev.target.value)) {
+        ev.preventDefault();
+        ev.target.blur();
+        return;
+      }
       const num = Number(ev.target.value);
       if (state.centerView === "compare" && compareState.result?.pages?.length) {
         if (Number.isInteger(num) && num >= 1 && num <= compareState.result.pages.length) {
@@ -4962,6 +5286,7 @@
 
     // Zoom controls & Two-page reading mode
     $("zoom-select").addEventListener("change", (ev) => {
+      if (forwardIfRightFocused("zoom", ev.target.value)) return;
       const v = ev.target.value;
       if (v === "fit-width" || v === "fit-page") {
         state.zoomMode = v;
@@ -4971,8 +5296,16 @@
       }
       renderMainPreview(false, { scrollToCurrent: true });
     });
-    $("btn-fit-page").addEventListener("click", () => { state.zoomMode = "fit-page"; renderMainPreview(false, { scrollToCurrent: true }); });
-    $("btn-fit-width").addEventListener("click", () => { state.zoomMode = "fit-width"; renderMainPreview(false, { scrollToCurrent: true }); });
+    $("btn-fit-page").addEventListener("click", () => {
+      if (forwardIfRightFocused("fit_page")) return;
+      state.zoomMode = "fit-page";
+      renderMainPreview(false, { scrollToCurrent: true });
+    });
+    $("btn-fit-width").addEventListener("click", () => {
+      if (forwardIfRightFocused("fit_width")) return;
+      state.zoomMode = "fit-width";
+      renderMainPreview(false, { scrollToCurrent: true });
+    });
     $("btn-two-page")?.addEventListener("click", () => {
       state.twoPageMode = !state.twoPageMode;
       try { localStorage.setItem("foldpdf.twoPage", state.twoPageMode ? "1" : "0"); } catch {}
@@ -4990,19 +5323,36 @@
         pageFeedback(state.twoPageCover ? "已開啟封面單獨顯示（第 1 頁獨立置中）" : "已關閉封面單獨顯示");
       }
     });
-    $("btn-split-view")?.addEventListener("click", () => {
-      if (state.splitOpen) closeSplitView();
+
+    // Chrome-Style Split View button & popover menu
+    $("btn-split-view")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (state.splitOpen) toggleSplitViewMenu();
       else openSplitView();
+    });
+    document.addEventListener("click", (ev) => {
+      const menu = $("split-view-menu");
+      if (!menu || menu.classList.contains("hidden")) return;
+      if (!ev.target?.closest?.(".split-menu-anchor")) closeSplitViewMenu();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") closeSplitViewMenu();
     });
     $("split-tab-select")?.addEventListener("change", (ev) => {
       const nextTid = ev.target.value;
+      closeSplitViewMenu();
       if (!nextTid || nextTid === state.splitTabId) return;
       pullSplitDraftToParent();
       loadSplitTabInFrame(nextTid);
       syncSplitSelector();
+      renderDocTabs();
+      setSplitFocus("right");
     });
     $("btn-split-open")?.addEventListener("click", () => openFileInSplitPane());
-    $("btn-split-empty-open")?.addEventListener("click", () => openFileInSplitPane());
+    $("btn-split-empty-open")?.addEventListener("click", () => {
+      setSplitFocus("right");
+      openFileInSplitPane();
+    });
     $("input-split-open")?.addEventListener("change", (ev) => {
       const f = ev.target.files?.[0];
       if (f) openFileInSplitPane(f);
@@ -5011,22 +5361,17 @@
     $("chk-split-sync-scroll")?.addEventListener("change", (ev) => {
       state.splitSyncScroll = Boolean(ev.target.checked);
     });
-    $("btn-split-save")?.addEventListener("click", () => getSplitChild()?.exec?.("save"));
-    $("btn-split-undo")?.addEventListener("click", () => getSplitChild()?.exec?.("undo"));
-    $("btn-split-redo")?.addEventListener("click", () => getSplitChild()?.exec?.("redo"));
-    $("btn-split-find")?.addEventListener("click", () => getSplitChild()?.exec?.("find"));
-    $("btn-split-prev")?.addEventListener("click", () => getSplitChild()?.exec?.("prev"));
-    $("btn-split-next")?.addEventListener("click", () => getSplitChild()?.exec?.("next"));
-    $("input-split-page")?.addEventListener("keydown", (ev) => {
-      if (ev.key !== "Enter") return;
-      ev.preventDefault();
-      getSplitChild()?.exec?.("jump", ev.target.value);
-      ev.target.blur();
-    });
-    $("split-zoom-select")?.addEventListener("change", (ev) => {
-      getSplitChild()?.exec?.("zoom", ev.target.value);
-    });
     $("btn-split-close")?.addEventListener("click", () => closeSplitView());
+
+    // Focus-follows-click on Left & Right split panes
+    if (!IS_SPLIT_PANE) {
+      $("reader-main-col")?.addEventListener("pointerdown", () => {
+        if (state.splitOpen && state.splitFocusedSide !== "left") setSplitFocus("left");
+      }, true);
+      $("split-pane-host")?.addEventListener("pointerdown", () => {
+        if (state.splitOpen && state.splitFocusedSide !== "right") setSplitFocus("right");
+      }, true);
+    }
 
     // Draggable vertical divider between left and right live PDF editors
     const splitDivider = $("split-divider");
@@ -5056,11 +5401,13 @@
       });
     }
     $("btn-zoom-in").addEventListener("click", () => {
+      if (forwardIfRightFocused("zoom_in")) return;
       state.zoomMode = "custom";
       state.zoom = Math.min(2.2, +(state.zoom + 0.15).toFixed(2));
       renderMainPreview(false, { scrollToCurrent: true });
     });
     $("btn-zoom-out").addEventListener("click", () => {
+      if (forwardIfRightFocused("zoom_out")) return;
       state.zoomMode = "custom";
       state.zoom = Math.max(0.45, +(state.zoom - 0.15).toFixed(2));
       renderMainPreview(false, { scrollToCurrent: true });
@@ -5073,10 +5420,22 @@
     });
 
     // Quick page edits & Organize Grid
-    $("btn-rotate-left").addEventListener("click", () => runRotate(270));
-    $("btn-rotate-right").addEventListener("click", () => runRotate(90));
-    $("btn-insert-blank").addEventListener("click", () => runInsertBlank());
-    $("btn-insert-file").addEventListener("click", () => runInsertFileAt());
+    $("btn-rotate-left").addEventListener("click", () => {
+      if (forwardIfRightFocused("rotate_left")) return;
+      runRotate(270);
+    });
+    $("btn-rotate-right").addEventListener("click", () => {
+      if (forwardIfRightFocused("rotate_right")) return;
+      runRotate(90);
+    });
+    $("btn-insert-blank").addEventListener("click", () => {
+      if (forwardIfRightFocused("insert_blank")) return;
+      runInsertBlank();
+    });
+    $("btn-insert-file").addEventListener("click", () => {
+      if (forwardIfRightFocused("insert_file")) return;
+      runInsertFileAt();
+    });
     $("btn-toggle-organize").addEventListener("click", () => {
       setCenterView(state.centerView === "organize" ? "reader" : "organize");
     });
@@ -6280,6 +6639,11 @@
 
   if (IS_SPLIT_PANE) {
     $("splash-overlay")?.remove();
+    const notifyChildFocus = () => {
+      if (splitPinnedTabId) window.parent?.__foldpdfSplitHost?.onChildFocus?.(splitPinnedTabId);
+    };
+    window.addEventListener("pointerdown", notifyChildFocus, true);
+    window.addEventListener("focus", notifyChildFocus);
     window.__foldpdfSplitChild = {
       getTabId: () => splitPinnedTabId,
       async setTabId(newTabId, restoredDraft = null) {
@@ -6301,10 +6665,12 @@
         if (!state.doc.has_document) return;
         if (cmd === "save") {
           saveCurrentDocument();
+        } else if (cmd === "print") {
+          printCurrentDocument();
         } else if (cmd === "undo") {
-          if (!$("btn-undo")?.disabled) doUndo();
+          if (!$("btn-undo")?.disabled) $("btn-undo")?.click();
         } else if (cmd === "redo") {
-          if (!$("btn-redo")?.disabled) doRedo();
+          if (!$("btn-redo")?.disabled) $("btn-redo")?.click();
         } else if (cmd === "find") {
           $("btn-find")?.click();
         } else if (cmd === "prev") {
@@ -6329,6 +6695,26 @@
           }
           renderMainPreview(false, { scrollToCurrent: true });
           notifySplitParentState();
+        } else if (cmd === "zoom_in") {
+          $("btn-zoom-in")?.click();
+          notifySplitParentState();
+        } else if (cmd === "zoom_out") {
+          $("btn-zoom-out")?.click();
+          notifySplitParentState();
+        } else if (cmd === "fit_page") {
+          $("btn-fit-page")?.click();
+          notifySplitParentState();
+        } else if (cmd === "fit_width") {
+          $("btn-fit-width")?.click();
+          notifySplitParentState();
+        } else if (cmd === "rotate_left") {
+          runRotate(270);
+        } else if (cmd === "rotate_right") {
+          runRotate(90);
+        } else if (cmd === "insert_blank") {
+          runInsertBlank();
+        } else if (cmd === "insert_file") {
+          runInsertFileAt();
         }
       },
       exportDraft: () => (splitPinnedTabId ? Editor?.exportTabDraft?.(splitPinnedTabId) || null : null),

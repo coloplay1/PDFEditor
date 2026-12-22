@@ -163,9 +163,23 @@
           <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="4" width="8.5" height="16" rx="1.5"/><rect x="13" y="4" width="8.5" height="16" rx="1.5"/></svg>
         </button>
         <button class="btn btn-ghost btn-xs hidden" id="btn-cover-page" disabled aria-pressed="false" title="雙頁模式中第 1 頁單獨置中作為封面">封面單頁</button>
-        <button class="btn btn-ghost btn-icon" id="btn-split-view" aria-pressed="false" title="並排編輯兩份不同 PDF（可拖曳檔案或上方分頁進入，左右共用編輯工具列）">
-          <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><line x1="12" y1="3.5" x2="12" y2="20.5"/><line x1="5.5" y1="8.5" x2="9.5" y2="8.5"/><line x1="5.5" y1="12" x2="9.5" y2="12"/><line x1="14.5" y1="8.5" x2="18.5" y2="8.5"/><line x1="14.5" y1="12" x2="18.5" y2="12"/></svg>
-        </button>
+        <div class="split-menu-anchor">
+          <button class="btn btn-ghost btn-icon" id="btn-split-view" aria-pressed="false" aria-haspopup="true" aria-expanded="false" title="分割檢視（左右並排兩份不同 PDF，點哪側就由上方工具列控制哪側）">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><line x1="12" y1="3.5" x2="12" y2="20.5"/><line x1="5.5" y1="8.5" x2="9.5" y2="8.5"/><line x1="5.5" y1="12" x2="9.5" y2="12"/><line x1="14.5" y1="8.5" x2="18.5" y2="8.5"/><line x1="14.5" y1="12" x2="18.5" y2="12"/></svg>
+          </button>
+          <div class="split-view-menu hidden" id="split-view-menu" role="menu" aria-label="分割檢視選項">
+            <div class="split-menu-section">
+              <span class="split-menu-label">右側檢視文件</span>
+              <select id="split-tab-select" class="split-tab-select" aria-label="選擇右側並排編輯的 PDF 分頁"></select>
+            </div>
+            <button type="button" class="split-menu-item" id="btn-split-open" role="menuitem">＋ 開啟 PDF 至右側…</button>
+            <input type="file" id="input-split-open" accept=".pdf,application/pdf" class="hidden" />
+            <button type="button" class="split-menu-item" id="btn-split-swap" role="menuitem">⇄ 左右互換畫面</button>
+            <label class="split-menu-item split-menu-check"><input type="checkbox" id="chk-split-sync-scroll" /> 同步上下捲動兩份文件</label>
+            <div class="split-menu-sep"></div>
+            <button type="button" class="split-menu-item split-menu-danger" id="btn-split-close" role="menuitem">✕ 解除分割（拆回獨立分頁）</button>
+          </div>
+        </div>
       </div>
 
       <!-- Right Quick Edit & Primary Export -->
@@ -589,37 +603,9 @@
             </div>
             <div class="split-divider hidden" id="split-divider" title="左右拖曳調整並排寬度"></div>
             <div class="split-pane-host hidden" id="split-pane-host">
-              <div class="split-pane-header" id="split-pane-header">
-                <select id="split-tab-select" class="split-tab-select" aria-label="選擇右側並排編輯的 PDF 分頁"></select>
-                <button type="button" class="btn btn-ghost btn-xs" id="btn-split-open" title="匯入另一份本機 PDF 至右側並排編輯">＋開檔</button>
-                <input type="file" id="input-split-open" accept=".pdf,application/pdf" class="hidden" />
-                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-swap" title="左右互換兩份 PDF" aria-label="左右互換兩份 PDF">⇄</button>
-                <label class="split-sync-label" title="同步上下捲動左右兩份 PDF"><input type="checkbox" id="chk-split-sync-scroll" /> 同步</label>
-                <span class="split-hdr-sep"></span>
-                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-save" disabled title="儲存右側 PDF" aria-label="儲存右側 PDF"><svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg></button>
-                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-undo" disabled title="復原右側操作" aria-label="復原右側操作"><svg class="ico" viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></button>
-                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-redo" disabled title="重做右側操作" aria-label="重做右側操作"><svg class="ico" viewBox="0 0 24 24"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg></button>
-                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-find" disabled title="搜尋右側 PDF" aria-label="搜尋右側 PDF"><svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
-                <span class="split-hdr-sep"></span>
-                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-prev" disabled title="右側上一頁" aria-label="右側上一頁"><svg class="ico" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"/></svg></button>
-                <input type="text" id="input-split-page" class="split-page-input" value="0" disabled aria-label="右側目前頁碼" />
-                <span class="split-page-total">/ <span id="split-page-total">0</span></span>
-                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-next" disabled title="右側下一頁" aria-label="右側下一頁"><svg class="ico" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></button>
-                <select id="split-zoom-select" class="split-zoom-select" disabled aria-label="右側縮放比例">
-                  <option value="fit-width" selected>頁寬</option>
-                  <option value="fit-page">整頁</option>
-                  <option value="50">50%</option>
-                  <option value="75">75%</option>
-                  <option value="100">100%</option>
-                  <option value="125">125%</option>
-                  <option value="150">150%</option>
-                  <option value="200">200%</option>
-                </select>
-                <button type="button" class="btn btn-ghost btn-icon btn-xs" id="btn-split-close" title="關閉並排編輯" aria-label="關閉並排編輯">✕</button>
-              </div>
               <div class="split-empty-state hidden" id="split-empty-state">
                 <p><strong>右側文件：拖曳 PDF 檔案或上方分頁至此</strong></p>
-                <p class="muted">左右共用左側編輯工具列，兩邊皆可直接改字、畫螢光筆與獨立存檔。</p>
+                <p class="muted">點哪一側就由上方工具列控制哪一側，左右皆可直接改字、畫螢光筆與獨立存檔。</p>
                 <button type="button" class="btn btn-primary" id="btn-split-empty-open">選擇右側 PDF…</button>
               </div>
               <iframe id="split-pane-frame" class="split-pane-frame hidden" title="右側並排 PDF 編輯視窗"></iframe>
