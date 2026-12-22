@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-22（台灣）。前一版為 [v1.0.4](releases/RELEASE-1.0.4.md)，本次版本為 **[v1.0.5](releases/RELEASE-1.0.5.md)**。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-22（台灣）。前一版為 [v1.0.5](releases/RELEASE-1.0.5.md)，本次版本為 **[v1.0.6](releases/RELEASE-1.0.6.md)**。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.0.5) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.0.5 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.5) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.0.6) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.0.6 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.6) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -37,11 +37,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.1) 已由 [PR #33](https://github.com/coloplay1/PDFEditor/pull/33) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50817761533)。
 - [v1.0.2](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.2) 已由 [PR #34](https://github.com/coloplay1/PDFEditor/pull/34) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50825778838)。
 - [v1.0.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.3) 已由 [PR #35](https://github.com/coloplay1/PDFEditor/pull/35) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50831551873)。
-- [v1.0.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.4) 已由 [PR #36](https://github.com/coloplay1/PDFEditor/pull/36) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50911847329)。本輪推出 **[v1.0.5](releases/RELEASE-1.0.5.md)**。
+- [v1.0.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.4) 已由 [PR #36](https://github.com/coloplay1/PDFEditor/pull/36) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50911847329)。
+- [v1.0.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.5) 已由 [PR #37](https://github.com/coloplay1/PDFEditor/pull/37) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50935785181)。本輪推出 **[v1.0.6](releases/RELEASE-1.0.6.md)**。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.0.5`：確認 Chrome 風格成對分割分頁膠囊、左右對稱等高焦點框視窗、點左側／右側時單一上方主工具列即時同步控制該側、切換第三分頁保留配對膠囊一鍵切回，以及工具列分割彈出選單的互換／同步捲動／解除分割手感。
+1. 在 Windows 實機驗收 `v1.0.6`：在 Chrome 風格分割檢視下連續按 `＋` 開新分頁，確認原本 `[ 左檔名 | 右檔名 ]` 配對膠囊穩穩留在原位且未被覆蓋、新分頁獨立開在後方，點膠囊可秒回原雙頁。
 2. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 
 ## 程式位置與限制
@@ -58,6 +59,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 暫存與匯出 | `foldpdf/temp_cleanup.py`（`make_owned_temp_dir` 於前綴編碼 PID、`scan_orphan_temp_dirs`、`cleanup_orphan_temp_dirs`）於啟動背景與 `檔案 → 進階…` 回收已結束程序殘留的 FoldPDF 暫存目錄；`foldpdf/server.py` 的 `_file_tool` 用個別暫存目錄，`_send_file` 分段傳輸。下載成品與工具輸入分開保存，閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。 |
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v1.0.6 分割檢視按 `＋` 開新分頁與膠囊定位修正
+
+- **按 `＋`／外部開新分頁保留分割配對**：`syncTabsFromPayload()` 在非 `splitMutatingLeft`（互換或拖放左側）且左側有開啟文件時，先呼叫 `closeSplitView({ preservePair: true, stayInReader: true, skipRender: true })` 保留 `[ 左檔名 | 右檔名 ]` 配對膠囊，再讓新分頁獨立於全畫面開啟。
+- **分割膠囊固定錨定不漂移**：`renderDocTabs()` 改於 `state.tabs` 首次遇到 `pair.left` 或 `pair.right` 時就地繪製 `.doc-tab-split-group`，徹底解決連續按 `＋` 或左右互換導致膠囊往後跑的問題。
+- **驗證**：`git diff --check`、`node --check`、104 項後端單元測試，以及擴充後的 Playwright `test_dual_pane_split_live_editing`（驗證連續點兩次 `＋` 後原檔不覆蓋、膠囊索引 0 偏移、點膠囊秒回含未存草稿之雙頁）全數通過。
 
 ## v1.0.5 仿 Chrome 分割檢視（Split View）全面重構
 
