@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-21（台灣）。前一版為 [v1.0.3](releases/RELEASE-1.0.3.md)，本次版本為 **[v1.0.4](releases/RELEASE-1.0.4.md)**。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-22（台灣）。前一版為 [v1.0.4](releases/RELEASE-1.0.4.md)，本次版本為 **[v1.0.5](releases/RELEASE-1.0.5.md)**。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.0.4) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.0.4 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.4) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.0.5) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.0.5 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.5) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -36,11 +36,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.0](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.0) 已由 [PR #32](https://github.com/coloplay1/PDFEditor/pull/32) 合併發布，Windows 建置（[run #50808163181](https://github.com/coloplay1/PDFEditor/actions/runs/50808163181)）與三份下載檔案均已完成驗證。
 - [v1.0.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.1) 已由 [PR #33](https://github.com/coloplay1/PDFEditor/pull/33) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50817761533)。
 - [v1.0.2](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.2) 已由 [PR #34](https://github.com/coloplay1/PDFEditor/pull/34) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50825778838)。
-- [v1.0.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.3) 已由 [PR #35](https://github.com/coloplay1/PDFEditor/pull/35) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50831551873)。本輪推出 **[v1.0.4](releases/RELEASE-1.0.4.md)**。
+- [v1.0.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.3) 已由 [PR #35](https://github.com/coloplay1/PDFEditor/pull/35) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50831551873)。
+- [v1.0.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.4) 已由 [PR #36](https://github.com/coloplay1/PDFEditor/pull/36) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50911847329)。本輪推出 **[v1.0.5](releases/RELEASE-1.0.5.md)**。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.0.4`：確認右側並排已整併為單一 36px 標題工具列、從右側點「＋開檔 / 選擇右側 PDF…」直接匯入右側不影響左側分頁，以及從頂部分頁列直接拖曳分頁進左／右並排視窗順暢。
+1. 在 Windows 實機驗收 `v1.0.5`：確認 Chrome 風格成對分割分頁膠囊、左右對稱等高焦點框視窗、點左側／右側時單一上方主工具列即時同步控制該側、切換第三分頁保留配對膠囊一鍵切回，以及工具列分割彈出選單的互換／同步捲動／解除分割手感。
 2. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 
 ## 程式位置與限制
@@ -48,7 +49,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 工作 | 入口及注意事項 |
 | --- | --- |
 | 桌面與工作區 | `foldpdf/main.py`、`ipc.py`、`server.py`（含 `_resolve_tab_and_session` 依 `X-FoldPDF-Tab`／`?tab=` 分頁隔離）、`workspace.py`。Windows 使用者資料位於 `%LOCALAPPDATA%\FoldPDF`，工作副本在系統暫存。 |
-| 閱讀器與分頁 | `foldpdf/web/app.js`（含 `#app-confirm-dialog`、`syncTwoPageUI`、`openSplitView`/`swapSplitPanes`/`handleSplitDropTab`/`syncSplitHeaderControls` 雙文件並排編輯與分頁拖放、`applyOrganizeZoom`）、`workspace.js`、`editor_tools.js`（含 `onModeChanged` 共用左側工具列同步、`exportTabDraft`/`importTabDraft`）、`reader.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
+| 閱讀器與分頁 | `foldpdf/web/app.js`（含 `#app-confirm-dialog`、`syncTwoPageUI`、Chrome Split View `getActiveSplitPairIds`/`setSplitFocus`/`syncSharedActionBar`/`forwardIfRightFocused`/`openSplitView`/`swapSplitPanes`/`handleSplitDropTab`、`applyOrganizeZoom`）、`workspace.js`、`editor_tools.js`（含 `onModeChanged` 共用左側工具列同步、`exportTabDraft`/`importTabDraft`）、`reader.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
 | 書籤與裁切縮放 | `foldpdf/pdf_engine.py`（`_write_bookmarks`、`merge_files`、`crop_pdf_pages`、`normalize_page_sizes`、`ensure_pdfium_readable`、`read_pdf_metadata`、`update_pdf_metadata`）、`foldpdf/session.py`（`page_uid` 書籤錨定與歷史快照）、`foldpdf/server.py`（`/api/doc/bookmarks`、`/api/doc/metadata`、`/api/tools/crop_resize`）。 |
 | PDF 差異比對 | `foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare` 連續多頁捲動與等比例鎖定、`scrollToComparePage`、`#drawer-compare` 一鍵清空、`file_menu.js`）。 |
 | 多檔批次處理 | `foldpdf/batch_ops.py`（`BatchManager`、`PIPELINE_ORDER` 含首步 `unlock`、`normalize_batch_steps`、`process_batch_pipeline_file`、`process_single_batch_file`）、`foldpdf/workspace.py`（`batch_presets` 無密碼範本持久化）、`foldpdf/server.py`（`/api/batch/*`、`/api/batch/presets`、`/api/dialogs/pick_batch_*`）、`foldpdf/web/batch_center.js`、`foldpdf/web/batch_preview.js`、`#stage-batch`、`#drawer-batch`。使用獨立 `batch_work_dir`（與 `export_dir` 分離），逐檔依序串接並在單檔完成後清理中間暫存，絕不覆蓋原檔。 |
@@ -57,6 +58,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 暫存與匯出 | `foldpdf/temp_cleanup.py`（`make_owned_temp_dir` 於前綴編碼 PID、`scan_orphan_temp_dirs`、`cleanup_orphan_temp_dirs`）於啟動背景與 `檔案 → 進階…` 回收已結束程序殘留的 FoldPDF 暫存目錄；`foldpdf/server.py` 的 `_file_tool` 用個別暫存目錄，`_send_file` 分段傳輸。下載成品與工具輸入分開保存，閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。 |
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v1.0.5 仿 Chrome 分割檢視（Split View）全面重構
+
+- **頂部成對分割分頁膠囊（`.doc-tab-split-group`）**：`renderDocTabs()` 將分割中的兩份分頁合體為 `[ 左檔名 ✕ | 右檔名 ✕ ]` 膠囊，點選第三分頁時以 `state.splitPair` 保留配對膠囊於分頁列，一點即切回原雙頁分割；分頁右鍵選單亦提供互換與解除分割。
+- **左右完全對稱等高視窗 ＋ 焦點跟隨共用主工具列**：移除 `#split-pane-header`，左右 `#reader-main-col` 與 `#split-pane-host` 以對稱 10px 圓角卡片等高齊平，作用側套用 `.is-split-focused` 青綠色焦點外框；`setSplitFocus()`、`syncSharedActionBar()`、`forwardIfRightFocused()` 與子視窗 `onChildFocus`／`exec()` 讓單一 `.actionbar` 依點擊自動控制左或右側 PDF（含開檔、存檔、列印、復原、重做、搜尋、翻頁、縮放、旋轉與插頁）。
+- **分割彈出選單（`#split-view-menu`）**：將右側選檔、右側開檔、左右互換、同步捲動與解除分割整合於 `#btn-split-view` 彈出選單；同時修正空白分割模式時 `body.no-document` 不再隱藏上方主工具列。
+- **驗證**：`git diff --check`、`node --check`、104 項後端單元／穩定性／API 測試，以及強化版 Chrome Playwright `test_dual_pane_split_live_editing`（含等高像素檢查與視覺截圖驗證）全數通過。
 
 ## v1.0.4 並排右側單列工具列、右側開檔直接匯入與頂部分頁拖入修復
 
