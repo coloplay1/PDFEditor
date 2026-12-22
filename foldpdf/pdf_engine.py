@@ -49,6 +49,13 @@ class PasswordRequiredError(PDFEngineError):
     """Raised when opening an encrypted PDF without a valid password."""
 
 
+class OperationCancelled(PDFEngineError):
+    """Raised from a progress callback when the user stops a long operation. Nothing has been changed yet."""
+
+    def __init__(self, message: str = "已中止，文件沒有變更。"):
+        super().__init__(message)
+
+
 def natural_sort_key(text: str) -> list[Any]:
     """Natural sort key so file2.pdf comes before file10.pdf."""
     parts = re.split(r"(\d+)", text.lower())
@@ -1316,11 +1323,15 @@ def _recompress_pdf_images(
     jpeg_quality: int,
     *,
     grayscale: bool = False,
+    progress: Optional[Callable[[float, int], None]] = None,
 ) -> int:
     """Downsample and recompress raster images embedded inside a PDF (including Form XObjects & SMask PNGs)."""
     recompressed = 0
     seen_objgens: set[tuple[int, int]] = set()
-    for page in pdf.pages:
+    total = len(pdf.pages)
+    for index, page in enumerate(pdf.pages):
+        if progress:
+            progress(index / total, total)
         resources = page.get("/Resources")
         if not resources or "/XObject" not in resources:
             continue
@@ -1439,6 +1450,7 @@ def _rasterize_pdf_to_compressed(
     jpeg_quality: int = 60,
     grayscale: bool = False,
     password: Optional[str] = None,
+    progress: Optional[Callable[[float, int], None]] = None,
 ) -> int:
     """Re-render every page to JPEG-backed PDF pages for stubborn heavy scans/vectors."""
     target_dpi = max(72, min(int(dpi or 120), 300))
@@ -1449,6 +1461,8 @@ def _rasterize_pdf_to_compressed(
         doc = pdfium.PdfDocument(fh, password=password or None)
         try:
             for idx in range(len(doc)):
+                if progress:
+                    progress(idx / len(doc), len(doc))
                 page = doc[idx]
                 try:
                     w_pt, h_pt = page.get_size()
@@ -1510,6 +1524,7 @@ def compress_pdf(
     recompress_streams: Optional[bool] = None,
     rasterize_pages: Optional[bool] = None,
     password: Optional[str] = None,
+    progress: Optional[Callable[[float, int], None]] = None,
 ) -> dict[str, Any]:
     """Compress a PDF with granular presets and custom controls (DPI, quality, grayscale, metadata, rasterize)."""
     src_path = Path(input_path)
@@ -1545,6 +1560,12 @@ def compress_pdf(
     eff_streams = bool(cfg["recompress_streams"])
     eff_raster = bool(cfg["rasterize_pages"])
 
+    # Redrawing the pages is a second pass over the document.
+    passes = 2 if eff_raster else 1
+
+    def step(before: int) -> Optional[Callable[[float, int], None]]:
+        return progress and (lambda done, pages: progress((before + done) / passes, pages))
+
     with tempfile.TemporaryDirectory(prefix="foldpdf_cmp_") as tmp_dir:
         tmp_dir_p = Path(tmp_dir)
         tmp_struct = tmp_dir_p / "structural.pdf"
@@ -1566,6 +1587,7 @@ def compress_pdf(
                     max_dim=max_dim,
                     jpeg_quality=eff_quality,
                     grayscale=eff_gray,
+                    progress=step(0),
                 )
 
             pdf.save(
@@ -1589,6 +1611,7 @@ def compress_pdf(
                 jpeg_quality=eff_quality,
                 grayscale=eff_gray,
                 password=password,
+                progress=step(1),
             )
             # Pick rasterized result when explicitly requested and smaller or grayscale/extreme
             if tmp_raster.stat().st_size < best_path.stat().st_size or eff_gray or preset_key == "custom":
@@ -1711,6 +1734,7 @@ def pdf_to_images(
     base_name: str = "page",
     password: Optional[str] = None,
     zip_output: Optional[str | Path] = None,
+    progress: Optional[Callable[[float, int], None]] = None,
 ) -> dict[str, Any]:
     """Export PDF pages to PNG or JPEG images, optionally bundled into a ZIP."""
     fmt = (fmt or "png").lower()
@@ -1738,7 +1762,9 @@ def pdf_to_images(
             targets = list(range(total)) if page_indices is None else list(page_indices)
             if not targets:
                 raise PDFEngineError("沒有要匯出的頁面。")
-            for idx in targets:
+            for number, idx in enumerate(targets):
+                if progress:
+                    progress(number / len(targets), len(targets))
                 if idx < 0 or idx >= total:
                     raise PDFEngineError(f"頁碼超出範圍（1–{total}）：{idx + 1}")
                 page = doc[idx]

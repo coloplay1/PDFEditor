@@ -5058,6 +5058,29 @@ body.is-split-pane.has-pane-tools .workspace { background: var(--surface-subtle)
   line-height: 1.5;
 }
 
+/* Documents that are already open, one click away */
+.split-empty-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 380px;
+  max-height: 40%;
+  overflow-y: auto;
+}
+.split-empty-tabs::before {
+  content: "或放入已開啟的 PDF";
+  flex: 1 0 100%;
+  color: var(--muted);
+  font-size: 12px;
+}
+.split-empty-tabs .btn {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .split-drop-shield {
   position: absolute;
   inset: 0;

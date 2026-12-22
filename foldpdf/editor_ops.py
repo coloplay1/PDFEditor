@@ -21,7 +21,7 @@ import re
 import statistics
 import threading
 from pathlib import Path
-from typing import Any, NamedTuple, Optional, Sequence
+from typing import Any, Callable, NamedTuple, Optional, Sequence
 
 import pikepdf
 import pypdf
@@ -1466,6 +1466,7 @@ def ocr_pdf_to_searchable(
     dpi: int = 180,
     skip_existing_text: bool = False,
     password: Optional[str] = None,
+    progress: Optional[Callable[[float, int], None]] = None,
 ) -> dict[str, Any]:
     """Run 100% offline RapidOCR on scanned PDF pages and inject an invisible searchable text layer."""
     eff_dpi = max(120, min(int(dpi), 260))
@@ -1484,9 +1485,10 @@ def ocr_pdf_to_searchable(
     skipped_pages: list[int] = []
     total_lines = 0
 
-    for p_idx in sorted(targets):
-        if p_idx < 0 or p_idx >= total_pages:
-            continue
+    wanted = [p_idx for p_idx in sorted(targets) if 0 <= p_idx < total_pages]
+    for number, p_idx in enumerate(wanted):
+        if progress:
+            progress(number / len(wanted), len(wanted))
 
         if skip_existing_text:
             existing = extract_page_text_blocks(input_path, p_idx, password=password)
@@ -1532,6 +1534,9 @@ def ocr_pdf_to_searchable(
                 "text": "\n".join(txt_chunks),
             }
         )
+
+    if progress and wanted:
+        progress(1, len(wanted))
 
     def builder(idx: int, total: int, w: float, h: float) -> Optional[bytes]:
         lines = ocr_by_page.get(idx)

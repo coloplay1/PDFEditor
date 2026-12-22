@@ -549,6 +549,7 @@
             <p><strong>左側文件：拖曳 PDF 檔案或上方分頁至此</strong></p>
             <p class="muted">可一次拖進兩份 PDF，或直接點下方按鈕挑選本機文件。</p>
             <button type="button" class="btn btn-primary" id="btn-split-left-open">選擇左側 PDF…</button>
+            <div class="split-empty-tabs hidden" id="split-left-tabs" role="group" aria-label="把已開啟的 PDF 放到左側"></div>
           </div>
           <div class="reader-scroll" id="reader-scroll">
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
@@ -575,6 +576,7 @@
                 <p><strong>右側文件：拖曳 PDF 檔案或上方分頁至此</strong></p>
                 <p class="muted">點哪一側就由上方工具列控制哪一側，左右皆可直接改字、畫螢光筆與獨立存檔。</p>
                 <button type="button" class="btn btn-primary" id="btn-split-empty-open">選擇右側 PDF…</button>
+                <div class="split-empty-tabs hidden" id="split-right-tabs" role="group" aria-label="把已開啟的 PDF 放到右側"></div>
               </div>
               <iframe id="split-pane-frame" class="split-pane-frame hidden" title="右側並排 PDF 編輯視窗"></iframe>
               <div class="split-drop-shield" id="split-drop-right"><span>放開以於右側並排編輯</span></div>
@@ -677,7 +679,7 @@
                   <div class="muted" id="batch-progress-meta">—</div>
                 </div>
                 <div class="btn-row">
-                  <button type="button" class="btn btn-secondary btn-xs btn-danger-text hidden" id="btn-batch-cancel-job">中止剩餘檔案</button>
+                  <button type="button" class="btn btn-secondary btn-xs btn-danger-text hidden" id="btn-batch-cancel-job" title="停止處理。已完成的檔案會保留">中止</button>
                   <button type="button" class="btn btn-secondary btn-xs hidden" id="btn-batch-open-out">開啟輸出資料夾</button>
                   <button type="button" class="btn btn-secondary btn-xs hidden" id="btn-batch-download-zip">下載 ZIP 壓縮檔</button>
                   <button type="button" class="btn btn-primary btn-xs hidden" id="btn-batch-save-folder" title="直接存成一般資料夾並保留子資料夾，不必解壓縮">存到資料夾…</button>
@@ -845,6 +847,22 @@
                 <p class="muted drawer-help" style="margin:0 0 10px;">選取 JPG / PNG / TIFF 或 Word / Excel / PowerPoint，將直接轉換並載入中央預覽畫布供編輯、列印或儲存。</p>
                 <button class="btn btn-primary btn-block" id="btn-drawer-create-open">選擇檔案並預覽</button>
               </div>
+            </div>
+
+            <!-- Tools that work on the page itself: choose the document, then start -->
+            <div class="drawer-section" id="drawer-text-edit">
+              <div class="sub-card">
+                <h4>直接修改 PDF 上的文字</h4>
+                <p class="muted" style="margin:0;">開始後，點選頁面上的一行文字即可修改。改字會遮蓋原文，機密內容請改用「敏感資料塗黑」。</p>
+              </div>
+              <button type="button" class="btn btn-primary btn-block" data-start-tool="text-edit">開始改字</button>
+            </div>
+            <div class="drawer-section" id="drawer-organize">
+              <div class="sub-card">
+                <h4>整理頁面</h4>
+                <p class="muted" style="margin:0;">以縮圖檢視所有頁面，可拖曳排序、旋轉、刪除與插入頁面。</p>
+              </div>
+              <button type="button" class="btn btn-primary btn-block" data-start-tool="organize">開始整理頁面</button>
             </div>
 
             <!-- Drawer: Merge Files -->
@@ -2572,6 +2590,7 @@
           <span id="loading-progress-text"></span>
         </div>
       </div>
+      <button type="button" class="btn btn-secondary btn-xs hidden" id="btn-loading-stop">中止</button>
     </div>
   </div>
 

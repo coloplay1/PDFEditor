@@ -92,6 +92,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     expandedOp: "",
     outputDir: "",
     saved: null,
+    stopping: "",
     suffixTouched: false,
     wmImageBase64: "",
     wmImageUrl: "",
@@ -312,7 +313,12 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     const dlZipBtn = $("btn-batch-download-zip");
 
     if (fillEl) fillEl.style.width = `${Math.max(0, Math.min(100, Number(job.percent) || 0))}%`;
-    if (stopBtn) stopBtn.classList.toggle("hidden", !running);
+    if (stopBtn) {
+      const stopping = bState.stopping === job.job_id;
+      stopBtn.classList.toggle("hidden", !running);
+      stopBtn.disabled = stopping || job.packing;
+      stopBtn.textContent = stopping ? "正在中止…" : "中止";
+    }
 
     if (running) {
       if (titleEl) titleEl.textContent = `${job.operation_label} 執行中（${job.completed} / ${job.total}）`;
@@ -320,7 +326,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       if (metaEl) metaEl.textContent = job.packing ? "正在整理結果…" : job.current_file ? `正在處理：${job.current_file}${page}` : "準備中…";
     } else if (job.status === "cancelled") {
       if (titleEl) titleEl.textContent = `${job.operation_label} 已中止`;
-      if (metaEl) metaEl.textContent = `已完成 ${job.succeeded} 份、失敗 ${job.failed} 份、未執行 ${job.cancelled_count} 份。`;
+      if (metaEl) metaEl.textContent = `已完成 ${job.succeeded} 份、失敗 ${job.failed} 份、未完成 ${job.cancelled_count} 份。${job.succeeded ? "已完成的檔案仍可存檔。" : ""}`;
     } else if (job.status === "failed") {
       if (titleEl) titleEl.textContent = `${job.operation_label} 未能完成`;
       if (metaEl) metaEl.textContent = job.error || `共 ${job.failed} 份檔案處理失敗，請檢查各列錯誤訊息。`;
@@ -1267,11 +1273,14 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     $("btn-batch-run")?.addEventListener("click", runBatchJob);
     $("btn-batch-cancel-job")?.addEventListener("click", async () => {
       if (!bState.job?.job_id) return;
+      bState.stopping = bState.job.job_id;
+      renderJobProgress();
       try {
         const res = await apiPost(`/api/batch/jobs/${encodeURIComponent(bState.job.job_id)}/cancel`, {});
         bState.job = res.job;
         renderJobProgress();
       } catch (err) {
+        bState.stopping = "";
         toast(err.message, "error");
       }
     });

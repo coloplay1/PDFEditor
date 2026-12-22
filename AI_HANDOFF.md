@@ -41,7 +41,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.5) 已由 [PR #37](https://github.com/coloplay1/PDFEditor/pull/37) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50935785181)。
 - [v1.0.6](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.6) 已由 [PR #38](https://github.com/coloplay1/PDFEditor/pull/38) 合併發布，三份下載檔案可公開下載，建置紀錄本輪未核對。
 - [v1.0.7](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.7) 已由 [PR #39](https://github.com/coloplay1/PDFEditor/pull/39) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51017533586)。
-- 本輪準備 **[v1.0.8](releases/RELEASE-1.0.8.md)**：使用者要求更新使用手冊，並回報雙頁閱讀會套用到後來開啟的分頁，以及「工具」頁的面板沒有標示處理哪份文件。等待使用者測試，尚未合併或發布。
+- 本輪準備 **[v1.0.8](releases/RELEASE-1.0.8.md)**：使用者要求更新使用手冊，並回報雙頁閱讀會套用到後來開啟的分頁，以及「工具」頁的面板沒有標示處理哪份文件，並詢問 OCR 與批次能否中斷。使用者另選擇「分割空著一側時，開啟檔案一律成為獨立分頁」，取代 v1.0.7 自動補空位的做法。等待使用者測試，尚未合併或發布。
 
 ## 接下來怎麼做
 
@@ -67,9 +67,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 ## v1.0.8 雙頁閱讀與使用手冊
 
 - **雙頁閱讀**：`tabSpreads`（分頁 ID → `{cover}`）取代原本共用的 `localStorage`，`applyDocState()` 依目前文件還原。分割的子視窗經 `spreads()` 共用主視窗的清單，互換左右時設定跟著文件。不跨重新啟動保存。測試為 `test_two_page_reading_stays_with_its_document`。
-- **處理文件**：`syncDrawerTarget()` 在首頁、「工具」頁等看不到文件的畫面，於文件類工具（`DOCUMENT_TOOLS`）面板上方顯示 `#drawer-target`。選擇後經 `switchDocTab()` 顯示該文件並保留面板。測試為 `test_tool_panel_names_its_document_when_none_is_shown`。
+- **中止**：`OperationCancelled` 由 `progress` 回呼丟出，停在兩頁之間，結果檔與工作文件都還沒寫入。單檔經 `/api/tool_cancel`（編號記在 `tool_stops`）與伺服器的 `_tracked()`，前端為 `followProgress()` 的 `#btn-loading-stop`。批次由 `report()` 檢查 `cancel_ev`，會移除做到一半的圖片資料夾與空的子資料夾。加浮水印、頁碼、加密等較快的步驟沒有逐頁回報，批次會在該步驟結束後停止。測試為 `test_stopping_a_tool_changes_nothing`、`test_stopping_a_batch_keeps_finished_files_only`、`test_long_work_can_be_stopped`。
+- **分割只收主動放入的文件**：`splitPair` 可記住空的一側，`syncTabsFromPayload()` 在其他文件開啟時一律保留分割並離開。左側空位由 `emptyLeftSide()` 建立，明確放入左側走 `openFileInLeftPane()`。`syncSplitSelector()` 不再自動挑選右側文件，空的一側由 `renderSplitChoices()` 列出已開啟的 PDF。測試為 `test_split_only_takes_what_is_put_into_it`。
+- **處理文件**：`syncDrawerTarget()` 在首頁、「工具」頁等看不到文件的畫面，於文件類工具（`DOCUMENT_TOOLS`）面板上方顯示 `#drawer-target`。選擇後經 `switchDocTab()` 顯示該文件並保留面板。「改字」與「組織頁面」列在 `START_TOOLS`，選好文件就開始。測試為 `test_tool_panel_names_its_document_when_none_is_shown`。
 - **使用手冊**：新增 2.2 分割檢視、5.2 轉灰階／黑白與圖 5-2 批次結果。截圖腳本的 `_shoot()` 會把暫存路徑顯示成 `D:\範例文件\`，編號畫在框外。列印樣式避免標題落單與步驟跨頁。
-- **驗證**：完整測試 191 項通過（Linux）。
+- **驗證**：完整測試 205 項通過（Linux）。
 
 ## v1.0.7 分割檢視操作對象、左右各自頁次與標題精簡
 

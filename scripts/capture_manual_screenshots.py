@@ -507,6 +507,7 @@ def capture_all() -> list[Path]:
                 if page.locator("#left-pane.collapsed").count() == 0:
                     page.click("#btn-toggle-left")
                 page.click("#btn-split-view")
+                page.locator("#split-right-tabs button").first.click()
                 right = page.frame_locator("#split-pane-frame")
                 expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
                 right.locator(".reader-page-item").first.click()

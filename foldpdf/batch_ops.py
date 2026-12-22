@@ -32,6 +32,7 @@ from .mono_ops import (
 )
 from .pdf_engine import (
     IMAGE_EXTS,
+    OperationCancelled,
     PDFEngineError,
     PasswordRequiredError,
     apply_header_footer,
@@ -381,7 +382,9 @@ def process_single_batch_file(
     if operation == "compress":
         out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
         level = str(options.get("level") or "balanced").lower()
-        res = compress_pdf(src_path, out_path, level=level)
+        res = compress_pdf(
+            src_path, out_path, level=level,
+            progress=progress and (lambda done, pages: progress(done, min(pages, int(done * pages) + 1), pages)))
         out_bytes = int(res.get("compressed_bytes") or out_path.stat().st_size)
         pct = float(res.get("saved_percent") or 0.0)
         if pct > 0:
@@ -442,13 +445,18 @@ def process_single_batch_file(
         fmt = str(options.get("format") or "png").lower()
         dpi = int(options.get("dpi", 150) or 150)
         img_folder = _unique_output_dir(dest_root, display_stem, suffix)
-        res = pdf_to_images(
-            src_path,
-            img_folder,
-            fmt=fmt,
-            dpi=dpi,
-            base_name=_sanitize_name(display_stem, "page"),
-        )
+        try:
+            res = pdf_to_images(
+                src_path,
+                img_folder,
+                fmt=fmt,
+                dpi=dpi,
+                base_name=_sanitize_name(display_stem, "page"),
+                progress=progress and (lambda done, pages: progress(done, min(pages, int(done * pages) + 1), pages)),
+            )
+        except OperationCancelled:
+            shutil.rmtree(img_folder, ignore_errors=True)  # Never leave half of the pages behind.
+            raise
         files = [Path(f) for f in res.get("files", [])]
         out_bytes = sum(f.stat().st_size for f in files if f.exists())
         return {
@@ -511,6 +519,8 @@ def process_batch_pipeline_file(
     try:
         for idx, (op, opts) in enumerate(steps):
             is_last = idx == len(steps) - 1
+            if progress:
+                progress(idx / len(steps), 0, 0)  # Also lets a stop take effect between two steps.
             res = process_single_batch_file(
                 current_src,
                 dest_root if is_last else stage_dir,
@@ -902,15 +912,19 @@ class BatchManager:
                     self._jobs[job_id].update(current_file=row["name"], current_page=0, current_pages=0)
 
                 def report(done: float, page: int, pages: int, row=row, before=idx) -> None:
+                    if cancel_ev.is_set():
+                        raise OperationCancelled()
                     with self._lock:
-                        row["detail"] = f"處理中：第 {page} / {pages} 頁"
+                        row["detail"] = f"處理中：第 {page} / {pages} 頁" if pages else "處理中…"
                         self._jobs[job_id].update(
                             current_page=page, current_pages=pages, percent=int((before + done) / total * 100))
 
                 src_path = Path(item["source_path"])
                 display_stem = Path(item["name"]).stem
+                target_dir = dest_root / item["subfolder"] if item["subfolder"] else dest_root
+                new_folder = not target_dir.exists()
+                stopped = False
                 try:
-                    target_dir = dest_root / item["subfolder"] if item["subfolder"] else dest_root
                     target_dir.mkdir(parents=True, exist_ok=True)
                     res = process_batch_pipeline_file(
                         src_path,
@@ -933,6 +947,15 @@ class BatchManager:
                         row["output_bytes"] = int(res["output_bytes"])
                         self._jobs[job_id]["succeeded"] += 1
                         self._jobs[job_id]["total_output_bytes"] += int(res["output_bytes"])
+                except OperationCancelled:
+                    stopped = True
+                    if new_folder and not any(target_dir.iterdir()):
+                        target_dir.rmdir()
+                    with self._lock:
+                        row = self._jobs[job_id]["items"][idx]
+                        row["status"] = "cancelled"
+                        row["detail"] = "已中止"
+                        self._jobs[job_id]["cancelled_count"] += 1
                 except PasswordRequiredError as exc:
                     with self._lock:
                         row = self._jobs[job_id]["items"][idx]
@@ -946,9 +969,10 @@ class BatchManager:
                         row["detail"] = str(exc) or "處理失敗"
                         self._jobs[job_id]["failed"] += 1
                 finally:
-                    with self._lock:
-                        self._jobs[job_id]["completed"] += 1
-                        self._jobs[job_id]["percent"] = int(round((self._jobs[job_id]["completed"] / max(1, total)) * 100))
+                    if not stopped:
+                        with self._lock:
+                            self._jobs[job_id]["completed"] += 1
+                            self._jobs[job_id]["percent"] = int(round((self._jobs[job_id]["completed"] / max(1, total)) * 100))
 
             download_url = ""
             zip_filename = ""
@@ -984,7 +1008,7 @@ class BatchManager:
                 job["zip_filename"] = zip_filename
                 job["_zip_path"] = zip_path_str
                 job["finished_at"] = time.time()
-                if cancel_ev.is_set():
+                if job["cancelled_count"]:
                     job["status"] = "cancelled"
                 elif job["succeeded"] == 0 and job["failed"] > 0:
                     job["status"] = "failed"
