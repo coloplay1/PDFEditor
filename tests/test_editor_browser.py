@@ -4111,7 +4111,7 @@ def test_dual_pane_split_live_editing(tmp_path):
             expect(loc("#split-left-empty")).to_be_visible()
             expect(loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")).to_have_text("alpha_contract.pdf")
             expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
-            expect(loc("#page-total-label")).to_have_text("3")
+            expect(loc("#split-right-total")).to_have_text("3")
 
             # Close Split View via Chrome-style split popover menu
             page.click("#btn-split-view")
@@ -4161,21 +4161,24 @@ def test_dual_pane_split_live_editing(tmp_path):
             # Focus-follows-click: click Right half of paired tab -> shared top actionbar controls Right PDF!
             loc(".doc-tab-split-group.active .split-half-right").click()
             expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
-            expect(loc("#page-total-label")).to_have_text("3")
-            expect(loc("#input-page-jump")).to_have_value("1")
-            page.click("#btn-next-page")
-            expect(loc("#input-page-jump")).to_have_value("2")
+            # Each pane shows its own page position; the shared one is hidden so it is not repeated.
+            expect(loc("#input-page-jump")).to_be_hidden()
+            expect(loc("#split-right-total")).to_have_text("3")
+            expect(loc("#input-split-right-page")).to_have_value("1")
+            page.click("#btn-split-right-next")
+            expect(loc("#input-split-right-page")).to_have_value("2")
+            expect(loc("#input-split-left-page")).to_have_value("1")
 
             # Click Left pane -> shared top actionbar immediately mirrors Left PDF (still on page 1)!
             loc(".doc-tab-split-group.active .split-half-left").click()
             expect(loc("#reader-main-col")).to_have_class(re.compile(r"\bis-split-focused\b"))
-            expect(loc("#input-page-jump")).to_have_value("1")
+            expect(loc("#input-split-left-page")).to_have_value("1")
+            expect(loc("#input-split-right-page")).to_have_value("2")
 
             # Switch back to Right and return Right to page 1 for editing test
             loc(".doc-tab-split-group.active .split-half-right").click()
-            expect(loc("#input-page-jump")).to_have_value("2")
-            page.click("#btn-prev-page")
-            expect(loc("#input-page-jump")).to_have_value("1")
+            page.click("#btn-split-right-prev")
+            expect(loc("#input-split-right-page")).to_have_value("1")
 
             # 1. Click '改字' ONCE on shared main Left edit rail -> edit BOTH Left and Right PDFs!
             page.click('#edit-rail [data-canvas-tool="text_edit"]')
@@ -4288,6 +4291,285 @@ def test_dual_pane_split_live_editing(tmp_path):
             expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
 
             assert not errors, f"Unexpected page errors: {errors}"
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_panes_have_own_pages_and_close_without_unsplitting(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    docs = {}
+    for name, pages in (("alpha", 3), ("gamma", 5), ("beta", 4)):
+        docs[name] = tmp_path / f"{name}.pdf"
+        c = Canvas(str(docs[name]), pagesize=(500, 680))
+        for pno in range(1, pages + 1):
+            c.setFont("Helvetica-Bold", 20)
+            c.drawString(48, 600, f"{name} page {pno}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    for name in docs:
+        server.app_state.open_in_new_tab(docs[name])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 860})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            right = page.frame_locator("#split-pane-frame")
+            left_name = loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")
+            right_name = loc(".doc-tab-split-group.active .split-half-right .doc-tab-title")
+
+            def pages(left, right_side):
+                expect(loc("#input-split-left-page")).to_have_value(str(left[0]))
+                expect(loc("#split-left-total")).to_have_text(str(left[1]))
+                expect(loc("#input-split-right-page")).to_have_value(str(right_side[0]))
+                expect(loc("#split-right-total")).to_have_text(str(right_side[1]))
+
+            # Outside split view the original toolbar page control is still the only one.
+            expect(loc("#input-page-jump")).to_be_visible()
+            expect(loc("#split-left-bar")).to_be_hidden()
+
+            page.click("#btn-split-view")
+            expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+            pages((1, 4), (1, 3))
+
+            # Controls act on their own side even when the other pane was focused.
+            page.click("#btn-split-right-next")
+            pages((1, 4), (2, 3))
+            page.click("#btn-split-left-next")
+            pages((2, 4), (2, 3))
+            loc("#input-split-right-page").fill("3")
+            page.keyboard.press("Enter")
+            pages((2, 4), (3, 3))
+            expect(loc("#btn-split-right-next")).to_be_disabled()
+            loc("#input-split-left-page").fill("4")
+            page.keyboard.press("Enter")
+            pages((4, 4), (3, 3))
+            loc("#input-split-left-page").fill("99")
+            page.keyboard.press("Enter")
+            pages((4, 4), (3, 3))
+
+            # After using the right page control, the keyboard belongs to the right document.
+            page.click("#btn-split-right-prev")
+            with page.expect_download() as info:
+                page.keyboard.press("Control+s")
+            assert info.value.suggested_filename == "alpha.pdf"
+
+            # Right edit + pane ✕ -> cancel keeps it, "save and close" saves it, then only that side empties.
+            page.click("#btn-split-right-prev")
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            right.locator(".overlay-text-block").first.click()
+            right.locator(".inline-pdf-text").fill("RIGHT SAVED")
+            right.locator(".inline-pdf-text").press("Enter")
+            expect(right.locator(".source-edit")).to_have_text("RIGHT SAVED")
+            page.click("#btn-split-right-close")
+            page.click("#btn-close-tab-cancel")
+            expect(right.locator(".source-edit")).to_have_text("RIGHT SAVED")
+            page.click("#btn-split-right-close")
+            with page.expect_download() as info:
+                page.click("#btn-close-tab-save-and-close")
+            # Text overlays load per visible page, so the first editable line may be on any page.
+            texts = [b["text"] for n in range(3) for b in extract_page_text_blocks(info.value.path(), n)["blocks"]]
+            assert "RIGHT SAVED" in texts, texts
+            expect(loc("#split-empty-state")).to_be_visible()
+            expect(loc("#split-pane-frame")).to_be_hidden()
+            expect(loc("#reader-split-body")).to_have_class(re.compile(r"\bis-split\b"))
+            expect(loc("#btn-split-right-close")).to_be_hidden()
+            expect(left_name).to_have_text("beta.pdf")
+            expect(right_name).to_have_text("＋ 選擇右側…")
+            expect(loc("#input-split-left-page")).to_have_value("4")
+            expect(loc(".doc-tab", has_text="alpha.pdf")).to_have_count(0)
+            # The remaining gamma tab must not be pulled in on its own, including after later state updates.
+            page.wait_for_timeout(1000)
+            page.click("#btn-rotate-right")
+            page.wait_for_timeout(700)
+            expect(loc("#split-empty-state")).to_be_visible()
+
+            # Refill the vacant side from the menu, then close the left side.
+            page.click("#btn-split-view")
+            loc("#split-tab-select").select_option(label="gamma.pdf（5 頁）")
+            expect(right_name).to_have_text("gamma.pdf")
+            expect(loc("#split-right-total")).to_have_text("5")
+            page.click("#btn-split-right-next")
+            page.click("#btn-split-left-close")
+            page.click("#btn-close-tab-confirm")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc("#split-pane-host")).to_be_visible()
+            expect(left_name).to_have_text("＋ 選擇左側…")
+            expect(right_name).to_have_text("gamma.pdf")
+            expect(loc("#input-split-right-page")).to_have_value("2")
+            expect(loc("#split-pane-host")).to_have_class(re.compile(r"\bis-split-focused\b"))
+
+            # Opening a file fills the empty left side, starting on its own first page.
+            loc("#input-open-pdf").set_input_files(str(docs["alpha"]))
+            expect(left_name).to_have_text("alpha.pdf")
+            expect(right_name).to_have_text("gamma.pdf")
+            pages((1, 3), (2, 5))
+
+            # Closing both sides still leaves an empty split, not the home page.
+            for side in ("left", "right"):
+                page.click(f"#btn-split-{side}-close")
+                if loc("#btn-close-tab-confirm").is_visible():
+                    page.click("#btn-close-tab-confirm")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc("#split-empty-state")).to_be_visible()
+            assert server.app_state.get_tabs_state() == []
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_commands_follow_the_document_in_use(tmp_path):
+    """Shortcuts, File menu and dropped files must never act on the pane that is not highlighted."""
+    import base64
+
+    from playwright.sync_api import expect, sync_playwright
+
+    docs = {}
+    for name, pages in (("alpha", 3), ("gamma", 5), ("beta", 4), ("delta", 2)):
+        docs[name] = tmp_path / f"{name}.pdf"
+        c = Canvas(str(docs[name]), pagesize=(500, 680))
+        for pno in range(1, pages + 1):
+            c.drawString(48, 600, f"{name} page {pno}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    for name in ("alpha", "gamma", "beta"):
+        server.app_state.open_in_new_tab(docs[name])
+
+    def turned():
+        return {s.doc_name: s.get_state()["pages"][0]["rotation"] for s in server.app_state.tabs.values() if s.doc_name}
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 860})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            right = page.frame_locator("#split-pane-frame")
+            pill = ".doc-tab-split-group.active .split-half-"
+            left_name, right_name = loc(f"{pill}left .doc-tab-title"), loc(f"{pill}right .doc-tab-title")
+
+            def focus(side):
+                # The tab pill leaves the keyboard in the main window, which is what used to misroute commands.
+                loc(f"{pill}{side}").click()
+                pane = "#split-pane-host" if side == "right" else "#reader-main-col"
+                expect(loc(pane)).to_have_class(re.compile(r"\bis-split-focused\b"))
+
+            def saved(action):
+                with page.expect_download() as info:
+                    action()
+                expect(loc("#loading-overlay")).to_be_hidden()
+                expect(right.locator("#loading-overlay")).to_be_hidden()
+                return info.value.suggested_filename
+
+            def from_menu(entry):
+                page.click("#file-button")
+                page.click(entry)
+
+            page.click("#btn-split-view")
+            expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+
+            for side, name in (("right", "alpha.pdf"), ("left", "beta.pdf")):
+                focus(side)
+                assert saved(lambda: page.keyboard.press("Control+s")) == name
+                focus(side)
+                assert saved(lambda: from_menu("#file-save")) == name
+                focus(side)
+                assert saved(lambda: page.click("#btn-top-save")) == name
+
+            # Undo/redo and page keys.
+            focus("left")
+            page.click("#btn-rotate-right")
+            expect(loc("#btn-undo")).to_be_enabled()
+            focus("right")
+            page.click("#btn-rotate-right")
+            expect(loc("#btn-undo")).to_be_enabled()
+            assert turned() == {"alpha.pdf": 90, "gamma.pdf": 0, "beta.pdf": 90}
+            page.keyboard.press("Control+z")
+            expect(loc("#btn-redo")).to_be_enabled()
+            assert turned() == {"alpha.pdf": 0, "gamma.pdf": 0, "beta.pdf": 90}
+            focus("right")
+            page.keyboard.press("PageDown")
+            expect(loc("#input-split-right-page")).to_have_value("2")
+            expect(loc("#input-split-left-page")).to_have_value("1")
+            focus("right")
+            page.keyboard.press("Control+f")
+            expect(right.locator("#find-query")).to_be_focused()
+            expect(loc("#find-query")).to_be_hidden()
+            page.keyboard.press("Escape")
+
+            # Tools that only read the left document are not offered for the right one.
+            focus("right")
+            page.click("#file-button")
+            page.click("#file-export")
+            expect(loc("#file-word")).to_be_enabled()
+            expect(loc("#file-compress")).to_be_disabled()
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+
+            # Organize shows the left document, so the shared toolbar must act on it even if the right was focused.
+            focus("right")
+            page.click("#btn-toggle-organize")
+            expect(loc("#stage-organize")).to_have_class(re.compile(r"\bactive\b"))
+            expect(loc("#btn-primary-cta")).to_have_text("儲存 PDF")
+            page.click("#btn-undo")
+            expect(loc("#btn-redo")).to_be_enabled()
+            assert turned() == {"alpha.pdf": 0, "gamma.pdf": 0, "beta.pdf": 0}
+            assert saved(lambda: page.click("#btn-top-save")) == "beta.pdf"
+            page.click("#btn-toggle-organize")
+            expect(loc("#btn-primary-cta")).to_have_text("儲存右側 PDF")
+
+            # A file dropped on the left stays in the split; the previous left document becomes a normal tab.
+            def drop(name, target):
+                page.evaluate(
+                    """([data, name, sel]) => {
+                        const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+                        const dt = new DataTransfer();
+                        dt.items.add(new File([bytes], name, {type: "application/pdf"}));
+                        const el = document.querySelector(sel);
+                        for (const type of ["dragover", "drop"])
+                            el.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer: dt}));
+                    }""",
+                    [base64.b64encode(docs[name].read_bytes()).decode(), f"{name}.pdf", target],
+                )
+
+            drop("delta", "#split-drop-left")
+            expect(left_name).to_have_text("delta.pdf")
+            expect(right_name).to_have_text("alpha.pdf")
+            expect(loc("#split-left-total")).to_have_text("2")
+            expect(loc("#split-pane-host")).to_be_visible()
+            expect(loc(".doc-tab:not(.split-half)", has_text="beta.pdf")).to_have_count(1)
+            expect(loc("#loading-overlay")).to_be_hidden()
+
+            # Ctrl+W closes the highlighted document, from the main window or from inside the right pane.
+            # An unsaved change makes the confirmation appear and name its target.
+            focus("right")
+            page.click("#btn-rotate-right")
+            expect(loc("#btn-undo")).to_be_enabled()
+            focus("right")
+            page.keyboard.press("Control+w")
+            expect(loc("#close-tab-message")).to_contain_text("alpha.pdf")
+            page.click("#btn-close-tab-cancel")
+            right.locator(".preview-canvas-wrap").first.click()
+            page.keyboard.press("Control+w")
+            expect(loc("#close-tab-message")).to_contain_text("alpha.pdf")
+            page.click("#btn-close-tab-confirm")
+            expect(loc(".doc-tab", has_text="alpha.pdf")).to_have_count(0)
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("delta.pdf")
+            assert not errors, errors
             browser.close()
     finally:
         server.stop()

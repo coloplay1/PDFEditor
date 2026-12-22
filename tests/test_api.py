@@ -948,3 +948,32 @@ def test_metadata_editor_api_batch_presets_and_orphan_temp_stats(tmp_path: Path)
         assert "removed_temp_dirs" in rel_data and "freed_temp_bytes" in rel_data
     finally:
         server.stop()
+
+
+def test_close_tab_keep_slot_leaves_active_side_empty(tmp_path: Path):
+    state = FoldPDFAppState()
+    try:
+        ids = []
+        for n in range(3):
+            path = tmp_path / f"doc{n}.pdf"
+            path.write_bytes(_make_pdf_bytes(n + 1))
+            ids.append(state.open_in_new_tab(path)["tab_id"])
+
+        # The active side empties in place instead of pulling in a neighbour.
+        assert state.close_tab(ids[2], keep_slot=True)["has_document"] is False
+        assert state.active_tab_id == ids[2]
+        assert [t["tab_id"] for t in state.get_tabs_state()] == ids[:2]
+
+        # The next file fills that same side.
+        path = tmp_path / "next.pdf"
+        path.write_bytes(_make_pdf_bytes(1))
+        assert state.open_in_new_tab(path)["tab_id"] == ids[2]
+
+        # Leaving an empty side drops it, so a later close cannot land on a blank tab.
+        state.close_tab(ids[2], keep_slot=True)
+        state.switch_tab(ids[0])
+        assert list(state.tabs) == ids[:2]
+        assert state.close_tab(ids[0])["has_document"] is True
+        assert state.active_tab_id == ids[1]
+    finally:
+        state.close()

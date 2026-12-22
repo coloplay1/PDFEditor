@@ -307,7 +307,11 @@ class FoldPDFAppState:
         # Called with the app lock held. Keep undo history but drop cached PNG previews.
         old = self.tabs.get(self.active_tab_id)
         if old is not None and tab_id != self.active_tab_id:
-            old.release_previews()
+            if old.tab_summary()["page_count"]:
+                old.release_previews()
+            else:
+                # An empty split pane is never listed as a tab, so nothing can return to it.
+                self.tabs.pop(self.active_tab_id).close()
         self.active_tab_id = tab_id
 
     def resume_view(self, session):
@@ -431,14 +435,15 @@ class FoldPDFAppState:
             self._activate_tab(tab_id)
             return self.tabs[tab_id].get_state()
 
-    def close_tab(self, tab_id: Optional[str] = None) -> dict[str, Any]:
+    def close_tab(self, tab_id: Optional[str] = None, *, keep_slot: bool = False) -> dict[str, Any]:
+        """Close one document. keep_slot leaves an active tab empty instead of activating a neighbour."""
         with self._lock:
             target = tab_id or self.active_tab_id
             if target not in self.tabs:
                 return self.session.get_state()
             self.workspace.delete(self.tabs[target].recovery_id)
             tab_ids = list(self.tabs.keys())
-            if len(tab_ids) <= 1:
+            if len(tab_ids) <= 1 or (keep_slot and target == self.active_tab_id):
                 return self.tabs[target].close_document()
             idx = tab_ids.index(target)
             old_sess = self.tabs.pop(target)
@@ -1649,8 +1654,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/tabs/close":
             tab_id = str(body.get("tab_id") or "").strip() or None
             app = self.app_state
+            keep_slot = bool(body.get("keep_slot", False))
             if "clean_revision" not in body:
-                return {"document": app.close_tab(tab_id)}
+                return {"document": app.close_tab(tab_id, keep_slot=keep_slot)}
             with app._lock:
                 target = app.tabs.get(tab_id or app.active_tab_id)
                 if not target:
@@ -1658,7 +1664,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 with target._lock:
                     if target.dirty or target.revision != body["clean_revision"]:
                         raise PDFEngineError("分頁已有變更，請重新確認後再關閉。")
-                    return {"document": app.close_tab(tab_id)}
+                    return {"document": app.close_tab(tab_id, keep_slot=keep_slot)}
 
         # --- Document open & page management ---
         if path == "/api/doc/close":

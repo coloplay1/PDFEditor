@@ -404,7 +404,7 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
     app_state.on_activate_window = activate_window
 
     win = webview.create_window(
-        f"{APP_NAME} v{APP_VERSION}",
+        APP_NAME,
         url=url,
         width=1320,
         height=860,

@@ -166,7 +166,7 @@ html, body {
 #tab-results small, #tab-results p { color: var(--muted); }
 #tab-results p { text-align: center; }
 @media (max-width: 880px) {
-  .tabstrip-right .offline-dot, .tabstrip-right #app-version, .brand-mini .brand-name { display: none; }
+  .tabstrip-right .offline-dot, .tabstrip-right #app-version { display: none; }
 }
 #btn-new-tab { position: relative; flex: none; margin: 0 2px 2px 7px; border-radius: 50%; width: 28px; height: 28px; }
 #btn-new-tab::before {
@@ -174,20 +174,6 @@ html, body {
   width: 1px; height: 16px; background: var(--muted); opacity: .60; pointer-events: none;
 }
 #btn-new-tab:hover { color: var(--brand-primary); background: var(--accent-soft); }
-
-.brand-mini {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 var(--space-3) 0 2px;
-  height: 100%;
-  flex-shrink: 0;
-}
-
-.brand-mark { width: 20px; height: 20px; display: block; }
-.brand-name { font-size: 14px; font-weight: 700; letter-spacing: -0.3px; }
-.brand-name .wm-fold { color: var(--wordmark-fold); }
-.brand-name .wm-pdf  { color: var(--wordmark-pdf); }
 
 .doc-tab {
   height: 32px;
@@ -4761,6 +4747,33 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   border-color: var(--brand-primary);
   box-shadow: 0 0 0 1px rgba(0, 184, 165, 0.22);
 }
+
+/* Each split pane owns its page position and close button */
+.split-pane-bar { display: none; }
+.reader-split-body.is-split .split-pane-bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  flex: none;
+  height: 34px;
+  padding: 0 4px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.split-pane-pager {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.split-pane-bar .btn-icon { width: 28px; height: 28px; padding: 5px; }
+.split-pane-close { grid-column: 3; justify-self: end; }
+.split-pane-bar.is-empty > * { visibility: hidden; }
+/* The shared toolbar would otherwise repeat one pane's page number */
+body:has(#stage-reader.active .reader-split-body.is-split) .actionbar :is(#btn-prev-page, #btn-next-page, .page-jump-wrap, .page-jump-wrap + .bar-sep) { display: none; }
 
 .split-divider {
   flex: 0 0 8px;

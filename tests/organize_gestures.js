@@ -13,6 +13,8 @@ const document = {
   },
 };
 const requests = [];
+// app.js reads the page address and saved view settings while it loads.
+globalThis.localStorage = {getItem: () => null, setItem() {}, removeItem() {}};
 const app = new Function("document", "window", "requests", "return " +
   src.slice(0, src.lastIndexOf("  if (Editor) {")) + `
   state.doc = {has_document:true, page_count:174, pages:Array.from({length:174},
@@ -34,7 +36,7 @@ const app = new Function("document", "window", "requests", "return " +
   showPreviewBanner = () => {};
   toast = msg => { throw Error(msg); };
   return {selectCard, chooseInsertion, insertionIndex, runRotate, state};
-})();`)(document, {addEventListener() {}}, requests);
+})();`)(document, {addEventListener() {}, location: {search: ""}}, requests);
 
 async function checks() {
   const {selectCard, chooseInsertion, insertionIndex, runRotate, state} = app;
