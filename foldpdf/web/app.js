@@ -204,7 +204,10 @@
     pendingPasswordCallback: null,
   };
 
-  const $ = (id) => document.getElementById(id);
+  // The right split document's page and bookmark panel is shown in the main window (see hostPagePanel),
+  // so its elements are looked up in the panel itself once they have left this document.
+  const pagePanel = document.getElementById("left-pane");
+  const $ = (id) => document.getElementById(id) || (IS_SPLIT_PANE && pagePanel?.querySelector(`#${id}`)) || null;
 
   function formatBytes(bytes) {
     if (!bytes && bytes !== 0) return "—";
@@ -314,9 +317,25 @@
   function reopenTab() {
     const source = closedTabs.pop();
     if (!source) return;
-    if (source.path) return openPathWithPassword(source.path, "", { resume: source.page, view: source.view });
-    if (source.file) return openUploadedFile(source.file, "", source.page, source.view);
+    if (source.path) return openPathWithPassword(source.path, "", { resume: source.page, view: source.view, addTab: true });
+    if (source.file) return openUploadedFile(source.file, "", source.page, source.view, true);
     $("btn-new-tab").click();
+  }
+
+  // A new sheet that nobody has worked on, including edits not yet sent to the server.
+  function untouchedBlank() {
+    if (!state.doc.untitled || state.doc.dirty || state.doc.page_count !== 1) return false;
+    Editor?.finishInline();
+    return !Editor?.pending().total;
+  }
+
+  // The same tab now holds another document. Nothing remembered for the blank sheet may leak into it.
+  function forgetReplacedBlank() {
+    for (const cache of [tabPages, tabViews, tabSources]) cache.delete(state.activeTabId);
+    clearTimeout(positionTimer);
+    pendingPosition = null;
+    lastPositionKey = "";
+    Editor?.activateTab(null, (state.tabs || []).filter((tab) => tab.tab_id !== state.activeTabId));
   }
 
   async function apiPost(path, payload = {}) {
@@ -348,6 +367,8 @@
         if (payload[key]) payload[key] = payload[key].map(uid => ids.get(uid));
       }
     }
+    const opensHere = payload.new_tab || (path !== "/api/tools/split_extract" && payload.open_in_new_tab);
+    if (opensHere && !payload.keep_active && !IS_SPLIT_PANE && !("replace_blank" in payload) && untouchedBlank()) payload = { ...payload, replace_blank: true };
     const postHeaders = { "Content-Type": "application/json", "X-FoldPDF-Token": BOOT.token };
     if (IS_SPLIT_PANE && splitPinnedTabId) postHeaders["X-FoldPDF-Tab"] = splitPinnedTabId;
     const resp = await fetch(path, {
@@ -361,6 +382,7 @@
       err.code = data.code;
       throw err;
     }
+    if (data.document?.replaced_blank && !payload.keep_active) forgetReplacedBlank();
     if (path === "/api/tabs/close") recordClosed([payload.tab_id]);
     if (path === "/api/tabs/close_all") recordClosed(state.tabs.map(t => t.tab_id).filter(id => id !== payload.keep_tab_id));
     if (path === "/api/doc/new") tabSources.set(data.active_tab_id, { blank: true });
@@ -503,6 +525,7 @@
     state.leftOpen = Boolean(open);
     if (open) renderThumbnails();
     $("left-pane").classList.toggle("collapsed", !state.leftOpen);
+    syncPagePanel();
     $("btn-toggle-left").textContent = state.leftOpen ? "◂" : "▸";
     if (state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
@@ -707,6 +730,11 @@
     ev.dataTransfer.setData("text/plain", uid);
   }
 
+  // Pages can also be dragged out of the right split document.
+  function draggedPages() {
+    return pageDrag || (hasRightDocument() ? getSplitChild()?.draggedPages() : null) || null;
+  }
+
   async function copyPagesToTab(targetId, drag) {
     if (!drag || drag.expected_tab_id !== state.activeTabId || drag.revision !== state.doc.revision) return;
     const target = state.tabs.find(t => t.tab_id === targetId);
@@ -722,9 +750,11 @@
         ...drag, target_tab_id: targetId, target_revision: target.revision, annotations,
       });
       state.selectedUids.clear();
+      const message = "已複製 " + res.copied + " 頁至文件末端，來源頁保留。可按 Ctrl+Z 復原。";
+      if (IS_SPLIT_PANE) return await window.parent.__foldpdfSplitHost.showCopiedPages(targetId, res, message);
       state.currentUid = res.document.pages[res.first].uid;
       applyDocState(res.document, { switchToReader: true });
-      showPreviewBanner("已複製 " + res.copied + " 頁至文件末端，來源頁保留。可按 Ctrl+Z 復原。");
+      showPreviewBanner(message);
     } catch (err) { toast(err.message, "error"); }
     finally { setLoading(false); }
   }
@@ -783,8 +813,8 @@
       clearSplitDropState();
     });
     el.addEventListener("dragover", ev => {
-      const copying = pageDrag && ev.dataTransfer.types.includes(pageDragType);
-      if (copying ? id === state.activeTabId : !ev.dataTransfer.types.includes(type)) return;
+      const copying = draggedPages() && ev.dataTransfer.types.includes(pageDragType);
+      if (copying ? id === draggedPages().expected_tab_id : !ev.dataTransfer.types.includes(type)) return;
       ev.dataTransfer.dropEffect = copying ? "copy" : "move";
       ev.preventDefault();
       el.classList.add("tab-drop");
@@ -795,9 +825,11 @@
     el.addEventListener("dragleave", () => el.classList.remove("tab-drop"));
     el.addEventListener("drop", async ev => {
       el.classList.remove("tab-drop");
-      if (pageDrag && ev.dataTransfer.types.includes(pageDragType)) {
+      if (draggedPages() && ev.dataTransfer.types.includes(pageDragType)) {
         ev.preventDefault();
-        return copyPagesToTab(id, pageDrag);
+        if (pageDrag) return copyPagesToTab(id, pageDrag);
+        if (Editor.pending(id).total) return toast("請先儲存目標文件的編輯，再複製頁面。", "error");
+        return getSplitChild().copyDraggedPages(id);
       }
       const source = ev.dataTransfer.getData(type);
       if (!source || source === id) return;
@@ -832,26 +864,65 @@
     updateTabArrows();
   }
 
+  // Tabs in the order of the tab strip. A split pair counts as one entry with two documents.
+  function tabGroups() {
+    const pair = getActiveSplitPairIds();
+    const members = pair ? [pair.left, pair.right].filter(Boolean) : [];
+    const byId = new Map(state.tabs.map((tab) => [tab.tab_id, tab]));
+    const groups = [];
+    let placed = false;
+    for (const tab of state.tabs) {
+      if (!members.includes(tab.tab_id)) groups.push([tab]);
+      else if (!placed) {
+        placed = true;
+        groups.push(members.map((id) => byId.get(id)));
+      }
+    }
+    return groups;
+  }
+
+  function currentTabId() {
+    return state.splitOpen && (state.splitFocusedSide === "right" || !state.doc.has_document) && state.splitTabId || state.activeTabId;
+  }
+
   function renderTabResults() {
     const list = $("tab-results"), query = $("tab-query").value.trim().toLowerCase();
     list.replaceChildren();
-    state.tabs.forEach((tab, index) => {
-      if (!tab.doc_name.toLowerCase().includes(query)) return;
+    const matches = (tab) => tab.doc_name.toLowerCase().includes(query);
+    const order = tabGroups().flat();
+    const addRow = (tab, box) => {
+      const index = order.indexOf(tab);
       const button = document.createElement("button");
       button.type = "button";
-      button.setAttribute("aria-current", String(tab.active));
-      const dirty = tab.dirty || Editor?.pending(tab.tab_id).total;
+      button.setAttribute("aria-current", String(tab.tab_id === currentTabId()));
+      // Enter opens the document that was searched for, not the one shown beside it.
+      if (!matches(tab)) button.dataset.companion = "true";
+      const child = tab.tab_id === state.splitTabId ? state.splitChildState : null;
+      const dirty = tab.dirty || Editor?.pending(tab.tab_id).total || child?.dirty || child?.pending;
       button.innerHTML = '<small></small><span></span><small></small>';
       button.firstChild.textContent = index + 1;
       button.querySelector("span").textContent = tab.doc_name;
       button.lastChild.textContent = (dirty ? "未儲存 · " : "") + tab.page_count + " 頁";
       button.onclick = () => {
         $("tab-search").close();
-        if (tab.active && ["reader", "organize"].includes(state.centerView)) layoutTabs();
+        if (tab.active && !splitPairSide(tab.tab_id) && !state.splitOpen && ["reader", "organize"].includes(state.centerView)) layoutTabs();
         else switchDocTab(tab.tab_id);
       };
-      list.appendChild(button);
-    });
+      box.appendChild(button);
+    };
+    for (const group of tabGroups()) {
+      if (!group.some(matches)) continue;
+      let box = list;
+      if (group.length > 1) {
+        box = document.createElement("div");
+        box.className = "tab-result-pair";
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", "分割檢視");
+        box.innerHTML = "<small>分割檢視</small>";
+        list.appendChild(box);
+      }
+      group.forEach((tab) => addRow(tab, box));
+    }
     if (!list.childElementCount) list.innerHTML = "<p>找不到相符的分頁</p>";
     list.scrollTop = 0;
   }
@@ -893,7 +964,7 @@
       const buttons = [...$("tab-results").querySelectorAll("button")];
       if (ev.key === "Enter" && ev.target === input) {
         ev.preventDefault();
-        buttons[0]?.click();
+        (buttons.find((button) => !button.dataset.companion) || buttons[0])?.click();
       } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
         ev.preventDefault();
         const index = buttons.indexOf(ev.target);
@@ -939,6 +1010,8 @@
     const inDocView = state.centerView === "reader" || state.centerView === "organize";
     const tabsById = new Map((state.tabs || []).map((t) => [t.tab_id, t]));
     const pair = getActiveSplitPairIds();
+    // Nothing can bring the split back any more, so its hidden right document must not stay in memory.
+    if (!IS_SPLIT_PANE && !pair && $("split-pane-host").classList.contains("is-parked")) unloadSplitPane();
 
     const makeSplitHalf = (tab, side, groupActive) => {
       const el = document.createElement("div");
@@ -1059,7 +1132,22 @@
     openSplitView(right, focusSide);
   }
 
-  async function switchDocTab(tabId, { fromSwap = false, fromSplitDrop = false } = {}) {
+  // Which half of a remembered, currently closed split shows this tab
+  function splitPairSide(tabId) {
+    if (IS_SPLIT_PANE || state.splitOpen) return "";
+    const pair = getActiveSplitPairIds();
+    return pair ? Object.keys(pair).find((side) => tabId && pair[side] === tabId) || "" : "";
+  }
+
+  // Paired documents always come back together, whichever way they are reached.
+  async function restoreActivePair() {
+    const side = splitPairSide(state.activeTabId);
+    if (side) await restoreSplitPair(side);
+  }
+
+  // solo shows one document without its split partner, for jobs that work through the tabs one by one.
+  async function switchDocTab(tabId, { fromSwap = false, fromSplitDrop = false, solo = false } = {}) {
+    if (!fromSwap && !fromSplitDrop && !solo && splitPairSide(tabId)) return restoreSplitPair(splitPairSide(tabId));
     if (!fromSwap && !fromSplitDrop && !IS_SPLIT_PANE && state.splitOpen) {
       if (tabId && tabId === state.splitTabId) {
         if (!showsBothSplitDocuments()) setCenterView("reader");
@@ -1151,6 +1239,7 @@
       }
       applyDocState(res.document, { switchToReader: res.document.has_document });
       if (!res.document.has_document) setCenterView("home");
+      else await restoreActivePair();
     } catch (err) {
       toast(err.message, "error");
     }
@@ -1216,13 +1305,14 @@
 
   function switchLeftTab(tabName) {
     state.leftTab = tabName;
-    document.querySelectorAll("[data-left-tab]").forEach((btn) => {
+    pagePanel.querySelectorAll("[data-left-tab]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.leftTab === tabName);
     });
     $("thumb-list").classList.toggle("hidden", tabName !== "thumbs");
     const bmToolbar = $("bookmark-toolbar");
     if (bmToolbar) bmToolbar.classList.toggle("hidden", tabName !== "bookmarks");
     $("bookmark-list").classList.toggle("hidden", tabName !== "bookmarks");
+    if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onPanelTab?.(tabName);
   }
 
   function askPassword(onSubmit, path = "") {
@@ -1795,7 +1885,7 @@
   }
 
   function syncActiveBookmarkHighlight(pageNumber) {
-    const rows = Array.from(document.querySelectorAll("#bookmark-list .bm-row"));
+    const rows = Array.from($("bookmark-list").querySelectorAll(".bm-row"));
     if (!rows.length) return;
     let chosenId = "";
     if (activeBookmarkId) {
@@ -1947,7 +2037,7 @@
           ? ev
           : (() => {
             const r = row.getBoundingClientRect();
-            return { clientX: r.right, clientY: r.bottom };
+            return { clientX: r.right, clientY: r.bottom, target: row };
           })();
         showContextMenu(
           menuEv,
@@ -2002,6 +2092,7 @@
       // Long-press / vertical drag to reorder bookmarks smoothly
       btn.addEventListener("pointerdown", (ev) => {
         if (ev.button !== 0 || bookmarks.length < 2) return;
+        const view = btn.ownerDocument.defaultView;
         const startY = ev.clientY;
         const startX = ev.clientX;
         let dragging = false;
@@ -2071,10 +2162,10 @@
 
         const cleanup = (commit) => {
           clearTimeout(holdTimer);
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          window.removeEventListener("pointercancel", onCancel);
-          window.removeEventListener("keydown", onKey);
+          view.removeEventListener("pointermove", onMove);
+          view.removeEventListener("pointerup", onUp);
+          view.removeEventListener("pointercancel", onCancel);
+          view.removeEventListener("keydown", onKey);
           try { btn.releasePointerCapture(ev.pointerId); } catch (_) {}
           const wasDragging = dragging;
           dragging = false;
@@ -2090,10 +2181,10 @@
         const onUp = () => cleanup(true);
         const onCancel = () => cleanup(false);
 
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-        window.addEventListener("pointercancel", onCancel);
-        window.addEventListener("keydown", onKey);
+        view.addEventListener("pointermove", onMove);
+        view.addEventListener("pointerup", onUp);
+        view.addEventListener("pointercancel", onCancel);
+        view.addEventListener("keydown", onKey);
       });
 
       const moreBtn = document.createElement("button");
@@ -2109,6 +2200,7 @@
           stopPropagation: () => ev.stopPropagation(),
           clientX: r.right,
           clientY: r.bottom + 2,
+          target: moreBtn,
         });
       });
 
@@ -2138,7 +2230,7 @@
     document.querySelectorAll("#reader-pages-stack .reader-page-item").forEach((el) => {
       el.classList.toggle("is-current", el.dataset.uid === page.uid);
     });
-    document.querySelectorAll("#thumb-list .thumb-item").forEach((el) => {
+    $("thumb-list").querySelectorAll(".thumb-item").forEach((el) => {
       const isAct = el.dataset.uid === page.uid;
       el.classList.toggle("active", isAct);
       if (isAct && scrollThumb && state.leftOpen && state.leftTab === "thumbs") {
@@ -2446,6 +2538,31 @@
     }
   }
 
+  async function saveTab(tabId) {
+    if (state.splitOpen && tabId === state.splitTabId) {
+      if (!await getSplitChild()?.save?.()) return false;
+      // The saved edits may also have been copied here for the exit list.
+      Editor.importTabDraft(tabId, null);
+      return true;
+    }
+    if (state.activeTabId !== tabId) await switchDocTab(tabId, { solo: true });
+    return state.activeTabId === tabId && saveCurrentDocument();
+  }
+
+  // Working through all tabs may leave the split. Returns a function that brings the same view back.
+  function rememberTabView() {
+    const active = state.activeTabId, side = state.splitFocusedSide, split = state.splitOpen;
+    return async () => {
+      if (split && state.splitOpen) return;
+      if (split && state.splitPair) await restoreSplitPair(side);
+      else if (state.activeTabId !== active && state.tabs.some((t) => t.tab_id === active)) await switchDocTab(active);
+    };
+  }
+
+  function hasSplitChanges(tabId) {
+    return Boolean(state.splitOpen && tabId === state.splitTabId && (state.splitChildState?.dirty || state.splitChildState?.pending));
+  }
+
   async function printCurrentDocument() {
     if (!state.doc.has_document) return;
     Editor.finishInline();
@@ -2468,6 +2585,7 @@
         doc.pages.some(p => p.uid === state.currentUid) && state.doc.revision === doc.revision) {
       if (state.centerView === "reader") revealDocumentTools();
       layoutTabs();
+      restoreActivePair();
       return;
     }
     state.selectedUids.clear();
@@ -2476,16 +2594,17 @@
     applyDocState(doc, { animateOpen: !alreadyOpen, switchToReader: true, showTools: true });
     if (alreadyOpen) {
       toast(`已切換至已開啟的分頁：${doc.doc_name}`, "info");
+      restoreActivePair();
     } else if (Anim && !initial) {
       Anim.showFeedback("open", `已開啟 ${doc.doc_name}`);
     }
   }
 
-  async function openUploadedFile(file, password = "", resume = 0, view = null) {
+  async function openUploadedFile(file, password = "", resume = 0, view = null, addTab = false) {
     setLoading(true, `正在開啟 ${file.name}…`);
     try {
       const b64 = await fileToBase64(file);
-      const res = await apiPost("/api/doc/open", { filename: file.name, data_base64: b64, password, new_tab: true });
+      const res = await apiPost("/api/doc/open", { filename: file.name, data_base64: b64, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       tabSources.set(state.activeTabId, { file });
       if (resume) res.document.resume_page = resume;
       if (view) res.document.resume_view = view;
@@ -2493,7 +2612,7 @@
     } catch (err) {
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
-        askPassword((pw) => openUploadedFile(file, pw, resume, view), file.name);
+        askPassword((pw) => openUploadedFile(file, pw, resume, view, addTab), file.name);
         return;
       }
       toast(err.message, "error");
@@ -2506,10 +2625,10 @@
     return openPathWithPassword(path);
   }
 
-  async function openPathWithPassword(filePath, password = "", { resume = 0, view = null } = {}) {
+  async function openPathWithPassword(filePath, password = "", { resume = 0, view = null, addTab = false } = {}) {
     setLoading(true, password ? "正在解鎖並開啟文件…" : "正在開啟文件…");
     try {
-      const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true });
+      const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       if (resume) res.document.resume_page = resume;
       if (view) res.document.resume_view = view;
       showOpenedDocument(res.document);
@@ -2517,7 +2636,7 @@
       if (err.code === "PASSWORD_REQUIRED") {
         setLoading(false);
         if (password) toast("密碼不正確，請重新輸入。", "error");
-        askPassword((pw) => openPathWithPassword(filePath, pw, { resume, view }), filePath);
+        askPassword((pw) => openPathWithPassword(filePath, pw, { resume, view, addTab }), filePath);
         return;
       }
       toast(err.message, "error");
@@ -3690,6 +3809,7 @@
       pending,
       tabs: state.tabs,
       hasDoc: Boolean(state.doc.has_document),
+      blank: Boolean(state.doc.untitled && !state.doc.dirty && !pending && state.doc.page_count === 1),
       page: pageNum,
       total: Number(state.doc.page_count || 0),
       canUndo: Boolean(history?.canUndo || (!pending && state.doc.can_undo)),
@@ -3842,6 +3962,30 @@
     return hasRightDocument() && showsBothSplitDocuments() ? "儲存左側 PDF" : "儲存 PDF";
   }
 
+  // The right window hands over its own page and bookmark panel. It keeps working on that document from here.
+  function hostPagePanel(panel) {
+    removeHostedPanel();
+    panel.classList.add("hosted");
+    pagePanel.after(document.adoptNode(panel));
+    syncPagePanel();
+  }
+
+  function removeHostedPanel() {
+    document.querySelector("#left-pane.hosted")?.remove();
+  }
+
+  // Both panels take the same place; the one of the document in use is shown.
+  function syncPagePanel() {
+    if (IS_SPLIT_PANE) return;
+    const hosted = document.querySelector("#left-pane.hosted");
+    const useRight = Boolean(hosted && hasRightDocument() && isRightPaneActive());
+    pagePanel.classList.toggle("panel-idle", useRight);
+    if (!hosted) return;
+    hosted.classList.toggle("panel-idle", !useRight);
+    hosted.classList.toggle("collapsed", !state.leftOpen);
+    if (useRight) getSplitChild()?.showPagePanel?.(state.leftOpen, state.leftTab);
+  }
+
   function hasRightDocument() {
     return Boolean(!IS_SPLIT_PANE && state.splitOpen && state.splitTabId);
   }
@@ -3856,6 +4000,7 @@
   function syncSplitView() {
     $("org-doc-name").textContent = IS_SPLIT_PANE || state.splitOpen ? state.doc.doc_name || "" : "";
     if (IS_SPLIT_PANE) return;
+    syncPagePanel();
     if (!showsBothSplitDocuments() || !state.splitTabId) closeRightTools();
     const both = state.centerView === "organize" && hasRightDocument();
     const stage = document.querySelector(".center-stage");
@@ -3882,6 +4027,7 @@
     Editor?.closeToolMenus?.();
     getSplitChild()?.setActive?.(next === "right");
     if (changed && state.splitOpen) handOverTools(next);
+    syncPagePanel();
     syncSharedActionBar();
   }
 
@@ -3932,7 +4078,7 @@
     const find = ev.key === "F3" || (ctrl && !ev.shiftKey && ["f", "h"].includes(key));
     const edit = ctrl && (["z", "y"].includes(key) || (key === "a" && !ev.shiftKey));
     const move = !ctrl && !ev.shiftKey && ["ArrowLeft", "ArrowRight", "PageUp", "PageDown"].includes(ev.key) &&
-      !el.closest?.("#left-pane, #right-pane, [role=menu]");
+      !el.closest?.("#right-pane, [role=menu]");
     if (!find && (typing || !(edit || move))) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
@@ -4002,6 +4148,7 @@
       if (emptyEl) emptyEl.classList.remove("hidden");
       if (frame) {
         frame.classList.add("hidden");
+        removeHostedPanel();
         if (frame.src && frame.src !== "about:blank") frame.src = "about:blank";
       }
       if (swapBtn) swapBtn.disabled = true;
@@ -4025,6 +4172,7 @@
       emptyEl?.classList.remove("hidden");
       if (frame) {
         frame.classList.add("hidden");
+        removeHostedPanel();
         if (frame.src && frame.src !== "about:blank") frame.src = "about:blank";
       }
       if (swapBtn) swapBtn.disabled = true;
@@ -4052,6 +4200,8 @@
     const draftToSend = explicitDraft !== undefined ? explicitDraft : Editor?.exportTabDraft?.(tabId);
     const child = getSplitChild();
     if (child && frame.src && frame.src !== "about:blank") {
+      const revision = state.tabs.find((t) => t.tab_id === tabId)?.revision;
+      if (explicitDraft === undefined && child.resume(tabId, revision, draftToSend || null)) return;
       child.setTabId(tabId, draftToSend || null);
       return;
     }
@@ -4060,6 +4210,28 @@
   }
 
   let pendingSplitDraftForChild = null;
+
+  // Keep the right document loaded behind the page while another tab is shown, so the split returns at once.
+  // It keeps its size too; a hidden frame would otherwise lay out its pages again at zero width.
+  function parkSplitPane() {
+    const host = $("split-pane-host"), pair = state.splitPair;
+    const { width, height } = host.getBoundingClientRect();
+    if (!pair || state.advanced?.lowMemoryPreview || width < 120 || getSplitChild()?.getTabId?.() !== pair.right) return false;
+    host.style.width = `${width}px`;
+    host.style.height = `${height}px`;
+    host.classList.add("is-parked");
+    return true;
+  }
+
+  function unloadSplitPane() {
+    const host = $("split-pane-host"), frame = $("split-pane-frame");
+    host.classList.remove("is-parked");
+    host.classList.add("hidden");
+    host.style.width = host.style.height = "";
+    frame.classList.add("hidden");
+    removeHostedPanel();
+    if (frame.src && frame.src !== "about:blank") frame.src = "about:blank";
+  }
 
   function clearSplitDropState() {
     document.body.classList.remove("is-split-dragging");
@@ -4124,7 +4296,8 @@
     applySplitRatio(state.splitRatio, false);
     body?.classList.add("is-split");
     divider?.classList.remove("hidden");
-    host?.classList.remove("hidden");
+    host?.classList.remove("hidden", "is-parked");
+    host.style.width = host.style.height = "";
     btn?.setAttribute("aria-pressed", "true");
     syncSplitLeftEmptyState();
 
@@ -4161,6 +4334,7 @@
     } else if (!preservePair) {
       state.splitPair = null;
     }
+    const parked = preservePair && parkSplitPane();
     state.splitOpen = false;
     state.splitTabId = "";
     state.splitChildState = null;
@@ -4169,7 +4343,6 @@
     const body = $("reader-split-body");
     const divider = $("split-divider");
     const host = $("split-pane-host");
-    const frame = $("split-pane-frame");
     const btn = $("btn-split-view");
     body?.classList.remove("is-split");
     $("reader-main-col")?.classList.remove("is-split-focused");
@@ -4177,13 +4350,9 @@
     $("stage-organize").classList.remove("is-split-focused");
     syncSplitView();
     divider?.classList.add("hidden");
-    host?.classList.add("hidden");
+    if (!parked) unloadSplitPane();
     btn?.setAttribute("aria-pressed", "false");
     syncSplitLeftEmptyState();
-    if (frame) {
-      frame.classList.add("hidden");
-      frame.src = "about:blank";
-    }
     if (!skipRender) {
       renderDocTabs();
       syncSharedActionBar();
@@ -4250,10 +4419,11 @@
   async function openFileInSplitPane(fileObj = null, pathOverride = "", password = "") {
     if (IS_SPLIT_PANE) return;
     closeSplitViewMenu();
+    const replace_tab = state.splitTabId && state.splitChildState?.blank ? state.splitTabId : "";
     try {
       let res = null;
       if (pathOverride) {
-        res = await apiPost("/api/doc/open", { path: pathOverride, password, new_tab: true, keep_active: true });
+        res = await apiPost("/api/doc/open", { path: pathOverride, password, new_tab: true, keep_active: true, replace_tab });
       } else if (fileObj) {
         setLoading(true, `正在載入「${fileObj.name}」至右側分割檢視…`);
         const b64 = await fileToBase64(fileObj);
@@ -4263,9 +4433,10 @@
           password,
           new_tab: true,
           keep_active: true,
+          replace_tab,
         });
       } else if (BOOT.hasNativeDialogs) {
-        res = await apiPost("/api/dialogs/pick_open_pdf", { new_tab: true, keep_active: true });
+        res = await apiPost("/api/dialogs/pick_open_pdf", { new_tab: true, keep_active: true, replace_tab });
         if (res.cancelled) return;
         if (res.password_required && res.path) {
           askPassword((pw) => openFileInSplitPane(null, res.path, pw), res.path);
@@ -4338,6 +4509,7 @@
       },
       onChildFocus(tabId) {
         if (!state.splitOpen || tabId !== state.splitTabId) return;
+        closePageContextMenu();
         if (state.splitFocusedSide !== "right") setSplitFocus("right");
       },
       // The right document can switch views by itself, for example by double-clicking a page thumbnail.
@@ -4346,12 +4518,25 @@
         if (view === "reader" || view === "organize") setCenterView(view);
       },
       onChildLoaded: () => syncSplitView(),
+      hostPagePanel,
+      showContextMenu,
+      onPanelTab(name) {
+        if (isRightPaneActive() && state.leftTab !== name) switchLeftTab(name);
+      },
       onChildMode(tabId, mode, placement) {
         if (state.splitOpen && tabId === state.splitTabId) Editor?.mirrorMode?.(mode, placement);
       },
       async openResultTab(tabId, name) {
         await switchDocTab(tabId);
         toast(`已在新分頁開啟「${name}」，原本的分割可從上方分頁切回。`, "success");
+      },
+      async showCopiedPages(tabId, res, message) {
+        if (tabId === state.activeTabId) {
+          setSplitFocus("left");
+          applyDocState(res.document);
+        } else await switchDocTab(tabId);
+        if (state.activeTabId === tabId) scrollToPageUid(res.document.pages[res.first].uid, { smooth: false });
+        showPreviewBanner(message);
       },
       openRightTools(name) {
         endToolMode(state.rightTools || state.activeDrawer, name);
@@ -4371,11 +4556,14 @@
         document.body.dispatchEvent(new KeyboardEvent("keydown", init));
       },
       onChildUpdate(tabId, info) {
-        const tabsChanged = Array.isArray(info?.tabs) && tabsSignature(info.tabs) !== tabsSignature(state.tabs);
-        if (tabsChanged) {
-          state.tabs = info.tabs;
-          renderDocTabs();
-        }
+        if (!state.splitOpen || tabId !== state.splitTabId) return;
+        // The right window only knows its own tab reliably. Tabs opened elsewhere are missing from its list.
+        const own = info?.tabs?.find((t) => t.tab_id === tabId);
+        const merged = own ? state.tabs.map((t) => (t.tab_id === tabId ? { ...own, active: t.active } : t)) : state.tabs;
+        const tabsChanged = tabsSignature(merged) !== tabsSignature(state.tabs);
+        // Keep the revision current even when nothing visible in the tab strip changed.
+        state.tabs = merged;
+        if (tabsChanged) renderDocTabs();
         const dot = document.querySelector(`.doc-tab[data-tab-id="${tabId}"] .dirty-dot`);
         if (dot) dot.classList.toggle("hidden", !info?.dirty && !info?.pending);
         if (state.splitOpen && tabId === state.splitTabId) {
@@ -4408,11 +4596,18 @@
     };
   }
 
+  // Polling must not commit text being typed, so any open inline editor also counts as use.
+  function unusedBlankTab() {
+    const unused = state.doc.untitled && !state.doc.dirty && state.doc.page_count === 1 &&
+      !Editor?.pending().total && !Editor?.getMode() && !document.querySelector(".inline-pdf-text");
+    return unused ? state.activeTabId : "";
+  }
+
   async function syncServerState(initial = false) {
     try {
       const stateUrl = IS_SPLIT_PANE && splitPinnedTabId
         ? `/api/state?tab=${encodeURIComponent(splitPinnedTabId)}`
-        : (initial ? "/api/state" : `/api/state?since=${state.lastEventSeq}`);
+        : (initial ? "/api/state" : `/api/state?since=${state.lastEventSeq}&blank=${unusedBlankTab()}`);
       const data = await apiGet(stateUrl);
       if (!IS_SPLIT_PANE && data.unlock_pending) promptExternalUnlock().catch(err => toast(err.message, "error"));
       if (initial) {
@@ -4444,6 +4639,7 @@
           }
         } else if (data.event.kind === "open") {
           if (data.event.payload?.already_open) data.document.already_open = true;
+          if (data.event.payload?.replaced_blank) forgetReplacedBlank();
           syncTabsFromPayload(data);
           showOpenedDocument(data.document);
         }
@@ -4830,6 +5026,11 @@
   }
 
   function showContextMenu(ev, label, entries, detail = "") {
+    // A menu opened from the hosted panel must appear beside it, in the main window.
+    if (IS_SPLIT_PANE && ev.target && ev.target.ownerDocument !== document) {
+      window.parent.__foldpdfSplitHost.showContextMenu(ev, label, entries, detail);
+      return;
+    }
     const menu = $("pdf-context-menu");
     menu.replaceChildren();
     menu.scrollTop = 0;
@@ -5193,6 +5394,7 @@
   function bindEvents() {
     document.addEventListener("dragend", () => {
       pageDrag = null;
+      if (!IS_SPLIT_PANE) getSplitChild()?.endPageDrag();
       document.querySelectorAll(".doc-tab.tab-drop").forEach(el => el.classList.remove("tab-drop"));
     });
 
@@ -5271,7 +5473,7 @@
       });
     }
 
-    document.querySelectorAll("[data-left-tab]").forEach((btn) => {
+    pagePanel.querySelectorAll("[data-left-tab]").forEach((btn) => {
       btn.addEventListener("click", () => switchLeftTab(btn.dataset.leftTab));
     });
 
@@ -5500,9 +5702,6 @@
     $("btn-home-open").addEventListener("click", openNativeOrBrowserFile);
     $("btn-home-empty-open")?.addEventListener("click", openNativeOrBrowserFile);
     $("btn-drawer-create-open").addEventListener("click", openNativeOrBrowserFile);
-    $("btn-home-merge").addEventListener("click", () => openRightDrawer("merge"));
-    $("btn-home-empty-merge")?.addEventListener("click", () => openRightDrawer("merge"));
-    $("btn-home-all-tools")?.addEventListener("click", () => setCenterView("tools"));
     $("btn-home-split")?.addEventListener("click", () => openSplitView());
     $("btn-split-left-open")?.addEventListener("click", () => {
       setSplitFocus("left");
@@ -5892,8 +6091,15 @@
       state.zoom = Math.max(0.45, +(state.zoom - 0.15).toFixed(2));
       renderMainPreview(false, { scrollToCurrent: true });
     });
+    let paneSize = "";
     window.addEventListener("resize", () => {
       closePageContextMenu();
+      if (IS_SPLIT_PANE) {
+        // Hiding the pane reports a zero size, and showing it again the old one. Neither changes the page.
+        const size = `${innerWidth}x${innerHeight}`;
+        if (innerWidth < 120 || size === paneSize) return;
+        paneSize = size;
+      }
       if (state.centerView === "reader" && state.zoomMode !== "custom") {
         renderMainPreview(false, { scrollToCurrent: true });
       }
@@ -6103,7 +6309,8 @@
         return;
       }
       const droppedInRight = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target);
-      const droppedInLeft = !IS_SPLIT_PANE && state.splitOpen && state.doc.has_document &&
+      // An untouched blank sheet is simply replaced where it is, like an empty side.
+      const droppedInLeft = !IS_SPLIT_PANE && state.splitOpen && state.doc.has_document && !untouchedBlank() &&
         Boolean(ev.target?.closest?.("#reader-main-col"));
       const droppedInBlankSplit = !IS_SPLIT_PANE && state.splitOpen && !state.doc.has_document && !state.splitTabId;
       clearSplitDropState();
@@ -6996,7 +7203,7 @@
         return;
       }
       if (targetTabId !== state.activeTabId) {
-        await switchDocTab(targetTabId);
+        await switchDocTab(targetTabId, { solo: true });
       }
       if (state.activeTabId === targetTabId && await saveCurrentDocument()) {
         await closeDocTab(targetTabId, undefined, { keepSplit });
@@ -7030,9 +7237,10 @@
         if (ev.repeat) return;
         closePageContextMenu();
         Editor.finishInline();
-        const index = state.tabs.findIndex(t => t.tab_id === state.activeTabId);
-        const next = (index + (ev.shiftKey ? -1 : 1) + state.tabs.length) % state.tabs.length;
-        switchDocTab(state.tabs[next].tab_id);
+        const groups = tabGroups();
+        const index = groups.findIndex(group => group.some(t => t.tab_id === currentTabId()));
+        const next = groups[(index + (ev.shiftKey ? -1 : 1) + groups.length) % groups.length];
+        if (groups.length > 1 || index < 0) switchDocTab(next[0].tab_id);
         return;
       }
       if (reader.handleKey(ev) || files.handleKey(ev)) return;
@@ -7115,7 +7323,7 @@
   batchCenter?.init();
   const workspace = window.createWorkspace({
     state, Editor, prefs, apiPost, toast, openRecent, applyDocState, filterToolRail,
-    saveCurrentDocument, switchDocTab,
+    saveCurrentDocument, switchDocTab, saveTab, rememberTabView, hasSplitChanges,
     isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({
@@ -7140,6 +7348,15 @@
     window.addEventListener("focus", notifyChildFocus);
     window.__foldpdfSplitChild = {
       getTabId: () => splitPinnedTabId,
+      // Returns true when the loaded document is still current and can be shown as it is.
+      resume(tabId, revision, draft) {
+        if (splitPinnedTabId !== tabId || !state.doc.has_document || state.doc.revision !== revision) return false;
+        const edits = (snap) => JSON.stringify([snap?.drafts || [], snap?.redactions || []]);
+        if (edits(draft) !== edits(Editor.exportTabDraft(tabId))) Editor.importTabDraft(tabId, draft);
+        window.parent?.__foldpdfSplitHost?.onChildReady?.(tabId);
+        notifySplitParentState();
+        return true;
+      },
       async setTabId(newTabId, restoredDraft = null) {
         if (!newTabId) return;
         Editor?.finishInline?.();
@@ -7175,6 +7392,15 @@
       },
       getMode: () => Editor?.getMode?.() || "",
       save: () => saveCurrentDocument(),
+      draggedPages: () => pageDrag,
+      endPageDrag() { pageDrag = null; },
+      copyDraggedPages: (id) => copyPagesToTab(id, pageDrag),
+      showPagePanel(open, tab) {
+        const opened = open && !state.leftOpen;
+        state.leftOpen = open;
+        if (opened) renderThumbnails();
+        if (state.leftTab !== tab) switchLeftTab(tab);
+      },
       canFile: (id) => files.canRun(id),
       runFile: (id) => files.runById(id),
       exec(cmd, val) {
@@ -7253,6 +7479,7 @@
         }
       },
     };
+    window.parent?.__foldpdfSplitHost?.hostPagePanel?.(pagePanel);
     Promise.all([refreshSystemInfo(), syncServerState(true)]);
   } else {
     sendHeartbeat();

@@ -75,11 +75,21 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **右側文件的工具面板**：`DOCUMENT_TOOLS` 列出單一文件工具。焦點在右時 `openRightTools()` 改由子視窗顯示自己的 `#right-pane`，位置與主面板重疊（`--tools-w`），切換焦點由 `handOverTools()` 交接，版面不位移。合併、批次、比對與設定固定留在主視窗。新增單一文件工具時要加入這個清單。
 - **印章／簽名／圖片**：`Editor.placement()` 與 `mirrorMode()` 讓備妥的內容在兩側都能放置。
 - **組織頁面上下並列**：`syncSplitView()` 切換 `.split-organize`，上半為 `#stage-organize`，下半為子視窗的組織頁面。
+- **右側留在背景**：`parkSplitPane()` 離開配對時保留子視窗與尺寸，`resume()` 比對 revision 與草稿後直接沿用，不符才重新讀取。配對消失時由 `renderDocTabs()` 釋放，省記憶體模式不保留。`onChildUpdate` 只更新右側自己的分頁資料。
+- **分割配對**：`switchDocTab()` 遇到已收起的配對成員會呼叫 `restoreSplitPair()`，只有逐份處理的工作才用 `solo`。分頁順序與分組統一由 `tabGroups()` 提供。
+- **全部儲存**：`saveTab()` 會讓右側文件由子視窗儲存，`rememberTabView()` 在完成後恢復原畫面。
+- **取代空白檔**：`DocumentSession.is_untouched_blank()` 與前端 `untouchedBlank()` 都成立時，`_place_session()` 在原分頁開檔並保留分頁編號與位置。檔案總管開檔由輪詢的 `blank` 參數回報目前是否為未使用的空白檔。
 - **離開工具**：`endToolMode()` 依 `TOOL_MODES` 結束蓋章／簽名／圖片／塗黑。切換左右側的交接不會結束模式。
 - **工具面板寬度與精簡**：清單與面板共用 `rightRailWidth`（230–480），只有批次中心使用 `rightDrawerWidth`。長說明加上 `.drawer-help` 就會自動收進「ⓘ」，少用設定放在 `details.drawer-more`。
 - **組織頁面分隔線**：`#split-org-divider` 調整 `--organize-top`（20–80），可用滑鼠、方向鍵或點兩下重設。
 - **開新分頁的結果**：右側抽取頁面或 OCR 產生的新分頁由 `openResultTab()` 在主視窗開啟。後端 OCR 改以 `X-FoldPDF-Tab` 判斷來源分頁，修正右側 OCR 必定失敗的問題。
-- **待處理**：左側縮圖與書籤面板只顯示左側文件，兩份文件的縮圖不能互相拖曳。`test_dual_pane_split_live_editing` 的偶發失敗已確認是測試點到先載入的第 2 頁，已改為指定第 1 頁。Windows 實機尚未驗收。
+- **縮圖與書籤跟著操作側**：子視窗載入後由 `hostPagePanel()` 把自己的 `#left-pane` 移到主視窗（`.hosted`），事件仍由子視窗處理，`syncPagePanel()` 依焦點切換顯示。子視窗的 `$()` 會到移出的面板內找元素，新增面板內的查詢請用 `$()` 或 `pagePanel`，不要用 `document.querySelector`。快捷選單由主視窗的 `showContextMenu()` 顯示。
+- **從右側拖曳縮圖到分頁**：`draggedPages()` 會讀取子視窗的拖曳資料，`/api/tabs/copy_pages` 改以 `expected_tab_id` 對應的文件為來源。
+- **重新開啟已關閉分頁**：以 `replace_blank: false` 固定新增分頁，不取代空白檔。
+- **首頁與工具頁**：首頁只放開檔與檔案清單，工具入口只有右側工具列與「工具」頁，不要再加重複捷徑。兩頁以 CSS 隱藏文件工具列與左側面板，「工具」頁在沒有開啟工具時隱藏右側工具列。
+- **手冊截圖**：`capture_manual_screenshots.py` 改設 `XDG_CACHE_HOME`，在 Linux 上也不會混入既有的最近開啟紀錄。
+- **驗證**：完整測試 170 項中 169 項通過，另 1 項（首頁展開左側面板）依新版面調整測試後通過。
+- **待處理**：「組織頁面」中兩份文件的頁面不能互相拖曳。`test_dual_pane_split_live_editing` 的偶發失敗已確認是測試點到先載入的第 2 頁，已改為指定第 1 頁。Windows 實機尚未驗收。
 
 ## v1.0.6 分割檢視按 `＋` 開新分頁與膠囊定位修正
 

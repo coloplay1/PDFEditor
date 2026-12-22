@@ -475,6 +475,11 @@ class DocumentSession:
             self._init_history("新建空白文件", "共 1 頁")
             return self.get_state()
 
+    def is_untouched_blank(self) -> bool:
+        """A new sheet nobody has worked on. Undone work still counts, because it can be redone."""
+        with self._lock:
+            return self.untitled and not self.dirty and len(self.pages) == 1 and len(self._history) <= 1
+
     def insert_blank_page(
         self,
         *,

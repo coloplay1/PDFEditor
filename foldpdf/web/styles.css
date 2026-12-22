@@ -138,6 +138,8 @@ html, body {
 .doc-tabs-strip::-webkit-scrollbar { display: none; }
 .doc-tabs-strip .doc-tab { flex: 1 1 auto; min-width: 116px; padding-inline: 9px; }
 .doc-tabs-strip .doc-tab.active { min-width: min(175px, 100%); }
+/* The title takes the free space, so ✕ always sits at the right edge of the tab. */
+.doc-tabs-strip .doc-tab-title { flex: 1 1 auto; min-width: 0; text-align: left; }
 .doc-tabs-strip .tab-close { flex: none; }
 .tabstrip-left .tab-arrow, .tabstrip-left .tab-search-button {
   flex: none; margin-bottom: 2px; width: 26px; height: 28px; padding: 3px;
@@ -164,6 +166,14 @@ html, body {
 #tab-results button[aria-current=true] { background: var(--accent-soft); color: var(--accent-text); }
 #tab-results span { flex: 1; overflow-wrap: anywhere; }
 #tab-results small, #tab-results p { color: var(--muted); }
+/* Mirrors the paired tab in the tab strip */
+.tab-result-pair {
+  margin: 4px 0;
+  padding: 3px;
+  border: 1px solid var(--brand-primary);
+  border-radius: 9px;
+}
+.tab-result-pair > small { display: block; padding: 3px 9px 2px; font-size: 11px; }
 #tab-results p { text-align: center; }
 @media (max-width: 880px) {
   .tabstrip-right .offline-dot, .tabstrip-right #app-version { display: none; }
@@ -2675,7 +2685,11 @@ body.no-document .actionbar .bar-group:nth-child(2),
 body.no-document .actionbar .bar-group:last-child,
 body.no-document .actionbar .bar-group:first-child > :not(#btn-top-open),
 body:has(#stage-organize.active) .actionbar :is(#btn-rotate-left,#btn-rotate-right,#btn-insert-file,#btn-insert-blank,#btn-zoom-out,#btn-zoom-in,#zoom-select,#btn-fit-page,#btn-fit-width) { display: none; }
-body.no-document:has(#stage-home.active) .actionbar { display: none; }
+/* Home and the tools page show no document, so its toolbar and page panel wait until one is on screen. */
+body:has(#stage-home.active, #stage-tools.active) :is(.actionbar, #left-pane, #btn-toggle-left, #edit-rail) { display: none; }
+/* The tools page is the full tool list. The narrow list beside it returns once a tool is open. */
+body:has(#stage-tools.active) #right-pane:not(.drawer-open),
+body:has(#stage-tools.active):not(:has(#right-pane.drawer-open)) :is(#right-resizer, #btn-toggle-right) { display: none; }
 .org-card.current:not(.selected) { border-color: var(--border-strong); }
 .org-card.selected { box-shadow: inset 0 0 0 1px var(--brand-primary); }
 .org-thumb { padding: 0; cursor: grab; width: 100%; }
@@ -3592,27 +3606,6 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   border-right: 1px solid var(--border);
   overflow-y: auto;
 }
-.home-nav-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 2px 6px 10px;
-  border-bottom: 1px solid var(--border);
-}
-.home-nav-logo {
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-}
-.home-nav-brand strong {
-  display: block;
-  font-size: 14px;
-  color: var(--text);
-  line-height: 1.2;
-}
-.home-nav-brand .muted {
-  font-size: 11px;
-}
 .home-nav-group {
   display: flex;
   flex-direction: column;
@@ -3648,6 +3641,14 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   background: var(--accent-soft);
   color: var(--accent-text);
   font-weight: 600;
+}
+.home-nav-primary {
+  background: var(--brand-secondary);
+  color: var(--brand-white);
+  font-weight: 600;
+}
+.home-nav-primary:hover {
+  background: var(--brand-secondary-hover);
 }
 .home-nav-btn .ico {
   width: 16px;
@@ -3685,54 +3686,6 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   gap: 14px;
   padding: 16px 20px 20px;
   overflow-y: auto;
-}
-.home-tools-strip {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-}
-.home-tools-items {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-}
-.home-tool-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--dur-btn) ease, border-color var(--dur-btn) ease;
-}
-.home-tool-pill:hover {
-  background: var(--surface-hover);
-  border-color: var(--border);
-}
-.home-tool-pill .rail-ico {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-}
-.home-tool-pill .rail-ico .ico {
-  width: 14px;
-  height: 14px;
 }
 .home-recent-card {
   flex: 1 1 auto;
@@ -4937,6 +4890,22 @@ body.is-split-pane.has-pane-tools .workspace { background: var(--surface-subtle)
 .center-stage.split-organize :is(#reader-main-col, #split-divider, #split-right-bar) { display: none; }
 .center-stage.split-organize.left-vacant > #stage-organize,
 .center-stage.split-organize.left-vacant > .split-org-divider { display: none; }
+
+/* The page panel of the document that is not in use */
+#left-pane.panel-idle { display: none; }
+
+/* Loaded but out of sight while another tab is shown */
+.reader-split-body > .split-pane-host.is-parked {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border: 2px solid transparent;
+  overflow: hidden;
+  z-index: -1;
+  visibility: hidden;
+  pointer-events: none;
+}
 
 .split-divider {
   flex: 0 0 8px;
