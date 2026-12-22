@@ -1676,6 +1676,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     if (body.get("revision") != session.revision or not target.pages
                             or body.get("target_revision") != target.revision):
                         raise PDFEngineError("文件已變更，請重新拖曳。")
+                    # Dropped between two pages of a document beside this one. Otherwise the pages go to the end.
+                    place = body.get("at_index")
+                    if place is not None and (type(place) is not int or not 0 <= place <= len(target.pages)):
+                        raise PDFEngineError("請重新選擇要放入的位置。")
                     selected = set(uids)
                     # Preserve source order, including inserted blanks and rotations.
                     indices = [i for i, page in enumerate(session.pages) if page["uid"] in selected]
@@ -1691,16 +1695,20 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         annotated = Path(folder) / "edited.pdf"
                         apply_annotations(output, annotated, edits)
                         output = annotated
-                    first = len(target.pages)
+                    first = len(target.pages) if place is None else place
                     document = target.insert_path(
                         output,
+                        at_index=first,
                         history_label="跨分頁複製頁面",
-                        history_detail=f"新增 {len(indices)} 頁",
+                        history_detail=f"第 {first + 1} 頁起 · 新增 {len(indices)} 頁",
                     )
                     target.private_source |= session.private_source
-                    app._activate_tab(target_id)
+                    if place is None:
+                        app._activate_tab(target_id)
                     return {"document": document, "first": first, "copied": len(indices),
-                            "tabs": app.get_tabs_state(), "active_tab_id": target_id}
+                            "tabs": app.get_tabs_state(),
+                            # Beside each other, both windows keep the document they show.
+                            "active_tab_id": target_id if place is None else body["expected_tab_id"]}
 
         if path == "/api/tabs/empty_slot":
             # A blank split starts without a left document. Open documents stay in their own tabs.

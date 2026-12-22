@@ -421,6 +421,18 @@ def test_cross_tab_copy_is_independent_and_undoable(tmp_path):
         with pytest.raises(HTTPError):
             post(server, "tabs/copy_pages", uids=uids, **dict(kwargs, target_revision=-1))
         assert len(target.pages) == 1 and not target.dirty
+        # At a chosen place the document in use stays the same.
+        for bad in (-1, 2, "0", True):
+            with pytest.raises(HTTPError):
+                post(server, "tabs/copy_pages", uids=uids, at_index=bad, **kwargs)
+        assert len(target.pages) == 1 and not target.dirty
+        old = target.pages[0]["uid"]
+        reply = post(server, "tabs/copy_pages", uids=uids, at_index=0, **kwargs)
+        assert (reply["first"], reply["copied"], reply["active_tab_id"]) == (0, 3, source_id)
+        assert [p["uid"] for p in reply["document"]["pages"]].index(old) == 3 and app.session is source
+        target.undo()
+        assert [p["uid"] for p in target.pages] == [old] and len(source.pages) == 4
+        kwargs["target_revision"] = target.revision
         reply = post(server, "tabs/copy_pages", uids=uids, **kwargs)
         assert reply["active_tab_id"] == target_id
         assert reply["first"] == 1 and reply["copied"] == 3

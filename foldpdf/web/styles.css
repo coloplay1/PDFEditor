@@ -551,7 +551,8 @@ html, body {
 
 .thumb-item:hover { border-color: var(--brand-primary); }
 .thumb-item.active { border-color: var(--brand-primary); background: var(--accent-soft); }
-.thumb-item.drag-over { border-top: 4px solid var(--brand-primary); }
+.thumb-item.drop-before { box-shadow: 0 -5px 0 -1px var(--brand-primary); }
+.thumb-item.drop-after { box-shadow: 0 5px 0 -1px var(--brand-primary); }
 
 .thumb-img-wrap {
   width: 100%;
@@ -804,7 +805,22 @@ html, body {
 
 .org-card:hover { border-color: var(--brand-primary); box-shadow: var(--shadow-sm); }
 .org-card.selected { border-color: var(--brand-primary); background: var(--accent-soft); }
-.org-card.drag-over { border-left: 4px solid var(--brand-primary); }
+/* Where dragged pages will go: a line in the middle of the gap */
+.org-card { position: relative; }
+.org-card.drop-before::before,
+.org-card.drop-after::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--brand-primary);
+  pointer-events: none;
+}
+.org-card.drop-before::before { left: var(--org-line, -12px); }
+.org-card.drop-after::after { right: var(--org-line, -12px); }
+.organize-grid.is-compact { --org-line: -9px; }
 
 .org-thumb {
   background: #FFFFFF;
