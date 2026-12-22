@@ -221,7 +221,7 @@ def test_compression_leaves_black_white_pictures_alone(tmp_path):
 
 
 def _wait(manager: BatchManager, job_id: str) -> dict:
-    for _ in range(300):
+    for _ in range(1200):  # A slow Windows build machine needs more than 15 seconds.
         job = manager.get_job(job_id)
         if job["status"] != "running":
             return job
