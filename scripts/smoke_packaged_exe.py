@@ -164,6 +164,18 @@ def main() -> int:
             assert len(word.inline_shapes) == 2
     print("Packaged editable and layout DOCX exports verified.")
 
+    # Black and white needs OpenCV and fax-compressed images, which are only loaded for this tool.
+    for mode in ("gray", "bw"):
+        for path, body in (("tools/mono", {"mode": mode}), ("doc/undo", {})):
+            req = urllib.request.Request(f"{base}/api/{path}", data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json", "X-FoldPDF-Token": token})
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                result = json.load(resp)
+            if path == "tools/mono":
+                assert result["summary"]["pages"] == 4
+                assert result["summary"]["drawn_pages"] == (4 if mode == "bw" else 0)
+    print("Packaged grayscale and black-and-white conversion verified.")
+
     # Exercise lazy model loading and the embedded character dictionary too.
     from PIL import Image, ImageDraw, ImageFont
     from pathlib import Path

@@ -198,8 +198,12 @@ def build_native_dialogs() -> dict[str, Callable[..., Any]]:
             allow_multiple=True,
         ),
         "open_batch_pdfs": lambda: open_file_dialog(
-            title="選擇要批次處理的 PDF 檔案（可多選）— FoldPDF",
-            filters=[("PDF 檔案 (*.pdf)", "*.pdf"), ("所有檔案 (*.*)", "*.*")],
+            title="選擇要批次處理的 PDF 或圖片（可多選）— FoldPDF",
+            filters=[
+                ("PDF 與圖片", "*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.webp"),
+                ("PDF 檔案 (*.pdf)", "*.pdf"),
+                ("圖片檔案", "*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.webp"),
+            ],
             allow_multiple=True,
         ),
         "open_folder": lambda: open_folder_dialog("選擇資料夾 — FoldPDF"),

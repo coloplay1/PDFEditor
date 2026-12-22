@@ -90,12 +90,15 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **大尺寸頁面**：手動縮放範圍 10–220%，「適合」模式下限 2%（`computeEffectiveZoom()` 的 `fit`），`workspace.py` 的閱讀位置範圍同步放寬。
 - **開檔補上空側**：右側空著時作用分頁改變，`syncTabsFromPayload()` 會記下 `vacantSplit`，`showOpenedDocument()` 再以 `restoreSplitPair()` 把新文件放到右側。`applyDocState()` 會清除記號，避免 `＋` 等其他操作誤用。
 - **分割空側的分頁**：不在分割畫面時，點 `.is-placeholder` 只回到分割；已在分割畫面才開啟選檔。
+- **轉灰階／黑白**：`foldpdf/mono_ops.py`。灰階由 `_GrayRewriter` 改寫內容串流、圖片、漸層、特別色、註解與表單顏色，轉換後逐頁檢查，仍有顏色或明暗差異過大的頁面才以 300 DPI 重畫。黑白一律以 600 DPI 繪製，`_cut_map()` 依色塊內文字的深淺決定底色，避免文字消失，並以 `_text_only()` 在圖片下方保留可搜尋的文字。
+- **拖曳資料夾**：`collectDroppedFiles()` 必須在 drop 事件內同步取得 entry，再逐層讀取。批次大量檔案以每 24 MB 分段上傳。
+- **批次圖片與勾選**：批次項目新增 `kind`，圖片與 `mono` 以外的步驟搭配時先轉成 PDF。前端以 `bState.skipped` 記錄未勾選項目，經 `item_ids` 送出。壓縮會略過 1 位元圖片。
 - **首頁空白分割**：`openBlankSplit()` 先呼叫 `/api/tabs/empty_slot` 取得空的左側，再以 `blank` 開啟分割，不帶入既有分頁。已有配對時改為回到該配對。
 - **恢復各半**：`#btn-split-even`、`#btn-split-even-menu`、`#btn-org-even` 與點兩下分隔線，比例為 50 時隱藏或停用。
 - **縮放**：`setZoom()` 是唯一入口（`in`／`out`／百分比／`fit-*`），`#zoom-control` 由 `syncZoomControl()` 依焦點側同步，非固定比例以 `data-exact` 選項插入選單。右側經 `exec("zoom")` 交給子視窗。曾試過左右各一條拉條，因會擠壓同列的編輯工具，依使用者意見改回上方單一拉條。
 - **未儲存圓點**：`syncEditControls()` 以 `data-tab-id` 找目前文件的 `.dirty-dot`（分割的半邊沒有 `.active`），顏色與 `#status-save.unsaved` 一致。
 - **手冊截圖**：`capture_manual_screenshots.py` 改設 `XDG_CACHE_HOME`，在 Linux 上也不會混入既有的最近開啟紀錄。
-- **驗證**：完整測試 175 項通過（Linux、Chrome）。
+- **驗證**：完整測試 183 項通過（Linux、Chrome）。
 - **待處理**：「組織頁面」中兩份文件的頁面不能互相拖曳。`test_dual_pane_split_live_editing` 的偶發失敗已確認是測試點到先載入的第 2 頁，已改為指定第 1 頁。Windows 實機尚未驗收。
 
 ## v1.0.6 分割檢視按 `＋` 開新分頁與膠囊定位修正

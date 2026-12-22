@@ -8,6 +8,7 @@ or password-locked PDF never aborts the rest of the batch.
 from __future__ import annotations
 
 import base64
+import io
 import re
 import shutil
 import tempfile
@@ -20,14 +21,18 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import pikepdf
+from PIL import Image
 
+from .mono_ops import BW_LEVELS, MONO_MODES, convert_image_to_mono, convert_pdf_to_mono
 from .pdf_engine import (
+    IMAGE_EXTS,
     PDFEngineError,
     PasswordRequiredError,
     apply_header_footer,
     apply_watermark,
     render_batch_preview,
     compress_pdf,
+    image_to_pdf_bytes,
     normalize_page_sizes,
     pdf_to_images,
     protect_pdf,
@@ -38,6 +43,7 @@ BATCH_OPERATIONS: dict[str, dict[str, str]] = {
     "unlock": {"label": "批次解除密碼", "default_suffix": "_解密"},
     "watermark": {"label": "批次加浮水印", "default_suffix": "_浮水印"},
     "header_footer": {"label": "批次加頁碼／頁首頁尾", "default_suffix": "_頁碼"},
+    "mono": {"label": "批次轉灰階／黑白", "default_suffix": "_灰階黑白"},
     "compress": {"label": "批次壓縮最佳化", "default_suffix": "_壓縮"},
     "protect": {"label": "批次密碼保護", "default_suffix": "_加密"},
     "resize": {"label": "批次統一紙張尺寸", "default_suffix": "_統一尺寸"},
@@ -49,6 +55,7 @@ PIPELINE_ORDER: tuple[str, ...] = (
     "resize",
     "watermark",
     "header_footer",
+    "mono",
     "compress",
     "protect",
     "to_images",
@@ -59,6 +66,7 @@ PIPELINE_SHORT_LABELS: dict[str, str] = {
     "resize": "統一尺寸",
     "watermark": "浮水印",
     "header_footer": "頁碼頁首尾",
+    "mono": "灰階／黑白",
     "compress": "壓縮",
     "protect": "密碼保護",
     "to_images": "轉存圖片",
@@ -141,13 +149,19 @@ def _unique_output_dir(target_dir: Path, stem: str, suffix: str) -> Path:
     return fallback
 
 
-def collect_pdfs_from_folder(folder_path: str | Path, *, recursive: bool = False) -> list[Path]:
-    """Scan a folder for .pdf files in natural filename order."""
+def collect_pdfs_from_folder(
+    folder_path: str | Path, *, recursive: bool = False, images: bool = False
+) -> list[Path]:
+    """Scan a folder for PDFs in natural filename order. Pictures join on request, or when there is no PDF."""
     root = Path(folder_path)
     if not root.exists() or not root.is_dir():
         raise PDFEngineError(f"找不到資料夾：{folder_path}")
     iterator = root.rglob("*") if recursive else root.iterdir()
-    found = [p for p in iterator if p.is_file() and p.suffix.lower() == ".pdf"]
+    files = [p for p in iterator if p.is_file()]
+    pictures = [p for p in files if p.suffix.lower() in IMAGE_EXTS]
+    found = [p for p in files if p.suffix.lower() == ".pdf"]
+    if images or not found:
+        found += pictures
     found.sort(key=lambda p: _natural_sort_key(str(p.relative_to(root))))
     return found
 
@@ -178,6 +192,9 @@ def validate_batch_request(operation: str, options: dict[str, Any]) -> None:
         )
         if not any(str(f or "").strip() for f in fields):
             raise PDFEngineError("請至少填寫一項頁首、頁尾或頁碼內容。")
+    elif operation == "mono":
+        if str(options.get("mode") or "gray") not in MONO_MODES or str(options.get("level") or "normal") not in BW_LEVELS:
+            raise PDFEngineError("請選擇轉為灰階或黑白。")
     elif operation == "protect":
         if not str(options.get("user_password") or "") and not str(options.get("owner_password") or ""):
             raise PDFEngineError("請至少設定「開啟密碼」或「權限密碼」。")
@@ -206,6 +223,8 @@ def normalize_batch_steps(
             normalized.append((op, opts))
         if "protect" in seen and "to_images" in seen:
             raise PDFEngineError("「密碼保護」與「轉存圖片」無法同時執行，請擇一勾選。")
+        if "mono" in seen and any(op == "compress" and opts.get("level") == "extreme" for op, opts in normalized):
+            raise PDFEngineError("「極致掃描瘦身」會把頁面重畫成 100 DPI，灰階或黑白的文字會變糊。請改選其他壓縮等級。")
         order_idx = {op: idx for idx, op in enumerate(PIPELINE_ORDER)}
         normalized.sort(key=lambda pair: order_idx.get(pair[0], len(PIPELINE_ORDER)))
         return normalized
@@ -213,6 +232,19 @@ def normalize_batch_steps(
     opts = dict(options or {})
     validate_batch_request(operation, opts)
     return [(operation, opts)]
+
+
+def is_batch_image(path: str | Path) -> bool:
+    return Path(path).suffix.lower() in IMAGE_EXTS
+
+
+def _mono_options(options: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "mode": str(options.get("mode") or "gray"),
+        "level": str(options.get("level") or "normal"),
+        "dots": bool(options.get("dots", False)),
+        "enhance": bool(options.get("enhance", False)),
+    }
 
 
 def process_single_batch_file(
@@ -306,6 +338,27 @@ def process_single_batch_file(
             "input_bytes": input_bytes,
             "output_bytes": out_bytes,
             "detail": f"已加入頁碼／頁首頁尾（{res.get('pages', 0)} 頁）",
+        }
+
+    if operation == "mono":
+        mono = _mono_options(options)
+        label = "灰階" if mono["mode"] == "gray" else "黑白"
+        if is_batch_image(src_path):
+            made = convert_image_to_mono(src_path, scratch_dir / f"mono_{uuid.uuid4().hex[:8]}", **mono)
+            out_path = _unique_output_path(dest_root, display_stem, suffix, made.suffix, source_path=src_path)
+            shutil.move(str(made), str(out_path))
+            detail = f"已轉為{label}圖片"
+        else:
+            out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
+            res = convert_pdf_to_mono(src_path, out_path, **mono)
+            detail = f"已轉為{label}（{res['pages']} 頁）"
+        out_bytes = out_path.stat().st_size
+        return {
+            "output_path": str(out_path),
+            "output_name": out_path.name,
+            "input_bytes": input_bytes,
+            "output_bytes": out_bytes,
+            "detail": f"{detail}，{_fmt_size(input_bytes)} → {_fmt_size(out_bytes)}",
         }
 
     if operation == "compress":
@@ -403,7 +456,22 @@ def process_batch_pipeline_file(
     scratch_dir: Path,
     wm_image_path: Optional[Path] = None,
 ) -> dict[str, Any]:
-    """Execute one or more batch operations sequentially on a single PDF file."""
+    """Execute one or more batch operations sequentially on a single PDF or picture."""
+    if is_batch_image(src_path) and [op for op, _ in steps] != ["mono"]:
+        # Every other operation works on pages, so the picture becomes a PDF first.
+        work = Path(tempfile.mkdtemp(prefix="img_", dir=str(scratch_dir)))
+        try:
+            page = work / "picture.pdf"
+            page.write_bytes(image_to_pdf_bytes(src_path, "fit", quality=93))
+            rest = [step for step in steps if step[0] != "unlock"]
+            if not rest:
+                raise PDFEngineError("圖片沒有密碼保護，不需要解除。")
+            result = process_batch_pipeline_file(
+                page, dest_root, steps=rest, suffix=suffix, display_stem=display_stem,
+                scratch_dir=scratch_dir, wm_image_path=wm_image_path)
+            return {**result, "input_bytes": src_path.stat().st_size}
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
     if len(steps) == 1:
         op, opts = steps[0]
         return process_single_batch_file(
@@ -474,9 +542,30 @@ class BatchManager:
                     "size_bytes": item["size_bytes"],
                     "page_count": item["page_count"],
                     "encrypted": item["encrypted"],
+                    "kind": item["kind"],
                 }
                 for item in self._queue
             ]
+
+    @staticmethod
+    def _probe(path: Path) -> dict[str, Any]:
+        if is_batch_image(path):
+            try:
+                with Image.open(path) as image:
+                    return {"page_count": getattr(image, "n_frames", 1) if image.format == "TIFF" else 1,
+                            "encrypted": False, "kind": "image"}
+            except Exception:
+                return {"page_count": None, "encrypted": False, "kind": "image"}
+        pages, encrypted = _probe_pdf_meta(path)
+        return {"page_count": pages, "encrypted": encrypted, "kind": "pdf"}
+
+    def _picture_page(self, source: Any, name: str) -> io.BytesIO:
+        """Pictures are previewed as one page, through the same renderer as every PDF."""
+        with tempfile.TemporaryDirectory(dir=str(self.work_dir)) as folder:
+            copy = Path(folder) / f"picture{Path(name).suffix.lower()}"
+            with open(copy, "wb") as out:
+                shutil.copyfileobj(source, out)
+            return io.BytesIO(image_to_pdf_bytes(copy, "fit", quality=90))
 
     def preview(self, item_id: str, page: int, *, thumbnail: bool = False, job_id: str = ""):
         """Resolve queue IDs locally. Do not accept arbitrary paths or activate reader tabs."""
@@ -508,9 +597,14 @@ class BatchManager:
             if archive:
                 # PDFium needs random access. Spool only this result, never the whole ZIP.
                 with zipfile.ZipFile(archive) as zf, zf.open(path.name) as src, tempfile.TemporaryFile() as tmp:
+                    if is_batch_image(path):
+                        return render_batch_preview(self._picture_page(src, path.name), page - 1)
                     shutil.copyfileobj(src, tmp)
                     tmp.seek(0)
                     return render_batch_preview(tmp, page - 1)
+            if is_batch_image(path):
+                with open(path, "rb") as picture:
+                    return render_batch_preview(self._picture_page(picture, path.name), page - 1, thumbnail=thumbnail)
             return render_batch_preview(path, page - 1, thumbnail=thumbnail)
         except (OSError, KeyError, zipfile.BadZipFile) as exc:
             raise PDFEngineError("檔案已移動或無法讀取，請重新加入或重新執行批次。") from exc
@@ -521,15 +615,16 @@ class BatchManager:
         *,
         folder: Optional[str | Path] = None,
         recursive: bool = False,
+        images: bool = False,
     ) -> dict[str, Any]:
         candidates: list[Path] = []
         if folder:
-            candidates.extend(collect_pdfs_from_folder(folder, recursive=recursive))
+            candidates.extend(collect_pdfs_from_folder(folder, recursive=recursive, images=images))
         for raw in paths or []:
             p = Path(raw)
             if p.is_dir():
-                candidates.extend(collect_pdfs_from_folder(p, recursive=recursive))
-            elif p.is_file() and p.suffix.lower() == ".pdf":
+                candidates.extend(collect_pdfs_from_folder(p, recursive=recursive, images=images))
+            elif p.is_file() and (p.suffix.lower() == ".pdf" or is_batch_image(p)):
                 candidates.append(p)
 
         added = 0
@@ -544,7 +639,6 @@ class BatchManager:
                 if resolved in existing:
                     skipped_dup += 1
                     continue
-                pages, encrypted = _probe_pdf_meta(p)
                 self._queue.append(
                     {
                         "id": uuid.uuid4().hex[:10],
@@ -553,8 +647,7 @@ class BatchManager:
                         "name": p.name,
                         "source_dir": p.parent.name or str(p.parent),
                         "size_bytes": p.stat().st_size,
-                        "page_count": pages,
-                        "encrypted": encrypted,
+                        **self._probe(p),
                         "uploaded": False,
                     }
                 )
@@ -571,7 +664,8 @@ class BatchManager:
         with self._lock:
             for entry in files:
                 orig_name = Path(str(entry.get("name") or "file.pdf")).name
-                if not orig_name.lower().endswith(".pdf"):
+                extension = Path(orig_name).suffix.lower()
+                if extension != ".pdf" and extension not in IMAGE_EXTS:
                     continue
                 data = entry.get("data")
                 if not isinstance(data, (bytes, bytearray)):
@@ -580,9 +674,8 @@ class BatchManager:
                         continue
                     data = base64.b64decode(b64)
                 uid = uuid.uuid4().hex[:10]
-                stored = self.upload_dir / f"{uid}_{_sanitize_name(Path(orig_name).stem)}.pdf"
+                stored = self.upload_dir / f"{uid}_{_sanitize_name(Path(orig_name).stem)}{extension}"
                 stored.write_bytes(data)
-                pages, encrypted = _probe_pdf_meta(stored)
                 self._queue.append(
                     {
                         "id": uid,
@@ -591,8 +684,7 @@ class BatchManager:
                         "name": orig_name,
                         "source_dir": str(entry.get("source_dir") or "本機檔案"),
                         "size_bytes": len(data),
-                        "page_count": pages,
-                        "encrypted": encrypted,
+                        **self._probe(stored),
                         "uploaded": True,
                     }
                 )
@@ -657,7 +749,7 @@ class BatchManager:
                 want = set(item_ids)
                 selected = [it for it in selected if it["id"] in want]
             if not selected:
-                raise PDFEngineError("批次清單目前是空的，請先加入 PDF 檔案或資料夾。")
+                raise PDFEngineError("批次清單目前是空的，請先加入 PDF、圖片或資料夾。")
 
             job_id = uuid.uuid4().hex[:10]
             eff_suffix = default_suffix if suffix is None else str(suffix).strip()

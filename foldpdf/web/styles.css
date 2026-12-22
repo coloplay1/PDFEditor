@@ -4112,6 +4112,19 @@ body:has(#stage-batch.active) .right-pane.drawer-open:not(.collapsed) { max-widt
   border-bottom: 1px solid var(--border);
 }
 .batch-list-head { font-weight: 600; }
+.batch-check-all { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.batch-list-head .batch-check-all span { font-size: 13px; font-weight: 600; }
+.batch-table .batch-col-check { width: 34px; padding-left: 12px; }
+.batch-col-check input, .batch-check-all input { display: block; accent-color: var(--brand-secondary); width: 16px; height: 16px; margin: 0; cursor: pointer; }
+.batch-table tr.is-unchecked .batch-file-select { opacity: .55; }
+.mono-choice { display: grid; gap: 6px; margin-bottom: 10px; }
+.mono-choice label {
+  display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+}
+.mono-choice label:has(input:checked) { border-color: var(--brand-primary); background: var(--accent-soft); }
+.mono-choice input { margin: 3px 0 0; }
+.mono-choice span { display: grid; gap: 2px; }
 .batch-list-head span { font-size: 11px; font-weight: 400; }
 #batch-file-scroll { overflow: auto; flex: 1; }
 .batch-table { width: 100%; table-layout: fixed; border-collapse: collapse; }

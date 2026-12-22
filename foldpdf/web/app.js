@@ -102,6 +102,7 @@
     watermark: "浮水印",
     "header-footer": "頁碼與頁首頁尾",
     compress: "壓縮最佳化",
+    mono: "轉灰階／黑白",
     "to-images": "轉存為圖片",
     security: "保護與解密",
     settings: "設定與右鍵整合",
@@ -563,7 +564,7 @@
 
   // Tools that read or change one document. Merge, batch, compare and settings always belong to the main window.
   const DOCUMENT_TOOLS = new Set(["annotate", "history", "forms", "redact", "ocr", "split", "crop-resize", "watermark",
-    "header-footer", "compress", "to-images", "security"]);
+    "header-footer", "compress", "mono", "to-images", "security"]);
 
   // In split view the right document runs tools in its own window, which has the complete panel.
   // Its panel takes the exact place of the main one, so every tool works without a second implementation.
@@ -676,6 +677,11 @@
     if (render && state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
     }
+  }
+
+  function openMonoBatch() {
+    openRightDrawer("batch");
+    batchCenter?.enable("mono");
   }
 
   function isCloseConfirmDisabled() {
@@ -3022,6 +3028,18 @@
     applyMergeQueue(res.merge_queue);
   }
 
+  const MERGEABLE = /\.(pdf|png|jpe?g|bmp|tiff?|webp|docx?|xlsx?|pptx?)$/i;
+  async function dropIntoMergeQueue(transfer) {
+    try {
+      const { files, fromFolder } = await window.collectDroppedFiles(transfer);
+      const usable = fromFolder ? files.filter((f) => MERGEABLE.test(f.name)) : files;
+      if (!usable.length) return toast("這個資料夾沒有可以合併的檔案。", "info");
+      await uploadFilesToMergeQueue(usable);
+    } catch {
+      toast("無法讀取拖曳的資料夾，請改用合併面板的「＋ 加資料夾」。", "error");
+    }
+  }
+
   async function uploadFilesToMergeQueue(fileList) {
     const files = [...fileList];
     if (!files.length) return;
@@ -4608,6 +4626,10 @@
       closeRightTools() {
         endToolMode(state.rightTools, null);
         closeRightTools();
+      },
+      openMonoBatch() {
+        setSplitFocus("left");
+        openMonoBatch();
       },
       openMainDrawer(name) {
         setSplitFocus("left");
@@ -6386,11 +6408,12 @@
       if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
       if (state.centerView === "batch") {
-        batchCenter?.uploadFiles(ev.dataTransfer.files);
+        batchCenter?.dropFiles(ev.dataTransfer);
         return;
       }
-      if (isInsideMergeDrop(ev.target)) {
-        uploadFilesToMergeQueue(ev.dataTransfer.files);
+      const hasFolder = [...ev.dataTransfer.items].some((item) => item.webkitGetAsEntry?.()?.isDirectory);
+      if (hasFolder || isInsideMergeDrop(ev.target)) {
+        dropIntoMergeQueue(ev.dataTransfer);
         return;
       }
       if (droppedInBlankSplit && ev.dataTransfer.files.length === 2) {
@@ -6460,7 +6483,7 @@
       ev.preventDefault();
       ev.stopPropagation();
       stage.classList.remove("drag-active");
-      if (ev.dataTransfer.files && ev.dataTransfer.files.length) uploadFilesToMergeQueue(ev.dataTransfer.files);
+      if (ev.dataTransfer.files && ev.dataTransfer.files.length) dropIntoMergeQueue(ev.dataTransfer);
     });
     $("btn-merge-sort-name").addEventListener("click", async () => {
       state.mergeSortReverse = !state.mergeSortReverse;
@@ -7012,6 +7035,39 @@
             toast(e.message, "error");
           }
         });
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        setLoading(false);
+      }
+    });
+
+    // Grayscale / black and white. The original stays one undo step away.
+    for (const radio of document.querySelectorAll('input[name="mono-mode"]')) {
+      radio.addEventListener("change", () => {
+        $("mono-gray-options").classList.toggle("hidden", radio.value !== "gray");
+        $("mono-bw-options").classList.toggle("hidden", radio.value !== "bw");
+      });
+    }
+    $("btn-mono-batch").addEventListener("click", () => {
+      const host = IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost : { openMonoBatch };
+      host.openMonoBatch();
+    });
+    $("btn-run-mono").addEventListener("click", async () => {
+      if (!state.doc.has_document) return toast("請先開啟 PDF。");
+      const mode = document.querySelector('input[name="mono-mode"]:checked').value;
+      const label = mode === "gray" ? "灰階" : "黑白";
+      setLoading(true, `正在轉為${label}（共 ${state.doc.page_count} 頁）…`);
+      try {
+        const res = await apiPost("/api/tools/mono", {
+          mode, level: $("mono-level").value, dots: $("mono-dots").checked, enhance: $("mono-enhance").checked,
+        });
+        applyDocState(res.document, { animateOpen: true, switchToReader: true });
+        const size = `${formatBytes(res.summary.original_bytes)} → ${formatBytes(res.summary.size_bytes)}`;
+        showPreviewBanner(`已轉為${label}（${size}），可按 Ctrl+Z 復原。`, "save", `已轉為${label}`);
+        $("mono-result-box").innerHTML = `<div><strong>目前預覽：${label}</strong>（${size}）</div>` +
+          '<div class="muted" style="margin-top:4px;">想換另一種效果，請先復原再轉換，結果會比較準確。</div>';
+        $("mono-result-box").classList.remove("hidden");
       } catch (err) {
         toast(err.message, "error");
       } finally {

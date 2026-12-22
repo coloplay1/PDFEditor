@@ -44,6 +44,7 @@ from .ipc import get_runtime_dir
 from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
 from .batch_ops import BATCH_OPERATIONS, BatchManager
+from .mono_ops import convert_pdf_to_mono
 from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
     PAPER_SIZES_PT,
@@ -1388,6 +1389,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             res = self.app_state.batch_manager.add_paths(
                 folder=f_path,
                 recursive=bool(body.get("recursive", False)),
+                images=bool(body.get("images", False)),
             )
             return {"cancelled": False, "folder": str(f_path), **res}
 
@@ -1406,6 +1408,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 paths=body.get("paths") or [],
                 folder=body.get("folder") or None,
                 recursive=bool(body.get("recursive", False)),
+                images=bool(body.get("images", False)),
             )
 
         if path == "/api/batch/queue/upload":
@@ -2300,6 +2303,30 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     history_label="壓縮最佳化",
                     history_detail=cmp_detail,
                 )
+            return res
+
+        if path == "/api/tools/mono":
+            out_tmp = self.app_state.export_dir / f"mono_{uuid.uuid4().hex[:10]}.pdf"
+            mode = str(body.get("mode") or "gray")
+            summary = convert_pdf_to_mono(
+                snap,
+                out_tmp,
+                mode=mode,
+                level=str(body.get("level") or "normal"),
+                dots=bool(body.get("dots", False)),
+                enhance=bool(body.get("enhance", False)),
+            )
+            label = "灰階" if mode == "gray" else "黑白"
+            res = self._save_or_download(
+                out_tmp, f"{Path(session.doc_name or 'document').stem}_{label}.pdf",
+                target_path=None, use_native_save_dialog=False)
+            res["summary"] = {**summary, "original_bytes": Path(snap).stat().st_size}
+            res["document"] = session.replace_with_pdf(
+                out_tmp,
+                display_name=session.doc_name or "document.pdf",
+                history_label=f"轉為{label}",
+                history_detail=f"共 {summary['pages']} 頁",
+            )
             return res
 
         if path == "/api/tools/protect":

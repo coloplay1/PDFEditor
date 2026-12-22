@@ -603,7 +603,7 @@
         <a class="toc-sub" href="#ch4-redact">永久塗黑 vs 改字遮蓋</a>
         <a class="toc-sub" href="#ch4-pii">一鍵清除個資與加密</a>
         <a class="toc-link" href="#ch5"><span class="toc-num">5</span>批次處理與進階神器</a>
-        <a class="toc-sub" href="#ch5-batch">7 步驟批次串接與範本</a>
+        <a class="toc-sub" href="#ch5-batch">8 步驟批次串接與範本</a>
         <a class="toc-sub" href="#ch5-compare">並排比對、OCR 與 Word</a>
         <a class="toc-link" href="#ch6"><span class="toc-num">6</span>快捷鍵、維護與 FAQ</a>
         <a class="toc-sub" href="#ch6-maintenance">進階效能與暫存清理</a>
@@ -644,7 +644,7 @@
         </div>
         <div class="quick-card">
           <h3>重度辦公全工具整合</h3>
-          <p>內建 7 步驟批次處理＋常用範本、兩份 PDF 差異比對、掃描檔離線繁中 OCR、永久塗黑與個資清除。</p>
+          <p>內建 8 步驟批次處理＋常用範本、兩份 PDF 差異比對、掃描檔離線繁中 OCR、永久塗黑與個資清除。</p>
         </div>
       </section>
 
@@ -849,14 +849,14 @@
         </div>
 
         <figure class="figure-card">
-          <img src="{{IMG:05-batch-center}}" alt="FoldPDF 多檔批次處理中心 7 步驟手風琴與常用範本" />
+          <img src="{{IMG:05-batch-center}}" alt="FoldPDF 多檔批次處理中心 8 步驟手風琴與常用範本" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 5-1：多檔批次處理中心（7 步驟依序串接 ＋ 即時疊加預覽 ＋ 常用範本）</div>
+            <div class="figure-title">圖 5-1：多檔批次處理中心（8 步驟依序串接 ＋ 即時疊加預覽 ＋ 常用範本）</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>批次檔案清單</strong>：一次加入多個 PDF 或整個資料夾（支援包含子資料夾與拖曳加入）；點選任一檔案可即時切換中央預覽。</span></li>
+              <li><span class="num-dot">1</span><span><strong>批次檔案清單</strong>：一次加入多個 PDF、圖片或整個資料夾（支援包含子資料夾與拖曳加入）。只處理勾選的檔案，上方可全選或取消全選；點選任一檔案可即時切換中央預覽。</span></li>
               <li><span class="num-dot">2</span><span><strong>中央即時預覽與成品檢查</strong>：直接於預覽畫面拖曳調整文字／圖片浮水印位置，處理完成後可切至「成品」逐頁檢視實際輸出結果。</span></li>
               <li><span class="num-dot">3</span><span><strong>批次常用範本</strong>：將常用的多步驟設定與公司 Logo 圖片存成範本（最多 20 組），下次一鍵套用；<strong>基於資安考量永不儲存密碼</strong>。</span></li>
-              <li><span class="num-dot">4</span><span><strong>7 步驟手風琴勾選清單</strong>：依序自動串接（解除密碼 → 統一尺寸 → 浮水印 → 頁碼 → 壓縮 → 加密／轉圖片），其他已勾選項目自動收合並顯示單行摘要。</span></li>
+              <li><span class="num-dot">4</span><span><strong>8 步驟手風琴勾選清單</strong>：依序自動串接（解除密碼 → 統一尺寸 → 浮水印 → 頁碼 → 灰階／黑白 → 壓縮 → 加密／轉圖片），其他已勾選項目自動收合並顯示單行摘要。</span></li>
             </ul>
           </figcaption>
         </figure>
@@ -864,10 +864,18 @@
         <h3 id="ch5-batch">5.1 實戰範例：一次處理整包客戶報價單並存為範本</h3>
         <ol class="steps">
           <li>點右側「批次處理中心」（或「檔案 → 多檔批次處理中心…」），按「＋ 選擇資料夾」匯入整包 PDF（包含加密檔案也完全沒問題）。</li>
-          <li>依需求勾選多個步驟（例如：先勾<strong>「1 解除密碼」</strong>填入開啟密碼 → 再勾<strong>「2 統一紙張尺寸（A4）」</strong> → 勾<strong>「3 浮水印」</strong>填入文字或選擇公司 Logo → 勾<strong>「5 壓縮最佳化（辦公均衡）」</strong>）。圖片浮水印採頁面短邊等比例計算，直向與橫向頁面皆維持一致大小。</li>
+          <li>依需求勾選多個步驟（例如：先勾<strong>「1 解除密碼」</strong>填入開啟密碼 → 再勾<strong>「2 統一紙張尺寸（A4）」</strong> → 勾<strong>「3 浮水印」</strong>填入文字或選擇公司 Logo → 勾<strong>「6 壓縮最佳化（辦公均衡）」</strong>）。圖片浮水印採頁面短邊等比例計算，直向與橫向頁面皆維持一致大小。</li>
           <li>點上方「存範本」命名為「公司報價單對外流程」保存；下次只需選擇範本按「套用」即可瞬間還原全部步驟（密碼欄位會自動留空，保障資安）。</li>
           <li>選擇「指定輸出資料夾…」或維持預設打包為單一 ZIP，按<strong>「開始批次串接」</strong>；單檔異常會自動隔離不中斷其他檔案，完成後可直接按「成品」檢視解密與套用後的真實輸出頁面。</li>
         </ol>
+
+        <h3 id="ch5-mono">轉灰階／黑白（文字保持清晰）</h3>
+        <p>右側工具列的<strong>「轉灰階／黑白」</strong>可轉換目前的文件，並可復原。要一次處理多份 PDF 或圖片，請按面板下方的「一次轉換多份 PDF 或圖片…」。</p>
+        <ul>
+          <li><strong>灰階</strong>：保留向量文字與原始圖片解析度，放大仍然清晰。掃描檔可勾選「加深文字、去除掃描底色」。</li>
+          <li><strong>黑白</strong>：以 600 DPI 轉為純黑純白，仍可搜尋與複製文字，適合送印、傳真與掃描文件。表單與註解會併入頁面。</li>
+          <li>「壓縮最佳化」裡的灰階以縮小檔案為主，畫面會較不清晰。</li>
+        </ul>
 
         <div class="callout callout-safe">
           <strong class="callout-title">✅ 絕不覆蓋原檔保證</strong>

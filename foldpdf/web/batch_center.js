@@ -1,8 +1,40 @@
 /* FoldPDF Multi-File & Folder Batch Processing Center */
+
+// A dropped folder arrives as one nameless item. Its files have to be collected from the entries,
+// which are only available while the drop event itself is being handled.
+window.collectDroppedFiles = async function (transfer, { recursive = false } = {}) {
+  const plain = [...(transfer.files || [])];
+  const entries = [...(transfer.items || [])].filter((item) => item.kind === "file")
+    .map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
+  if (!entries.some((entry) => entry.isDirectory)) return { files: plain, fromFolder: false, deeper: false };
+  const files = [];
+  let deeper = false;
+  const byName = (a, b) => a.name.localeCompare(b.name, "zh-Hant", { numeric: true });
+  const open = async (entry, folder) => {
+    if (entry.isFile) {
+      const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+      file.droppedFrom = folder;
+      files.push(file);
+      return;
+    }
+    const reader = entry.createReader(), found = [];
+    for (;;) {
+      const part = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!part.length) break;
+      found.push(...part);
+    }
+    for (const child of found.sort(byName)) {
+      if (child.isFile || recursive) await open(child, entry.name);
+      else deeper = true;
+    }
+  };
+  for (const entry of entries) await open(entry, "");
+  return { files, fromFolder: true, deeper };
+};
 window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer }) {
   const $ = (id) => document.getElementById(id);
 
-  const PIPELINE_ORDER = ["unlock", "resize", "watermark", "header_footer", "compress", "protect", "to_images"];
+  const PIPELINE_ORDER = ["unlock", "resize", "watermark", "header_footer", "mono", "compress", "protect", "to_images"];
 
   const OP_SUFFIX = {
     unlock: "_解密",
@@ -14,11 +46,15 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     to_images: "_圖片",
   };
 
+  const monoMode = () => document.querySelector('input[name="batch-mono-mode"]:checked')?.value || "gray";
+  const suffixFor = (op) => (op === "mono" ? (monoMode() === "gray" ? "_灰階" : "_黑白") : OP_SUFFIX[op]);
+
   const OP_SHORT = {
     unlock: "解除密碼",
     resize: "統一尺寸",
     watermark: "浮水印",
     header_footer: "頁碼頁首尾",
+    mono: "灰階／黑白",
     compress: "壓縮",
     protect: "密碼保護",
     to_images: "轉存圖片",
@@ -47,6 +83,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
   const bState = {
     queue: [],
+    skipped: new Set(),
     job: null,
     pollTimer: null,
     enabledOps: new Set(),
@@ -62,6 +99,13 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     presets: [],
     bound: false,
   };
+
+  const isBatchFile = (name) => /\.(pdf|png|jpe?g|bmp|tiff?|webp)$/i.test(name);
+
+  // New files take part by default. Only what someone unchecked is left out.
+  function chosenItems() {
+    return bState.queue.filter((item) => !bState.skipped.has(item.id));
+  }
 
   function getEnabledOperations() {
     return PIPELINE_ORDER.filter((op) => bState.enabledOps.has(op));
@@ -112,22 +156,31 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       } else {
         const totalBytes = bState.queue.reduce((acc, it) => acc + (Number(it.size_bytes) || 0), 0);
         const totalPages = bState.queue.reduce((acc, it) => acc + (Number(it.page_count) || 0), 0);
-        meta.textContent = `共 ${bState.queue.length} 份 PDF · 約 ${totalPages} 頁 · ${fmtSize(totalBytes)}`;
+        meta.textContent = `共 ${bState.queue.length} 份檔案 · 約 ${totalPages} 頁 · ${fmtSize(totalBytes)}`;
       }
     }
+    const chosen = chosenItems().length;
+    const all = $("batch-check-all");
+    all.checked = chosen > 0 && chosen === bState.queue.length;
+    all.indeterminate = chosen > 0 && chosen < bState.queue.length;
+    all.disabled = bState.job?.status === "running" || !bState.queue.length;
+    $("batch-check-label").textContent = all.checked ? "取消全選" : "全選";
+    $("batch-check-count").textContent = bState.queue.length ? `已勾選 ${chosen} / ${bState.queue.length}` : "";
     const runBtn = $("btn-batch-run");
     if (runBtn) {
       const running = bState.job?.status === "running";
       const ops = getEnabledOperations();
-      runBtn.disabled = running || bState.queue.length === 0 || ops.length === 0;
+      runBtn.disabled = running || chosen === 0 || ops.length === 0;
       if (running) {
         runBtn.textContent = `批次處理中（${bState.job.completed} / ${bState.job.total}）…`;
+      } else if (bState.queue.length && !chosen) {
+        runBtn.textContent = "請先勾選要處理的檔案";
       } else if (ops.length === 0) {
         runBtn.textContent = "請先勾選至少一項批次作業";
       } else if (ops.length >= 2) {
-        runBtn.textContent = `開始批次串接（${ops.length} 項 · 共 ${bState.queue.length} 份）`;
+        runBtn.textContent = `開始批次串接（${ops.length} 項 · 共 ${chosen} 份）`;
       } else {
-        runBtn.textContent = `開始批次處理（共 ${bState.queue.length} 份）`;
+        runBtn.textContent = `開始批次處理（共 ${chosen} 份）`;
       }
     }
     const clearBtn = $("btn-batch-clear-queue");
@@ -173,6 +226,17 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       if (rebuild) {
         const tr = tbody.insertRow();
         tr.dataset.id = item.id;
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.setAttribute("aria-label", "處理 " + item.name);
+        check.onchange = () => {
+          if (check.checked) bState.skipped.delete(item.id);
+          else bState.skipped.add(item.id);
+          renderTable();
+        };
+        const checkCell = tr.insertCell();
+        checkCell.className = "batch-col-check";
+        checkCell.append(check);
         const choose = document.createElement("button");
         choose.type = "button";
         choose.className = "batch-file-select";
@@ -188,9 +252,9 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
           img.dataset.id = item.id;
           thumb.append(img);
           preview.thumbnails.observe(img);
-        } else thumb.textContent = item.encrypted ? "加密" : "PDF";
+        } else thumb.textContent = item.encrypted ? "加密" : item.kind === "image" ? "圖片" : "PDF";
         choose.querySelector(".batch-file-title").textContent = item.name;
-        choose.querySelector("small").textContent = (item.page_count ? item.page_count + " 頁" :
+        choose.querySelector("small").textContent = (item.kind === "image" && item.page_count === 1 ? "圖片" : item.page_count ? item.page_count + " 頁" :
           item.encrypted ? "受密碼保護" : "無法讀取") + " · " + fmtSize(item.size_bytes);
         tr.insertCell().append(choose);
         const action = tr.insertCell();
@@ -205,6 +269,10 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         action.append(remove);
       }
       const row = tbody.rows[idx];
+      const taken = !bState.skipped.has(item.id);
+      row.classList.toggle("is-unchecked", !taken);
+      row.querySelector(".batch-col-check input").checked = taken;
+      row.querySelector(".batch-col-check input").disabled = isRunning;
       const pill = row.querySelector(".batch-status-pill");
       pill.className = `batch-status-pill is-${status}`;
       pill.textContent = statusLabel;
@@ -249,7 +317,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     } else {
       if (titleEl) titleEl.textContent = `${job.operation_label} 完成！`;
       let extra = "";
-      const hasCompress = job.operation === "compress" || (Array.isArray(job.operations) && job.operations.includes("compress"));
+      const hasCompress = ["compress", "mono"].some((name) => job.operation === name || job.operations?.includes(name));
       if (hasCompress && job.total_input_bytes > 0 && job.total_output_bytes > 0) {
         const saved = job.total_input_bytes - job.total_output_bytes;
         const pct = ((saved / job.total_input_bytes) * 100).toFixed(1);
@@ -288,6 +356,20 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     }
   }
 
+  function fillMono({ mode = "gray", level = "normal", dots = false, enhance = false }) {
+    const wanted = mode === "bw" ? "bw" : "gray";
+    document.querySelector(`input[name="batch-mono-mode"][value="${wanted}"]`).checked = true;
+    $("batch-mono-level").value = ["light", "normal", "dark"].includes(level) ? level : "normal";
+    $("batch-mono-dots").checked = Boolean(dots);
+    $("batch-mono-enhance").checked = Boolean(enhance);
+    syncMonoFields();
+  }
+
+  function syncMonoFields() {
+    $("batch-mono-gray-options").classList.toggle("hidden", monoMode() !== "gray");
+    $("batch-mono-bw-options").classList.toggle("hidden", monoMode() !== "bw");
+  }
+
   function resetOperationFields(op) {
     if (op === "unlock") {
       if ($("batch-unlock-pw")) $("batch-unlock-pw").value = "";
@@ -302,6 +384,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       if ($("batch-hf-size")) $("batch-hf-size").value = "10";
       if ($("batch-hf-margin")) $("batch-hf-margin").value = "28";
       if ($("batch-hf-color")) $("batch-hf-color").value = "#202124";
+    } else if (op === "mono") {
+      fillMono({});
     } else if (op === "compress") {
       if ($("batch-cmp-level")) $("batch-cmp-level").value = "balanced";
     } else if (op === "protect") {
@@ -357,6 +441,10 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       const fields = [opts.header_left, opts.header_center, opts.header_right, opts.footer_left, opts.footer_center, opts.footer_right];
       const first = fields.find((f) => String(f || "").trim());
       return first ? { text: clipText(first, 10), incomplete: false } : { text: "尚未填寫", incomplete: true };
+    }
+    if (op === "mono") {
+      if (opts.mode === "gray") return { text: opts.enhance ? "灰階 · 加深文字" : "灰階", incomplete: false };
+      return { text: opts.dots ? "黑白 · 網點" : "黑白", incomplete: false };
     }
     if (op === "compress") {
       return { text: CMP_SHORT[opts.level] || "辦公均衡", incomplete: false };
@@ -414,7 +502,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
     const suffixInp = $("batch-suffix");
     if (suffixInp && !bState.suffixTouched) {
-      if (ops.length === 1) suffixInp.value = OP_SUFFIX[ops[0]] || "_已處理";
+      if (ops.length === 1) suffixInp.value = suffixFor(ops[0]) || "_已處理";
       else if (ops.length >= 2) suffixInp.value = "_批次處理";
       else suffixInp.value = "_已處理";
     }
@@ -493,29 +581,57 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     }
   }
 
+  async function dropFiles(transfer) {
+    const recursive = Boolean($("chk-batch-recursive")?.checked);
+    try {
+      const { files, fromFolder, deeper } = await window.collectDroppedFiles(transfer, { recursive });
+      if (fromFolder && !files.some((f) => isBatchFile(f.name))) {
+        toast(deeper ? "這個資料夾的第一層沒有 PDF 或圖片。要加入子資料夾的檔案，請先勾選「包含子資料夾」再拖曳。"
+          : "這個資料夾沒有 PDF 或圖片。", "info");
+        return;
+      }
+      await uploadFiles(files);
+    } catch {
+      toast("無法讀取拖曳的資料夾，請改用「＋ 選擇資料夾」。", "error");
+    }
+  }
+
   async function uploadFiles(fileList) {
-    const pdfFiles = Array.from(fileList || []).filter((f) => f && f.name.toLowerCase().endsWith(".pdf"));
+    const accepted = Array.from(fileList || []).filter((f) => f && isBatchFile(f.name));
+    // A chosen folder adds its pictures on request, or when it holds nothing else.
+    const fromFolder = accepted.some((f) => f.webkitRelativePath || f.droppedFrom);
+    const pdfOnly = accepted.filter((f) => /\.pdf$/i.test(f.name));
+    const pdfFiles = fromFolder && pdfOnly.length && !$("chk-batch-images").checked ? pdfOnly : accepted;
     if (!pdfFiles.length) {
-      toast("批次處理中心目前僅接受 PDF 檔案。", "error");
+      toast("批次處理支援 PDF 與圖片（PNG、JPG、TIFF、BMP、WebP）。", "error");
       return;
     }
     try {
-      const payload = [];
+      let payload = [], bytes = 0, added = 0;
+      // Large folders are sent in parts, so they never have to fit into one request.
+      const send = async () => {
+        const res = await apiPost("/api/batch/queue/upload", { files: payload });
+        bState.queue = res.queue || [];
+        added += res.added;
+        payload = [];
+        bytes = 0;
+        if (bState.job && bState.job.status !== "running") bState.job = null;
+        renderTable();
+        renderJobProgress();
+      };
       for (const f of pdfFiles) {
+        if (payload.length && bytes + f.size > 24 * 1024 * 1024) await send();
+        bytes += f.size;
         const rel = f.webkitRelativePath || "";
-        const sourceDir = rel && rel.includes("/") ? rel.split("/")[0] : "本機檔案";
+        const sourceDir = f.droppedFrom || (rel && rel.includes("/") ? rel.split("/")[0] : "本機檔案");
         payload.push({
           name: f.name,
           source_dir: sourceDir,
           base64: await fileToBase64(f),
         });
       }
-      const res = await apiPost("/api/batch/queue/upload", { files: payload });
-      bState.queue = res.queue || [];
-      if (bState.job && bState.job.status !== "running") bState.job = null;
-      renderTable();
-      renderJobProgress();
-      toast(`已加入 ${res.added} 份 PDF 至批次處理清單。`, "success");
+      await send();
+      toast(`已加入 ${added} 份檔案至批次處理清單。`, "success");
     } catch (err) {
       toast(err.message, "error");
     }
@@ -588,6 +704,14 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         font_size: Number($("batch-hf-size")?.value || 10),
         margin_pt: Number($("batch-hf-margin")?.value || 28),
         color: $("batch-hf-color")?.value || "#202124",
+      };
+    }
+    if (op === "mono") {
+      return {
+        mode: monoMode(),
+        level: $("batch-mono-level").value,
+        dots: $("batch-mono-dots").checked,
+        enhance: $("batch-mono-enhance").checked,
       };
     }
     if (op === "compress") {
@@ -716,6 +840,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         if ($("batch-hf-size") && opts.font_size !== undefined) $("batch-hf-size").value = String(opts.font_size);
         if ($("batch-hf-margin") && opts.margin_pt !== undefined) $("batch-hf-margin").value = String(opts.margin_pt);
         if ($("batch-hf-color") && opts.color) $("batch-hf-color").value = String(opts.color);
+      } else if (op === "mono") {
+        fillMono(opts);
       } else if (op === "compress") {
         if ($("batch-cmp-level") && opts.level) $("batch-cmp-level").value = String(opts.level);
       } else if (op === "protect") {
@@ -829,7 +955,12 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
   async function runBatchJob() {
     if (!bState.queue.length) {
-      toast("請先加入要處理的 PDF 檔案或資料夾。", "error");
+      toast("請先加入要處理的 PDF、圖片或資料夾。", "error");
+      return;
+    }
+    const itemIds = chosenItems().map((item) => item.id);
+    if (!itemIds.length) {
+      toast("請先勾選要處理的檔案。", "error");
       return;
     }
     const ops = getEnabledOperations();
@@ -842,12 +973,14 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         ? {
             operation: ops[0],
             options: collectOperationOptions(ops[0]),
+            item_ids: itemIds,
             output_dir: bState.outputDir,
             suffix: $("batch-suffix")?.value ?? "",
           }
         : {
             operation: "pipeline",
             steps: ops.map((op) => ({ operation: op, options: collectOperationOptions(op) })),
+            item_ids: itemIds,
             output_dir: bState.outputDir,
             suffix: $("batch-suffix")?.value ?? "",
           };
@@ -874,7 +1007,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
           if (bState.job && bState.job.status !== "running") bState.job = null;
           renderTable();
           renderJobProgress();
-          toast(res.added ? `已加入 ${res.added} 份 PDF。` : "所選檔案皆已在清單中。", res.added ? "success" : "info");
+          toast(res.added ? `已加入 ${res.added} 份檔案。` : "所選檔案皆已在清單中。", res.added ? "success" : "info");
         } catch (err) {
           toast(err.message, "error");
         }
@@ -888,14 +1021,14 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       const recursive = Boolean($("chk-batch-recursive")?.checked);
       if (BOOT.hasNativeDialogs) {
         try {
-          const res = await apiPost("/api/dialogs/pick_batch_folder", { recursive });
+          const res = await apiPost("/api/dialogs/pick_batch_folder", { recursive, images: $("chk-batch-images").checked });
           if (res.cancelled) return;
           bState.queue = res.queue || [];
           if (bState.job && bState.job.status !== "running") bState.job = null;
           renderTable();
           renderJobProgress();
           toast(
-            res.added ? `已從資料夾掃描並加入 ${res.added} 份 PDF。` : "此資料夾中找不到新的 PDF 檔案。",
+            res.added ? `已從資料夾掃描並加入 ${res.added} 份檔案。` : "此資料夾中找不到新的 PDF 或圖片。",
             res.added ? "success" : "info",
           );
         } catch (err) {
@@ -915,6 +1048,10 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     });
 
     $("btn-batch-clear-queue")?.addEventListener("click", clearQueue);
+    $("batch-check-all").addEventListener("change", (ev) => {
+      bState.skipped = new Set(ev.target.checked ? [] : bState.queue.map((item) => item.id));
+      renderTable();
+    });
     $("btn-batch-exit")?.addEventListener("click", () => openRightDrawer(null));
 
     // Dropzone inside Batch Center
@@ -935,7 +1072,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         });
       });
       dz.addEventListener("drop", (ev) => {
-        if (ev.dataTransfer?.files?.length) uploadFiles(ev.dataTransfer.files);
+        if (ev.dataTransfer?.files?.length) dropFiles(ev.dataTransfer);
       });
     }
 
@@ -958,7 +1095,9 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         return;
       }
       if (ev.target.closest(".batch-op-panel")) {
+        syncMonoFields();
         syncAccordionUI();
+        if (ev.target.closest('[data-batch-op="mono"]')) preview.update();
       }
     });
     listEl?.addEventListener("input", (ev) => {
@@ -1182,6 +1321,13 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       loadPresets();
     },
     uploadFiles,
+    dropFiles,
     refreshQueue,
+    enable(op) {
+      enableOperationWithGuard(op);
+      bState.expandedOp = op;
+      syncAccordionUI();
+      preview.update();
+    },
   };
 };

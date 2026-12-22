@@ -412,6 +412,10 @@
                 <span class="quick-card-head"><span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg></span><strong>壓縮最佳化</strong></span>
                 <span class="quick-card-desc">五種方案與詳細自訂：DPI、畫質滑桿、灰階、清中繼資料與強力重壓</span>
               </button>
+              <button class="quick-card" data-open-drawer="mono">
+                <span class="quick-card-head"><span class="rail-ico ri-slate"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></span><strong>轉灰階／黑白</strong></span>
+                <span class="quick-card-desc">文字與線條保持清晰，可去除掃描底色，也能批次轉換 PDF 與圖片</span>
+              </button>
               <button class="quick-card" data-open-drawer="to-images">
                 <span class="quick-card-head"><span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span><strong>轉存為圖片</strong></span>
                 <span class="quick-card-desc">輸出 150–300 DPI 高畫質 PNG / JPG 圖片壓縮包</span>
@@ -655,9 +659,10 @@
               <span class="muted" id="batch-stage-meta">尚未加入檔案</span>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn btn-primary btn-xs" id="btn-batch-add-files">＋ 選擇多個 PDF</button>
+              <button type="button" class="btn btn-primary btn-xs" id="btn-batch-add-files">＋ 選擇 PDF 或圖片</button>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-add-folder">＋ 選擇資料夾</button>
               <label class="check-row" style="margin:0; font-size:12px;"><input type="checkbox" id="chk-batch-recursive" /> 包含子資料夾</label>
+              <label class="check-row" style="margin:0; font-size:12px;" title="選擇資料夾時一併加入 PNG、JPG、TIFF、BMP、WebP"><input type="checkbox" id="chk-batch-images" /> 包含圖片</label>
               <button type="button" class="btn btn-ghost btn-xs" id="btn-batch-clear-queue" disabled>清空清單</button>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-batch-exit">結束批次</button>
             </div>
@@ -686,11 +691,14 @@
             <div class="batch-dropzone" id="batch-dropzone">
               <div class="batch-empty-state" id="batch-empty-state">
                 <svg class="ico" style="width:36px;height:36px;color:var(--brand-primary);" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><path d="M7 9h6M7 13h4"/></svg>
-                <h3>將多份 PDF 拖曳至此，或按上方按鈕加入檔案／資料夾</h3>
-                <p class="muted">100% 本機離線處理：支援批次加浮水印、加頁碼、壓縮瘦身、密碼保護、統一紙張尺寸（如 A4）與轉存圖片，絕不覆蓋原始 PDF。</p>
+                <h3>將多份 PDF 或圖片拖曳至此，或按上方按鈕加入檔案／資料夾</h3>
+                <p class="muted">100% 本機離線處理：支援批次加浮水印、加頁碼、轉灰階／黑白、壓縮瘦身、密碼保護、統一紙張尺寸（如 A4）與轉存圖片，絕不覆蓋原始檔案。</p>
               </div>
               <div class="batch-table-wrap hidden" id="batch-table-wrap">
-                <div class="batch-list-head">檔案清單 <span class="muted">點選切換預覽</span></div>
+                <div class="batch-list-head">
+                  <label class="batch-check-all"><input type="checkbox" id="batch-check-all" checked /> <span id="batch-check-label">全選</span></label>
+                  <span class="muted" id="batch-check-count"></span>
+                </div>
                 <div id="batch-file-scroll">
                   <table class="batch-table" aria-label="批次檔案清單"><tbody id="batch-file-tbody"></tbody></table>
                 </div>
@@ -796,6 +804,10 @@
             <button class="rail-item" data-open-drawer="compress" data-keywords="壓縮 瘦身 最佳化 縮小">
               <span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg></span>
               <span>壓縮最佳化</span>
+            </button>
+            <button class="rail-item" data-open-drawer="mono" data-keywords="灰階 黑白 黑階 單色 去色 掃描 grayscale mono">
+              <span class="rail-ico ri-slate"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></span>
+              <span>轉灰階／黑白</span>
             </button>
             <button class="rail-item" data-open-drawer="to-images" data-keywords="轉存 匯出 圖片 png jpg">
               <span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span>
@@ -1247,12 +1259,50 @@
                   </div>
                 </div>
 
-                <!-- Step 5: Compress -->
+                <!-- Step 5: Grayscale / Black and white -->
+                <div class="batch-step-card" data-batch-card="mono">
+                  <div class="batch-step-head">
+                    <label class="batch-step-check" title="勾選或取消「轉灰階／黑白」">
+                      <input type="checkbox" data-batch-pipe="mono" />
+                      <span class="batch-step-num">5</span>
+                    </label>
+                    <button type="button" class="batch-step-toggle" data-batch-toggle="mono" aria-expanded="false">
+                      <span class="batch-step-title">轉灰階／黑白</span>
+                      <span class="batch-step-summary" data-batch-summary="mono"></span>
+                      <span class="batch-step-chevron" aria-hidden="true">▸</span>
+                    </button>
+                  </div>
+                  <div class="batch-op-panel batch-step-body hidden" data-batch-op="mono">
+                <div class="mono-choice" role="radiogroup" aria-label="轉換方式">
+                  <label><input type="radio" name="batch-mono-mode" value="gray" checked /> <span><strong>灰階</strong><small class="muted">保留深淺層次，適合圖表與照片</small></span></label>
+                  <label><input type="radio" name="batch-mono-mode" value="bw" /> <span><strong>黑白</strong><small class="muted">只有純黑與純白，適合文件與掃描檔</small></span></label>
+                </div>
+                <div id="batch-mono-gray-options">
+                  <label class="check-row"><input type="checkbox" id="batch-mono-enhance" /> 加深文字、去除掃描底色</label>
+                </div>
+                <div id="batch-mono-bw-options" class="hidden">
+                  <div class="form-field">
+                    <label for="batch-mono-level">文字濃度</label>
+                    <select id="batch-mono-level">
+                      <option value="light">淡（只留較深的線條）</option>
+                      <option value="normal" selected>標準</option>
+                      <option value="dark">濃（保留淡色文字與細線）</option>
+                    </select>
+                  </div>
+                  <label class="check-row"><input type="checkbox" id="batch-mono-dots" /> 用網點保留照片層次（檔案較大）</label>
+                </div>
+                    <div class="batch-step-foot">
+                      <button type="button" class="btn btn-ghost btn-xs" data-batch-reset="mono">清空並取消此項</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Step 6: Compress -->
                 <div class="batch-step-card" data-batch-card="compress">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「壓縮最佳化」">
                       <input type="checkbox" data-batch-pipe="compress" />
-                      <span class="batch-step-num">5</span>
+                      <span class="batch-step-num">6</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="compress" aria-expanded="false">
                       <span class="batch-step-title">壓縮最佳化</span>
@@ -1276,12 +1326,12 @@
                   </div>
                 </div>
 
-                <!-- Step 6: Protect -->
+                <!-- Step 7: Protect -->
                 <div class="batch-step-card" data-batch-card="protect">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「密碼保護」">
                       <input type="checkbox" data-batch-pipe="protect" />
-                      <span class="batch-step-num">6</span>
+                      <span class="batch-step-num">7</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="protect" aria-expanded="false">
                       <span class="batch-step-title">密碼保護（AES-256）</span>
@@ -1307,12 +1357,12 @@
                   </div>
                 </div>
 
-                <!-- Step 7: Export to Images -->
+                <!-- Step 8: Export to Images -->
                 <div class="batch-step-card" data-batch-card="to_images">
                   <div class="batch-step-head">
                     <label class="batch-step-check" title="勾選或取消「轉存圖片」">
                       <input type="checkbox" data-batch-pipe="to_images" />
-                      <span class="batch-step-num">7</span>
+                      <span class="batch-step-num">8</span>
                     </label>
                     <button type="button" class="batch-step-toggle" data-batch-toggle="to_images" aria-expanded="false">
                       <span class="batch-step-title">轉存圖片（PNG／JPG）</span>
@@ -1546,7 +1596,7 @@
                   <label for="cmp-color">色彩模式</label>
                   <select id="cmp-color">
                     <option value="keep" selected>維持原始色彩</option>
-                    <option value="grayscale">轉為灰階（黑白掃描檔可大幅瘦身）</option>
+                    <option value="grayscale">轉為灰階（以瘦身為主；要清晰請用「轉灰階／黑白」）</option>
                   </select>
                 </div>
               </div>
@@ -1562,6 +1612,35 @@
               </details>
               <button class="btn btn-primary btn-block" id="btn-run-compress">壓縮並載入預覽（可復原）</button>
               <div class="result-box hidden" id="cmp-result-box"></div>
+            </div>
+
+            <!-- Drawer: Grayscale / Black and white -->
+            <div class="drawer-section" id="drawer-mono">
+              <div class="sub-card">
+                <h4>轉換方式</h4>
+                <p class="muted drawer-help" style="margin:0 0 10px;">灰階會保留向量文字與原始圖片解析度。黑白以 600 DPI 轉換，仍可搜尋與複製文字，表單與註解會併入頁面。</p>
+                <div class="mono-choice" role="radiogroup" aria-label="轉換方式">
+                  <label><input type="radio" name="mono-mode" value="gray" checked /> <span><strong>灰階</strong><small class="muted">保留深淺層次，適合圖表與照片</small></span></label>
+                  <label><input type="radio" name="mono-mode" value="bw" /> <span><strong>黑白</strong><small class="muted">只有純黑與純白，適合文件與掃描檔</small></span></label>
+                </div>
+                <div id="mono-gray-options">
+                  <label class="check-row"><input type="checkbox" id="mono-enhance" /> 加深文字、去除掃描底色</label>
+                </div>
+                <div id="mono-bw-options" class="hidden">
+                  <div class="form-field">
+                    <label for="mono-level">文字濃度</label>
+                    <select id="mono-level">
+                      <option value="light">淡（只留較深的線條）</option>
+                      <option value="normal" selected>標準</option>
+                      <option value="dark">濃（保留淡色文字與細線）</option>
+                    </select>
+                  </div>
+                  <label class="check-row"><input type="checkbox" id="mono-dots" /> 用網點保留照片層次（檔案較大）</label>
+                </div>
+              </div>
+              <button class="btn btn-primary btn-block" id="btn-run-mono">轉換並載入預覽（可復原）</button>
+              <div class="result-box hidden" id="mono-result-box"></div>
+              <button class="btn btn-ghost btn-block" id="btn-mono-batch">一次轉換多份 PDF 或圖片…</button>
             </div>
 
             <!-- Drawer: PDF to Images -->
@@ -2486,7 +2565,7 @@
   <div class="toast-stack" id="toast-stack"></div>
 
   <!-- Hidden file inputs for Batch Processing Center -->
-  <input type="file" id="input-batch-files" accept=".pdf,application/pdf" multiple hidden />
+  <input type="file" id="input-batch-files" accept=".pdf,application/pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp" multiple hidden />
   <input type="file" id="input-batch-folder" webkitdirectory directory multiple hidden />
   <input type="file" id="input-batch-wm-image" accept="image/png,image/jpeg,image/webp" hidden />
 

@@ -329,7 +329,7 @@ def test_default_tool_rail_and_search():
             search = loc("#tool-search-input")
             expect(loc("#splash-overlay")).to_be_hidden()
             expect(pane).to_have_css("width", "54px")
-            expect(cards).to_have_count(16)
+            expect(cards).to_have_count(17)
             expect(search).to_be_hidden()
             assert cards.evaluate_all("items => items.every(b => b.title && b.getAttribute('aria-label') === b.title)")
             if os.environ.get("FOLDPDF_UI_SHOTS"):
@@ -339,7 +339,7 @@ def test_default_tool_rail_and_search():
             expect(cards).to_have_count(1)
             page.click("#btn-right-compact")
             expect(search).to_be_hidden()
-            expect(cards).to_have_count(16)
+            expect(cards).to_have_count(17)
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             expect(loc("#drawer-merge")).to_be_visible()
             page.click("#btn-drawer-back")
@@ -504,7 +504,7 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.goto(second.start())
             loc = page.locator
             expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
-            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(15)
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(16)
             expect(loc("#recent-list")).to_contain_text("test.pdf")
             page.click('#recover-list [aria-label="復原草稿"]')
             expect(loc("#status-save")).to_have_text("尚未儲存")
@@ -2764,7 +2764,7 @@ def test_tools_hub_long_press_reorder_and_persistence(tmp_path, monkeypatch):
 
             page.click("#tab-tools")
             expect(loc("#stage-tools")).to_be_visible()
-            expect(loc("#tools-hub-grid .quick-card")).to_have_count(17)
+            expect(loc("#tools-hub-grid .quick-card")).to_have_count(18)
             expect(loc("#btn-reset-tools-hub")).to_be_hidden()
 
             first_card = loc("#tools-hub-grid .quick-card").first
@@ -3390,7 +3390,7 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             with page.expect_response("**/api/batch/queue/upload"):
                 loc("#input-batch-files").set_input_files([str(pdf_a), str(pdf_b)])
             expect(loc("#batch-file-tbody tr")).to_have_count(2)
-            expect(loc("#batch-stage-meta")).to_contain_text("共 2 份 PDF")
+            expect(loc("#batch-stage-meta")).to_contain_text("共 2 份檔案")
             expect(loc("#btn-batch-run")).to_be_enabled()
             expect(loc("#btn-batch-run")).to_contain_text("共 2 份")
 
@@ -3595,7 +3595,7 @@ def test_batch_preview_controls_and_password_focus(tmp_path):
             assert (options["pos_x"], options["pos_y"]) == pytest.approx((0.3, 0.8), abs=0.02)
             page.click('[data-batch-mode="result"]')
             expect(sheet).to_be_visible()
-            expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
+            expect(loc("#batch-hint")).to_have_text("已輸出的檔案")
             assert loc("#batch-page-image").evaluate("""img => {
                 const ctx = document.createElement('canvas').getContext('2d');
                 ctx.drawImage(img, 0, 0, 200, 100);
@@ -3747,7 +3747,7 @@ def test_batch_pipeline_short_edge_preview_and_per_item_cancel(tmp_path):
             result_btn = loc('[data-batch-mode="result"]')
             expect(result_btn).to_be_visible()
             result_btn.click()
-            expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
+            expect(loc("#batch-hint")).to_have_text("已輸出的檔案")
             out_box = sheet.bounding_box()
             assert out_box["height"] > out_box["width"]
 
@@ -3877,7 +3877,7 @@ def test_metadata_sanitizer_batch_unlock_presets_shortcuts_and_temp_stats(tmp_pa
             expect(result_btn).to_be_visible()
             result_btn.click()
             expect(loc("#batch-sheet")).to_be_visible()
-            expect(loc("#batch-hint")).to_have_text("已輸出的 PDF")
+            expect(loc("#batch-hint")).to_have_text("已輸出的檔案")
 
             # Delete preset
             page.click("#btn-batch-preset-del")
@@ -5729,6 +5729,162 @@ def test_files_opened_from_explorer_fill_the_split_and_keep_it(tmp_path):
             expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("e.pdf", timeout=8000)
             expect(loc(".doc-tab-split-group")).to_have_count(0)
             assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_grayscale_tool_and_choosing_batch_files(tmp_path):
+    from PIL import Image
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "color.pdf"
+    c = Canvas(str(source), pagesize=(500, 680))
+    c.setFillColorRGB(0.8, 0.1, 0.1)
+    c.setFont("Helvetica-Bold", 40)
+    c.drawString(60, 560, "Colored")
+    c.rect(60, 300, 300, 200, fill=1, stroke=0)
+    c.showPage()
+    c.save()
+    for name in ("one.png", "two.jpg"):
+        Image.new("RGB", (300, 200), (30, 90, 200)).save(tmp_path / name)
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 880})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+
+            def colored():
+                image = loc(".reader-page-item img").first
+                expect(image).to_have_attribute("data-loaded", "1")
+                return image.evaluate("""e => {
+                    const k = document.createElement("canvas"); k.width = 100; k.height = 136;
+                    const x = k.getContext("2d"); x.drawImage(e, 0, 0, 100, 136);
+                    const d = x.getImageData(0, 0, 100, 136).data; let top = 0;
+                    for (let i = 0; i < d.length; i += 4) top = Math.max(top, Math.max(d[i], d[i+1], d[i+2]) - Math.min(d[i], d[i+1], d[i+2]));
+                    return top;
+                }""")
+
+            # The open document is converted in place and can be undone.
+            assert colored() > 100
+            page.click('#tool-rail-list [data-open-drawer="mono"]')
+            expect(loc("#mono-gray-options")).to_be_visible()
+            for mode in ("gray", "bw"):
+                loc(f'input[name="mono-mode"][value="{mode}"]').check()
+                expect(loc(f"#mono-{mode}-options")).to_be_visible()
+                page.click("#btn-run-mono")
+                expect(loc("#btn-undo")).to_be_enabled()
+                expect(loc("#loading-overlay")).to_be_hidden()
+                page.wait_for_timeout(400)
+                assert colored() < 6
+                page.click("#btn-undo")
+                expect(loc("#btn-undo")).to_be_disabled()
+                page.wait_for_timeout(400)
+                assert colored() > 100
+
+            # The batch center opens ready for the same job and takes pictures as well.
+            page.click("#btn-mono-batch")
+            expect(loc('input[data-batch-pipe="mono"]')).to_be_checked()
+            expect(loc("#batch-suffix")).to_have_value("_灰階")
+            loc('input[name="batch-mono-mode"][value="bw"]').check()
+            expect(loc("#batch-suffix")).to_have_value("_黑白")
+            loc("#input-batch-files").set_input_files([str(tmp_path / n) for n in ("color.pdf", "one.png", "two.jpg")])
+            boxes, every, run = loc(".batch-col-check input"), loc("#batch-check-all"), loc("#btn-batch-run")
+            expect(boxes).to_have_count(3)
+            expect(every).to_be_checked()
+            expect(run).to_contain_text("共 3 份")
+
+            # Choosing files: all, none, some.
+            every.click()
+            expect(run).to_be_disabled()
+            expect(loc("#batch-check-count")).to_have_text("已勾選 0 / 3")
+            boxes.nth(0).check()
+            boxes.nth(2).check()
+            assert every.evaluate("e => e.indeterminate")
+            expect(run).to_contain_text("共 2 份")
+            run.click()
+            expect(loc("#btn-batch-download-zip")).to_be_visible(timeout=30000)
+            states = loc(".batch-status-pill")
+            expect(states).to_have_text(["已完成", "待處理", "已完成"])
+            job = server.app_state.batch_manager.get_active_job()
+            assert [i["output_name"] for i in job["items"]] == ["color_黑白.pdf", "two_黑白.png"]
+            every.click()
+            expect(boxes.nth(1)).to_be_checked()
+
+            # A file added later joins in without changing the other choices.
+            boxes.nth(1).uncheck()
+            loc("#input-batch-files").set_input_files(str(tmp_path / "one.png"))
+            expect(boxes).to_have_count(4)
+            expect(boxes.nth(1)).not_to_be_checked()
+            expect(boxes.nth(3)).to_be_checked()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_dropped_folder_adds_its_files(tmp_path):
+    from PIL import Image
+    from playwright.sync_api import expect, sync_playwright
+
+    folder, inner, empty = tmp_path / "contracts", tmp_path / "contracts" / "older", tmp_path / "nothing"
+    inner.mkdir(parents=True)
+    empty.mkdir()
+    for path in (folder / "file10.pdf", folder / "file2.pdf", inner / "deep.pdf"):
+        c = Canvas(str(path), pagesize=(200, 200))
+        c.drawString(20, 100, path.stem)
+        c.showPage()
+        c.save()
+    Image.new("RGB", (40, 40)).save(folder / "logo.png")
+    (folder / "notes.txt").write_text("x")
+    (empty / "notes.txt").write_text("x")
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 880})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            cdp = page.context.new_cdp_session(page)
+
+            def drop(target, path):
+                box = loc(target).bounding_box()
+                spot = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
+                for kind in ("dragEnter", "dragOver", "drop"):
+                    cdp.send("Input.dispatchDragEvent", {
+                        "type": kind, **spot, "data": {"items": [], "files": [str(path)], "dragOperationsMask": 1}})
+
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            names = loc(".batch-file-title")
+            drop("#batch-dropzone", folder)
+            expect(names).to_have_text(["file2.pdf", "file10.pdf"])
+            drop("#batch-dropzone", empty)
+            expect(loc(".toast").last).to_contain_text("沒有 PDF 或圖片")
+            page.click("#btn-batch-clear-queue")
+            expect(names).to_have_count(0)
+            loc("#chk-batch-recursive").check()
+            loc("#chk-batch-images").check()
+            drop("#batch-dropzone", folder)
+            expect(names).to_have_count(4)
+            assert {"logo.png", "deep.pdf"} <= set(names.all_inner_texts())
+
+            # Anywhere else a folder means several files, which go to the merge list.
+            page.click("#btn-batch-exit")
+            page.click("#tab-home")
+            drop("#recent-section", folder)
+            expect(loc("#drawer-merge")).to_be_visible()
+            expect(loc("#drawer-merge .merge-row")).to_have_count(3)
             browser.close()
     finally:
         server.stop()

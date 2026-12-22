@@ -109,7 +109,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     image.removeAttribute("style");
     const hints = [];
     if (mode === "result") {
-      hints.push("已輸出的 PDF");
+      hints.push("已輸出的檔案");
     } else if (mode === "original") {
       hints.push("原稿");
     } else if (!ops.length) {
@@ -139,6 +139,11 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (ops.includes("unlock")) hints.push(ops.length === 1 ? "解除密碼 · 處理完成後可查看成品" : "解除密碼");
     if (ops.includes("watermark")) hints.push(watermark(collectOperationOptions("watermark"), effDim));
     if (ops.includes("header_footer")) hints.push(headerFooter(collectOperationOptions("header_footer"), effDim));
+    if (ops.includes("mono")) {
+      const gray = collectOperationOptions("mono").mode === "gray";
+      image.style.filter = gray ? "grayscale(1)" : "grayscale(1) contrast(6)";
+      hints.push(gray ? "灰階" : "黑白示意，實際清晰度請看成品");
+    }
     if (ops.includes("compress")) hints.push(ops.length === 1 ? "原稿 · 處理完成後可查看成品" : "壓縮最佳化");
     if (ops.includes("to_images")) {
       const iOpts = collectOperationOptions("to_images");
