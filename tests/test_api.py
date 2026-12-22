@@ -977,3 +977,35 @@ def test_close_tab_keep_slot_leaves_active_side_empty(tmp_path: Path):
         assert state.active_tab_id == ids[1]
     finally:
         state.close()
+
+
+def test_ocr_of_right_split_document_opens_result(tmp_path: Path, monkeypatch):
+    """The right pane is not the active tab, so OCR must check its own tab before opening the result."""
+    import shutil
+
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+    try:
+        ids = []
+        for name in ("right", "left"):
+            path = tmp_path / f"{name}.pdf"
+            path.write_bytes(_make_pdf_bytes(1))
+            ids.append(state.open_in_new_tab(path)["tab_id"])
+
+        def fake_ocr(src, out, **_kwargs):
+            shutil.copyfile(src, out)
+            return {"ocr_pages": 1, "total_lines": 1}
+
+        monkeypatch.setattr("foldpdf.server.ocr_pdf_to_searchable", fake_ocr)
+        req = urllib.request.Request(
+            f"{base}/api/tools/ocr", data=json.dumps({"preview_only": True, "expected_tab_id": ids[0]}).encode(),
+            headers={"X-FoldPDF-Token": state.token, "X-FoldPDF-Tab": ids[0], "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            result = json.loads(resp.read())
+        assert result["document"]["doc_name"].startswith("right_OCR")
+        assert result["document"]["tab_id"] not in ids
+        assert [t["tab_id"] for t in state.get_tabs_state()][:2] == ids
+    finally:
+        server.stop()

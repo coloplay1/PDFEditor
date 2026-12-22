@@ -174,6 +174,7 @@
     splitFocusedSide: "left",
     splitChildState: null,
     splitRightVacant: false,
+    rightTools: "",
     pendingCloseKeepSplit: false,
     splitRatio: Math.max(28, Math.min(72, Number(localStorage.getItem("foldpdf.splitRatio")) || 50)),
     splitSyncScroll: false,
@@ -527,10 +528,73 @@
     }
   }
 
+  // Tools that read or change one document. Merge, batch, compare and settings always belong to the main window.
+  const DOCUMENT_TOOLS = new Set(["annotate", "history", "forms", "redact", "ocr", "split", "crop-resize", "watermark",
+    "header-footer", "compress", "to-images", "security"]);
+
+  // In split view the right document runs tools in its own window, which has the complete panel.
+  // Its panel takes the exact place of the main one, so every tool works without a second implementation.
   function openRightDrawer(drawerName) {
+    const splitHost = IS_SPLIT_PANE ? window.parent?.__foldpdfSplitHost : null;
+    if (splitHost) {
+      if (DOCUMENT_TOOLS.has(drawerName)) return splitHost.openRightTools(drawerName);
+      if (!drawerName) return splitHost.closeRightTools();
+      if (drawerName !== "text-edit") return splitHost.openMainDrawer(drawerName);
+    } else if (DOCUMENT_TOOLS.has(drawerName) && isRightPaneActive() && hasRightDocument()) {
+      return openRightTools(drawerName);
+    } else if (!IS_SPLIT_PANE && drawerName !== "text-edit") {
+      closeRightTools({ render: false });
+    }
+    showDrawer(drawerName);
+  }
+
+  function openRightTools(drawerName, { render = true } = {}) {
+    const child = getSplitChild();
+    if (!hasRightDocument() || !child) return;
+    if (state.splitFocusedSide !== "right") setSplitFocus("right");
+    if (state.activeDrawer) showDrawer(null, { render: false });
+    state.rightTools = drawerName;
+    syncRightTools();
+    child.showTools(drawerName, state.rightDrawerWidth + 21, render);
+    if (render) refreshLeftPreview();
+  }
+
+  function closeRightTools({ render = true } = {}) {
+    if (IS_SPLIT_PANE || !state.rightTools) return;
+    state.rightTools = "";
+    syncRightTools();
+    getSplitChild()?.showTools?.(null, 0, render);
+    if (render) refreshLeftPreview();
+  }
+
+  function syncRightTools() {
+    const open = Boolean(state.rightTools);
+    document.querySelector(".workspace").classList.toggle("tools-in-right-pane", open);
+    // 21px is the resize handle and collapse strip that disappear together with the main panel.
+    $("reader-split-body").style.setProperty("--tools-w", open ? `${state.rightDrawerWidth + 21}px` : "0px");
+    syncSharedActionBar();
+  }
+
+  function refreshLeftPreview() {
+    if (state.centerView !== "reader") return;
+    setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
+  }
+
+  // An open tool follows the pane in use. Both panels cover the same area, so no page moves.
+  function handOverTools(side) {
+    if (side === "left" && state.rightTools) {
+      const name = state.rightTools;
+      closeRightTools({ render: false });
+      showDrawer(name, { render: false });
+    } else if (side === "right" && state.rightOpen && DOCUMENT_TOOLS.has(state.activeDrawer) && isRightPaneActive()) {
+      openRightTools(state.activeDrawer, { render: false });
+    }
+  }
+
+  function showDrawer(drawerName, { render = true } = {}) {
     if (drawerName !== "settings") beforeSettings = null;
     if (drawerName === "text-edit") {
-      if (!state.doc.has_document) return toast("請先開啟 PDF。");
+      if (!state.doc.has_document && !hasRightDocument()) return toast("請先開啟 PDF。");
       if (state.activeDrawer && state.rightOpen) openRightDrawer(null);
       Editor.setMode("text_edit");
       return;
@@ -547,6 +611,9 @@
 
     if (drawerName) {
       $("drawer-title").textContent = DRAWER_TITLES[drawerName] || "工具";
+      const named = DOCUMENT_TOOLS.has(drawerName) && (IS_SPLIT_PANE || state.splitOpen);
+      $("drawer-doc-name").textContent = $("drawer-doc-name").title = named ? state.doc.doc_name || "" : "";
+      $("drawer-doc-name").classList.toggle("hidden", !named);
       document.querySelectorAll(".drawer-section").forEach((sec) => {
         sec.classList.toggle("active", sec.id === `drawer-${drawerName}`);
       });
@@ -562,7 +629,7 @@
     if (Editor && drawerName) {
       Editor.onDrawerOpened(drawerName);
     }
-    if (state.centerView === "reader") {
+    if (render && state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
     }
   }
@@ -879,7 +946,7 @@
         el.addEventListener("click", async (ev) => {
           if (ev.target.classList.contains("tab-close")) return;
           if (state.splitOpen) {
-            if (state.centerView !== "reader") setCenterView("reader");
+            if (!showsBothSplitDocuments()) setCenterView("reader");
             setSplitFocus(side);
           } else if (pair) {
             await restoreSplitPair(side);
@@ -981,12 +1048,12 @@
   async function switchDocTab(tabId, { fromSwap = false, fromSplitDrop = false } = {}) {
     if (!fromSwap && !fromSplitDrop && !IS_SPLIT_PANE && state.splitOpen) {
       if (tabId && tabId === state.splitTabId) {
-        if (state.centerView !== "reader") setCenterView("reader");
+        if (!showsBothSplitDocuments()) setCenterView("reader");
         setSplitFocus("right");
         return;
       }
       if (tabId && tabId === state.activeTabId) {
-        if (state.centerView !== "reader") setCenterView("reader");
+        if (!showsBothSplitDocuments()) setCenterView("reader");
         setSplitFocus("left");
         return;
       }
@@ -1019,6 +1086,7 @@
       });
       state.splitPair = null;
       if (side === "right") {
+        closeRightTools();
         state.splitTabId = "";
         state.splitChildState = null;
         state.splitRightVacant = true;
@@ -1074,7 +1142,7 @@
   }
 
   function setCenterView(viewName) {
-    if (viewName === "organize" && !state.doc.has_document) {
+    if (viewName === "organize" && !state.doc.has_document && !hasRightDocument()) {
       viewName = "home";
     } else if (viewName === "reader" && !state.doc.has_document && !state.splitOpen) {
       viewName = "home";
@@ -1093,8 +1161,10 @@
     $("tab-home").classList.toggle("active", viewName === "home");
     $("tab-tools").classList.toggle("active", viewName === "tools");
     $("btn-toggle-organize").classList.toggle("is-active", viewName === "organize");
+    syncSplitView();
+    if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildView?.(splitPinnedTabId, viewName);
     renderDocTabs();
-    // Other views show the left document, so the shared toolbar must follow what is on screen.
+    // Views without the right document control the left one, so the shared toolbar follows what is on screen.
     if (!IS_SPLIT_PANE && state.splitOpen) syncSharedActionBar();
 
     if (viewName !== "batch" && state.activeDrawer === "batch") openRightDrawer(null);
@@ -1291,6 +1361,11 @@
   }
 
   function applyDocState(docState, { animateOpen = false, switchToReader = false, showTools = false, restored = null } = {}) {
+    // Extracted pages and OCR results open as a new tab. Show it in the main window, never inside the source pane.
+    if (IS_SPLIT_PANE && docState.tab_id && docState.tab_id !== splitPinnedTabId) {
+      window.parent?.__foldpdfSplitHost?.openResultTab?.(docState.tab_id, docState.doc_name);
+      return;
+    }
     const previous = state.doc;
     const prevPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const prevPageNum = prevPage ? prevPage.page_number : 1;
@@ -1363,7 +1438,7 @@
       $("btn-prev-page").disabled = true;
       $("btn-next-page").disabled = true;
       hidePreviewBanner();
-      if (state.centerView === "organize" || (state.centerView === "reader" && !state.splitOpen)) {
+      if ((state.centerView === "organize" && !hasRightDocument()) || (state.centerView === "reader" && !state.splitOpen)) {
         setCenterView("home");
       }
     }
@@ -1382,6 +1457,7 @@
       $("btn-toggle-organize").classList.remove("is-active");
     }
 
+    syncSplitView();
     if (hasDoc && showTools) revealDocumentTools();
     renderDocTabs();
     renderBookmarks();
@@ -1637,7 +1713,8 @@
     const order = state.doc.pages.map((p) => p.uid);
     const fromIdx = order.indexOf(srcUid);
     const toIdx = order.indexOf(targetUid);
-    if (fromIdx < 0 || toIdx < 0) return;
+    if (fromIdx < 0) return toast("兩份文件之間不能直接拖曳頁面。", "info");
+    if (toIdx < 0) return;
     order.splice(fromIdx, 1);
     order.splice(toIdx, 0, srcUid);
     try {
@@ -3603,6 +3680,10 @@
       canUndo: Boolean(history?.canUndo || (!pending && state.doc.can_undo)),
       canRedo: Boolean(history?.canRedo || (!pending && state.doc.can_redo)),
       zoomValue: $("zoom-select")?.value || "fit-width",
+      twoPage: state.twoPageMode,
+      cover: state.twoPageCover,
+      starrable: !$("btn-doc-star").disabled,
+      starred: $("btn-doc-star").classList.contains("is-starred"),
     });
   }
 
@@ -3679,6 +3760,16 @@
       $("btn-insert-blank").disabled = !hasDoc;
       $("btn-insert-file").disabled = !hasDoc;
       $("btn-primary-cta").textContent = hasDoc ? "儲存右側 PDF" : "合併檔案";
+      $("btn-history").disabled = !hasDoc;
+      $("btn-history").classList.toggle("is-active", state.rightTools === "history");
+      $("btn-two-page").disabled = !hasDoc;
+      $("btn-two-page").setAttribute("aria-pressed", String(Boolean(info?.twoPage)));
+      $("btn-cover-page").disabled = !hasDoc;
+      $("btn-cover-page").classList.toggle("hidden", !info?.twoPage);
+      $("btn-cover-page").setAttribute("aria-pressed", String(Boolean(info?.cover)));
+      $("btn-doc-star").disabled = !info?.starrable;
+      $("btn-doc-star").classList.toggle("is-starred", Boolean(info?.starred));
+      $("btn-doc-star").setAttribute("aria-pressed", String(Boolean(info?.starred)));
       return;
     }
 
@@ -3720,13 +3811,47 @@
     $("btn-insert-blank").disabled = !hasDoc;
     $("btn-insert-file").disabled = !hasDoc;
     $("btn-primary-cta").textContent = hasDoc ? "儲存 PDF" : "合併檔案";
+    $("btn-history").disabled = !hasDoc;
+    $("btn-history").classList.toggle("is-active", state.rightOpen && state.activeDrawer === "history");
+    $("btn-two-page").disabled = !hasDoc;
+    $("btn-cover-page").disabled = !hasDoc;
+    for (const id of ["btn-two-page", "btn-cover-page"]) $(id).setAttribute("aria-pressed", "false");
+    $("btn-two-page").setAttribute("aria-pressed", String(Boolean(state.twoPageMode)));
+    $("btn-cover-page").classList.toggle("hidden", !state.twoPageMode);
+    $("btn-cover-page").setAttribute("aria-pressed", String(Boolean(state.twoPageCover)));
+    workspace?.syncDocStarButton?.();
+  }
+
+  function hasRightDocument() {
+    return Boolean(!IS_SPLIT_PANE && state.splitOpen && state.splitTabId);
+  }
+
+  // Reading shows the documents side by side, organizing shows them one above the other.
+  function showsBothSplitDocuments() {
+    return !IS_SPLIT_PANE && state.splitOpen &&
+      (state.centerView === "reader" || (state.centerView === "organize" && hasRightDocument()));
+  }
+
+  // The right document stays in its own window. Only the layout and that window's view change.
+  function syncSplitView() {
+    $("org-doc-name").textContent = IS_SPLIT_PANE || state.splitOpen ? state.doc.doc_name || "" : "";
+    if (IS_SPLIT_PANE) return;
+    if (!showsBothSplitDocuments() || !state.splitTabId) closeRightTools();
+    const both = state.centerView === "organize" && hasRightDocument();
+    const stage = document.querySelector(".center-stage");
+    stage.classList.toggle("split-organize", both);
+    stage.classList.toggle("left-vacant", both && !state.doc.has_document);
+    $("btn-toggle-organize").disabled = !state.doc.has_document && !hasRightDocument();
+    getSplitChild()?.setView?.(both ? "organize" : "reader");
   }
 
   function setSplitFocus(side) {
     if (IS_SPLIT_PANE) return;
     const next = side === "right" ? "right" : "left";
+    const changed = state.splitFocusedSide !== next;
     state.splitFocusedSide = next;
     $("reader-main-col")?.classList.toggle("is-split-focused", Boolean(state.splitOpen && next === "left"));
+    $("stage-organize").classList.toggle("is-split-focused", Boolean(state.splitOpen && next === "left"));
     $("split-pane-host")?.classList.toggle("is-split-focused", Boolean(state.splitOpen && next === "right"));
     document.querySelectorAll(".doc-tab-split-group.active .split-half-left").forEach((el) => {
       el.classList.toggle("is-focused", next === "left");
@@ -3734,12 +3859,23 @@
     document.querySelectorAll(".doc-tab-split-group.active .split-half-right").forEach((el) => {
       el.classList.toggle("is-focused", next === "right");
     });
+    Editor?.closeToolMenus?.();
+    getSplitChild()?.setActive?.(next === "right");
+    if (changed && state.splitOpen) handOverTools(next);
     syncSharedActionBar();
   }
 
-  // The focused right pane only owns commands while the split view is on screen.
+  // Tools share the page row when the pane is wide enough; otherwise they keep their own row below it.
+  function syncPaneTools() {
+    const width = $("reader-main-col")?.clientWidth || 0;
+    if (!width) return;
+    const inSplit = IS_SPLIT_PANE || state.splitOpen;
+    Editor?.setPaneTools?.(inSplit && width >= 560, width >= 720);
+  }
+
+  // The focused right pane only owns commands while its document is on screen.
   function isRightPaneActive() {
-    return !IS_SPLIT_PANE && state.splitOpen && state.splitFocusedSide === "right" && state.centerView === "reader";
+    return state.splitFocusedSide === "right" && showsBothSplitDocuments();
   }
 
   // Menu entries and Ctrl shortcuts share these, so both always reach the focused document.
@@ -3818,7 +3954,7 @@
     const clamped = Math.max(28, Math.min(72, Math.round(Number(pct) || 50)));
     state.splitRatio = clamped;
     const body = $("reader-split-body");
-    if (body) body.style.setProperty("--split-left", `${clamped}%`);
+    if (body) body.style.setProperty("--split-left-n", String(clamped / 100));
     if (persist) {
       try { localStorage.setItem("foldpdf.splitRatio", String(clamped)); } catch {}
     }
@@ -3997,6 +4133,7 @@
   function closeSplitView({ preservePair = false, stayInReader = false, skipRender = false } = {}) {
     if (IS_SPLIT_PANE || !state.splitOpen) return;
     closeSplitViewMenu();
+    closeRightTools({ render: false });
     pullSplitDraftToParent();
     clearSplitDropState();
     if (preservePair && state.doc.has_document && state.splitTabId && state.activeTabId !== state.splitTabId) {
@@ -4017,6 +4154,8 @@
     body?.classList.remove("is-split");
     $("reader-main-col")?.classList.remove("is-split-focused");
     host?.classList.remove("is-split-focused");
+    $("stage-organize").classList.remove("is-split-focused");
+    syncSplitView();
     divider?.classList.add("hidden");
     host?.classList.add("hidden");
     btn?.setAttribute("aria-pressed", "false");
@@ -4173,11 +4312,32 @@
         }
         if (Anim) getSplitChild()?.setTheme?.(Anim.getStoredThemeMode());
         const activeMode = Editor?.getMode?.();
-        if (activeMode) getSplitChild()?.setMode?.(activeMode);
+        if (activeMode) getSplitChild()?.setMode?.(activeMode, Editor.placement());
+        syncSplitView();
+        getSplitChild()?.setActive?.(state.splitFocusedSide === "right");
       },
       onChildFocus(tabId) {
         if (!state.splitOpen || tabId !== state.splitTabId) return;
         if (state.splitFocusedSide !== "right") setSplitFocus("right");
+      },
+      // The right document can switch views by itself, for example by double-clicking a page thumbnail.
+      onChildView(tabId, view) {
+        if (tabId !== state.splitTabId || !showsBothSplitDocuments() || view === state.centerView) return;
+        if (view === "reader" || view === "organize") setCenterView(view);
+      },
+      onChildLoaded: () => syncSplitView(),
+      onChildMode(tabId, mode, placement) {
+        if (state.splitOpen && tabId === state.splitTabId) Editor?.mirrorMode?.(mode, placement);
+      },
+      async openResultTab(tabId, name) {
+        await switchDocTab(tabId);
+        toast(`已在新分頁開啟「${name}」，原本的分割可從上方分頁切回。`, "success");
+      },
+      openRightTools: (name) => openRightTools(name),
+      closeRightTools: () => closeRightTools(),
+      openMainDrawer(name) {
+        setSplitFocus("left");
+        openRightDrawer(name);
       },
       onChildShortcut(init) {
         if (!state.splitOpen) return;
@@ -5022,7 +5182,8 @@
       openRightDrawer("redact");
     });
     $("btn-history").addEventListener("click", () => {
-      if (state.rightOpen && state.activeDrawer === "history") openRightDrawer(null);
+      if (state.rightTools === "history" && isRightPaneActive()) closeRightTools();
+      else if (state.rightOpen && state.activeDrawer === "history") openRightDrawer(null);
       else openRightDrawer("history");
     });
     $("btn-toggle-right").addEventListener("click", () => {
@@ -5094,7 +5255,7 @@
     });
     document.querySelectorAll("[data-action='organize']").forEach((btn) => {
       btn.addEventListener("click", () => {
-        if (!state.doc.has_document) {
+        if (!state.doc.has_document && !hasRightDocument()) {
           toast("請先開啟或合併一份 PDF 文件再整理頁面。");
           return;
         }
@@ -5323,6 +5484,17 @@
     });
     $("banner-btn-print").addEventListener("click", printCurrentDocument);
     $("banner-btn-close").addEventListener("click", hidePreviewBanner);
+
+    // These buttons keep their own handlers; when the right pane is in use its window handles the click.
+    for (const id of ["btn-two-page", "btn-cover-page", "btn-doc-star", "btn-ann-insert-img", "quick-sign"]) {
+      $(id).addEventListener("click", (ev) => {
+        if (!isRightPaneActive() || !hasRightDocument()) return;
+        // Images and signatures are shared by both panes, so only borrow the right window when the left is empty.
+        if ($(id).dataset.placement && state.doc.has_document) return;
+        ev.stopImmediatePropagation();
+        getSplitChild()?.press?.(id);
+      }, true);
+    }
 
     // Capture-phase forwarding for Find so shared #btn-find opens Right's find bar when Right is focused
     $("btn-find")?.addEventListener("click", (ev) => {
@@ -5583,10 +5755,15 @@
       $("reader-main-col")?.addEventListener("pointerdown", () => {
         if (state.splitOpen && state.splitFocusedSide !== "left") setSplitFocus("left");
       }, true);
+      $("stage-organize").addEventListener("pointerdown", () => {
+        if (state.splitOpen && state.splitFocusedSide !== "left") setSplitFocus("left");
+      }, true);
       $("split-pane-host")?.addEventListener("pointerdown", () => {
         if (state.splitOpen && state.splitFocusedSide !== "right") setSplitFocus("right");
       }, true);
     }
+
+    new ResizeObserver(syncPaneTools).observe($("reader-main-col"));
 
     // Draggable vertical divider between left and right live PDF editors
     const splitDivider = $("split-divider");
@@ -6830,10 +7007,10 @@
       getDoc: () => state.doc,
       getCurrentUid: () => state.currentUid,
       hasSplitDocument: () => Boolean(!IS_SPLIT_PANE && state.splitOpen && state.splitTabId),
-      onModeChanged: (mode) => {
-        if (!IS_SPLIT_PANE && state.splitOpen && state.splitTabId) {
-          getSplitChild()?.setMode?.(mode || "");
-        }
+      // Both panes share one active tool, including a prepared stamp, signature or picture.
+      onModeChanged: (mode, placement) => {
+        if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildMode?.(splitPinnedTabId, mode || "", placement);
+        else if (hasRightDocument()) getSplitChild()?.setMode?.(mode || "", placement);
       },
       ensureReaderView: () => {
         if (state.centerView !== "reader" && (state.doc.has_document || state.splitOpen)) {
@@ -6885,10 +7062,27 @@
         if (restoredDraft && Editor?.importTabDraft) {
           Editor.importTabDraft(newTabId, restoredDraft);
         }
+        window.parent?.__foldpdfSplitHost?.onChildLoaded?.();
         notifySplitParentState();
       },
-      setMode(mode) {
-        Editor?.setMode?.(mode || "");
+      setView(view) {
+        if (state.centerView !== view && state.doc.has_document) setCenterView(view);
+      },
+      setMode(mode, placement) {
+        Editor?.mirrorMode?.(mode || "", placement);
+      },
+      showTools(name, width, render) {
+        document.body.classList.toggle("has-pane-tools", Boolean(name));
+        showDrawer(name, { render });
+        if (name) $("right-pane").style.width = `${width}px`;
+      },
+      press(id) {
+        $(id)?.click();
+        notifySplitParentState();
+      },
+      setActive(active) {
+        document.body.classList.toggle("is-pane-active", active);
+        Editor?.closeToolMenus?.();
       },
       save: () => saveCurrentDocument(),
       canFile: (id) => files.canRun(id),

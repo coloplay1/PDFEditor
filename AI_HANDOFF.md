@@ -66,12 +66,17 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 
 - **操作對象**：`isRightPaneActive()` 是唯一判斷依據（分割中、焦點在右、且正在閱讀畫面）。檔案選單與其快捷鍵經 `file_menu.js` 的 `resolve()` 與 `rightPaneCommands()` 交給子視窗，搜尋／復原／翻頁鍵由 `forwardKeyToRightPane()` 轉送。子視窗按下的分頁類快捷鍵由 `forwardKeyToHost()` 轉回主視窗。
 - **左右各自頁次**：`.split-pane-bar` 與 `syncSplitPagers()`，分割時隱藏上方共用頁次。
+- **編輯工具併入頁次列**：`syncPaneTools()` 依欄寬切換 `.pane-tools`（≥560px 同列）與 `.is-roomy`（≥720px 直接顯示顏色）。`#word-format-bar`、`#editor-floating-bar` 只在焦點側顯示，子視窗由 `setActive()` 切換 `.is-pane-active`，`#wf-more` 收納其餘選項。過窄時退回獨立一列。
 - **✕ 關閉後保留分割**：`closeSplitPaneDoc()` 只清空該側。左側以 `/api/tabs/close` 的 `keep_slot` 原位清空，右側以 `state.splitRightVacant` 避免自動帶入其他分頁。頂部分頁的 ✕ 與 `Ctrl+W` 維持原行為（回到單頁）。
 - **拖入左側**：`openFileInLeftPane()` 以 `keep_active` 開檔後再換到左側，原左側文件留為一般分頁。
 - **儲存並關閉**：右側改由子視窗 `save()` 儲存後再關閉。
 - **標題**：原生視窗標題改為 `FoldPDF`，移除頁首 `.brand-mini`。
 - **測試**：`tests/organize_gestures.js` 自 v1.0.1 起因缺少 `localStorage`／`location` 而失敗，會讓 `test.yml` 停在語法檢查步驟，已補上。新增 `test_split_commands_follow_the_document_in_use`、`test_split_panes_have_own_pages_and_close_without_unsplitting`、`test_close_tab_keep_slot_leaves_active_side_empty` 與標題測試。
-- **待處理**：右側工具列抽屜仍只處理左側文件。`test_dual_pane_split_live_editing` 曾在螢光筆步驟偶發失敗，原因未確認。Windows 實機尚未驗收。
+- **右側文件的工具面板**：`DOCUMENT_TOOLS` 列出單一文件工具。焦點在右時 `openRightTools()` 改由子視窗顯示自己的 `#right-pane`，位置與主面板重疊（`--tools-w`），切換焦點由 `handOverTools()` 交接，版面不位移。合併、批次、比對與設定固定留在主視窗。新增單一文件工具時要加入這個清單。
+- **印章／簽名／圖片**：`Editor.placement()` 與 `mirrorMode()` 讓備妥的內容在兩側都能放置。
+- **組織頁面上下並列**：`syncSplitView()` 切換 `.split-organize`，上半為 `#stage-organize`，下半為子視窗的組織頁面。
+- **開新分頁的結果**：右側抽取頁面或 OCR 產生的新分頁由 `openResultTab()` 在主視窗開啟。後端 OCR 改以 `X-FoldPDF-Tab` 判斷來源分頁，修正右側 OCR 必定失敗的問題。
+- **待處理**：左側縮圖與書籤面板只顯示左側文件，兩份文件的縮圖不能互相拖曳。`test_dual_pane_split_live_editing` 的偶發失敗已確認是測試點到先載入的第 2 頁，已改為指定第 1 頁。Windows 實機尚未驗收。
 
 ## v1.0.6 分割檢視按 `＋` 開新分頁與膠囊定位修正
 

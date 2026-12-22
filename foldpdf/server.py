@@ -2447,7 +2447,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             res["summary"] = summary
             if (preview_only or body.get("apply_to_session")) and not res.get("cancelled"):
                 with app._lock, session._lock:
-                    if app.session is not session or session.revision != source_revision:
+                    # The right split document runs OCR while the left one stays active.
+                    headers = getattr(self, "headers", None)
+                    pinned = ((headers.get("X-FoldPDF-Tab") if headers else None) or "").strip()
+                    current = app.tabs.get(pinned) if pinned else app.session
+                    if current is not session or session.revision != source_revision:
                         if preview_only:
                             raise PDFEngineError("來源文件已切換或變更，請回到原分頁重新執行 OCR。")
                         return res

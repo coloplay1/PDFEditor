@@ -530,6 +530,47 @@
     document.addEventListener("pointerdown", away);
     document.addEventListener("focusin", away);
     window.addEventListener("resize", () => close(false));
+    closeFontMenu = () => { if (!menu.hidden) close(false); };
+  }
+
+  let closeFontMenu = () => {};
+  function toggleMoreFormats(open) {
+    $("wf-more").classList.toggle("open", open);
+    $("wf-more-btn").setAttribute("aria-expanded", String(open));
+  }
+
+  // Clicks in the other split document never reach this window, so the host closes menus explicitly.
+  function closeToolMenus() {
+    closeFontMenu();
+    toggleMoreFormats(false);
+  }
+
+  function initMoreFormats() {
+    const box = $("wf-more"), button = $("wf-more-btn");
+    button.addEventListener("click", () => toggleMoreFormats(!box.classList.contains("open")));
+    document.addEventListener("pointerdown", ev => {
+      if (!box.contains(ev.target) && !button.contains(ev.target)) toggleMoreFormats(false);
+    });
+    document.addEventListener("keydown", ev => {
+      if (ev.key !== "Escape" || !box.classList.contains("open")) return;
+      ev.stopImmediatePropagation();
+      ev.preventDefault();
+      toggleMoreFormats(false);
+      button.focus();
+    }, true);
+  }
+
+  // A wide split pane shows the colours in the row. A narrower one keeps them in the menu.
+  function setPaneTools(compact, roomy) {
+    const col = $("reader-main-col"), colors = $("wf-color-group"), more = $("wf-more");
+    col.classList.toggle("pane-tools", compact);
+    col.classList.toggle("is-roomy", compact && roomy);
+    if (compact && roomy) {
+      if (colors.parentElement === more) $("wf-more-btn").before(colors);
+    } else if (colors.parentElement !== more) {
+      $("wf-sel-sep").before(colors);
+    }
+    closeToolMenus();
   }
 
   function populateAllFontPickers() {
@@ -974,7 +1015,34 @@
     }
     updateFloatingBar();
     refreshAllPageOverlays();
-    host?.onModeChanged?.(ed.mode);
+    if (!mirroring) host?.onModeChanged?.(ed.mode, ed.mode ? placement() : null);
+  }
+
+  // Follow the other split document without reporting the change back to it.
+  let mirroring = false;
+  function mirrorMode(mode, prepared) {
+    if ((ed.mode || "") === (mode || "") && !prepared) return;
+    if (prepared) {
+      ed.pendingStamp = prepared.stamp;
+      ed.pendingImageDataUrl = prepared.dataUrl;
+      ed.pendingImageAspect = prepared.aspect;
+      ed.pendingImageLabel = prepared.label;
+      loadStampForm(prepared.form);
+    }
+    mirroring = true;
+    try {
+      if (!mode || hasDoc()) setMode(mode);
+    } finally {
+      mirroring = false;
+    }
+  }
+
+  function placement() {
+    if (!["stamp", "signature", "image"].includes(ed.mode)) return null;
+    return {
+      stamp: ed.pendingStamp, dataUrl: ed.pendingImageDataUrl, aspect: ed.pendingImageAspect,
+      label: ed.pendingImageLabel, form: stampForm(),
+    };
   }
 
   function updateFloatingBar() {
@@ -2905,6 +2973,7 @@
   // --- Bind Word Toolbar, Drawer & Modal Controls ---
   function bindControls() {
     initFontPreview();
+    initMoreFormats();
     $("btn-format-painter").addEventListener("click", togglePainter);
     document.addEventListener("keydown", ev => {
       if (painter && ev.key === "Escape") {
@@ -3270,6 +3339,10 @@
     onDocumentChanged, updateTextHint,
     onDrawerOpened,
     setMode,
+    mirrorMode,
+    placement,
+    setPaneTools,
+    closeToolMenus,
     getMode() {
       return ed.mode || "";
     },

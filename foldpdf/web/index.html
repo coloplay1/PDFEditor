@@ -494,10 +494,10 @@
             </div>
           <div class="editor-floating-bar hidden" id="editor-floating-bar">
             <strong id="editor-mode-pill"></strong>
-            <label class="wf-color-chip" id="draw-color">顏色<input type="color" id="ann-color" value="#FDE047" /></label>
-            <label id="brush-settings">線寬 <input type="number" id="brush-width" min="0.8" max="18" step="0.1" value="2" /> pt</label>
-            <label id="draw-opacity">不透明度 <input type="range" min="15" max="100" id="brush-opacity" value="100" /><output id="opacity-value">100%</output></label>
-            <label id="draw-pattern">線條 <select class="wf-select" id="brush-pattern"><option value="solid">實線</option><option value="dash">虛線</option></select></label>
+            <label class="wf-color-chip" id="draw-color" title="顏色">顏色<input type="color" id="ann-color" value="#FDE047" /></label>
+            <label id="brush-settings" title="線寬（pt）">線寬 <input type="number" id="brush-width" min="0.8" max="18" step="0.1" value="2" /> pt</label>
+            <label id="draw-opacity" title="不透明度">不透明度 <input type="range" min="15" max="100" id="brush-opacity" value="100" /><output id="opacity-value">100%</output></label>
+            <label id="draw-pattern" title="線條樣式">線條 <select class="wf-select" id="brush-pattern"><option value="solid">實線</option><option value="dash">虛線</option></select></label>
             <span id="editor-mode-hint"></span>
             <button class="btn btn-danger btn-xs" id="btn-canvas-commit">永久塗黑</button>
             <button class="btn btn-ghost btn-xs" id="btn-canvas-exit">完成</button>
@@ -538,14 +538,17 @@
               <button type="button" class="wf-btn" id="btn-fmt-italic" title="斜體 (Italic)"><em>I</em></button>
               <button type="button" class="wf-btn" id="btn-fmt-underline" title="底線 (Underline)"><u>U</u></button>
             </div>
+            <!-- Inline normally. A split pane folds these into a small menu so one row is enough. -->
+            <button type="button" class="wf-btn" id="wf-more-btn" title="更多格式" aria-label="更多格式" aria-haspopup="true" aria-controls="wf-more" aria-expanded="false">⋯</button>
+            <div class="wf-more" id="wf-more">
             <span class="wf-sep"></span>
-            <div class="wf-group">
+            <div class="wf-group" id="wf-align-group">
               <button type="button" class="wf-btn active" data-fmt-align="left" title="靠左對齊">靠左</button>
               <button type="button" class="wf-btn" data-fmt-align="center" title="置中對齊">置中</button>
               <button type="button" class="wf-btn" data-fmt-align="right" title="靠右對齊">靠右</button>
             </div>
             <span class="wf-sep"></span>
-            <div class="wf-group">
+            <div class="wf-group" id="wf-color-group">
               <label class="wf-color-chip" title="文字顏色">
                 <span>字</span>
                 <input type="color" id="fmt-fg-color" value="#202124" />
@@ -562,6 +565,7 @@
               <button type="button" class="btn btn-ghost btn-xs" id="btn-te-clear-sel" title="取消選取" disabled>取消<span>選取</span></button>
               <button type="button" class="btn btn-secondary btn-xs" id="btn-te-cover" data-canvas-tool="text_cover" title="區域遮蓋：以底色覆蓋框選範圍，再輸入替代文字"><span>區域</span>遮蓋</button>
               <button type="button" class="wf-btn" id="toggle-bounds" title="顯示可編輯區域" aria-pressed="false"><span>顯示</span>框線</button>
+            </div>
             </div>
           </div>
           <div id="line-ocr-result" role="status" hidden>
@@ -633,6 +637,7 @@
           <div class="organize-header">
             <div class="btn-row">
               <strong>組織頁面</strong>
+              <span id="org-doc-name"></span>
               <span class="muted" id="org-selection" aria-live="polite"></span>
             </div>
             <div class="btn-row">
@@ -865,6 +870,7 @@
           <div class="drawer-head">
             <button class="btn btn-ghost" id="btn-drawer-back">← 工具清單</button>
             <span class="drawer-head-title" id="drawer-title">工具</span>
+            <span id="drawer-doc-name" class="hidden"></span>
           </div>
           <div class="drawer-body">
             <!-- Drawer: Create PDF -->

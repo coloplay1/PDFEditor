@@ -4721,7 +4721,7 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
 }
 
 .reader-split-body.is-split > .reader-main-col {
-  flex: 0 0 calc(var(--split-left, 50%) - 4px);
+  flex: 0 0 calc((100% - var(--tools-w, 0px)) * var(--split-left-n, 0.5) - 4px);
   border-radius: 10px;
   border: 2px solid var(--border);
   background: var(--bg);
@@ -4748,20 +4748,35 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   box-shadow: 0 0 0 1px rgba(0, 184, 165, 0.22);
 }
 
-/* Each split pane owns its page position and close button */
+/* One 34px row per split pane: editing tools on the left, page position and ✕ on the right.
+   The right document lives in an iframe, so its tools sit in the same row underneath the host's page control. */
 .split-pane-bar { display: none; }
 .reader-split-body.is-split .split-pane-bar {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 22;
+  display: flex;
   align-items: center;
-  flex: none;
+  gap: 6px;
   height: 34px;
   padding: 0 4px;
+}
+.split-pane-bar.is-empty { display: none !important; }
+.reader-split-body.is-split > .reader-main-col,
+body.is-split-pane .reader-main-col { padding-top: 35px; }
+.reader-split-body.is-split > .reader-main-col::before,
+body.is-split-pane .reader-main-col::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 34px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
+.reader-split-body.is-split > .reader-main-col:has(> #split-left-empty:not(.hidden)) { padding-top: 0; }
+.reader-split-body.is-split > .reader-main-col:has(> #split-left-empty:not(.hidden))::before { display: none; }
 .split-pane-pager {
-  grid-column: 2;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -4770,10 +4785,116 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   white-space: nowrap;
 }
 .split-pane-bar .btn-icon { width: 28px; height: 28px; padding: 5px; }
-.split-pane-close { grid-column: 3; justify-self: end; }
-.split-pane-bar.is-empty > * { visibility: hidden; }
+
+#wf-more-btn { display: none; }
+.wf-more { display: contents; }
+#word-format-bar .wf-more > * { flex-shrink: 0; }
+.pane-tools > :is(#editor-floating-bar, #word-format-bar) {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 204px;
+  z-index: 21;
+  height: 34px;
+  padding: 0 4px 0 8px;
+  gap: 6px;
+  border-bottom: 0;
+  background: transparent;
+}
+/* Only the pane in use shows tools. The row itself stays, so pages never move when switching sides. */
+.reader-split-body.is-split > .pane-tools:not(.is-split-focused) > :is(#editor-floating-bar, #word-format-bar),
+body.is-split-pane:not(.is-pane-active) .pane-tools > :is(#editor-floating-bar, #word-format-bar) { display: none; }
+/* Too narrow for one row: tools keep their own row, reserved on both sides but filled only in the pane in use. */
+.reader-split-body.is-split > .reader-main-col:not(.pane-tools, .is-split-focused) > :is(#editor-floating-bar, #word-format-bar),
+body.is-split-pane:not(.is-pane-active) .reader-main-col:not(.pane-tools) > :is(#editor-floating-bar, #word-format-bar) { visibility: hidden; }
+.pane-tools > #word-format-bar { container-type: normal; overflow: visible; }
+.pane-tools > #word-format-bar .wf-group { gap: 2px; }
+.pane-tools > #word-format-bar > .wf-sep { display: none; }
+.pane-tools > #word-format-bar #font-preview-trigger { width: 112px; font-size: 12px; }
+.pane-tools.is-roomy > #word-format-bar #font-preview-trigger { width: 160px; }
+.pane-tools > #word-format-bar .wf-size-select { width: 70px; padding: 0 4px; }
+.pane-tools > #word-format-bar #wf-more-btn { display: inline-flex; font-weight: 700; }
+.pane-tools > #word-format-bar .wf-more { display: none; }
+.pane-tools > #word-format-bar .wf-more.open {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+.pane-tools .wf-more .wf-sep { display: none; }
+.pane-tools .wf-more #wf-sel-group { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pane-tools .wf-more #wf-sel-group.hidden { display: none; }
+.pane-tools .wf-more #wf-sel-group > #btn-line-ocr { grid-column: 1 / -1; }
+.pane-tools > #editor-floating-bar { overflow: hidden; }
+.pane-tools > #editor-floating-bar :is(#editor-mode-pill, #opacity-value) { display: none; }
+.pane-tools > #editor-floating-bar #editor-mode-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane-tools > #editor-floating-bar #brush-opacity { width: 64px; }
+.pane-tools > #editor-floating-bar #brush-width { width: 50px; }
+.pane-tools:not(.is-roomy) > #editor-floating-bar label { font-size: 0; gap: 0; }
+.pane-tools:not(.is-roomy) > #editor-floating-bar label > * { font-size: 12px; }
 /* The shared toolbar would otherwise repeat one pane's page number */
 body:has(#stage-reader.active .reader-split-body.is-split) .actionbar :is(#btn-prev-page, #btn-next-page, .page-jump-wrap, .page-jump-wrap + .bar-sep) { display: none; }
+
+/* The right document shows its own tool panel where the main panel normally is */
+.workspace.tools-in-right-pane > :is(#right-pane, #right-resizer, #btn-toggle-right) { display: none; }
+.workspace.tools-in-right-pane #split-right-bar { right: var(--tools-w, 0px); }
+body.is-split-pane #right-pane { transition: none; }
+#drawer-doc-name {
+  margin-left: auto;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--accent-text);
+}
+
+/* Organizing a split: left document above, right document below, a light line between them */
+#org-doc-name {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+.center-stage.split-organize { padding: 6px; }
+.center-stage.split-organize > #stage-organize {
+  order: 1;
+  flex: 1 1 0;
+  overflow: hidden;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+}
+.center-stage.split-organize > #stage-organize.is-split-focused {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 1px rgba(0, 184, 165, 0.22);
+}
+.center-stage.split-organize > #stage-reader {
+  order: 2;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+.center-stage.split-organize > #stage-reader::before {
+  content: "";
+  flex: none;
+  height: 1px;
+  margin: 6px 10px;
+  background: var(--border-strong);
+}
+.center-stage.split-organize .reader-split-body { padding: 0; }
+.center-stage.split-organize :is(#reader-main-col, #split-divider, #split-right-bar) { display: none; }
+.center-stage.split-organize.left-vacant > #stage-organize,
+.center-stage.split-organize.left-vacant > #stage-reader::before { display: none; }
 
 .split-divider {
   flex: 0 0 8px;
@@ -4881,7 +5002,8 @@ body.is-split-pane #splash-overlay,
 body.is-split-pane #edit-rail,
 body.is-split-pane #left-pane,
 body.is-split-pane #btn-toggle-left,
-body.is-split-pane #right-pane,
+body.is-split-pane:not(.has-pane-tools) #right-pane,
+body.is-split-pane #right-resizer,
 body.is-split-pane #btn-toggle-right {
   display: none !important;
 }

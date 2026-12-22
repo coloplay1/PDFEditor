@@ -216,9 +216,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       const right = rightPaneCommands?.();
       for (const [drawer, label] of [["to-images", "圖片（PNG／JPG）"], ["ocr", "可搜尋 PDF（OCR）"],
         ["compress", "壓縮 PDF"], ["split", "擷取指定頁面為 PDF"]]) {
-        // These tools read the left document, so never run them for a focused right pane.
-        sub.append(item([drawer, label + (right ? "（請先左右互換）" : ""), "", () => openRightDrawer(drawer),
-          () => !right && hasDoc()]));
+        sub.append(item([drawer, label, "", () => openRightDrawer(drawer), () => right ? right.can("word") : hasDoc()]));
       }
     }
     const pos = button.getBoundingClientRect();
