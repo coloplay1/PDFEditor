@@ -380,7 +380,7 @@ def capture_all() -> list[Path]:
                     [
                         {"num": 1, "box": _box(page, "#edit-rail"), "pos": "bottom-right"},
                         {"num": 2, "box": _box(page, "#left-pane"), "pos": "top-right"},
-                        {"num": 3, "box": _box(page, "#zoom-select") or _box(page, "#page-num-input"), "pos": "bottom-left"},
+                        {"num": 3, "box": _box(page, "#zoom-control"), "pos": "bottom-left"},
                         {"num": 4, "box": _box(page, "#tool-rail-list"), "pos": "top-left"},
                     ],
                     scale=1.5,

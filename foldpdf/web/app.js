@@ -719,6 +719,10 @@
     state.pendingCloseKeepSplit = false;
   }
 
+  // Percent. foldpdf/workspace.py accepts the same range for remembered views.
+  const MIN_ZOOM = 40;
+  const MAX_ZOOM = 220;
+
   const pageDragType = "application/x-foldpdf-pages";
   let pageDrag = null;
 
@@ -1026,7 +1030,7 @@
         const isDirty = tab.dirty || Editor?.pending(tab.tab_id).total ||
           (side === "right" && state.splitOpen && state.splitTabId === tab.tab_id && (state.splitChildState?.dirty || state.splitChildState?.pending));
         el.innerHTML = `
-          <span class="dirty-dot ${isDirty ? "" : "hidden"}" title="有尚未儲存的編輯"></span>
+          <span class="dirty-dot ${isDirty ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
           <span class="doc-tab-title">${escapeHtml(tab.doc_name)}</span>
           <button class="tab-close" type="button" title="關閉此分頁">✕</button>
         `;
@@ -1097,7 +1101,7 @@
       el.setAttribute("role", "tab");
       el.title = `${tab.doc_name}（${tab.page_count} 頁）`;
       el.innerHTML = `
-        <span class="dirty-dot ${tab.dirty || Editor?.pending(tab.tab_id).total ? "" : "hidden"}" title="有尚未儲存的編輯"></span>
+        <span class="dirty-dot ${tab.dirty || Editor?.pending(tab.tab_id).total ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
         <span class="doc-tab-title">${escapeHtml(tab.doc_name)}</span>
         <button class="tab-close" type="button" title="關閉此分頁">✕</button>
       `;
@@ -1336,6 +1340,53 @@
     return `/api/doc/page/${encodeURIComponent(uid)}/render?scale=${scale}&rot=${rotation}&token=${encodeURIComponent(BOOT.token)}${tabParam}`;
   }
 
+  // "in" and "out" go to the next full 10%, so every step shows a round number.
+  function setZoom(value) {
+    if (!state.doc.has_document) return;
+    if (value === "fit-width" || value === "fit-page") {
+      state.zoomMode = value;
+    } else {
+      const now = Math.round(state.zoom * 100);
+      const percent = value === "in" ? Math.floor(now / 10 + 1) * 10 : value === "out" ? Math.ceil(now / 10 - 1) * 10 : Number(value);
+      if (!Number.isFinite(percent)) return;
+      state.zoomMode = "custom";
+      state.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, percent)) / 100;
+    }
+    renderMainPreview(false, { scrollToCurrent: true });
+  }
+
+  function zoomInfo() {
+    const percent = Math.round(state.zoom * 100);
+    return { value: state.zoomMode === "custom" ? String(percent) : state.zoomMode, percent, open: Boolean(state.doc.has_document) };
+  }
+
+  // The list keeps its usual steps and also contains the exact current percentage.
+  function showZoomValue(value) {
+    const select = $("zoom-select");
+    select.querySelector("[data-exact]")?.remove();
+    if (![...select.options].some((opt) => opt.value === String(value))) {
+      const exact = new Option(`${value}%`, value);
+      exact.dataset.exact = "1";
+      select.add(exact, [...select.options].find((opt) => Number(opt.value) > Number(value)) || null);
+    }
+    select.value = String(value);
+  }
+
+  // In split view the control belongs to the pane in use, like the rest of the toolbar.
+  let zoomTimer = 0;
+  function syncZoomControl() {
+    const right = !IS_SPLIT_PANE && isRightPaneActive();
+    const info = !right ? zoomInfo() : state.splitTabId && state.splitChildState?.zoom || { value: "fit-width", percent: 100, open: false };
+    const slider = $("zoom-slider");
+    slider.disabled = $("zoom-select").disabled = !info.open;
+    $("btn-zoom-out").disabled = !info.open || info.percent <= MIN_ZOOM;
+    $("btn-zoom-in").disabled = !info.open || info.percent >= MAX_ZOOM;
+    if (zoomTimer) return;
+    slider.value = String(info.percent);
+    slider.setAttribute("aria-valuetext", `${info.percent}%`);
+    showZoomValue(info.value);
+  }
+
   function computeEffectiveZoom(page) {
     if (!page) return 1.0;
     const container = $("reader-scroll");
@@ -1346,10 +1397,10 @@
       : Math.max(240, container.clientWidth - 48);
     const availH = Math.max(240, container.clientHeight - 48);
     if (state.zoomMode === "fit-width") {
-      return Math.max(0.4, Math.min(2.2, availW / page.width));
+      return Math.max(MIN_ZOOM / 100, Math.min(MAX_ZOOM / 100, availW / page.width));
     }
     if (state.zoomMode === "fit-page") {
-      return Math.max(0.4, Math.min(2.2, Math.min(availW / page.width, availH / page.height)));
+      return Math.max(MIN_ZOOM / 100, Math.min(MAX_ZOOM / 100, Math.min(availW / page.width, availH / page.height)));
     }
     return state.zoom;
   }
@@ -1389,7 +1440,7 @@
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
       pending || state.doc.dirty ? "尚未儲存" : state.doc.untitled ? "空白文件" : "已儲存";
     $("status-save").classList.toggle("unsaved", !!pending || state.doc.dirty);
-    const current = document.querySelector(".doc-tab.active .dirty-dot");
+    const current = document.querySelector(`.doc-tab[data-tab-id="${state.activeTabId}"] .dirty-dot`);
     if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
     if (IS_SPLIT_PANE && splitPinnedTabId) {
       notifySplitParentState();
@@ -1508,9 +1559,6 @@
     syncEditControls();
     renderDocHistory();
     $("input-page-jump").disabled = !hasDoc;
-    $("zoom-select").disabled = !hasDoc;
-    $("btn-zoom-in").disabled = !hasDoc;
-    $("btn-zoom-out").disabled = !hasDoc;
     $("btn-fit-page").disabled = !hasDoc;
     $("btn-fit-width").disabled = !hasDoc;
     if ($("btn-two-page")) $("btn-two-page").disabled = !hasDoc;
@@ -2355,14 +2403,7 @@
     const view = tabPages.get(state.activeTabId) === activePage.page_number ? tabViews.get(state.activeTabId) : null;
     const refZoom = computeEffectiveZoom(activePage);
     state.zoom = refZoom;
-    if (state.zoomMode === "fit-width" || state.zoomMode === "fit-page") {
-      $("zoom-select").value = state.zoomMode;
-    } else {
-      const nearest = [50, 75, 100, 125, 150, 200].reduce((a, b) =>
-        Math.abs(b - Math.round(refZoom * 100)) < Math.abs(a - Math.round(refZoom * 100)) ? b : a
-      );
-      $("zoom-select").value = String(nearest);
-    }
+    syncZoomControl();
     if (IS_SPLIT_PANE && splitPinnedTabId) notifySplitParentState();
 
     const lowMem = Boolean(state.advanced?.lowMemoryPreview);
@@ -3814,7 +3855,7 @@
       total: Number(state.doc.page_count || 0),
       canUndo: Boolean(history?.canUndo || (!pending && state.doc.can_undo)),
       canRedo: Boolean(history?.canRedo || (!pending && state.doc.can_redo)),
-      zoomValue: $("zoom-select")?.value || "fit-width",
+      zoom: zoomInfo(),
       twoPage: state.twoPageMode,
       cover: state.twoPageCover,
       starrable: !$("btn-doc-star").disabled,
@@ -3839,6 +3880,7 @@
   }
 
   function syncSplitPagers() {
+    syncZoomControl();
     if (IS_SPLIT_PANE || !state.splitOpen) return;
     const current = state.doc.pages.find((p) => p.uid === state.currentUid);
     const right = state.splitTabId ? state.splitChildState : null;
@@ -3880,14 +3922,6 @@
         $("input-page-jump").value = String(page);
       }
       $("page-total-label").textContent = String(total);
-      $("zoom-select").disabled = !hasDoc;
-      if (hasDoc && info.zoomValue && $("zoom-select").value !== info.zoomValue) {
-        $("zoom-select").value = info.zoomValue;
-      } else if (!hasDoc) {
-        $("zoom-select").value = "fit-width";
-      }
-      $("btn-zoom-in").disabled = !hasDoc;
-      $("btn-zoom-out").disabled = !hasDoc;
       $("btn-fit-page").disabled = !hasDoc;
       $("btn-fit-width").disabled = !hasDoc;
       $("btn-rotate-left").disabled = !hasDoc;
@@ -3926,19 +3960,6 @@
       $("input-page-jump").value = String(pageNum);
     }
     $("page-total-label").textContent = String(state.doc.page_count || 0);
-    $("zoom-select").disabled = !hasDoc;
-    if (hasDoc) {
-      if (state.zoomMode === "fit-width" || state.zoomMode === "fit-page") {
-        $("zoom-select").value = state.zoomMode;
-      } else {
-        const nearest = [50, 75, 100, 125, 150, 200].reduce((a, b) =>
-          Math.abs(b - Math.round(state.zoom * 100)) < Math.abs(a - Math.round(state.zoom * 100)) ? b : a
-        );
-        $("zoom-select").value = String(nearest);
-      }
-    }
-    $("btn-zoom-in").disabled = !hasDoc;
-    $("btn-zoom-out").disabled = !hasDoc;
     $("btn-fit-page").disabled = !hasDoc;
     $("btn-fit-width").disabled = !hasDoc;
     $("btn-rotate-left").disabled = !hasDoc;
@@ -4078,7 +4099,7 @@
     const find = ev.key === "F3" || (ctrl && !ev.shiftKey && ["f", "h"].includes(key));
     const edit = ctrl && (["z", "y"].includes(key) || (key === "a" && !ev.shiftKey));
     const move = !ctrl && !ev.shiftKey && ["ArrowLeft", "ArrowRight", "PageUp", "PageDown"].includes(ev.key) &&
-      !el.closest?.("#right-pane, [role=menu]");
+      !el.closest?.("#right-pane, [role=menu], .zoom-control");
     if (!find && (typing || !(edit || move))) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
@@ -5882,25 +5903,31 @@
       readerScrollEl.addEventListener("wheel", (ev) => {
         if (!ev.ctrlKey || !state.doc.has_document) return;
         ev.preventDefault();
-        state.zoomMode = "custom";
-        const delta = ev.deltaY < 0 ? 0.12 : -0.12;
-        state.zoom = Math.max(0.45, Math.min(2.2, +(state.zoom + delta).toFixed(2)));
-        renderMainPreview(false, { scrollToCurrent: true });
+        setZoom(ev.deltaY < 0 ? "in" : "out");
       }, { passive: false });
     }
 
     // Zoom controls & Two-page reading mode
-    $("zoom-select").addEventListener("change", (ev) => {
-      if (forwardIfRightFocused("zoom", ev.target.value)) return;
-      const v = ev.target.value;
-      if (v === "fit-width" || v === "fit-page") {
-        state.zoomMode = v;
-      } else {
-        state.zoomMode = "custom";
-        state.zoom = Number(v) / 100;
-      }
-      renderMainPreview(false, { scrollToCurrent: true });
+    const applyZoom = (value) => { if (!forwardIfRightFocused("zoom", value)) setZoom(value); };
+    // The number follows the handle at once; the pages are drawn when it pauses.
+    let dragged = null;
+    const drawZoom = () => {
+      clearTimeout(zoomTimer);
+      zoomTimer = 0;
+      if (dragged) applyZoom(dragged);
+      dragged = null;
+    };
+    $("zoom-slider").addEventListener("input", (ev) => {
+      dragged = ev.target.value;
+      showZoomValue(dragged);
+      clearTimeout(zoomTimer);
+      zoomTimer = setTimeout(drawZoom, 120);
     });
+    // Hand the keyboard back, so the arrow and page keys turn pages again.
+    $("zoom-slider").addEventListener("pointerup", (ev) => { drawZoom(); ev.target.blur(); });
+    $("zoom-select").addEventListener("change", (ev) => { applyZoom(ev.target.value); ev.target.blur(); });
+    $("btn-zoom-out").addEventListener("click", () => applyZoom("out"));
+    $("btn-zoom-in").addEventListener("click", () => applyZoom("in"));
     $("btn-fit-page").addEventListener("click", () => {
       if (forwardIfRightFocused("fit_page")) return;
       state.zoomMode = "fit-page";
@@ -6079,18 +6106,6 @@
       });
     }
 
-    $("btn-zoom-in").addEventListener("click", () => {
-      if (forwardIfRightFocused("zoom_in")) return;
-      state.zoomMode = "custom";
-      state.zoom = Math.min(2.2, +(state.zoom + 0.15).toFixed(2));
-      renderMainPreview(false, { scrollToCurrent: true });
-    });
-    $("btn-zoom-out").addEventListener("click", () => {
-      if (forwardIfRightFocused("zoom_out")) return;
-      state.zoomMode = "custom";
-      state.zoom = Math.max(0.45, +(state.zoom - 0.15).toFixed(2));
-      renderMainPreview(false, { scrollToCurrent: true });
-    });
     let paneSize = "";
     window.addEventListener("resize", () => {
       closePageContextMenu();
@@ -7276,6 +7291,7 @@
         if (!$("btn-redo").disabled) doRedo();
       } else if ((state.centerView === "reader" && state.doc.has_document) ||
           (state.centerView === "compare" && compareState.result?.pages?.length)) {
+        if (ev.target.closest?.(".zoom-control")) return;
         if (ev.key === "ArrowLeft" || ev.key === "PageUp") stepPage(-1);
         else if (ev.key === "ArrowRight" || ev.key === "PageDown") stepPage(1);
       }
@@ -7428,21 +7444,7 @@
             notifySplitParentState();
           }
         } else if (cmd === "zoom") {
-          const v = String(val || "fit-width");
-          if (v === "fit-width" || v === "fit-page") {
-            state.zoomMode = v;
-          } else {
-            state.zoomMode = "custom";
-            state.zoom = Math.max(0.45, Math.min(2.2, Number(v) / 100));
-          }
-          renderMainPreview(false, { scrollToCurrent: true });
-          notifySplitParentState();
-        } else if (cmd === "zoom_in") {
-          $("btn-zoom-in")?.click();
-          notifySplitParentState();
-        } else if (cmd === "zoom_out") {
-          $("btn-zoom-out")?.click();
-          notifySplitParentState();
+          setZoom(val || "fit-width");
         } else if (cmd === "fit_page") {
           $("btn-fit-page")?.click();
           notifySplitParentState();

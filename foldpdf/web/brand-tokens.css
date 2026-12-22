@@ -48,6 +48,7 @@
   --muted: #5F6368;
   --accent-soft: rgba(0, 184, 165, 0.13);
   --accent-text: var(--brand-secondary);
+  --unsaved: #B45309;
   --wordmark-fold: var(--brand-text);
   --wordmark-pdf: var(--brand-secondary);
   --danger: #D93025;
@@ -70,6 +71,7 @@
   --muted: #9BB0C7;
   --accent-soft: rgba(0, 184, 165, 0.18);
   --accent-text: var(--brand-primary);
+  --unsaved: #FBBF24;
   --wordmark-fold: var(--brand-white);
   --wordmark-pdf: var(--brand-primary);
   --danger: #F28B82;

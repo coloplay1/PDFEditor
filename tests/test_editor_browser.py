@@ -1334,7 +1334,9 @@ def test_reader_find_copy_style_and_tabs(tmp_path, monkeypatch):
             expect(loc("#input-page-jump")).to_have_value("1")
             loc("#find-prev").click()
             expect(loc("#input-page-jump")).to_have_value("3")
-            loc("#btn-zoom-in").click()
+            expect(loc("#btn-zoom-in")).to_be_disabled()  # The small page already fills the width at 220%.
+            loc("#btn-zoom-out").click()
+            expect(loc("#zoom-select")).to_have_value("210")
             expect(loc(".reader-page-item.is-current .find-hit.current")).to_be_visible()
             page.keyboard.press("Escape")
             expect(loc(".find-hit")).to_have_count(0)
@@ -5347,6 +5349,121 @@ def test_home_and_tools_pages_offer_each_command_once(tmp_path):
             page.click("#doc-tabs-strip .doc-tab")
             expect(loc(".actionbar")).to_be_visible()
             expect(loc("#right-pane")).to_be_visible()
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_unsaved_dot_follows_edits_on_both_split_sides(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 2), ("beta", 2)])
+            loc = page.locator
+            dots = {side: loc(f".doc-tab-split-group .split-half-{side} .dirty-dot") for side in ("left", "right")}
+            for side, other, scope in (("left", "right", page), ("right", "left", right)):
+                loc(f".doc-tab-split-group .split-half-{side}").click()
+                expect(dots[side]).to_be_hidden()
+                page.click('#edit-rail [data-canvas-tool="rect"]')
+                box = scope.locator(".preview-canvas-wrap").first.bounding_box()
+                page.mouse.move(box["x"] + 60, box["y"] + 60)
+                page.mouse.down()
+                page.mouse.move(box["x"] + 160, box["y"] + 120, steps=4)
+                page.mouse.up()
+                page.click('#edit-rail [data-canvas-tool=""]')
+                expect(dots[side]).to_be_visible()
+                expect(dots[other]).to_be_hidden()
+                page.keyboard.press("Control+z")
+                expect(dots[side]).to_be_hidden()
+
+            # The dot reports unsaved work, so it must not look like the mark of the current tab.
+            page.keyboard.press("Control+y")
+            expect(dots["right"]).to_be_visible()
+            dot = dots["right"].evaluate("e => getComputedStyle(e).backgroundColor")
+            mark = loc(".split-half.is-focused").evaluate("e => getComputedStyle(e, '::after').backgroundColor")
+            assert dot != mark
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_zoom_shows_exact_percentage_of_the_pane_in_use(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 2), ("beta", 2)])
+            loc = page.locator
+            focus = lambda side: loc(f".doc-tab-split-group .split-half-{side}").click()
+            select, slider = loc("#zoom-select"), loc("#zoom-slider")
+            text = lambda: select.evaluate("e => e.selectedOptions[0].text")
+            left_zoom, right_zoom = loc("#status-zoom"), right.locator("#status-zoom")
+
+            focus("left")
+            select.select_option("150")
+            expect(left_zoom).to_have_text("150%")
+
+            # Buttons leave the listed steps, and the list shows where they really are.
+            focus("right")
+            select.select_option("150")
+            page.click("#btn-zoom-in")
+            expect(right_zoom).to_have_text("160%")
+            expect(select).to_have_value("160")
+            assert text() == "160%"
+            assert select.evaluate("e => [...e.options].map(o => o.text)")[-3:] == ["150%", "160%", "200%"]
+            expect(left_zoom).to_have_text("150%")
+
+            # Dragging the handle changes only the pane in use, and the control follows the focus.
+            slider.fill("85")
+            expect(right_zoom).to_have_text("85%")
+            assert text() == "85%"
+            expect(left_zoom).to_have_text("150%")
+            focus("left")
+            expect(select).to_have_value("150")
+            expect(slider).to_have_value("150")
+            focus("right")
+            expect(select).to_have_value("85")
+            slider.fill("220")
+            expect(loc("#btn-zoom-in")).to_be_disabled()
+            select.select_option("fit-width")
+            assert text() == "適合頁寬"
+
+            # Ctrl + wheel uses the same steps.
+            focus("left")
+            box = loc("#reader-scroll").bounding_box()
+            page.mouse.move(box["x"] + 150, box["y"] + 200)
+            page.keyboard.down("Control")
+            page.mouse.wheel(0, 100)
+            page.keyboard.up("Control")
+            expect(select).to_have_value("140")
+
+            # The full font name fits beside the page controls when there is room.
+            page.set_viewport_size({"width": 1700, "height": 850})
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            font = loc("#font-preview-trigger")
+            expect(font).to_be_visible()
+            assert font.bounding_box()["width"] >= 200
+            assert font.evaluate("e => e.scrollWidth <= e.clientWidth")
+            bar, pager = loc("#word-format-bar").bounding_box(), loc("#split-left-bar").bounding_box()
+            assert bar["x"] + bar["width"] <= pager["x"] + 1
+            page.click('#edit-rail [data-canvas-tool=""]')
+
+            # Arrow keys on the handle change the zoom and do not turn pages.
+            page.click("#btn-split-view")
+            page.click("#btn-split-close")
+            expect(select).to_have_value("140")
+            slider.focus()
+            page.keyboard.press("ArrowRight")
+            expect(select).to_have_value("145")
+            expect(loc("#input-page-jump")).to_have_value("1")
+
+            # Short file names fit, so the tab strip does not scroll.
+            expect(loc("#tab-scroll-left")).to_be_hidden()
             browser.close()
     finally:
         server.stop()

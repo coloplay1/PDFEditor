@@ -137,7 +137,8 @@ html, body {
 }
 .doc-tabs-strip::-webkit-scrollbar { display: none; }
 .doc-tabs-strip .doc-tab { flex: 1 1 auto; min-width: 116px; padding-inline: 9px; }
-.doc-tabs-strip .doc-tab.active { min-width: min(175px, 100%); }
+/* Not a percentage: the strip would ignore it when sizing itself and scroll although all tabs fit. */
+.doc-tabs-strip .doc-tab.active { min-width: min(175px, 30vw); }
 /* The title takes the free space, so ✕ always sits at the right edge of the tab. */
 .doc-tabs-strip .doc-tab-title { flex: 1 1 auto; min-width: 0; text-align: left; }
 .doc-tabs-strip .tab-close { flex: none; }
@@ -233,11 +234,12 @@ html, body {
   white-space: nowrap;
 }
 
+/* Unsaved work. Green is kept for the current tab. */
 .dirty-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--brand-primary);
+  background: var(--unsaved);
   flex-shrink: 0;
 }
 
@@ -349,6 +351,28 @@ html, body {
   font-family: inherit;
   cursor: pointer;
 }
+
+.zoom-control { display: flex; align-items: center; gap: 2px; }
+.zoom-slider {
+  width: 96px;
+  height: 20px;
+  margin: 0 2px;
+  appearance: none;
+  background: linear-gradient(var(--border-strong), var(--border-strong)) center / 100% 4px no-repeat;
+  cursor: pointer;
+}
+.zoom-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--brand-primary);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.zoom-slider:disabled { cursor: default; opacity: .45; }
+.zoom-control .zoom-select { margin-left: 4px; font-variant-numeric: tabular-nums; }
+@media (max-width: 1180px) { .actionbar .zoom-slider { display: none; } }
 
 /* ============ Buttons ============ */
 .btn {
@@ -2540,7 +2564,8 @@ html, body {
 }
 #status-tip, #editor-mode-hint { overflow: hidden; text-overflow: ellipsis; }
 #status-save { margin-left: auto; }
-#status-save.unsaved, #status-selection, #editor-mode-pill { color: var(--accent-text); }
+#status-selection, #editor-mode-pill { color: var(--accent-text); }
+#status-save.unsaved { color: var(--unsaved); }
 #status-selection:empty, #editor-mode-hint:empty { display: none; }
 #editor-floating-bar, #word-format-bar {
   flex-wrap: nowrap;
@@ -2684,7 +2709,7 @@ html, body {
 body.no-document .actionbar .bar-group:nth-child(2),
 body.no-document .actionbar .bar-group:last-child,
 body.no-document .actionbar .bar-group:first-child > :not(#btn-top-open),
-body:has(#stage-organize.active) .actionbar :is(#btn-rotate-left,#btn-rotate-right,#btn-insert-file,#btn-insert-blank,#btn-zoom-out,#btn-zoom-in,#zoom-select,#btn-fit-page,#btn-fit-width) { display: none; }
+body:has(#stage-organize.active) .actionbar :is(#btn-rotate-left,#btn-rotate-right,#btn-insert-file,#btn-insert-blank,.zoom-control,#btn-fit-page,#btn-fit-width) { display: none; }
 /* Home and the tools page show no document, so its toolbar and page panel wait until one is on screen. */
 body:has(#stage-home.active, #stage-tools.active) :is(.actionbar, #left-pane, #btn-toggle-left, #edit-rail) { display: none; }
 /* The tools page is the full tool list. The narrow list beside it returns once a tool is open. */
@@ -4778,8 +4803,10 @@ body.is-split-pane:not(.is-pane-active) .reader-main-col:not(.pane-tools) > :is(
 .pane-tools > #word-format-bar { container-type: normal; overflow: visible; }
 .pane-tools > #word-format-bar .wf-group { gap: 2px; }
 .pane-tools > #word-format-bar > .wf-sep { display: none; }
-.pane-tools > #word-format-bar #font-preview-trigger { width: 112px; font-size: 12px; }
-.pane-tools.is-roomy > #word-format-bar #font-preview-trigger { width: 160px; }
+/* The font name takes whatever the row has left. */
+.pane-tools > #word-format-bar > .wf-group:has(#font-preview-trigger) { flex: 0 1 auto; min-width: 0; }
+.pane-tools > #word-format-bar > .wf-group > :not(#font-preview-trigger) { flex-shrink: 0; }
+.pane-tools > #word-format-bar #font-preview-trigger { flex: 0 1 230px; width: 230px; min-width: 112px; font-size: 12px; }
 .pane-tools > #word-format-bar .wf-size-select { width: 70px; padding: 0 4px; }
 .pane-tools > #word-format-bar #wf-more-btn { display: inline-flex; font-weight: 700; }
 .pane-tools > #word-format-bar .wf-more { display: none; }
