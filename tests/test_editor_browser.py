@@ -6268,6 +6268,7 @@ def test_long_work_can_be_stopped(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
 def test_split_only_takes_what_is_put_into_it(tmp_path):
+    import time
     from playwright.sync_api import expect, sync_playwright
 
     paths = {}
@@ -6329,9 +6330,10 @@ def test_split_only_takes_what_is_put_into_it(tmp_path):
             expect(group).to_have_text(["gamma.pdf", "delta.pdf"])
             expect(singles).to_have_text(["alpha.pdf", "beta.pdf", "echo.pdf"])
 
-            # The split button takes the current document only.
+            # The split button takes the current document only, also when it is pressed right after changing tabs.
+            switch = app.switch_tab
+            app.switch_tab = lambda tab_id: (time.sleep(0.5), switch(tab_id))[1]
             group.nth(0).click()
-            expect(loc(".doc-tab-split-group.active")).to_be_visible()
             page.click("#btn-split-view")
             page.click("#btn-split-close")
             expect(singles).to_have_count(5)

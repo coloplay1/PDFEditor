@@ -1261,7 +1261,15 @@
   }
 
   // solo shows one document without its split partner, for jobs that work through the tabs one by one.
-  async function switchDocTab(tabId, { fromSwap = false, fromSplitDrop = false, solo = false } = {}) {
+  let tabSwitch = Promise.resolve();  // The switch in progress, for actions that need the new document
+
+  function switchDocTab(tabId, options) {
+    const run = runTabSwitch(tabId, options);
+    tabSwitch = run.catch(() => {});
+    return run;
+  }
+
+  async function runTabSwitch(tabId, { fromSwap = false, fromSplitDrop = false, solo = false } = {}) {
     if (!fromSwap && !fromSplitDrop && !solo && splitPairSide(tabId)) return restoreSplitPair(splitPairSide(tabId));
     if (!fromSwap && !fromSplitDrop && !IS_SPLIT_PANE && state.splitOpen) {
       if (tabId && tabId === state.splitTabId) {
@@ -6202,8 +6210,9 @@
     });
 
     // Chrome-Style Split View button & popover menu
-    $("btn-split-view")?.addEventListener("click", (ev) => {
+    $("btn-split-view")?.addEventListener("click", async (ev) => {
       ev.stopPropagation();
+      await tabSwitch;
       if (state.splitOpen) toggleSplitViewMenu();
       else openSplitView();
     });
