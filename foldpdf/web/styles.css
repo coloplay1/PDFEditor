@@ -1616,6 +1616,20 @@ html, body {
   box-shadow: var(--shadow-md);
   font-weight: 600;
 }
+.loading-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 280px;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.loading-progress .batch-progress-track {
+  flex: 1;
+  width: auto;
+}
 
 .spinner {
   width: 18px;

@@ -305,6 +305,15 @@ def test_batch_results_keep_subfolders(tmp_path):
         for item in queue:
             assert manager.preview(item["id"], 1, job_id=job["job_id"])[0].startswith(b"\x89PNG")
 
+        # The same results without a ZIP to unpack. Nothing that exists is written over.
+        place = tmp_path / "chosen"
+        place.mkdir()
+        first, second = manager.save_results(job["job_id"], place), manager.save_results(job["job_id"], place)
+        assert first != second
+        for folder in (first, second):
+            assert folder.parent == place
+            assert sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()) == expected
+
         # An uploaded path can never leave the output folder.
         manager.clear_queue()
         data = (root / "a.jpg").read_bytes()
@@ -313,3 +322,20 @@ def test_batch_results_keep_subfolders(tmp_path):
         assert [i["subfolder"] for i in queue] == ["etc", "C_/x"]
     finally:
         manager.cleanup()
+
+
+@pytest.mark.parametrize("mode", ["gray", "bw"])
+def test_conversion_reports_every_page(tmp_path, mode):
+    from reportlab.pdfgen import canvas
+
+    source = tmp_path / "long.pdf"
+    c = canvas.Canvas(str(source), pagesize=(200, 200))
+    for number in range(5):
+        c.drawString(20, 100, f"Page {number + 1}")
+        c.showPage()
+    c.save()
+    seen = []
+    convert_pdf_to_mono(source, tmp_path / "out.pdf", mode=mode, progress=lambda done, pages: seen.append((done, pages)))
+    shares = [done for done, _pages in seen]
+    assert shares[0] == 0 and shares[-1] == 1 and shares == sorted(shares)
+    assert len(seen) > 5 and {pages for _done, pages in seen} == {5}

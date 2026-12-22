@@ -947,19 +947,30 @@ def convert_pdf_to_mono(
     dots: bool = False,
     enhance: bool = False,
     password: Optional[str] = None,
+    progress: Optional[Callable[[float, int], None]] = None,
 ) -> dict[str, Any]:
-    """Convert every page and report how many had to be drawn as pictures."""
+    """Convert every page and report how many had to be drawn as pictures.
+
+    `progress` receives the finished share (0 to 1) and the number of pages."""
     _clean_options(mode, level)
     with _open_pikepdf(input_path, password) as pdf:
         plain = io.BytesIO()
         pdf.save(plain)
         original = _Renderer(plain.getvalue())
         drawn = soft = 0
+        pages = len(pdf.pages)
+
+        def report(done: float) -> None:
+            if progress:
+                progress(done / pages, pages)
+
+        report(0)
         try:
             if mode == "gray":
                 rewriter = _GrayRewriter(pdf, enhance)
-                for page in pdf.pages:
+                for index, page in enumerate(pdf.pages):
                     rewriter.page(page)
+                    report((index + 1) / 2)  # The second half checks what every page looks like.
                 rewriter.field(pdf.Root.get("/AcroForm"))
                 buf = io.BytesIO()
                 pdf.save(buf)
@@ -975,6 +986,7 @@ def convert_pdf_to_mono(
                             picture = original.draw(index, dpi=GRAY_DPI, gray=True)
                             _replace_page(pdf, page, [(_enhance(picture) if enhance else picture, _visible_box(page))])
                             drawn += 1
+                        report((pages + index + 1) / 2)
                 finally:
                     result.close()
                     before.close()
@@ -984,11 +996,11 @@ def convert_pdf_to_mono(
                     _replace_page(pdf, page, layers)
                     drawn += 1
                     soft += any(image.mode == "L" for image, _box in layers)
+                    report(index + 1)
                 if "/AcroForm" in pdf.Root:
                     del pdf.Root["/AcroForm"]
         finally:
             original.close()
-        pages = len(pdf.pages)
         pdf.remove_unreferenced_resources()
         pdf.save(str(output_path), compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
     return {"mode": mode, "pages": pages, "drawn_pages": drawn, "soft_pages": soft, "size_bytes": Path(output_path).stat().st_size}

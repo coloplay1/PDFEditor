@@ -91,6 +91,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     enabledOps: new Set(),
     expandedOp: "",
     outputDir: "",
+    saved: null,
     suffixTouched: false,
     wmImageBase64: "",
     wmImageUrl: "",
@@ -288,6 +289,11 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     syncQueueBadge();
   }
 
+  // Where the results of this job were stored after it had finished.
+  function savedFolder(job) {
+    return bState.saved?.job === job.job_id ? bState.saved.folder : "";
+  }
+
   function renderJobProgress() {
     const card = $("batch-progress-card");
     if (!card) return;
@@ -310,7 +316,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
     if (running) {
       if (titleEl) titleEl.textContent = `${job.operation_label} 執行中（${job.completed} / ${job.total}）`;
-      if (metaEl) metaEl.textContent = job.current_file ? `正在處理：${job.current_file}` : "準備中…";
+      const page = job.current_pages ? `（第 ${job.current_page} / ${job.current_pages} 頁）` : "";
+      if (metaEl) metaEl.textContent = job.packing ? "正在整理結果…" : job.current_file ? `正在處理：${job.current_file}${page}` : "準備中…";
     } else if (job.status === "cancelled") {
       if (titleEl) titleEl.textContent = `${job.operation_label} 已中止`;
       if (metaEl) metaEl.textContent = `已完成 ${job.succeeded} 份、失敗 ${job.failed} 份、未執行 ${job.cancelled_count} 份。`;
@@ -328,12 +335,15 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
           ? ` · 總體積 ${fmtSize(job.total_input_bytes)} → ${fmtSize(job.total_output_bytes)}（共省 ${pct}%）`
           : ` · 總體積 ${fmtSize(job.total_output_bytes)}`;
       }
-      const destText = job.output_dir ? ` · 已輸出至：${job.output_dir}` : " · 已打包為 ZIP 壓縮檔";
+      const place = job.output_dir || savedFolder(job);
+      const destText = place ? ` · 已輸出至：${place}` : BOOT.hasNativeDialogs ? " · 請選擇存放位置" : " · 已打包為 ZIP 壓縮檔";
       if (metaEl) metaEl.textContent = `成功 ${job.succeeded} 份${job.failed ? `、失敗 ${job.failed} 份` : ""}${extra}${destText}`;
     }
 
-    if (openDirBtn) openDirBtn.classList.toggle("hidden", running || !job.output_dir || job.succeeded === 0);
-    if (dlZipBtn) dlZipBtn.classList.toggle("hidden", running || !job.download_url || job.succeeded === 0);
+    const unsaved = running || !job.download_url || job.succeeded === 0;
+    if (openDirBtn) openDirBtn.classList.toggle("hidden", running || !(job.output_dir || savedFolder(job)) || job.succeeded === 0);
+    if (dlZipBtn) dlZipBtn.classList.toggle("hidden", unsaved);
+    $("btn-batch-save-folder")?.classList.toggle("hidden", unsaved || !BOOT.hasNativeDialogs);
   }
 
   function resetBatchWatermark() {
@@ -538,7 +548,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     const label = $("batch-out-dir-label");
     const clearBtn = $("btn-batch-clear-out");
     if (label) {
-      label.textContent = bState.outputDir || "預設打包為單一 ZIP 壓縮檔下載（不覆蓋原檔）";
+      label.textContent = bState.outputDir || "未指定時，完成後可存到資料夾或下載 ZIP（不覆蓋原檔）";
       label.title = bState.outputDir || "";
     }
     if (clearBtn) {
@@ -1266,11 +1276,28 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       }
     });
     $("btn-batch-open-out")?.addEventListener("click", async () => {
-      if (!bState.job?.output_dir) return;
+      const folder = bState.job && (bState.job.output_dir || savedFolder(bState.job));
+      if (!folder) return;
       try {
-        await apiPost("/api/batch/open_output_dir", { output_dir: bState.job.output_dir });
+        await apiPost("/api/batch/open_output_dir", { output_dir: folder });
       } catch (err) {
         toast(err.message, "error");
+      }
+    });
+    $("btn-batch-save-folder")?.addEventListener("click", async (ev) => {
+      const job = bState.job?.job_id, button = ev.currentTarget;
+      if (!job) return;
+      button.disabled = true;
+      try {
+        const res = await apiPost("/api/batch/save_folder", { job_id: job });
+        if (res.cancelled) return;
+        bState.saved = { job, folder: res.saved_path };
+        renderJobProgress();
+        toast(`已存到資料夾：${res.saved_path}`, "success");
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        button.disabled = false;
       }
     });
     $("btn-batch-download-zip")?.addEventListener("click", async () => {

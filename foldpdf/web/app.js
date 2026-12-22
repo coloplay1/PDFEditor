@@ -238,6 +238,32 @@
   function setLoading(visible, message = "處理中，請稍候…") {
     $("loading-message").textContent = message;
     $("loading-overlay").classList.toggle("hidden", !visible);
+    if (!visible) $("loading-progress").classList.add("hidden");
+  }
+
+  // Long documents show which page is being worked on. Returns a function that stops asking.
+  function followProgress(id) {
+    let timer, stopped = false;
+    const ask = async () => {
+      try {
+        const { done, pages } = await apiGet(`/api/tool_progress?id=${id}`);
+        if (stopped) return;
+        if (pages) {
+          const percent = Math.floor(done * 100);
+          $("loading-progress").classList.remove("hidden");
+          $("loading-progress").setAttribute("aria-valuenow", percent);
+          $("loading-progress-fill").style.width = `${percent}%`;
+          $("loading-progress-text").textContent = done < 1 ? `第 ${Math.min(pages, Math.floor(done * pages) + 1)} / ${pages} 頁` : "正在儲存…";
+        }
+      } catch { /* The conversion itself reports errors. */ }
+      if (!stopped) timer = setTimeout(ask, 300);
+    };
+    $("loading-progress-fill").style.width = "0%";
+    timer = setTimeout(ask, 300);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }
 
   // Set when another document became active while the right side of the split was waiting for one.
@@ -7058,10 +7084,13 @@
       const mode = document.querySelector('input[name="mono-mode"]:checked').value;
       const label = mode === "gray" ? "灰階" : "黑白";
       setLoading(true, `正在轉為${label}（共 ${state.doc.page_count} 頁）…`);
+      const progressId = crypto.randomUUID(), stopProgress = followProgress(progressId);
       try {
         const res = await apiPost("/api/tools/mono", {
           mode, level: $("mono-level").value, dots: $("mono-dots").checked, enhance: $("mono-enhance").checked,
+          progress_id: progressId,
         });
+        stopProgress();
         applyDocState(res.document, { animateOpen: true, switchToReader: true });
         const size = `${formatBytes(res.summary.original_bytes)} → ${formatBytes(res.summary.size_bytes)}`;
         showPreviewBanner(`已轉為${label}（${size}），可按 Ctrl+Z 復原。`, "save", `已轉為${label}`);
@@ -7072,6 +7101,7 @@
       } catch (err) {
         toast(err.message, "error");
       } finally {
+        stopProgress();
         setLoading(false);
       }
     });

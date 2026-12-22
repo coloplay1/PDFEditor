@@ -269,6 +269,7 @@ def process_single_batch_file(
     display_stem: str,
     scratch_dir: Path,
     wm_image_path: Optional[Path] = None,
+    progress: Optional[Callable[[float, int, int], None]] = None,
 ) -> dict[str, Any]:
     """Execute one batch operation on one PDF file and return a per-file result summary."""
     input_bytes = src_path.stat().st_size if src_path.exists() else 0
@@ -362,7 +363,9 @@ def process_single_batch_file(
             detail = f"已轉為{label}圖片"
         else:
             out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
-            res = convert_pdf_to_mono(src_path, out_path, **mono)
+            res = convert_pdf_to_mono(
+                src_path, out_path, **mono,
+                progress=progress and (lambda done, pages: progress(done, min(pages, int(done * pages) + 1), pages)))
             detail = f"已轉為{label}（{res['pages']} 頁）"
             if res["soft_pages"]:
                 detail += f"，其中 {res['soft_pages']} 頁來源解析度較低，已保留平滑邊緣"
@@ -469,6 +472,7 @@ def process_batch_pipeline_file(
     display_stem: str,
     scratch_dir: Path,
     wm_image_path: Optional[Path] = None,
+    progress: Optional[Callable[[float, int, int], None]] = None,
 ) -> dict[str, Any]:
     """Execute one or more batch operations sequentially on a single PDF or picture."""
     if is_batch_image(src_path) and [op for op, _ in steps] != ["mono"]:
@@ -482,7 +486,7 @@ def process_batch_pipeline_file(
                 raise PDFEngineError("圖片沒有密碼保護，不需要解除。")
             result = process_batch_pipeline_file(
                 page, dest_root, steps=rest, suffix=suffix, display_stem=display_stem,
-                scratch_dir=scratch_dir, wm_image_path=wm_image_path)
+                scratch_dir=scratch_dir, wm_image_path=wm_image_path, progress=progress)
             return {**result, "input_bytes": src_path.stat().st_size}
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -497,6 +501,7 @@ def process_batch_pipeline_file(
             display_stem=display_stem,
             scratch_dir=scratch_dir,
             wm_image_path=wm_image_path if op == "watermark" else None,
+            progress=progress,
         )
 
     input_bytes = src_path.stat().st_size if src_path.exists() else 0
@@ -515,6 +520,8 @@ def process_batch_pipeline_file(
                 display_stem=display_stem,
                 scratch_dir=scratch_dir,
                 wm_image_path=wm_image_path if op == "watermark" else None,
+                progress=progress and (
+                    lambda done, page, pages, before=idx: progress((before + done) / len(steps), page, pages)),
             )
             details.append(str(res.get("detail") or PIPELINE_SHORT_LABELS.get(op, op)))
             if is_last:
@@ -827,6 +834,9 @@ class BatchManager:
                 "cancelled_count": 0,
                 "percent": 0,
                 "current_file": "",
+                "current_page": 0,
+                "current_pages": 0,
+                "packing": False,
                 "total_input_bytes": sum(int(it["size_bytes"]) for it in job_items),
                 "total_output_bytes": 0,
                 "download_url": "",
@@ -889,7 +899,13 @@ class BatchManager:
                     row = self._jobs[job_id]["items"][idx]
                     row["status"] = "running"
                     row["detail"] = "處理中…"
-                    self._jobs[job_id]["current_file"] = row["name"]
+                    self._jobs[job_id].update(current_file=row["name"], current_page=0, current_pages=0)
+
+                def report(done: float, page: int, pages: int, row=row, before=idx) -> None:
+                    with self._lock:
+                        row["detail"] = f"處理中：第 {page} / {pages} 頁"
+                        self._jobs[job_id].update(
+                            current_page=page, current_pages=pages, percent=int((before + done) / total * 100))
 
                 src_path = Path(item["source_path"])
                 display_stem = Path(item["name"]).stem
@@ -904,6 +920,7 @@ class BatchManager:
                         display_stem=display_stem,
                         scratch_dir=scratch,
                         wm_image_path=wm_image_path,
+                        progress=report,
                     )
                     out_p = Path(res["output_path"])
                     produced.append((out_p, bool(res.get("is_dir"))))
@@ -937,6 +954,8 @@ class BatchManager:
             zip_filename = ""
             zip_path_str = ""
             if produced and not output_dir:
+                with self._lock:
+                    self._jobs[job_id]["packing"] = True
                 stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
                 if len(steps) == 1:
                     only_op = steps[0][0]
@@ -960,6 +979,7 @@ class BatchManager:
             with self._lock:
                 job = self._jobs[job_id]
                 job["current_file"] = ""
+                job["packing"] = False
                 job["download_url"] = download_url
                 job["zip_filename"] = zip_filename
                 job["_zip_path"] = zip_path_str
@@ -974,6 +994,7 @@ class BatchManager:
         except Exception as exc:
             with self._lock:
                 job = self._jobs[job_id]
+                job["packing"] = False
                 job["status"] = "failed"
                 job["error"] = str(exc)
                 job["finished_at"] = time.time()
@@ -1011,6 +1032,24 @@ class BatchManager:
             if not p.is_file():
                 raise PDFEngineError("結果壓縮包已不存在，請重新執行批次處理。")
             return p, str(job.get("zip_filename") or "FoldPDF_批次結果.zip")
+
+    def save_results(self, job_id: str, folder: str | Path) -> Path:
+        """Write the finished files into a new folder, with their subfolders and without a ZIP to unpack."""
+        archive, name = self.get_job_zip(job_id)
+        parent = Path(folder)
+        if not parent.is_dir():
+            raise PDFEngineError("找不到要存放的資料夾。")
+        target, number = parent / Path(name).stem, 2
+        while target.exists():
+            target, number = parent / f"{Path(name).stem} ({number})", number + 1
+        try:
+            target.mkdir()
+            with zipfile.ZipFile(archive) as zf:
+                zf.extractall(target)
+        except OSError as exc:
+            shutil.rmtree(target, ignore_errors=True)
+            raise PDFEngineError(f"無法存到這個資料夾：{exc.strerror or exc}") from exc
+        return target
 
     def get_active_job(self) -> Optional[dict[str, Any]]:
         with self._lock:

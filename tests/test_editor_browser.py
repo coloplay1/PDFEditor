@@ -5955,3 +5955,62 @@ def test_batch_preview_is_steady_at_every_zoom_and_shows_real_black_white(tmp_pa
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_long_conversion_shows_pages_and_results_go_to_a_folder(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    (tmp_path / "in" / "2025").mkdir(parents=True)
+    (tmp_path / "out").mkdir()
+    source = tmp_path / "in" / "2025" / "long.pdf"
+    c = Canvas(str(source), pagesize=(595, 842))
+    for number in range(16):
+        c.drawString(60, 700, f"Synthetic page {number + 1}")
+        c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.native_dialogs["open_output_folder"] = lambda: str(tmp_path / "out")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1320, "height": 860})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+
+            # One open document.
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.set_input_files("#input-open-pdf", str(source))
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(1)
+            page.click('#tool-rail-list [data-open-drawer="mono"]')
+            loc('input[name="mono-mode"][value="bw"]').check()
+            page.click("#btn-run-mono")
+            expect(loc("#loading-progress-text")).to_have_text(re.compile(r"^第 ([2-9]|1\d) / 16 頁$"), timeout=20000)
+            expect(loc("#loading-progress")).to_be_visible()
+            page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "1.png")
+            expect(loc("#loading-overlay")).to_be_hidden(timeout=60000)
+            expect(loc("#loading-progress")).to_be_hidden()
+            assert server.app_state.tool_progress == {}
+
+            # The batch.
+            server.app_state.batch_manager.add_paths(folder=tmp_path / "in", recursive=True)
+            page.click("#btn-mono-batch")
+            loc('input[name="batch-mono-mode"][value="bw"]').check()
+            page.click("#btn-batch-run")
+            expect(loc("#batch-progress-meta")).to_have_text(re.compile(r"long\.pdf（第 ([2-9]|1\d) / 16 頁）"), timeout=20000)
+            expect(loc(".batch-detail")).to_have_text(re.compile(r"第 \d+ / 16 頁"))
+            assert 0 < float(loc("#batch-progress-fill").evaluate("e => parseFloat(e.style.width)")) < 100
+            page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "2.png")
+            expect(loc("#btn-batch-save-folder")).to_be_visible(timeout=60000)
+            expect(loc("#btn-batch-open-out")).to_be_hidden()
+            page.click("#btn-batch-save-folder")
+            expect(loc("#btn-batch-open-out")).to_be_visible()
+            page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "3.png")
+            made = [f.relative_to(tmp_path / "out").parts for f in (tmp_path / "out").rglob("*") if f.is_file()]
+            assert len(made) == 1 and made[0][1:] == ("2025", "long_黑白.pdf")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

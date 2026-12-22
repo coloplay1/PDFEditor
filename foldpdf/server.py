@@ -173,6 +173,7 @@ class FoldPDFAppState:
         self.export_dir = make_owned_temp_dir("foldpdf_exports_")
         self.prints = PrintQueue(self.export_dir)
         self.word = word_export.ExportProgress()
+        self.tool_progress: dict[str, tuple[float, int]] = {}  # request id -> (finished share, pages)
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
         self._download_used: OrderedDict[str, float] = OrderedDict()
         self._download_users: Counter[str] = Counter()
@@ -733,6 +734,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/workspace/performance":
                 self._send_json(self.app_state.performance_stats())
+                return
+
+            if path == "/api/tool_progress":
+                done, pages = self.app_state.tool_progress.get((query.get("id") or [""])[0], (0, 0))
+                self._send_json({"done": done, "pages": pages})
                 return
 
             if path == "/api/batch/presets":
@@ -1455,6 +1461,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 mime="application/zip",
                 use_native_save_dialog=bool(body.get("use_dialog", True)),
             )
+
+        if path == "/api/batch/save_folder":
+            job_id = str(body.get("job_id") or "")
+            self.app_state.batch_manager.get_job_zip(job_id)
+            picker = self.app_state.native_dialogs.get("open_output_folder") or self.app_state.native_dialogs.get("open_folder")
+            if not picker:
+                raise PDFEngineError("目前處於瀏覽器模式，請改為下載 ZIP。")
+            folder = picker()
+            if not folder:
+                return {"cancelled": True}
+            chosen = folder[0] if isinstance(folder, (list, tuple)) else folder
+            return {"cancelled": False, "saved_path": str(self.app_state.batch_manager.save_results(job_id, chosen))}
 
         if path == "/api/batch/open_output_dir":
             target = Path(str(body.get("output_dir") or ""))
@@ -2311,14 +2329,20 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/tools/mono":
             out_tmp = self.app_state.export_dir / f"mono_{uuid.uuid4().hex[:10]}.pdf"
             mode = str(body.get("mode") or "gray")
-            summary = convert_pdf_to_mono(
-                snap,
-                out_tmp,
-                mode=mode,
-                level=str(body.get("level") or "normal"),
-                dots=bool(body.get("dots", False)),
-                enhance=bool(body.get("enhance", False)),
-            )
+            progress_id = str(body.get("progress_id") or "")[:64]
+            running = self.app_state.tool_progress
+            try:
+                summary = convert_pdf_to_mono(
+                    snap,
+                    out_tmp,
+                    mode=mode,
+                    level=str(body.get("level") or "normal"),
+                    dots=bool(body.get("dots", False)),
+                    enhance=bool(body.get("enhance", False)),
+                    progress=(lambda done, pages: running.__setitem__(progress_id, (done, pages))) if progress_id else None,
+                )
+            finally:
+                running.pop(progress_id, None)
             label = "灰階" if mode == "gray" else "黑白"
             res = self._save_or_download(
                 out_tmp, f"{Path(session.doc_name or 'document').stem}_{label}.pdf",
