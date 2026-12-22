@@ -937,6 +937,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 png, width, height = self.app_state.batch_manager.preview(
                     query.get("id", [""])[0], number, thumbnail=query.get("thumb") == ["1"],
                     job_id=query.get("job", [""])[0],
+                    mono={"mode": query["mono"][0], "level": query.get("level", ["normal"])[0],
+                          "dots": query.get("dots") == ["1"], "enhance": query.get("enhance") == ["1"]}
+                    if query.get("mono") else None,
                 )
                 try:
                     self._send_bytes(png, "image/png", extra_headers={

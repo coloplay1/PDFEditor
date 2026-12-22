@@ -6,7 +6,8 @@ is drawn once at print resolution instead.
 
 Black and white draws each page at 600 DPI and decides every dot against its surroundings, so light text
 on a dark bar and dark text on a tinted cell both stay readable. The original text is kept underneath the
-picture, which leaves the page searchable and copyable.
+picture, which leaves the page searchable and copyable. Letters in a coarse scan are only a few dots wide and
+would clump together that way, so those pages keep smooth edges between their black and white.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any, Callable, Optional
 import numpy as np
 import pikepdf
 import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
 from PIL import Image, ImageFilter, ImageOps
 
 from .pdf_engine import _PDFIUM_LOCK, IMAGE_EXTS, PDFEngineError, _open_pikepdf
@@ -27,6 +29,11 @@ from .pdf_engine import _PDFIUM_LOCK, IMAGE_EXTS, PDFEngineError, _open_pikepdf
 MONO_MODES = ("gray", "bw")
 # How close to its surroundings a dot may be and still count as ink.
 BW_LEVELS = {"light": 0.65, "normal": 0.78, "dark": 0.87}
+# In a scan the split lies between the local ink and the paper, this far from the paper.
+SCAN_LEVELS = {"light": 0.64, "normal": 0.5, "dark": 0.36}
+# Below this resolution a picture of text needs smooth edges.
+COARSE_DPI = 190
+SOFT_DPI = 300
 GRAY_DPI = 300
 BW_DPI = 600
 MAX_PIXELS_LONG_SIDE = 7200
@@ -296,9 +303,13 @@ def _image_to_gray(image: Image.Image) -> Image.Image:
     return image.convert("RGB").convert("L")
 
 
-def _surroundings(gray: Image.Image) -> np.ndarray:
+def _step(size: tuple[int, int]) -> int:
+    """Reduction that leaves about 440 dots along the long side, 0.7 mm each on A4."""
+    return max(1, round(max(size) / 440))
+
+
+def _surroundings(gray: Image.Image, step: int) -> np.ndarray:
     """The local paper tone, at reduced size: the brightest area around each spot, smoothed."""
-    step = max(1, round(max(gray.size) / 440))
     small = gray.reduce(step) if step > 1 else gray
     return np.asarray(small.filter(ImageFilter.MaxFilter(15)).filter(ImageFilter.GaussianBlur(6)), dtype=np.uint8)
 
@@ -321,17 +332,17 @@ def _is_clean(gray: Image.Image) -> bool:
     return float(_even_areas(_overview(gray)).mean()) > 0.45
 
 
-def _is_scan(gray: Image.Image) -> bool:
+def _is_scan(gray: Image.Image, step: int) -> bool:
     """Mostly one evenly lit paper tone with some ink on it, unlike a photo."""
-    paper = _surroundings(gray).astype(np.float32)
+    paper = _surroundings(gray, step).astype(np.float32)
     small = np.asarray(gray.resize(paper.shape[::-1], Image.Resampling.BOX), dtype=np.float32)
     dark, bright = np.percentile(paper, (5, 95))
     return bool(bright > 90 and dark > 0.45 * bright and (small > 0.8 * paper).mean() > 0.6)
 
 
-def _flatten(gray: Image.Image) -> Image.Image:
+def _flatten(gray: Image.Image, step: int) -> Image.Image:
     """Divide by the paper tone. Shadows and gray scan backgrounds turn white, ink stays dark."""
-    paper = _surroundings(gray)
+    paper = _surroundings(gray, step)
     # A dark bar in a scan is not paper, however large it is.
     paper = np.maximum(paper, int(max(60, 0.6 * float(np.percentile(paper, 90)))))
     full = Image.fromarray(paper).resize(gray.size, Image.Resampling.BILINEAR)
@@ -347,8 +358,8 @@ def _flatten(gray: Image.Image) -> Image.Image:
 def _enhance(gray: Image.Image) -> Image.Image:
     if _is_clean(gray):
         flat = gray
-    elif _is_scan(gray):
-        flat = _flatten(gray)
+    elif _is_scan(gray, _step(gray.size)):
+        flat = _flatten(gray, _step(gray.size))
     else:
         return gray
     low, high = 0.12, 0.88
@@ -366,8 +377,8 @@ def _near(mask: np.ndarray, reach: int) -> np.ndarray:
     return mask
 
 
-def _cut_map(gray: Image.Image, cut: int) -> Optional[Image.Image]:
-    """Where to split ink from background on a page with tinted areas.
+def _cut_map(gray: Image.Image, cut: int) -> Optional[tuple[np.ndarray, np.ndarray]]:
+    """Where to split ink from background on a page with tinted areas, and how far a soft edge may reach.
 
     White letters on a blue bar need the bar black; black letters on a gray cell need the cell white. Every
     flat tint is therefore judged by the letters inside it, so no text can melt into its background.
@@ -387,6 +398,7 @@ def _cut_map(gray: Image.Image, cut: int) -> Optional[Image.Image]:
     if not tones:
         return None
     result = np.full(data.shape, cut, dtype=np.uint8)
+    reach = np.full(data.shape, 28, dtype=np.uint8)
     for tone in tones:
         flat = np.abs(data.astype(np.int16) - tone) <= 3
         # Fill the gaps that letters leave in the tint, without growing the tint itself.
@@ -407,26 +419,98 @@ def _cut_map(gray: Image.Image, cut: int) -> Optional[Image.Image]:
         split[0] = 0
         chosen = split[labels]
         result = np.where(chosen > 0, chosen, result).astype(np.uint8)
-    return Image.fromarray(result)
+        # A soft edge must not reach the tint itself, or the area would turn gray.
+        reach = np.where(chosen > 0, np.minimum(28, np.maximum(1, np.abs(chosen - tone) - 4)), reach).astype(np.uint8)
+    return result, reach
 
 
-def _to_black_white(gray: Image.Image, level: str, dots: bool) -> Image.Image:
+def _ink_cut(flat: Image.Image, step: int, level: str, soft: bool) -> np.ndarray:
+    """Halfway between the ink and the paper around each spot, which keeps thin strokes thin."""
+    import cv2
+
+    small = np.asarray(flat.reduce(max(1, round(step / 4))))
+    ink = cv2.blur(cv2.erode(small, np.ones((25, 25), np.uint8)), (25, 25)).astype(np.float32)
+    # Soft edges may start closer to the paper, but the grain of the paper itself has to stay white.
+    cut = 255 - (255 - ink) * SCAN_LEVELS[level] * (0.8 if soft else 1)
+    return np.where(255 - ink < 55, 130, np.clip(cut, 100, 185 if soft else 220)).astype(np.uint8)
+
+
+def _to_black_white(
+    gray: Image.Image, level: str, dots: bool, *, soft: bool = False, step: Optional[int] = None
+) -> Image.Image:
     limit = BW_LEVELS[level]
     if dots:
         # Text keeps solid edges because its tones are already at the ends; only real midtones turn into dots.
         low, high = limit - 0.5, 0.93
         table = [int(max(0, min(255, (i / 255 - low) / (high - low) * 255))) for i in range(256)]
         return gray.point(table).convert("1")
-    cut = int(limit * 255)
-    cuts = None
+    step = step or _step(gray.size)
+    general = int(limit * 255)
+    cuts: Optional[np.ndarray] = None
+    reach: Any = 28
     if _is_clean(gray):
-        cuts = _cut_map(gray, cut)
-    elif _is_scan(gray):
-        gray = _flatten(gray)
+        found = _cut_map(gray, general)
+        if found is not None:
+            cuts, reach = found
+    elif _is_scan(gray, step):
+        gray = _flatten(gray, step)
+        cuts, reach = _ink_cut(gray, step, level, soft), 45
+    if cuts is None and not soft:
+        return gray.point([0 if i < general else 255 for i in range(256)], "1")
     if cuts is None:
-        return gray.point([0 if i < cut else 255 for i in range(256)], "1")
-    full = cuts.resize(gray.size, Image.Resampling.NEAREST)
-    return Image.fromarray(np.asarray(gray) >= np.asarray(full))
+        return gray.point([round(max(0, min(255, (i - general + 28) / 56 * 255)) / 17) * 17 for i in range(256)])
+
+    def full(values: np.ndarray) -> np.ndarray:
+        return np.asarray(Image.fromarray(values).resize(gray.size, Image.Resampling.NEAREST))
+
+    if not soft:
+        return Image.fromarray(np.asarray(gray) >= full(cuts))
+    out = np.empty((gray.height, gray.width), dtype=np.uint8)
+    middle, width = full(cuts), full(reach) if isinstance(reach, np.ndarray) else None
+    ink = np.asarray(gray)
+    for top in range(0, gray.height, 1024):
+        rows = slice(top, top + 1024)
+        half = width[rows].astype(np.float32) if width is not None else float(reach)
+        value = (ink[rows].astype(np.float32) - middle[rows] + half) / (2 * half) * 255
+        # Sixteen tones are enough for smooth edges and compress far better.
+        out[rows] = np.round(np.clip(value, 0, 255) / 17).astype(np.uint8) * 17
+    return Image.fromarray(out)
+
+
+def _sharpen(gray: Image.Image, spread: float) -> Image.Image:
+    """Undo the blur of enlarging a coarse picture. spread is how many dots one original dot covers."""
+    return gray.filter(ImageFilter.UnsharpMask(radius=max(0.8, spread * 0.7), percent=90, threshold=0))
+
+
+_Box = tuple[float, float, float, float]
+
+
+def _page_to_black_white(renderer: "_Renderer", index: int, page: pikepdf.Page, level: str, dots: bool
+                         ) -> list[tuple[Image.Image, _Box]]:
+    """The finished page, followed by patches with smooth edges for its coarse pictures."""
+    x0, y0, x1, y1 = whole = _visible_box(page)
+    coarse = [] if dots else renderer.coarse_pictures(index)
+    layers: list[tuple[Image.Image, _Box]] = []
+    covered = any(min(right, x1) - max(left, x0) > 0.97 * (x1 - x0) and min(top, y1) - max(bottom, y0) > 0.97 * (y1 - y0)
+                  for (left, bottom, right, top), _dpi in coarse)
+    if not covered:
+        layers.append((_to_black_white(renderer.draw(index, dpi=BW_DPI, gray=True), level, dots), whole))
+    if not coarse:
+        return layers
+    gray = renderer.draw(index, dpi=SOFT_DPI, gray=True)
+    scale = gray.width / (x1 - x0)
+    step = _step(gray.size)
+    if covered:
+        coarse = [(whole, min(dpi for _box, dpi in coarse))]
+    for (left, bottom, right, top), source_dpi in coarse:
+        box = (max(0, round((left - x0) * scale)), max(0, round((y1 - top) * scale)),
+               min(gray.width, round((right - x0) * scale)), min(gray.height, round((y1 - bottom) * scale)))
+        if box[2] - box[0] < 40 or box[3] - box[1] < 40:
+            continue
+        part = _sharpen(gray.crop(box), scale * 72 / source_dpi)
+        place = (x0 + box[0] / scale, y1 - box[3] / scale, x0 + box[2] / scale, y1 - box[1] / scale)
+        layers.append((_to_black_white(part, level, False, soft=True, step=step), place))
+    return layers
 
 
 def _png_stream(pdf: pikepdf.Pdf, image: Image.Image) -> pikepdf.Stream:
@@ -744,17 +828,21 @@ def _text_only(pdf: pikepdf.Pdf, owner: Any, resources: Any, depth: int = 0) -> 
     return pikepdf.unparse_content_stream(out), kept
 
 
-def _replace_page(pdf: pikepdf.Pdf, page: pikepdf.Page, image: Image.Image) -> None:
-    """Show the picture on top of the page's own, now invisible, text."""
+def _replace_page(pdf: pikepdf.Pdf, page: pikepdf.Page, layers: list[tuple[Image.Image, "_Box"]]) -> None:
+    """Show the pictures on top of the page's own, now invisible, text."""
     try:
         text, resources = _text_only(pdf, page, page.resources)
     except Exception:
         text, resources = b"", pikepdf.Dictionary()
-    x0, y0, x1, y1 = _visible_box(page)
     if "/XObject" not in resources:
         resources["/XObject"] = pikepdf.Dictionary()
-    resources["/XObject"]["/FoldMono"] = pdf.make_indirect(_image_stream(pdf, image, jpeg=True))
-    draw = f"\nQ\nq {x1 - x0:.4f} 0 0 {y1 - y0:.4f} {x0:.4f} {y0:.4f} cm /FoldMono Do Q\n".encode()
+    draw = b"\nQ\n"
+    for number, (image, (x0, y0, x1, y1)) in enumerate(layers):
+        name = f"/FoldMono{number or ''}"
+        stream = _image_stream(pdf, image, jpeg=len(layers) == 1 and image.mode == "L")
+        stream["/FoldMono"] = True  # Compression leaves these alone: they are small, and it would blur them.
+        resources["/XObject"][name] = pdf.make_indirect(stream)
+        draw += f"q {x1 - x0:.4f} 0 0 {y1 - y0:.4f} {x0:.4f} {y0:.4f} cm {name} Do Q\n".encode()
     # Unbalanced q operators in the original must not shift the picture.
     depth = text.split().count(b"q") - text.split().count(b"Q")
     page.obj["/Contents"] = pdf.make_stream(b"q\n" + text + b"\nQ" * max(0, depth) + draw)
@@ -809,6 +897,26 @@ class _Renderer:
             finally:
                 page.close()
 
+    def coarse_pictures(self, index: int) -> list[tuple[tuple[float, float, float, float], float]]:
+        """Larger pictures whose resolution is too low for hard edges, with their place on the page."""
+        found = []
+        with _PDFIUM_LOCK:
+            page = self.doc[index]
+            try:
+                width, height = page.get_size()
+                for picture in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE], max_depth=1):
+                    left, bottom, right, top = picture.get_bounds()
+                    if (right - left) * (top - bottom) < 0.02 * width * height:
+                        continue
+                    columns, rows = picture.get_px_size()
+                    # A turned picture swaps its sides, so compare long with long.
+                    dpi = max(columns, rows) / max(right - left, top - bottom) * 72
+                    if dpi < COARSE_DPI and picture.get_metadata().bits_per_pixel != 1:
+                        found.append(((left, bottom, right, top), dpi))
+            finally:
+                page.close()
+        return found
+
     def close(self) -> None:
         with _PDFIUM_LOCK:
             self.doc.close()
@@ -846,7 +954,7 @@ def convert_pdf_to_mono(
         plain = io.BytesIO()
         pdf.save(plain)
         original = _Renderer(plain.getvalue())
-        drawn = 0
+        drawn = soft = 0
         try:
             if mode == "gray":
                 rewriter = _GrayRewriter(pdf, enhance)
@@ -865,16 +973,17 @@ def convert_pdf_to_mono(
                             not enhance and _looks_different(before.draw(index, longest=1400), after))
                         if redo:
                             picture = original.draw(index, dpi=GRAY_DPI, gray=True)
-                            _replace_page(pdf, page, _enhance(picture) if enhance else picture)
+                            _replace_page(pdf, page, [(_enhance(picture) if enhance else picture, _visible_box(page))])
                             drawn += 1
                 finally:
                     result.close()
                     before.close()
             else:
                 for index, page in enumerate(pdf.pages):
-                    picture = original.draw(index, dpi=BW_DPI, gray=True)
-                    _replace_page(pdf, page, _to_black_white(picture, level, dots))
+                    layers = _page_to_black_white(original, index, page, level, dots)
+                    _replace_page(pdf, page, layers)
                     drawn += 1
+                    soft += any(image.mode == "L" for image, _box in layers)
                 if "/AcroForm" in pdf.Root:
                     del pdf.Root["/AcroForm"]
         finally:
@@ -882,7 +991,7 @@ def convert_pdf_to_mono(
         pages = len(pdf.pages)
         pdf.remove_unreferenced_resources()
         pdf.save(str(output_path), compress_streams=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
-    return {"mode": mode, "pages": pages, "drawn_pages": drawn, "size_bytes": Path(output_path).stat().st_size}
+    return {"mode": mode, "pages": pages, "drawn_pages": drawn, "soft_pages": soft, "size_bytes": Path(output_path).stat().st_size}
 
 
 def convert_image_to_mono(
@@ -915,12 +1024,14 @@ def convert_image_to_mono(
                     frame = paper
                 gray = _image_to_gray(frame)
                 if mode == "bw":
-                    # Small scans get smoother letter edges when the decision is made at twice the size.
-                    if max(gray.size) < 2400:
+                    # A4 at 190 DPI is 2200 dots high. Smaller pictures are enlarged and keep smooth edges.
+                    coarse = max(gray.size) < 2200 and not dots
+                    if coarse:
                         gray = gray.resize((gray.width * 2, gray.height * 2), Image.Resampling.LANCZOS)
+                        gray = _sharpen(gray, 2)
                         if index == 0 and dpi:
                             dpi = (float(dpi[0]) * 2, float(dpi[1]) * 2)
-                    frames.append(_to_black_white(gray, level, dots))
+                    frames.append(_to_black_white(gray, level, dots, soft=coarse))
                 else:
                     frames.append(_enhance(gray) if enhance else gray)
     except PDFEngineError:
@@ -934,7 +1045,7 @@ def convert_image_to_mono(
     if multi:
         target = base.with_name(base.name + ".tif")
         frames[0].save(target, save_all=True, append_images=frames[1:],
-                       compression="group4" if mode == "bw" else "tiff_deflate", **options)
+                       compression="group4" if all(f.mode == "1" for f in frames) else "tiff_deflate", **options)
     elif jpeg and mode == "gray":
         target = base.with_name(base.name + ".jpg")
         frames[0].save(target, quality=95, **options)
@@ -942,3 +1053,18 @@ def convert_image_to_mono(
         target = base.with_name(base.name + ".png")
         frames[0].save(target, optimize=True, **options)
     return target
+
+
+def preview_page_as_mono(source: Any, index: int, options: dict[str, Any]) -> io.BytesIO:
+    """Convert one page for real, so a preview shows exactly what the finished file will look like."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="foldpdf_mono_") as folder:
+        single, done = Path(folder) / "page.pdf", Path(folder) / "done.pdf"
+        with pikepdf.open(source) as pdf, pikepdf.new() as one:
+            if not 0 <= index < len(pdf.pages):
+                raise PDFEngineError("預覽頁碼超出範圍。")
+            one.pages.append(pdf.pages[index])
+            one.save(single)
+        convert_pdf_to_mono(single, done, **options)
+        return io.BytesIO(done.read_bytes())

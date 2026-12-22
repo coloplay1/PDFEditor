@@ -94,6 +94,8 @@ def test_black_white_is_pure_sharp_and_searchable(tmp_path):
     assert "Color line 0" in _text(out) and "LIGHT" in _text(out)
     with pikepdf.open(out) as pdf:
         page = pdf.pages[0]
+        # The low resolution photo gets its own patch, the text around it stays at full sharpness.
+        assert int(page.Resources.XObject.FoldMono1.Width) < 900
         image = page.Resources.XObject.FoldMono
         assert int(image.BitsPerComponent) == 1
         assert int(image.Height) == round(500 / 72 * 600)
@@ -123,16 +125,49 @@ def test_scan_background_is_removed(tmp_path):
 
     result = convert_image_to_mono(picture, tmp_path / "scan_bw", mode="bw")
     with Image.open(result) as image:
-        assert image.mode == "1" and image.size == (1800, 2400)
+        # A coarse picture is enlarged and keeps smooth edges.
+        assert image.mode == "L" and image.size == (1800, 2400)
         data = np.asarray(image)
-    assert data[20:100, 20:1780].mean() > 0.999  # paper, including the shaded side
-    assert data[124:140, 200:1380].mean() < 0.001  # ink
+    assert (data[20:100, 20:1780] == 255).mean() > 0.999  # paper, including the shaded side
+    assert (data[126:138, 200:1380] == 0).mean() > 0.999  # ink
+
+    large = tmp_path / "large.png"
+    with Image.open(picture) as image:
+        image.resize((2700, 3600), Image.Resampling.LANCZOS).save(large)
+    with Image.open(convert_image_to_mono(large, tmp_path / "large_bw", mode="bw")) as image:
+        assert image.mode == "1" and image.size == (2700, 3600)
+        data = np.asarray(image)
+    assert data[30:150, 30:2670].mean() > 0.999 and data[190:206, 300:2070].mean() < 0.001
 
     gray = convert_image_to_mono(picture, tmp_path / "scan_gray", mode="gray", enhance=True)
     assert gray.suffix == ".jpg"
     with Image.open(gray) as image:
         assert image.mode == "L" and image.size == (900, 1200)
         assert np.asarray(image)[10:50, 10:890].min() > 225
+
+
+def test_coarse_scan_keeps_its_letters_apart(tmp_path):
+    """Thin strokes two dots apart must not run together, which hard black and white would do."""
+    wide, high = 794, 1123  # A4 at 96 DPI
+    lines = np.full((high * 4, wide * 4), 250, dtype=np.uint8)
+    for x in range(300, 2700, 12):  # strokes 1.5 dots wide with gaps of 1.5 dots
+        lines[600:3600, x:x + 6] = 70
+    scan = Image.fromarray(lines).resize((wide, high), Image.Resampling.LANCZOS)
+    noisy = np.asarray(scan).astype(float) + np.random.default_rng(5).normal(0, 3, (high, wide))
+    picture = tmp_path / "coarse.png"
+    Image.fromarray(np.clip(noisy, 0, 255).astype("uint8")).convert("RGB").save(picture)
+    source, out = tmp_path / "coarse.pdf", tmp_path / "bw.pdf"
+    c = Canvas(str(source), pagesize=(595, 842))
+    c.drawImage(str(picture), 0, 0, 595, 842)
+    c.showPage()
+    c.save()
+    assert convert_pdf_to_mono(source, out, mode="bw")["soft_pages"] == 1
+    row = _render(out, scale=300 / 72)[1700:1720, 420:2050, 0].mean(axis=0)
+    assert row.max() > 200 and row.min() < 60
+    dark = row < 128
+    assert np.count_nonzero(dark[1:] != dark[:-1]) > 300  # about 200 separate strokes
+    margin = _render(out, scale=300 / 72)[50:300, 100:2300, 0]
+    assert (margin > 250).mean() > 0.999
 
 
 def test_rotated_cropped_encrypted_and_unusual_pages(tmp_path):
@@ -207,6 +242,13 @@ def test_batch_converts_only_chosen_pdfs_and_pictures(tmp_path):
         assert {i["name"]: i["kind"] for i in queue} == {"a.pdf": "pdf", "a.png": "image", "b.jpg": "image", "skip.jpg": "image"}
         by_name = {i["name"]: i["id"] for i in queue}
         assert manager.preview(by_name["b.jpg"], 1)[0].startswith(b"\x89PNG")
+        # The preview is the converted page itself.
+        for name in ("a.pdf", "b.jpg"):
+            for mode in ("gray", "bw"):
+                png, width, height = manager.preview(by_name[name], 1, mono={"mode": mode})
+                shown = np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(int)
+                assert (shown.max(axis=2) - shown.min(axis=2)).max() <= 2
+                assert (width, height) == pytest.approx(manager.preview(by_name[name], 1)[1:])
 
         chosen = [by_name[n] for n in ("a.pdf", "a.png", "b.jpg")]
         job = _wait(manager, manager.start_job(
@@ -234,5 +276,40 @@ def test_batch_converts_only_chosen_pdfs_and_pictures(tmp_path):
         only.mkdir()
         Image.new("L", (50, 50)).save(only / "c.png")
         assert manager.add_paths(folder=only)["added"] == 1
+    finally:
+        manager.cleanup()
+
+
+def test_batch_results_keep_subfolders(tmp_path):
+    import zipfile
+
+    root = tmp_path / "root"
+    for place in ("a.jpg", "2025/a.jpg", "2025/舊檔/a.jpg"):
+        (root / place).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (60, 40), (200, 40, 40)).save(root / place)
+    registered = []
+    manager = BatchManager(tmp_path / "work", tmp_path / "export", lambda path, *rest: registered.append(path) or "/download")
+    try:
+        queue = manager.add_paths(folder=root, recursive=True)["queue"]
+        assert sorted(i["subfolder"] for i in queue) == ["", "2025", "2025/舊檔"]
+        expected = ["2025/a_灰階.jpg", "2025/舊檔/a_灰階.jpg", "a_灰階.jpg"]
+        out = tmp_path / "out"
+        job = _wait(manager, manager.start_job(
+            operation="mono", options={"mode": "gray"}, output_dir=str(out), suffix="_灰階")["job_id"])
+        assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == expected
+        assert sorted(i["output_name"] for i in job["items"]) == expected
+
+        job = _wait(manager, manager.start_job(operation="mono", options={"mode": "gray"}, suffix="_灰階")["job_id"])
+        with zipfile.ZipFile(registered[-1]) as archive:
+            assert sorted(archive.namelist()) == expected
+        for item in queue:
+            assert manager.preview(item["id"], 1, job_id=job["job_id"])[0].startswith(b"\x89PNG")
+
+        # An uploaded path can never leave the output folder.
+        manager.clear_queue()
+        data = (root / "a.jpg").read_bytes()
+        queue = manager.add_uploaded_files([
+            {"name": "x.jpg", "data": data, "subfolder": "../../etc"}, {"name": "y.jpg", "data": data, "subfolder": "C:\\x/./.."}])["queue"]
+        assert [i["subfolder"] for i in queue] == ["etc", "C_/x"]
     finally:
         manager.cleanup()

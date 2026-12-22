@@ -86,17 +86,17 @@ jobs:
 
       # Separate downloads, so a tester only fetches the installer.
       - name: Upload Windows installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: FoldPDF-Setup
           path: dist/FoldPDF-Setup.exe
+          archive: false # The browser downloads the EXE itself, without a ZIP around it.
           if-no-files-found: error
 
       - name: Upload portable ZIP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: FoldPDF-win64-portable
           path: dist/FoldPDF-win64-portable.zip
+          archive: false
           if-no-files-found: error
 
       - name: Publish GitHub Release on tag

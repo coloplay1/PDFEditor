@@ -10,10 +10,11 @@ window.collectDroppedFiles = async function (transfer, { recursive = false } = {
   const files = [];
   let deeper = false;
   const byName = (a, b) => a.name.localeCompare(b.name, "zh-Hant", { numeric: true });
-  const open = async (entry, folder) => {
+  const open = async (entry, folder, inner) => {
     if (entry.isFile) {
       const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
       file.droppedFrom = folder;
+      file.droppedInto = inner;
       files.push(file);
       return;
     }
@@ -24,11 +25,12 @@ window.collectDroppedFiles = async function (transfer, { recursive = false } = {
       found.push(...part);
     }
     for (const child of found.sort(byName)) {
-      if (child.isFile || recursive) await open(child, entry.name);
+      // The dropped folder itself is the top level. Everything below it keeps its path.
+      if (child.isFile || recursive) await open(child, entry.name, folder ? [inner, entry.name].filter(Boolean).join("/") : "");
       else deeper = true;
     }
   };
-  for (const entry of entries) await open(entry, "");
+  for (const entry of entries) await open(entry, "", "");
   return { files, fromFolder: true, deeper };
 };
 window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer }) {
@@ -240,7 +242,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         const choose = document.createElement("button");
         choose.type = "button";
         choose.className = "batch-file-select";
-        choose.title = item.name + " · " + item.source_dir;
+        choose.title = (item.subfolder ? item.subfolder + "/" : "") + item.name + " · " + item.source_dir;
         choose.onclick = () => preview.select(item);
         choose.innerHTML = '<span class="batch-thumb"></span><span class="batch-meta">' +
           '<span class="batch-file-title"></span><small class="muted"></small>' +
@@ -255,7 +257,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         } else thumb.textContent = item.encrypted ? "加密" : item.kind === "image" ? "圖片" : "PDF";
         choose.querySelector(".batch-file-title").textContent = item.name;
         choose.querySelector("small").textContent = (item.kind === "image" && item.page_count === 1 ? "圖片" : item.page_count ? item.page_count + " 頁" :
-          item.encrypted ? "受密碼保護" : "無法讀取") + " · " + fmtSize(item.size_bytes);
+          item.encrypted ? "受密碼保護" : "無法讀取") + " · " + fmtSize(item.size_bytes) +
+          (item.subfolder ? " · " + item.subfolder : "");
         tr.insertCell().append(choose);
         const action = tr.insertCell();
         action.className = "batch-col-act";
@@ -627,6 +630,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         payload.push({
           name: f.name,
           source_dir: sourceDir,
+          subfolder: f.droppedFrom ? f.droppedInto : rel.split("/").slice(1, -1).join("/"),
           base64: await fileToBase64(f),
         });
       }

@@ -1223,7 +1223,7 @@ def _recompress_xobject_dict(
             continue
         if "/Mask" in obj:
             continue  # Keep stencil/chroma-key masks intact
-        if obj.get("/ImageMask", False) or int(obj.get("/BitsPerComponent", 8)) == 1:
+        if obj.get("/ImageMask", False) or int(obj.get("/BitsPerComponent", 8)) == 1 or "/FoldMono" in obj:
             continue  # Black-and-white pictures are small already, and JPEG would only blur their edges.
         objgen = obj.objgen
         if objgen != (0, 0):

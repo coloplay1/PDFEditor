@@ -7066,6 +7066,7 @@
         const size = `${formatBytes(res.summary.original_bytes)} → ${formatBytes(res.summary.size_bytes)}`;
         showPreviewBanner(`已轉為${label}（${size}），可按 Ctrl+Z 復原。`, "save", `已轉為${label}`);
         $("mono-result-box").innerHTML = `<div><strong>目前預覽：${label}</strong>（${size}）</div>` +
+          (res.summary.soft_pages ? `<div class="muted" style="margin-top:4px;">${res.summary.soft_pages} 頁的來源解析度較低，已保留平滑邊緣，避免筆畫黏在一起。</div>` : "") +
           '<div class="muted" style="margin-top:4px;">想換另一種效果，請先復原再轉換，結果會比較準確。</div>';
         $("mono-result-box").classList.remove("hidden");
       } catch (err) {

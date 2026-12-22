@@ -23,7 +23,13 @@ from typing import Any, Callable, Optional
 import pikepdf
 from PIL import Image
 
-from .mono_ops import BW_LEVELS, MONO_MODES, convert_image_to_mono, convert_pdf_to_mono
+from .mono_ops import (
+    BW_LEVELS,
+    MONO_MODES,
+    convert_image_to_mono,
+    convert_pdf_to_mono,
+    preview_page_as_mono,
+)
 from .pdf_engine import (
     IMAGE_EXTS,
     PDFEngineError,
@@ -88,6 +94,12 @@ def _natural_sort_key(text: str) -> list[Any]:
 def _sanitize_name(name: str, fallback: str = "document") -> str:
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", (name or "").strip()).strip(". ")
     return cleaned or fallback
+
+
+def _clean_subfolder(value: Any) -> str:
+    """A relative folder path that stays inside the output folder, whatever it was given."""
+    parts = [part.strip() for part in re.split(r"[\\/]+", str(value or ""))]
+    return "/".join(_sanitize_name(part, "_") for part in parts if part.strip(". "))
 
 
 def _fmt_size(num_bytes: int) -> str:
@@ -352,6 +364,8 @@ def process_single_batch_file(
             out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
             res = convert_pdf_to_mono(src_path, out_path, **mono)
             detail = f"已轉為{label}（{res['pages']} 頁）"
+            if res["soft_pages"]:
+                detail += f"，其中 {res['soft_pages']} 頁來源解析度較低，已保留平滑邊緣"
         out_bytes = out_path.stat().st_size
         return {
             "output_path": str(out_path),
@@ -539,6 +553,7 @@ class BatchManager:
                     "id": item["id"],
                     "name": item["name"],
                     "source_dir": item["source_dir"],
+                    "subfolder": item["subfolder"],
                     "size_bytes": item["size_bytes"],
                     "page_count": item["page_count"],
                     "encrypted": item["encrypted"],
@@ -567,7 +582,8 @@ class BatchManager:
                 shutil.copyfileobj(source, out)
             return io.BytesIO(image_to_pdf_bytes(copy, "fit", quality=90))
 
-    def preview(self, item_id: str, page: int, *, thumbnail: bool = False, job_id: str = ""):
+    def preview(self, item_id: str, page: int, *, thumbnail: bool = False, job_id: str = "",
+                mono: Optional[dict[str, Any]] = None):
         """Resolve queue IDs locally. Do not accept arbitrary paths or activate reader tabs."""
         with self._lock:
             item = next((it for it in self._queue if it["id"] == item_id), None)
@@ -596,12 +612,24 @@ class BatchManager:
         try:
             if archive:
                 # PDFium needs random access. Spool only this result, never the whole ZIP.
-                with zipfile.ZipFile(archive) as zf, zf.open(path.name) as src, tempfile.TemporaryFile() as tmp:
+                with zipfile.ZipFile(archive) as zf, zf.open(row["output_name"]) as src, tempfile.TemporaryFile() as tmp:
                     if is_batch_image(path):
                         return render_batch_preview(self._picture_page(src, path.name), page - 1)
                     shutil.copyfileobj(src, tmp)
                     tmp.seek(0)
                     return render_batch_preview(tmp, page - 1)
+            if mono and not job_id:
+                validate_batch_request("mono", mono)
+                if not is_batch_image(path):
+                    return render_batch_preview(preview_page_as_mono(path, page - 1, _mono_options(mono)), 0)
+                with tempfile.TemporaryDirectory(dir=str(self.work_dir)) as folder:
+                    made = convert_image_to_mono(path, Path(folder) / "mono", **_mono_options(mono))
+                    with open(made, "rb") as picture:
+                        shown, width, height = render_batch_preview(self._picture_page(picture, made.name), page - 1)
+                    # A coarse picture was enlarged. The page keeps the size that every other step works with.
+                    with Image.open(path) as before, Image.open(made) as after:
+                        factor = max(before.size) / max(after.size)
+                    return shown, width * factor, height * factor
             if is_batch_image(path):
                 with open(path, "rb") as picture:
                     return render_batch_preview(self._picture_page(picture, path.name), page - 1, thumbnail=thumbnail)
@@ -617,21 +645,27 @@ class BatchManager:
         recursive: bool = False,
         images: bool = False,
     ) -> dict[str, Any]:
-        candidates: list[Path] = []
+        # Files found below a chosen folder remember where, so the results keep the same subfolders.
+        candidates: list[tuple[Path, str]] = []
+
+        def add_folder(root: Path) -> None:
+            for found in collect_pdfs_from_folder(root, recursive=recursive, images=images):
+                candidates.append((found, _clean_subfolder(found.parent.relative_to(root).as_posix())))
+
         if folder:
-            candidates.extend(collect_pdfs_from_folder(folder, recursive=recursive, images=images))
+            add_folder(Path(folder))
         for raw in paths or []:
             p = Path(raw)
             if p.is_dir():
-                candidates.extend(collect_pdfs_from_folder(p, recursive=recursive, images=images))
+                add_folder(p)
             elif p.is_file() and (p.suffix.lower() == ".pdf" or is_batch_image(p)):
-                candidates.append(p)
+                candidates.append((p, ""))
 
         added = 0
         skipped_dup = 0
         with self._lock:
             existing = {item["resolved_path"] for item in self._queue}
-            for p in candidates:
+            for p, subfolder in candidates:
                 try:
                     resolved = str(p.resolve())
                 except Exception:
@@ -646,6 +680,7 @@ class BatchManager:
                         "resolved_path": resolved,
                         "name": p.name,
                         "source_dir": p.parent.name or str(p.parent),
+                        "subfolder": subfolder,
                         "size_bytes": p.stat().st_size,
                         **self._probe(p),
                         "uploaded": False,
@@ -683,6 +718,7 @@ class BatchManager:
                         "resolved_path": str(stored.resolve()),
                         "name": orig_name,
                         "source_dir": str(entry.get("source_dir") or "本機檔案"),
+                        "subfolder": _clean_subfolder(entry.get("subfolder")),
                         "size_bytes": len(data),
                         **self._probe(stored),
                         "uploaded": True,
@@ -764,6 +800,7 @@ class BatchManager:
                     "id": it["id"],
                     "name": it["name"],
                     "source_path": it["path"],
+                    "subfolder": it["subfolder"],
                     "size_bytes": it["size_bytes"],
                     "page_count": it["page_count"],
                     "status": "queued",
@@ -857,9 +894,11 @@ class BatchManager:
                 src_path = Path(item["source_path"])
                 display_stem = Path(item["name"]).stem
                 try:
+                    target_dir = dest_root / item["subfolder"] if item["subfolder"] else dest_root
+                    target_dir.mkdir(parents=True, exist_ok=True)
                     res = process_batch_pipeline_file(
                         src_path,
-                        dest_root,
+                        target_dir,
                         steps=steps,
                         suffix=suffix,
                         display_stem=display_stem,
@@ -872,7 +911,7 @@ class BatchManager:
                         row = self._jobs[job_id]["items"][idx]
                         row["status"] = "done"
                         row["detail"] = res["detail"]
-                        row["output_name"] = res["output_name"]
+                        row["output_name"] = out_p.relative_to(dest_root).as_posix()
                         row["output_path"] = res["output_path"]
                         row["output_bytes"] = int(res["output_bytes"])
                         self._jobs[job_id]["succeeded"] += 1
@@ -914,7 +953,7 @@ class BatchManager:
                                     arc = str(child.relative_to(dest_root)).replace("\\", "/")
                                     zf.write(child, arcname=arc)
                         elif out_p.is_file():
-                            zf.write(out_p, arcname=out_p.name)
+                            zf.write(out_p, arcname=out_p.relative_to(dest_root).as_posix())
                 zip_path_str = str(zip_path)
                 download_url = self._register_download(zip_path, zip_filename, "application/zip")
 

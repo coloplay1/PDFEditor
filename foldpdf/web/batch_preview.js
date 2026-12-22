@@ -106,6 +106,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       : [];
     let { width, height } = size;
     layers.replaceChildren();
+    layers.style.filter = "";
     image.removeAttribute("style");
     const hints = [];
     if (mode === "result") {
@@ -132,7 +133,8 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
         hints.push($("batch-rs-size").selectedOptions[0].textContent);
       }
     }
-    const fit = Math.max(0.01, Math.min((viewport.clientWidth - 32)/width, (viewport.clientHeight - 32)/height));
+    // The outer size, which scroll bars do not change. Otherwise they could switch each other on and off forever.
+    const fit = Math.max(0.01, Math.min((viewport.offsetWidth - 32)/width, (viewport.offsetHeight - 32)/height));
     sheet.style.width = width * fit * zoom + "px";
     sheet.style.height = height * fit * zoom + "px";
     const effDim = { width, height };
@@ -140,9 +142,8 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (ops.includes("watermark")) hints.push(watermark(collectOperationOptions("watermark"), effDim));
     if (ops.includes("header_footer")) hints.push(headerFooter(collectOperationOptions("header_footer"), effDim));
     if (ops.includes("mono")) {
-      const gray = collectOperationOptions("mono").mode === "gray";
-      image.style.filter = gray ? "grayscale(1)" : "grayscale(1) contrast(6)";
-      hints.push(gray ? "灰階" : "黑白示意，實際清晰度請看成品");
+      layers.style.filter = "grayscale(1)";
+      hints.push(collectOperationOptions("mono").mode === "gray" ? "灰階" : "黑白");
     }
     if (ops.includes("compress")) hints.push(ops.length === 1 ? "原稿 · 處理完成後可查看成品" : "壓縮最佳化");
     if (ops.includes("to_images")) {
@@ -163,7 +164,17 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     frame = requestAnimationFrame(() => { frame = 0; paint(); });
   }
 
+  // The preview of this step is the converted page itself, not an imitation of it.
+  function monoQuery() {
+    if (mode !== "preview" || !getEnabledOperations().includes("mono")) return "";
+    const o = collectOperationOptions("mono");
+    return new URLSearchParams({ mono: o.mode, level: o.level, dots: o.dots ? 1 : 0, enhance: o.enhance ? 1 : 0 }).toString();
+  }
+
+  let shownMono = "", reloadTimer = 0;
   async function load() {
+    clearTimeout(reloadTimer);
+    shownMono = monoQuery();
     release();
     controls();
     if (!item) return;
@@ -172,10 +183,11 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       message.textContent = item.encrypted ? "這份 PDF 受密碼保護，請勾選「1 解除密碼」處理，或先解鎖再加入。" : "無法讀取這份 PDF，請檢查檔案。";
       return;
     }
-    message.textContent = "載入預覽中…";
+    message.textContent = shownMono ? "正在轉換這一頁…" : "載入預覽中…";
     const controller = request = new AbortController();
     const q = new URLSearchParams({ id: item.id, page });
     if (mode === "result") q.set("job", resultJob);
+    for (const [key, value] of new URLSearchParams(shownMono)) q.set(key, value);
     let next = "";
     try {
       const res = await fetch("/api/batch/preview?" + q, {
@@ -238,7 +250,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (mode === next) return;
     const reload = mode === "result" || next === "result";
     mode = next;
-    if (reload) load();
+    if (reload || monoQuery() !== shownMono) load();
     else { controls(); schedule(); }
   }
 
@@ -268,7 +280,12 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
   document.querySelectorAll("[data-batch-mode]").forEach(btn => {
     btn.onclick = () => setMode(btn.dataset.batchMode);
   });
-  const update = () => { if (mode !== "preview") setMode("preview"); else schedule(); };
+  const update = () => {
+    if (mode !== "preview") return setMode("preview");
+    schedule();
+    clearTimeout(reloadTimer);
+    if (item && monoQuery() !== shownMono) reloadTimer = setTimeout(load, 120);
+  };
   $("drawer-batch").addEventListener("input", ev => {
     if (ev.target.closest(".batch-op-panel")) update();
   });

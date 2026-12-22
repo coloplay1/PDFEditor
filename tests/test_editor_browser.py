@@ -5878,6 +5878,13 @@ def test_dropped_folder_adds_its_files(tmp_path):
             drop("#batch-dropzone", folder)
             expect(names).to_have_count(4)
             assert {"logo.png", "deep.pdf"} <= set(names.all_inner_texts())
+            places = {i["name"]: i["subfolder"] for i in server.app_state.batch_manager.get_queue()}
+            assert places == {"file2.pdf": "", "file10.pdf": "", "logo.png": "", "deep.pdf": "older"}
+            page.click("#btn-batch-clear-queue")
+            expect(names).to_have_count(0)
+            loc("#input-batch-folder").set_input_files(str(folder))
+            expect(names).to_have_count(4)
+            assert places == {i["name"]: i["subfolder"] for i in server.app_state.batch_manager.get_queue()}
 
             # Anywhere else a folder means several files, which go to the merge list.
             page.click("#btn-batch-exit")
@@ -5885,6 +5892,66 @@ def test_dropped_folder_adds_its_files(tmp_path):
             drop("#recent-section", folder)
             expect(loc("#drawer-merge")).to_be_visible()
             expect(loc("#drawer-merge .merge-row")).to_have_count(3)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_batch_preview_is_steady_at_every_zoom_and_shows_real_black_white(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "steady.pdf"
+    c = Canvas(str(source), pagesize=(595, 842))
+    c.setFillColorRGB(0.2, 0.3, 0.6)
+    for i in range(40):
+        c.drawString(50, 780 - i * 18, f"Line {i} with small colored text")
+    c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            # Real scroll bars take space, as they do on Windows.
+            browser = pw.chromium.launch(channel="chrome", ignore_default_args=["--hide-scrollbars"])
+            page = browser.new_page(viewport={"width": 1440, "height": 880})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            loc("#input-batch-files").set_input_files(str(source))
+            expect(loc("#batch-sheet")).to_be_visible()
+            watch = """async () => {
+                const sheet = document.querySelector("#batch-sheet"), seen = new Set();
+                for (let i = 0; i < 20; i++) {
+                    await new Promise(requestAnimationFrame);
+                    seen.add(sheet.offsetWidth + "x" + sheet.offsetHeight);
+                }
+                return seen.size;
+            }"""
+            page.click("#batch-plus")
+            page.click("#batch-plus")
+            page.click("#batch-plus")
+            # The sideways bar takes height, which made the page smaller, which removed the bar again.
+            resize = "(e, w) => { e.style.flex = 'none'; e.style.height = '620px'; e.style.width = w + 'px'; }"
+            loc("#batch-viewport").evaluate(resize, 700)
+            page.wait_for_timeout(100)
+            width = round(loc("#batch-sheet").bounding_box()["width"])
+            for size in range(width - 6, width + 72, 4):
+                loc("#batch-viewport").evaluate(resize, size)
+                page.wait_for_timeout(60)
+                assert page.evaluate(watch) == 1, size
+            loc("#batch-viewport").evaluate("e => e.removeAttribute('style')")
+            page.click("#batch-fit")
+            before = loc("#batch-page-image").get_attribute("src")
+            loc('input[data-batch-pipe="mono"]').check()
+            with page.expect_response(lambda r: "mono=bw" in r.url and r.ok):
+                loc('input[name="batch-mono-mode"][value="bw"]').check()
+            expect(loc("#batch-message")).to_be_hidden()
+            assert loc("#batch-page-image").get_attribute("src") != before
+            assert loc("#batch-page-image").evaluate("e => getComputedStyle(e).filter") == "none"
+            with page.expect_response(lambda r: "/api/batch/preview" in r.url and "mono" not in r.url):
+                page.click('[data-batch-mode="original"]')
             browser.close()
     finally:
         server.stop()
