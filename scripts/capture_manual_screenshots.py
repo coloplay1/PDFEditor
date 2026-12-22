@@ -191,8 +191,8 @@ def _annotate_image(
     overlay = Image.new("RGBA", im.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
-    badge_r = int(17 * scale)
-    font = _load_badge_font(int(19 * scale))
+    badge_r = int(13 * scale)
+    font = _load_badge_font(int(15 * scale))
     stroke_w = max(2, int(2.6 * scale))
 
     badge_positions: list[tuple[int, int, str, tuple[int, int, int]]] = []
@@ -217,20 +217,25 @@ def _annotate_image(
                     radius=int(8 * scale),
                     outline=(*color, 235),
                     width=stroke_w,
-                    fill=(*color, 18),
                 )
+            # Just outside the frame, so that a number never hides the label it points at.
+            out = int(badge_r * 0.7)
             if pos == "top-right":
-                cx, cy = rx2 - int(4 * scale), ry1 + int(4 * scale)
+                cx, cy = rx2 + out, ry1 - out
             elif pos == "bottom-left":
-                cx, cy = rx1 + int(4 * scale), ry2 - int(4 * scale)
+                cx, cy = rx1 - out, ry2 + out
             elif pos == "bottom-right":
-                cx, cy = rx2 - int(4 * scale), ry2 - int(4 * scale)
+                cx, cy = rx2 + out, ry2 + out
             elif pos == "left-center":
-                cx, cy = rx1, (ry1 + ry2) // 2
+                cx, cy = rx1 - badge_r, (ry1 + ry2) // 2
+            elif pos == "right-center":
+                cx, cy = rx2 + badge_r, (ry1 + ry2) // 2
+            elif pos == "bottom-center":
+                cx, cy = (rx1 + rx2) // 2, ry2 + badge_r
             elif pos == "top-center":
-                cx, cy = (rx1 + rx2) // 2, ry1
+                cx, cy = (rx1 + rx2) // 2, ry1 - badge_r
             else:
-                cx, cy = rx1 + int(4 * scale), ry1 + int(4 * scale)
+                cx, cy = rx1 - out, ry1 - out
         elif "x" in item and "y" in item:
             cx = int(item["x"] * scale)
             cy = int(item["y"] * scale)
@@ -278,6 +283,24 @@ def _box(page, selector: str) -> dict | None:
     except Exception:
         return None
     return None
+
+
+def _shoot(page, out: Path, callouts: list[dict]) -> Path:
+    """Photograph the window. The temporary folder of this script is shown as an ordinary example folder."""
+    page.evaluate(
+        r"""() => {
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode())
+                if (node.data.includes("foldpdf_manual_cap_"))
+                    node.data = node.data.replace(/\S*foldpdf_manual_cap_[^/\\]+[/\\]/g, "D:\\範例文件\\").replaceAll("/", "\\");
+        }"""
+    )
+    page.wait_for_function("() => !document.querySelector('#toast-stack > *')", timeout=15000)
+    with tempfile.TemporaryDirectory(prefix="foldpdf_manual_shot_") as tmp:
+        raw = Path(tmp) / "raw.png"
+        page.screenshot(path=str(raw))
+        _annotate_image(raw, out, callouts, scale=1.5)
+    return out
 
 
 def capture_all() -> list[Path]:
@@ -333,21 +356,16 @@ def capture_all() -> list[Path]:
                 expect(page.locator("#splash-overlay")).to_be_hidden(timeout=10000)
                 expect(page.locator("#stage-home")).to_be_visible()
                 page.wait_for_timeout(350)
-                raw1 = tmp_dir / "01.png"
-                page.screenshot(path=str(raw1))
-                out1 = ASSETS_OUT / "01-home-overview.jpg"
-                _annotate_image(
-                    raw1,
-                    out1,
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "01-home-overview.jpg",
                     [
                         {"num": 1, "box": _box(page, "#file-button"), "pos": "bottom-left"},
-                        {"num": 2, "box": _box(page, ".home-nav"), "pos": "top-right"},
-                        {"num": 3, "box": _box(page, "#recent-section"), "pos": "top-right"},
+                        {"num": 2, "box": _box(page, ".home-nav"), "pos": "right-center"},
+                        {"num": 3, "box": _box(page, "#recent-section"), "pos": "bottom-center"},
                         {"num": 4, "box": _box(page, "#btn-help"), "pos": "bottom-left"},
                     ],
-                    scale=1.5,
-                )
-                saved.append(out1)
+                ))
 
                 # 2. Reader Workspace (open sample quotation PDF)
                 app.open_in_new_tab(quote_v1)
@@ -371,41 +389,31 @@ def capture_all() -> list[Path]:
                     timeout=10000,
                 )
                 page.wait_for_timeout(350)
-                raw2 = tmp_dir / "02.png"
-                page.screenshot(path=str(raw2))
-                out2 = ASSETS_OUT / "02-reader-workspace.jpg"
-                _annotate_image(
-                    raw2,
-                    out2,
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "02-reader-workspace.jpg",
                     [
-                        {"num": 1, "box": _box(page, "#edit-rail"), "pos": "bottom-right"},
-                        {"num": 2, "box": _box(page, "#left-pane"), "pos": "top-right"},
-                        {"num": 3, "box": _box(page, "#zoom-control"), "pos": "bottom-left"},
-                        {"num": 4, "box": _box(page, "#tool-rail-list"), "pos": "top-left"},
+                        {"num": 1, "box": _box(page, "#edit-rail"), "pos": "bottom-center"},
+                        {"num": 2, "box": _box(page, "#left-pane"), "pos": "right-center"},
+                        {"num": 3, "box": _box(page, "#zoom-control"), "pos": "bottom-center"},
+                        {"num": 4, "box": _box(page, "#tool-rail-list"), "pos": "left-center"},
                     ],
-                    scale=1.5,
-                )
-                saved.append(out2)
+                ))
 
                 # 3. Edit, Annotate, Stamp & Signature
                 page.click('#tool-rail-list [data-open-drawer="annotate"]')
                 expect(page.locator("#drawer-annotate")).to_be_visible()
                 page.click('#edit-rail [data-canvas-tool="text_edit"]')
                 page.wait_for_timeout(400)
-                raw3 = tmp_dir / "03.png"
-                page.screenshot(path=str(raw3))
-                out3 = ASSETS_OUT / "03-edit-stamp-sign.jpg"
-                _annotate_image(
-                    raw3,
-                    out3,
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "03-edit-stamp-sign.jpg",
                     [
-                        {"num": 1, "box": _box(page, '#edit-rail [data-canvas-tool="text_edit"]'), "pos": "top-right"},
-                        {"num": 2, "box": _box(page, "#quick-sign"), "pos": "top-right"},
-                        {"num": 3, "box": _box(page, "#drawer-annotate"), "pos": "top-left"},
+                        {"num": 1, "box": _box(page, '#edit-rail [data-canvas-tool="text_edit"]'), "pos": "right-center"},
+                        {"num": 2, "box": _box(page, "#quick-sign"), "pos": "right-center"},
+                        {"num": 3, "box": _box(page, "#drawer-annotate"), "pos": "left-center"},
                     ],
-                    scale=1.5,
-                )
-                saved.append(out3)
+                ))
                 page.click('#edit-rail [data-canvas-tool=""]')
 
                 # 4. Security: Ctrl+D Document Metadata & One-Click PII Sanitizer
@@ -413,20 +421,15 @@ def capture_all() -> list[Path]:
                 expect(page.locator("#doc-info")).to_be_visible()
                 expect(page.locator("#meta-title")).to_have_value("2026 年度企業服務報價單（範例）")
                 page.wait_for_timeout(250)
-                raw4 = tmp_dir / "04.png"
-                page.screenshot(path=str(raw4))
-                out4 = ASSETS_OUT / "04-security-pii.jpg"
-                _annotate_image(
-                    raw4,
-                    out4,
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "04-security-pii.jpg",
                     [
-                        {"num": 1, "box": _box(page, "#meta-xmp-badge"), "pos": "top-right"},
-                        {"num": 2, "box": _box(page, ".doc-meta-grid"), "pos": "top-left"},
-                        {"num": 3, "box": _box(page, "#btn-meta-strip"), "pos": "bottom-left"},
+                        {"num": 1, "box": _box(page, "#meta-xmp-badge"), "pos": "right-center"},
+                        {"num": 2, "box": _box(page, ".doc-meta-grid"), "pos": "left-center"},
+                        {"num": 3, "box": _box(page, "#btn-meta-strip"), "pos": "right-center"},
                     ],
-                    scale=1.5,
-                )
-                saved.append(out4)
+                ))
                 page.click('#doc-info form[method="dialog"] button')
                 expect(page.locator("#doc-info")).to_be_hidden()
 
@@ -439,21 +442,16 @@ def capture_all() -> list[Path]:
                 page.click('[data-batch-toggle="watermark"]')
                 page.locator("#batch-wm-text").fill("僅供內部核對")
                 page.wait_for_timeout(450)
-                raw5 = tmp_dir / "05.png"
-                page.screenshot(path=str(raw5))
-                out5 = ASSETS_OUT / "05-batch-center.jpg"
-                _annotate_image(
-                    raw5,
-                    out5,
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "05-batch-center.jpg",
                     [
-                        {"num": 1, "box": _box(page, "#batch-table-wrap"), "pos": "top-right"},
-                        {"num": 2, "box": _box(page, "#batch-sheet"), "pos": "top-left"},
-                        {"num": 3, "box": _box(page, ".batch-preset-box"), "pos": "top-left"},
-                        {"num": 4, "box": _box(page, "#batch-pipeline-list"), "pos": "bottom-left"},
+                        {"num": 1, "box": _box(page, "#batch-table-wrap"), "pos": "right-center"},
+                        {"num": 2, "box": _box(page, "#batch-sheet"), "pos": "left-center"},
+                        {"num": 3, "box": _box(page, ".batch-preset-box"), "pos": "left-center"},
+                        {"num": 4, "box": _box(page, "#batch-pipeline-list"), "pos": "left-center"},
                     ],
-                    scale=1.5,
-                )
-                saved.append(out5)
+                ))
                 page.click("#btn-batch-exit")
 
                 # 6. Side-by-Side PDF Comparison
@@ -472,20 +470,15 @@ def capture_all() -> list[Path]:
                     page.click("#btn-run-compare")
                     expect(page.locator("#cmp-summary-card")).to_be_visible(timeout=15000)
                     page.wait_for_timeout(700)
-                raw6 = tmp_dir / "06.png"
-                page.screenshot(path=str(raw6))
-                out6 = ASSETS_OUT / "06-compare-diff.jpg"
-                _annotate_image(
-                    raw6,
-                    out6,
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "06-compare-diff.jpg",
                     [
-                        {"num": 1, "box": _box(page, "#stage-compare"), "pos": "top-left"},
-                        {"num": 2, "box": _box(page, "#cmp-diff-list"), "pos": "top-left"},
-                        {"num": 3, "box": _box(page, "#btn-cmp-export-report"), "pos": "bottom-left"},
+                        {"num": 1, "box": _box(page, "#stage-compare"), "pos": "bottom-center"},
+                        {"num": 2, "box": _box(page, "#cmp-diff-list"), "pos": "left-center"},
+                        {"num": 3, "box": _box(page, "#btn-cmp-export-report"), "pos": "left-center"},
                     ],
-                    scale=1.5,
-                )
-                saved.append(out6)
+                ))
                 if page.locator("#btn-cmp-clear").is_visible():
                     page.click("#btn-cmp-clear")
 
@@ -497,20 +490,90 @@ def capture_all() -> list[Path]:
                 if maint_btn.is_visible():
                     maint_btn.click()
                 page.wait_for_timeout(450)
-                raw7 = tmp_dir / "07.png"
-                page.screenshot(path=str(raw7))
-                out7 = ASSETS_OUT / "07-advanced-maintenance.jpg"
-                _annotate_image(
-                    raw7,
-                    out7,
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "07-advanced-maintenance.jpg",
                     [
-                        {"num": 1, "box": _box(page, ".adv-stats-grid"), "pos": "top-left"},
-                        {"num": 2, "box": _box(page, "#adv-stat-temp"), "pos": "top-right"},
-                        {"num": 3, "box": _box(page, "#adv-release-mem"), "pos": "bottom-left"},
+                        {"num": 1, "box": _box(page, ".adv-stats-grid"), "pos": "left-center"},
+                        {"num": 2, "box": _box(page, "#adv-stat-temp"), "pos": "right-center"},
+                        {"num": 3, "box": _box(page, "#adv-release-mem"), "pos": "right-center"},
                     ],
-                    scale=1.5,
-                )
-                saved.append(out7)
+                ))
+
+                # 8. Two documents side by side, the right one in use
+                page.reload()
+                expect(page.locator("#splash-overlay")).to_be_hidden(timeout=10000)
+                expect(page.locator('#stage-reader img[alt="第 1 頁預覽"]')).to_be_visible()
+                if page.locator("#left-pane.collapsed").count() == 0:
+                    page.click("#btn-toggle-left")
+                page.click("#btn-split-view")
+                right = page.frame_locator("#split-pane-frame")
+                expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+                right.locator(".reader-page-item").first.click()
+                expect(page.locator("#split-pane-host.is-split-focused")).to_be_visible()
+                page.mouse.move(2, 838)
+                page.wait_for_timeout(700)
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "08-split-view.jpg",
+                    [
+                        {"num": 1, "box": _box(page, ".doc-tab-split-group"), "pos": "right-center"},
+                        {"num": 2, "box": _box(page, "#split-left-bar .split-pane-pager"), "pos": "left-center"},
+                        {"num": 3, "box": _box(page, "#btn-split-right-close"), "pos": "bottom-center"},
+                        {"num": 4, "box": _box(page, "#zoom-control"), "pos": "left-center"},
+                        {"num": 5, "box": _box(page, "#split-divider"), "pos": "left-center"},
+                        {"num": 6, "box": _box(page, "#btn-split-view"), "pos": "right-center"},
+                    ],
+                ))
+                page.click("#btn-split-view")
+                page.click("#btn-split-close")
+
+                # 9. Grayscale and black and white
+                page.click('#tool-rail-list [data-open-drawer="mono"]')
+                page.locator('input[name="mono-mode"][value="bw"]').check()
+                page.click("#btn-run-mono")
+                expect(page.locator("#mono-result-box")).to_be_visible(timeout=60000)
+                expect(page.locator("#loading-overlay")).to_be_hidden()
+                page.click("#btn-fit-page")
+                page.wait_for_timeout(1200)
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "09-mono.jpg",
+                    [
+                        {"num": 1, "box": _box(page, "#drawer-mono .mono-choice"), "pos": "left-center"},
+                        {"num": 2, "box": _box(page, "#mono-bw-options"), "pos": "left-center"},
+                        {"num": 3, "box": _box(page, "#btn-run-mono"), "pos": "left-center"},
+                        {"num": 4, "box": _box(page, "#btn-mono-batch"), "pos": "left-center"},
+                    ],
+                ))
+
+                # 10. Finished batch of a folder with subfolders, as in the desktop window
+                folder = tmp_dir / "客戶報價"
+                for year, name in (("2025 年", "星辰實業報價單.pdf"), ("2025 年", "晨光貿易報價單.pdf"), ("2026 年", "海風設計報價單.pdf")):
+                    (folder / year).mkdir(parents=True, exist_ok=True)
+                    _make_sample_quotation_pdf(folder / year / name)
+                app.native_dialogs["open_output_folder"] = lambda: str(tmp_dir)
+                app.batch_manager.clear_queue()
+                app.batch_manager.add_paths(folder=folder, recursive=True)
+                page.goto(url)
+                expect(page.locator("#splash-overlay")).to_be_hidden(timeout=10000)
+                page.click("#file-button")
+                page.click("#file-batch")
+                page.click('[data-batch-toggle="mono"]')
+                page.click("#btn-batch-run")
+                expect(page.locator("#btn-batch-save-folder")).to_be_visible(timeout=60000)
+                page.click('[data-batch-mode="result"]')
+                page.wait_for_timeout(5000)
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "10-batch-result.jpg",
+                    [
+                        {"num": 1, "box": _box(page, ".batch-progress-head > div"), "pos": "right-center"},
+                        {"num": 2, "box": _box(page, "#btn-batch-save-folder"), "pos": "bottom-center"},
+                        {"num": 3, "box": _box(page, "#batch-table-wrap"), "pos": "right-center"},
+                        {"num": 4, "box": _box(page, ".batch-modes"), "pos": "right-center"},
+                    ],
+                ))
 
                 browser.close()
         finally:

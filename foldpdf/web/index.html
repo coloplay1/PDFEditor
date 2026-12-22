@@ -830,6 +830,13 @@
               <span id="drawer-doc-name" class="hidden"></span>
             </div>
           </div>
+          <div class="drawer-target hidden" id="drawer-target">
+            <label for="drawer-target-select">處理文件</label>
+            <div class="drawer-target-row">
+              <select id="drawer-target-select" title="選擇這個工具要處理的 PDF"></select>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-drawer-target"></button>
+            </div>
+          </div>
           <div class="drawer-body">
             <!-- Drawer: Create PDF -->
             <div class="drawer-section" id="drawer-create">
@@ -2190,7 +2197,7 @@
     <section class="about-manual-panel" aria-label="完整使用手冊">
       <div class="about-manual-copy">
         <strong>完整圖文使用手冊（100% 離線）</strong>
-        <span>含 6 大辦公情境教學、標號介面圖解、資安說明與 FAQ</span>
+        <span>含分割檢視、灰階／黑白、批次處理教學，標號圖解與常見問題</span>
       </div>
       <div class="about-manual-actions">
         <button type="button" id="btn-open-manual" class="btn btn-primary btn-xs">開啟完整使用手冊</button>
@@ -2261,6 +2268,9 @@
         <li>Ctrl+H 開啟搜尋取代，輸入替代文字後核對預覽，再按「取代這筆」或「全部取代」。Ctrl+Z 可復原。</li>
         <li>Ctrl+Tab 切換下一個分頁，Ctrl+Shift+Tab 切換上一個。對分頁按右鍵可關閉其他分頁。</li>
         <li>從縮圖或「組織頁面」把選取的頁面拖到另一個文件分頁，可依原頁序複製到該文件末端。</li>
+        <li>按上方的分割按鈕可並排編輯兩份 PDF。先點要操作的一側，工具列、快捷鍵與「檔案」選單就會處理那一側的文件。</li>
+        <li>「轉灰階／黑白」可保持文字清晰。淡色文字或細線消失時，把「文字濃度」改為「濃」，或改用灰階。</li>
+        <li>批次處理可拖入整個資料夾。完成後按「存到資料夾…」，會保留子資料夾，不必解壓縮。</li>
         <li>拖曳分頁可排序，按滑鼠中鍵關閉。Ctrl+Shift+T 重新開啟來源檔，已放棄的變更無法復原。</li>
         <li>啟用「最近開啟」時會記住一般本機 PDF 的頁碼、縮放模式與捲動位置。清除紀錄也會移除已記住的位置。</li>
         <li>在閱讀區的內嵌圖片上按右鍵，可複製或另存 PNG、JPG。原圖可能包含裁切或遮蓋下的內容，分享前請先檢查。</li>

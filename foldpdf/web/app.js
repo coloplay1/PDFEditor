@@ -168,8 +168,8 @@
     selectedUids: new Set(),
     zoomMode: "fit-width", // fit-width | fit-page | custom
     zoom: 1.0,
-    twoPageMode: !IS_SPLIT_PANE && localStorage.getItem("foldpdf.twoPage") === "1",
-    twoPageCover: localStorage.getItem("foldpdf.twoPageCover") === "1",
+    twoPageMode: false,
+    twoPageCover: false,
     orgZoom: Math.max(60, Math.min(200, Number(localStorage.getItem("foldpdf.orgZoom")) || 100)),
     splitOpen: false,
     splitTabId: "",
@@ -300,6 +300,9 @@
   }
 
   const tabPages = new Map(), tabViews = new Map(), tabSources = new Map(), closedTabs = [];
+  // Two-page reading belongs to the document it was chosen for. Both split windows share the main window's list.
+  const tabSpreads = new Map();
+  const spreads = () => (IS_SPLIT_PANE && window.parent?.__foldpdfSplitHost?.tabSpreads) || tabSpreads;
   let lastPositionKey, pendingPosition, positionTimer, writes = Promise.resolve();
 
   function flushPosition() {
@@ -345,6 +348,7 @@
       tabSources.delete(id);
       tabPages.delete(id);
       tabViews.delete(id);
+      tabSpreads.delete(id);
     }
   }
 
@@ -365,7 +369,7 @@
 
   // The same tab now holds another document. Nothing remembered for the blank sheet may leak into it.
   function forgetReplacedBlank() {
-    for (const cache of [tabPages, tabViews, tabSources]) cache.delete(state.activeTabId);
+    for (const cache of [tabPages, tabViews, tabSources, tabSpreads]) cache.delete(state.activeTabId);
     clearTimeout(positionTimer);
     pendingPosition = null;
     lastPositionKey = "";
@@ -682,9 +686,7 @@
 
     if (drawerName) {
       $("drawer-title").textContent = DRAWER_TITLES[drawerName] || "工具";
-      const named = DOCUMENT_TOOLS.has(drawerName) && (IS_SPLIT_PANE || state.splitOpen);
-      $("drawer-doc-name").textContent = $("drawer-doc-name").title = named ? state.doc.doc_name || "" : "";
-      $("drawer-doc-name").classList.toggle("hidden", !named);
+      syncDrawerTarget();
       document.querySelectorAll(".drawer-section").forEach((sec) => {
         sec.classList.toggle("active", sec.id === `drawer-${drawerName}`);
       });
@@ -703,6 +705,26 @@
     if (render && state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
     }
+  }
+
+  // Home and the tools page show no document, so the panel says which one the tool will change.
+  function syncDrawerTarget() {
+    const tool = DOCUMENT_TOOLS.has(state.activeDrawer);
+    const offScreen = tool && !IS_SPLIT_PANE && state.centerView !== "reader" && state.centerView !== "organize";
+    const named = tool && !offScreen && (IS_SPLIT_PANE || state.splitOpen);
+    $("drawer-doc-name").textContent = $("drawer-doc-name").title = named ? state.doc.doc_name || "" : "";
+    $("drawer-doc-name").classList.toggle("hidden", !named);
+    $("drawer-target").classList.toggle("hidden", !offScreen);
+    if (!offScreen) return;
+    const docs = (state.tabs || []).filter((tab) => tab.page_count > 0);
+    const chosen = docs.find((tab) => tab.tab_id === state.activeTabId);
+    const select = $("drawer-target-select");
+    select.replaceChildren(...docs.map((tab) => new Option(`${tab.doc_name}（${tab.page_count} 頁）`, tab.tab_id)));
+    if (!chosen) select.prepend(new Option(docs.length ? "請選擇文件…" : "尚未開啟 PDF", ""));
+    select.value = chosen?.tab_id || "";
+    select.disabled = !docs.length;
+    $("btn-drawer-target").textContent = chosen ? "顯示" : "開啟檔案…";
+    $("btn-drawer-target").title = chosen ? "在畫面上顯示這份文件，再使用工具" : "";
   }
 
   function openMonoBatch() {
@@ -1164,6 +1186,7 @@
     }
 
     layoutTabs(before !== strip.querySelector(".active")?.dataset.tabId, previousLeft);
+    syncDrawerTarget();
     if ($("tab-search").open) {
       if (state.tabs.length < 2) $("tab-search").close();
       else renderTabResults();
@@ -1573,6 +1596,9 @@
     const prevPageNum = prevPage ? prevPage.page_number : 1;
 
     state.doc = docState;
+    const spread = spreads().get(splitPinnedTabId || state.activeTabId);
+    state.twoPageMode = Boolean(spread);
+    state.twoPageCover = Boolean(spread?.cover);
     reader.sync();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
@@ -2657,7 +2683,12 @@
     await files.printDirect();
   }
 
+  let toolWaiting = "";  // The tool whose panel asked for a document. It stays open once there is one.
+
   function revealDocumentTools() {
+    const keep = toolWaiting && toolWaiting === state.activeDrawer;
+    toolWaiting = "";
+    if (keep) return;
     $("tool-search-input").value = "";
     filterToolRail();
     if (!state.rightOpen || state.activeDrawer) openRightDrawer(null);
@@ -4100,7 +4131,6 @@
   function setSplitFocus(side) {
     if (IS_SPLIT_PANE) return;
     const next = side === "right" ? "right" : "left";
-    const changed = state.splitFocusedSide !== next;
     state.splitFocusedSide = next;
     $("reader-main-col")?.classList.toggle("is-split-focused", Boolean(state.splitOpen && next === "left"));
     $("stage-organize").classList.toggle("is-split-focused", Boolean(state.splitOpen && next === "left"));
@@ -4113,7 +4143,8 @@
     });
     Editor?.closeToolMenus?.();
     getSplitChild()?.setActive?.(next === "right");
-    if (changed && state.splitOpen) handOverTools(next);
+    // Also when the side stays the same: a tool chosen on the tools page opened in the main panel.
+    if (state.splitOpen) handOverTools(next);
     syncPagePanel();
     syncSharedActionBar();
   }
@@ -4604,6 +4635,7 @@
   if (!IS_SPLIT_PANE) {
     window.__foldpdfSyncSplitDrafts = pullSplitDraftToParent;
     window.__foldpdfSplitHost = {
+      tabSpreads,
       onChildReady(tabId) {
         if (pendingSplitDraftForChild && pendingSplitDraftForChild.tabId === tabId) {
           const { draft } = pendingSplitDraftForChild;
@@ -5813,6 +5845,14 @@
       openNativeOrBrowserFile();
     });
     $("btn-home-open").addEventListener("click", openNativeOrBrowserFile);
+    // Choosing a document also shows it, so that the tool is used on something the reader can see.
+    $("drawer-target-select").addEventListener("change", (ev) => ev.target.value && switchDocTab(ev.target.value));
+    $("btn-drawer-target").addEventListener("click", () => {
+      const tab = $("drawer-target-select").value;
+      if (tab) return switchDocTab(tab);
+      toolWaiting = state.activeDrawer;
+      openNativeOrBrowserFile();
+    });
     $("btn-home-empty-open")?.addEventListener("click", openNativeOrBrowserFile);
     $("btn-drawer-create-open").addEventListener("click", openNativeOrBrowserFile);
     $("btn-home-split")?.addEventListener("click", openBlankSplit);
@@ -6032,7 +6072,10 @@
     });
     $("btn-two-page")?.addEventListener("click", () => {
       state.twoPageMode = !state.twoPageMode;
-      try { localStorage.setItem("foldpdf.twoPage", state.twoPageMode ? "1" : "0"); } catch {}
+      state.twoPageCover = false;
+      const tab = splitPinnedTabId || state.activeTabId;
+      if (state.twoPageMode) spreads().set(tab, { cover: false });
+      else spreads().delete(tab);
       syncTwoPageUI();
       if (state.doc.has_document) {
         renderMainPreview(false, { scrollToCurrent: true });
@@ -6041,7 +6084,7 @@
     });
     $("btn-cover-page")?.addEventListener("click", () => {
       state.twoPageCover = !state.twoPageCover;
-      try { localStorage.setItem("foldpdf.twoPageCover", state.twoPageCover ? "1" : "0"); } catch {}
+      spreads().set(splitPinnedTabId || state.activeTabId, { cover: state.twoPageCover });
       syncTwoPageUI();
       if (state.doc.has_document) {
         pageFeedback(state.twoPageCover ? "已開啟封面單獨顯示（第 1 頁獨立置中）" : "已關閉封面單獨顯示");

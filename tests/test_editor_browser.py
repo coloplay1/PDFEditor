@@ -6013,3 +6013,171 @@ def test_long_conversion_shows_pages_and_results_go_to_a_folder(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_two_page_reading_stays_with_its_document(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    docs = []
+    for name in ("one", "two", "three"):
+        docs.append(tmp_path / f"{name}.pdf")
+        c = Canvas(str(docs[-1]), pagesize=(300, 400))
+        for number in range(4):
+            c.drawString(40, 300, f"{name} {number + 1}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    for path in docs[:2]:
+        server.app_state.open_in_new_tab(path)
+    spread = re.compile(r"\btwo-page\b")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 880})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            stack, button = loc("#reader-pages-stack"), loc("#btn-two-page")
+            title = loc(".doc-tab.active .doc-tab-title")
+
+            def show(name):
+                loc(".doc-tab", has_text=f"{name}.pdf").click()
+                expect(title).to_have_text(f"{name}.pdf")
+
+            def expect_spread(on):
+                expect(button).to_have_attribute("aria-pressed", str(on).lower())
+                (expect(stack).to_have_class if on else expect(stack).not_to_have_class)(spread)
+
+            expect(title).to_have_text("two.pdf")
+            expect_spread(False)
+            button.click()
+            page.click("#btn-cover-page")
+            expect_spread(True)
+
+            # Other tabs, a new sheet and a newly opened file start with single pages.
+            show("one")
+            expect_spread(False)
+            page.click("#btn-new-tab")
+            expect(title).to_contain_text("未命名文件")
+            expect_spread(False)
+            page.set_input_files("#input-open-pdf", str(docs[2]))
+            expect(title).to_have_text("three.pdf")
+            expect_spread(False)
+
+            # Switching it on and off again here leaves the other document alone.
+            button.click()
+            expect_spread(True)
+            show("one")
+            expect_spread(False)
+            show("three")
+            expect_spread(True)
+            button.click()
+            expect_spread(False)
+
+            # The document it was chosen for keeps it, on either side of a split view too.
+            show("two")
+            expect_spread(True)
+            expect(stack).to_have_class(re.compile(r"\bcover-alone\b"))
+            page.click("#btn-split-view")
+            page.click("#btn-split-view")
+            loc("#split-tab-select").select_option(label="one.pdf（4 頁）")
+            right = page.frame_locator("#split-pane-frame").locator("#reader-pages-stack")
+            expect(right).to_contain_text("4 頁")
+            expect(right).not_to_have_class(spread)
+            expect(stack).to_have_class(spread)
+            if loc("#split-view-menu").is_hidden():
+                page.click("#btn-split-view")
+            page.click("#btn-split-swap")
+            expect(right).to_have_class(spread)
+            expect(stack).not_to_have_class(spread)
+
+            # A restart does not bring it back for everything.
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(stack).not_to_have_class(spread)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_tool_panel_names_its_document_when_none_is_shown(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    for name, pages in (("alpha", 1), ("beta", 2), ("gamma", 3)):
+        c = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(300, 400))
+        for number in range(pages):
+            c.drawString(40, 300, f"{name} {number + 1}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 880})
+            page.set_default_timeout(12000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            row, select, action = loc("#drawer-target"), loc("#drawer-target-select"), loc("#btn-drawer-target")
+
+            def tool(name):
+                page.click("#tab-tools")
+                page.click(f'#stage-tools [data-open-drawer="{name}"]')
+
+            # Without a document the panel offers to open one, and the tool stays open for it.
+            tool("mono")
+            expect(select).to_be_disabled()
+            expect(action).to_have_text("開啟檔案…")
+            with page.expect_file_chooser() as chooser:
+                action.click()
+            chooser.value.set_files(str(tmp_path / "alpha.pdf"))
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("alpha.pdf")
+            expect(loc("#drawer-mono")).to_be_visible()
+            expect(row).to_be_hidden()
+
+            for name in ("beta", "gamma"):
+                page.set_input_files("#input-open-pdf", str(tmp_path / f"{name}.pdf"))
+                expect(loc(".doc-tab.active .doc-tab-title")).to_have_text(f"{name}.pdf")
+            tool("mono")
+            expect(select.locator("option:checked")).to_have_text("gamma.pdf（3 頁）")
+            expect(select.locator("option")).to_have_count(3)
+            select.select_option(label="alpha.pdf（1 頁）")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("alpha.pdf")
+            expect(loc("#stage-reader")).to_be_visible()
+            expect(loc("#drawer-mono")).to_be_visible()
+            expect(row).to_be_hidden()
+
+            # Only the chosen document changes.
+            tool("mono")
+            expect(select.locator("option:checked")).to_have_text("alpha.pdf（1 頁）")
+            page.click("#btn-run-mono")
+            expect(loc("#mono-result-box")).to_be_visible(timeout=30000)
+            assert {tab["doc_name"]: tab["dirty"] for tab in server.app_state.get_tabs_state()} == {
+                "alpha.pdf": True, "beta.pdf": False, "gamma.pdf": False}
+
+            # Tools that work on other files have no such choice.
+            tool("merge")
+            expect(row).to_be_hidden()
+
+            # A document from a split pair comes back together with its partner, and the tool works on that side.
+            loc(".doc-tab", has_text="gamma.pdf").click()
+            page.click("#btn-split-view")
+            page.click("#btn-split-view")
+            loc("#split-tab-select").select_option(label="beta.pdf（2 頁）")
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item")).to_have_count(2)
+            tool("compress")
+            select.select_option(label="beta.pdf（2 頁）")
+            expect(loc("#split-pane-host.is-split-focused")).to_be_visible()
+            expect(right.locator("#drawer-compress")).to_be_visible()
+            expect(right.locator("#drawer-doc-name")).to_have_text("beta.pdf")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
