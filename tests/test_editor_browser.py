@@ -5003,6 +5003,8 @@ def test_dropped_file_replaces_untouched_blank_and_close_button_is_right_aligned
             page.click("#btn-new-tab")
             expect(titles).to_have_count(6)
             loc(".doc-tab", has_text="d.pdf").click()
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("d.pdf")
+            expect(loc("#page-total-label")).to_have_text("4")
             page.click("#btn-split-view")
             page.click("#btn-split-view")
             loc("#split-tab-select").select_option(label="未命名文件 (2).pdf（1 頁）")
