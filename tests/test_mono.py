@@ -339,3 +339,52 @@ def test_conversion_reports_every_page(tmp_path, mode):
     shares = [done for done, _pages in seen]
     assert shares[0] == 0 and shares[-1] == 1 and shares == sorted(shares)
     assert len(seen) > 5 and {pages for _done, pages in seen} == {5}
+
+
+@pytest.mark.parametrize("operation", ["mono", "compress", "to_images"])
+@pytest.mark.parametrize("own_folder", [True, False])
+def test_stopping_a_batch_keeps_finished_files_only(tmp_path, monkeypatch, operation, own_folder):
+    root, out = tmp_path / "in", tmp_path / "out"
+    out.mkdir()
+    for folder, name in (("first", "a"), ("second", "b"), ("third", "c")):
+        (root / folder).mkdir(parents=True)
+        c = Canvas(str(root / folder / f"{name}.pdf"), pagesize=(200, 200))
+        for number in range(4):
+            c.drawString(20, 100, f"{name} {number}")
+            c.showPage()
+        c.save()
+    originals = {p: p.read_bytes() for p in root.rglob("*.pdf")}
+    manager = BatchManager(tmp_path / "work", tmp_path / "export", lambda *a: "/download")
+    try:
+        manager.add_paths(folder=root, recursive=True)
+
+        # Stop while the second file is on its third page, whatever the speed of this machine.
+        name = {"mono": "convert_pdf_to_mono", "compress": "compress_pdf", "to_images": "pdf_to_images"}[operation]
+        real = getattr(__import__("foldpdf.batch_ops", fromlist=[name]), name)
+        calls = []
+
+        def watched(source, target, *args, progress, **kwargs):
+            calls.append(Path(source).name)
+
+            def report(done, pages):
+                if len(calls) == 2 and done >= 0.5:
+                    manager.cancel_job(manager.get_active_job()["job_id"])
+                progress(done, pages)
+
+            return real(source, target, *args, progress=report, **kwargs)
+
+        monkeypatch.setattr(f"foldpdf.batch_ops.{name}", watched)
+        job = _wait(manager, manager.start_job(
+            operation=operation, options={}, output_dir=str(out) if own_folder else "")["job_id"])
+        assert job["status"] == "cancelled" and calls == ["a.pdf", "b.pdf"]
+        assert [i["status"] for i in job["items"]] == ["done", "cancelled", "cancelled"]
+        assert (job["succeeded"], job["failed"], job["cancelled_count"]) == (1, 0, 2)
+        place = out if own_folder else manager.save_results(job["job_id"], out)
+        assert [p.name for p in place.iterdir()] == ["first"]  # Nothing half done, no empty folder.
+        assert {p: p.read_bytes() for p in root.rglob("*.pdf")} == originals
+        assert not list((tmp_path / "work").glob("foldpdf_batch_*"))
+
+        monkeypatch.setattr(f"foldpdf.batch_ops.{name}", real)
+        assert _wait(manager, manager.start_job(operation=operation, options={}, output_dir=str(out))["job_id"])["succeeded"] == 3
+    finally:
+        manager.cleanup()

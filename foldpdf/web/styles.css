@@ -1179,6 +1179,28 @@ html, body {
 .drawer-head-title { font-size: 13px; font-weight: 700; }
 #drawer-doc-name { font-size: 11px; color: var(--accent-text); }
 
+/* Which document a tool works on, while no document is on screen */
+.drawer-target {
+  flex: none;
+  padding: 8px 12px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.drawer-target label { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 600; }
+.drawer-target-row { display: flex; gap: 6px; }
+.drawer-target-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+.drawer-target-row .btn { flex: none; }
+
 .drawer-help { display: none; }
 .drawer-help.open { display: block; }
 .help-toggle {
@@ -4256,6 +4278,11 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   font-size: 11px;
   line-height: 1.45;
 }
+.batch-picture-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
 .batch-pipeline-summary {
   margin: 0 0 8px;
   padding: 6px 9px;
@@ -5034,6 +5061,29 @@ body.is-split-pane.has-pane-tools .workspace { background: var(--surface-subtle)
   margin: 0;
   max-width: 340px;
   line-height: 1.5;
+}
+
+/* Documents that are already open, one click away */
+.split-empty-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 380px;
+  max-height: 40%;
+  overflow-y: auto;
+}
+.split-empty-tabs::before {
+  content: "或放入已開啟的 PDF";
+  flex: 1 0 100%;
+  color: var(--muted);
+  font-size: 12px;
+}
+.split-empty-tabs .btn {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .split-drop-shield {

@@ -1066,3 +1066,57 @@ def test_open_replaces_only_an_untouched_blank_sheet(tmp_path: Path):
         assert "g.pdf" in names() and state.active_tab_id == sheet
     finally:
         server.stop()
+
+
+@pytest.mark.parametrize("tool,options", [
+    ("ocr", {"preview_only": True}),
+    ("mono", {"mode": "bw"}),
+    ("mono", {"mode": "gray"}),
+    ("compress", {"level": "balanced", "preview_only": True}),
+    ("compress", {"level": "extreme", "rasterize_pages": True, "preview_only": True}),
+    ("to_images", {"preview_only": True}),
+])
+def test_stopping_a_tool_changes_nothing(tmp_path: Path, monkeypatch, tool, options):
+    """Stopped in the middle of a document, every tool leaves the file, the open document and the disk as they were."""
+    source = tmp_path / "source.pdf"
+    source.write_bytes(_make_pdf_bytes(6))
+    original = source.read_bytes()
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+
+    def post(route, **payload):
+        return json.loads(_req(f"{base}/api/{route}", token=state.token, payload=payload)[1])
+
+    monkeypatch.setattr("foldpdf.editor_ops._ocr_lines", lambda image: [])
+    seen = []
+
+    class Watched(dict):
+        def __setitem__(self, key, value):
+            super().__setitem__(key, value)
+            seen.append(value)
+            if stop and value[0] >= 0.3:
+                post("tool_cancel", id=key)
+
+    state.tool_progress = Watched()
+    try:
+        state.open_in_new_tab(source)
+        revision, tabs = state.session.revision, state.get_tabs_state()
+        files = sorted(p.name for p in state.export_dir.rglob("*"))
+        stop = True
+        with pytest.raises(urllib.error.HTTPError) as failure:
+            post(f"tools/{tool}", progress_id="job-1", **options)
+        answer = json.loads(failure.value.read())
+        assert answer["code"] == "CANCELLED" and "沒有變更" in answer["error"]
+        assert 0.3 <= seen[-1][0] < 1 and seen[-1][1] == 6
+        assert source.read_bytes() == original
+        assert state.session.revision == revision and state.get_tabs_state() == tabs
+        assert sorted(p.name for p in state.export_dir.rglob("*")) == files
+        assert not state.tool_progress
+
+        # The next run is not affected by the stopped one.
+        stop = False
+        assert "summary" in post(f"tools/{tool}", progress_id="job-2", **options)
+        assert source.read_bytes() == original
+    finally:
+        server.stop()

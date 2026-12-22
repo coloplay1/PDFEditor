@@ -16,7 +16,7 @@ import threading
 import time
 import urllib.parse
 import uuid
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, deque
 from contextlib import ExitStack, contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +48,7 @@ from .mono_ops import convert_pdf_to_mono
 from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
     PAPER_SIZES_PT,
+    OperationCancelled,
     PDFEngineError,
     PasswordRequiredError,
     apply_header_footer,
@@ -174,6 +175,7 @@ class FoldPDFAppState:
         self.prints = PrintQueue(self.export_dir)
         self.word = word_export.ExportProgress()
         self.tool_progress: dict[str, tuple[float, int]] = {}  # request id -> (finished share, pages)
+        self.tool_stops: deque[str] = deque(maxlen=32)  # requests the user wants to stop
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
         self._download_used: OrderedDict[str, float] = OrderedDict()
         self._download_users: Counter[str] = Counter()
@@ -1017,10 +1019,33 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(result)
         except PasswordRequiredError as exc:
             self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
+        except OperationCancelled as exc:
+            self._send_json({"error": str(exc), "code": "CANCELLED"}, status=400)
         except (PDFEngineError, MissingGlyphError, UpdateError) as exc:
             self._send_json({"error": str(exc)}, status=400)
         except Exception as exc:
             self._send_json({"error": f"處理請求時發生錯誤：{exc}"}, status=500)
+
+    @contextmanager
+    def _tracked(self, body: dict[str, Any]):
+        """Publish the progress of a long operation, and end it between two pages when the user asks."""
+        progress_id = str(body.get("progress_id") or "")[:64]
+        if not progress_id:
+            yield None
+            return
+        running, stops = self.app_state.tool_progress, self.app_state.tool_stops
+
+        def report(done: float, pages: int) -> None:
+            if progress_id in stops:
+                raise OperationCancelled()
+            running[progress_id] = (done, pages)
+
+        try:
+            yield report
+            if progress_id in stops:
+                raise OperationCancelled()  # Asked during the last page. The result has not been used yet.
+        finally:
+            running.pop(progress_id, None)
 
     @staticmethod
     def _copy_output(temp_output: Path, dst: Path) -> None:
@@ -1462,6 +1487,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 use_native_save_dialog=bool(body.get("use_dialog", True)),
             )
 
+        if path == "/api/tool_cancel":
+            self.app_state.tool_stops.append(str(body.get("id") or "")[:64])
+            return {"ok": True}
+
         if path == "/api/batch/save_folder":
             job_id = str(body.get("job_id") or "")
             self.app_state.batch_manager.get_job_zip(job_id)
@@ -1688,10 +1717,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             app = self.app_state
             with app._lock:
                 order = body.get("order")
+                # The empty side of a split view is not listed as a tab.
+                slots = [tid for tid, sess in app.tabs.items() if not sess.tab_summary()["page_count"]]
                 if (not isinstance(order, list) or not all(isinstance(t, str) for t in order)
-                        or len(order) != len(app.tabs) or set(order) != set(app.tabs)):
+                        or len(order) != len(app.tabs) - len(slots) or set(order) != set(app.tabs) - set(slots)):
                     raise PDFEngineError("分頁已變更，請重新拖曳。")
-                app.tabs = OrderedDict((tid, app.tabs[tid]) for tid in order)
+                app.tabs = OrderedDict((tid, app.tabs[tid]) for tid in [*order, *slots])
                 return {"tabs": app.get_tabs_state(), "active_tab_id": app.active_tab_id}
 
         if path == "/api/doc/find":
@@ -2293,18 +2324,20 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 return None if key not in body or body[key] is None else bool(body[key])
 
             out_tmp = self.app_state.export_dir / f"cmp_{uuid.uuid4().hex[:10]}.pdf"
-            summary = compress_pdf(
-                snap,
-                out_tmp,
-                level=level,
-                image_dpi=image_dpi,
-                jpeg_quality=jpeg_quality,
-                grayscale=_opt_bool("grayscale"),
-                remove_metadata=_opt_bool("remove_metadata"),
-                remove_unreferenced=_opt_bool("remove_unreferenced"),
-                recompress_streams=_opt_bool("recompress_streams"),
-                rasterize_pages=_opt_bool("rasterize_pages"),
-            )
+            with self._tracked(body) as progress:
+                summary = compress_pdf(
+                    snap,
+                    out_tmp,
+                    level=level,
+                    image_dpi=image_dpi,
+                    jpeg_quality=jpeg_quality,
+                    grayscale=_opt_bool("grayscale"),
+                    remove_metadata=_opt_bool("remove_metadata"),
+                    remove_unreferenced=_opt_bool("remove_unreferenced"),
+                    recompress_streams=_opt_bool("recompress_streams"),
+                    rasterize_pages=_opt_bool("rasterize_pages"),
+                    progress=progress,
+                )
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_壓縮.pdf"
             preview_only = bool(body.get("preview_only", False))
@@ -2329,9 +2362,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/tools/mono":
             out_tmp = self.app_state.export_dir / f"mono_{uuid.uuid4().hex[:10]}.pdf"
             mode = str(body.get("mode") or "gray")
-            progress_id = str(body.get("progress_id") or "")[:64]
-            running = self.app_state.tool_progress
-            try:
+            with self._tracked(body) as progress:
                 summary = convert_pdf_to_mono(
                     snap,
                     out_tmp,
@@ -2339,10 +2370,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     level=str(body.get("level") or "normal"),
                     dots=bool(body.get("dots", False)),
                     enhance=bool(body.get("enhance", False)),
-                    progress=(lambda done, pages: running.__setitem__(progress_id, (done, pages))) if progress_id else None,
+                    progress=progress,
                 )
-            finally:
-                running.pop(progress_id, None)
             label = "灰階" if mode == "gray" else "黑白"
             res = self._save_or_download(
                 out_tmp, f"{Path(session.doc_name or 'document').stem}_{label}.pdf",
@@ -2420,15 +2449,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             base = Path(session.doc_name or "document").stem
             img_dir = scratch / "images"
             zip_tmp = self.app_state.export_dir / f"imgs_{uuid.uuid4().hex[:10]}.zip"
-            summary = pdf_to_images(
-                snap,
-                img_dir,
-                fmt=fmt,
-                dpi=dpi,
-                page_indices=indices,
-                base_name=base,
-                zip_output=zip_tmp,
-            )
+            with self._tracked(body) as progress:
+                summary = pdf_to_images(
+                    snap,
+                    img_dir,
+                    fmt=fmt,
+                    dpi=dpi,
+                    page_indices=indices,
+                    base_name=base,
+                    zip_output=zip_tmp,
+                    progress=progress,
+                )
             preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 zip_tmp,
@@ -2533,13 +2564,15 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             indices = parse_page_ranges(ranges_spec, total) if ranges_spec else None
             dpi = int(body.get("dpi", 180))
             skip_existing = bool(body.get("skip_existing_text", False))
-            summary = ocr_pdf_to_searchable(
-                snap,
-                out_tmp,
-                page_indices=indices,
-                dpi=dpi,
-                skip_existing_text=skip_existing,
-            )
+            with self._tracked(body) as progress:
+                summary = ocr_pdf_to_searchable(
+                    snap,
+                    out_tmp,
+                    page_indices=indices,
+                    dpi=dpi,
+                    skip_existing_text=skip_existing,
+                    progress=progress,
+                )
             base = Path(session.doc_name or "document").stem
             default_name = f"{base}_OCR可搜尋.pdf"
             app = self.app_state

@@ -2838,13 +2838,16 @@
       return;
     }
     host.setLoading(true, "正在本機離線執行 OCR 文字辨識（首次載入模型需數秒，請稍候）…");
+    const progressId = crypto.randomUUID(), stopProgress = host.followProgress(progressId);
     try {
       const res = await host.apiPost("/api/tools/ocr", {
         ranges: ($("ocr-ranges").value || "").trim(),
         dpi: Number($("ocr-dpi").value || 180),
         skip_existing_text: Boolean($("ocr-skip-existing").checked),
         preview_only: true,
+        progress_id: progressId,
       });
+      stopProgress();
       const s = res.summary || {};
       if (res.document) host.openOcrPreview(res.document);
       const skipped = s.skipped_pages?.length ? `（略過已有文字 ${s.skipped_pages.length} 頁）` : "";
@@ -2858,8 +2861,9 @@
         `OCR 完成（${s.total_lines || 0} 行）`
       );
     } catch (err) {
-      host.toast(err.message, "error");
+      host.toast(err.message, err.code === "CANCELLED" ? "info" : "error");
     } finally {
+      stopProgress();
       host.setLoading(false);
     }
   }

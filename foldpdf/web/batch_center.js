@@ -92,6 +92,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     expandedOp: "",
     outputDir: "",
     saved: null,
+    stopping: "",
     suffixTouched: false,
     wmImageBase64: "",
     wmImageUrl: "",
@@ -173,6 +174,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     if (runBtn) {
       const running = bState.job?.status === "running";
       const ops = getEnabledOperations();
+      syncPictureNote(ops);
       runBtn.disabled = running || chosen === 0 || ops.length === 0;
       if (running) {
         runBtn.textContent = `批次處理中（${bState.job.completed} / ${bState.job.total}）…`;
@@ -312,7 +314,12 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     const dlZipBtn = $("btn-batch-download-zip");
 
     if (fillEl) fillEl.style.width = `${Math.max(0, Math.min(100, Number(job.percent) || 0))}%`;
-    if (stopBtn) stopBtn.classList.toggle("hidden", !running);
+    if (stopBtn) {
+      const stopping = bState.stopping === job.job_id;
+      stopBtn.classList.toggle("hidden", !running);
+      stopBtn.disabled = stopping || job.packing;
+      stopBtn.textContent = stopping ? "正在中止…" : "中止";
+    }
 
     if (running) {
       if (titleEl) titleEl.textContent = `${job.operation_label} 執行中（${job.completed} / ${job.total}）`;
@@ -320,7 +327,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       if (metaEl) metaEl.textContent = job.packing ? "正在整理結果…" : job.current_file ? `正在處理：${job.current_file}${page}` : "準備中…";
     } else if (job.status === "cancelled") {
       if (titleEl) titleEl.textContent = `${job.operation_label} 已中止`;
-      if (metaEl) metaEl.textContent = `已完成 ${job.succeeded} 份、失敗 ${job.failed} 份、未執行 ${job.cancelled_count} 份。`;
+      if (metaEl) metaEl.textContent = `已完成 ${job.succeeded} 份、失敗 ${job.failed} 份、未完成 ${job.cancelled_count} 份。${job.succeeded ? "已完成的檔案仍可存檔。" : ""}`;
     } else if (job.status === "failed") {
       if (titleEl) titleEl.textContent = `${job.operation_label} 未能完成`;
       if (metaEl) metaEl.textContent = job.error || `共 ${job.failed} 份檔案處理失敗，請檢查各列錯誤訊息。`;
@@ -504,13 +511,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
     const summary = $("batch-pipeline-summary");
     if (summary) {
-      if (ops.length >= 2) {
-        summary.textContent = `串接順序（${ops.length} 項）：${ops.map((o) => OP_SHORT[o] || o).join(" → ")}`;
-        summary.classList.remove("hidden");
-      } else {
-        summary.textContent = "";
-        summary.classList.add("hidden");
-      }
+      summary.textContent = ops.length >= 2 ? `串接順序（${ops.length} 項）：${ops.map((o) => OP_SHORT[o] || o).join(" → ")}` : "";
+      summary.classList.toggle("hidden", ops.length < 2);
     }
 
     const suffixInp = $("batch-suffix");
@@ -520,6 +522,16 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       else suffixInp.value = "_已處理";
     }
     syncQueueBadge();
+  }
+
+  // Pictures stay pictures only when nothing but their colors changes.
+  function syncPictureNote(ops = getEnabledOperations()) {
+    const note = $("batch-picture-note");
+    const pictures = chosenItems().filter((item) => item.kind === "image").length;
+    note.classList.toggle("hidden", !pictures || !ops.length);
+    note.textContent = ops.join() === "mono" ? `${pictures} 張圖片轉換後仍是圖片。`
+      : ops.includes("to_images") ? `${pictures} 張圖片處理後會輸出成圖片。`
+        : `${pictures} 張圖片會輸出成 PDF。只勾選「轉灰階／黑白」時才會保留圖片格式。`;
   }
 
   function enableOperationWithGuard(op) {
@@ -1267,11 +1279,14 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     $("btn-batch-run")?.addEventListener("click", runBatchJob);
     $("btn-batch-cancel-job")?.addEventListener("click", async () => {
       if (!bState.job?.job_id) return;
+      bState.stopping = bState.job.job_id;
+      renderJobProgress();
       try {
         const res = await apiPost(`/api/batch/jobs/${encodeURIComponent(bState.job.job_id)}/cancel`, {});
         bState.job = res.job;
         renderJobProgress();
       } catch (err) {
+        bState.stopping = "";
         toast(err.message, "error");
       }
     });
@@ -1354,6 +1369,19 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     uploadFiles,
     dropFiles,
     refreshQueue,
+    // A document that is already open: its file on disk, or the dropped file itself.
+    async addSource({ path, file }) {
+      if (file) return uploadFiles([file]);
+      try {
+        const res = await apiPost("/api/batch/queue/add_paths", { paths: [path] });
+        bState.queue = res.queue || [];
+        if (bState.job && bState.job.status !== "running") bState.job = null;
+        renderTable();
+        renderJobProgress();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    },
     enable(op) {
       enableOperationWithGuard(op);
       bState.expandedOp = op;

@@ -261,6 +261,7 @@
             <button class="btn btn-secondary" id="banner-btn-undo">復原</button>
             <button class="btn btn-secondary" id="banner-btn-print">列印</button>
             <button class="btn btn-primary" id="banner-btn-save">儲存 PDF</button>
+            <button class="btn btn-secondary hidden" id="banner-btn-batch" title="把這張圖片加入批次處理，轉灰階或黑白後仍是圖片">改用批次處理</button>
             <button class="btn btn-ghost" id="banner-btn-close" title="關閉提示">✕</button>
           </div>
         </div>
@@ -297,7 +298,7 @@
                 </button>
               </div>
               <div class="home-nav-tip">
-                直接拖曳 PDF、圖片或 Office 檔到視窗任意位置即可開啟；拖曳多檔會自動進入合併清單。
+                直接拖曳 PDF、圖片或 Office 檔到視窗任意位置即可開啟。圖片與 Office 檔會轉成 PDF，原檔不變。拖曳多檔會進入合併清單。
               </div>
             </aside>
 
@@ -549,6 +550,7 @@
             <p><strong>左側文件：拖曳 PDF 檔案或上方分頁至此</strong></p>
             <p class="muted">可一次拖進兩份 PDF，或直接點下方按鈕挑選本機文件。</p>
             <button type="button" class="btn btn-primary" id="btn-split-left-open">選擇左側 PDF…</button>
+            <div class="split-empty-tabs hidden" id="split-left-tabs" role="group" aria-label="把已開啟的 PDF 放到左側"></div>
           </div>
           <div class="reader-scroll" id="reader-scroll">
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
@@ -575,6 +577,7 @@
                 <p><strong>右側文件：拖曳 PDF 檔案或上方分頁至此</strong></p>
                 <p class="muted">點哪一側就由上方工具列控制哪一側，左右皆可直接改字、畫螢光筆與獨立存檔。</p>
                 <button type="button" class="btn btn-primary" id="btn-split-empty-open">選擇右側 PDF…</button>
+                <div class="split-empty-tabs hidden" id="split-right-tabs" role="group" aria-label="把已開啟的 PDF 放到右側"></div>
               </div>
               <iframe id="split-pane-frame" class="split-pane-frame hidden" title="右側並排 PDF 編輯視窗"></iframe>
               <div class="split-drop-shield" id="split-drop-right"><span>放開以於右側並排編輯</span></div>
@@ -677,7 +680,7 @@
                   <div class="muted" id="batch-progress-meta">—</div>
                 </div>
                 <div class="btn-row">
-                  <button type="button" class="btn btn-secondary btn-xs btn-danger-text hidden" id="btn-batch-cancel-job">中止剩餘檔案</button>
+                  <button type="button" class="btn btn-secondary btn-xs btn-danger-text hidden" id="btn-batch-cancel-job" title="停止處理。已完成的檔案會保留">中止</button>
                   <button type="button" class="btn btn-secondary btn-xs hidden" id="btn-batch-open-out">開啟輸出資料夾</button>
                   <button type="button" class="btn btn-secondary btn-xs hidden" id="btn-batch-download-zip">下載 ZIP 壓縮檔</button>
                   <button type="button" class="btn btn-primary btn-xs hidden" id="btn-batch-save-folder" title="直接存成一般資料夾並保留子資料夾，不必解壓縮">存到資料夾…</button>
@@ -830,6 +833,13 @@
               <span id="drawer-doc-name" class="hidden"></span>
             </div>
           </div>
+          <div class="drawer-target hidden" id="drawer-target">
+            <label for="drawer-target-select">處理文件</label>
+            <div class="drawer-target-row">
+              <select id="drawer-target-select" title="選擇這個工具要處理的 PDF"></select>
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-drawer-target"></button>
+            </div>
+          </div>
           <div class="drawer-body">
             <!-- Drawer: Create PDF -->
             <div class="drawer-section" id="drawer-create">
@@ -838,6 +848,22 @@
                 <p class="muted drawer-help" style="margin:0 0 10px;">選取 JPG / PNG / TIFF 或 Word / Excel / PowerPoint，將直接轉換並載入中央預覽畫布供編輯、列印或儲存。</p>
                 <button class="btn btn-primary btn-block" id="btn-drawer-create-open">選擇檔案並預覽</button>
               </div>
+            </div>
+
+            <!-- Tools that work on the page itself: choose the document, then start -->
+            <div class="drawer-section" id="drawer-text-edit">
+              <div class="sub-card">
+                <h4>直接修改 PDF 上的文字</h4>
+                <p class="muted" style="margin:0;">開始後，點選頁面上的一行文字即可修改。改字會遮蓋原文，機密內容請改用「敏感資料塗黑」。</p>
+              </div>
+              <button type="button" class="btn btn-primary btn-block" data-start-tool="text-edit">開始改字</button>
+            </div>
+            <div class="drawer-section" id="drawer-organize">
+              <div class="sub-card">
+                <h4>整理頁面</h4>
+                <p class="muted" style="margin:0;">以縮圖檢視所有頁面，可拖曳排序、旋轉、刪除與插入頁面。</p>
+              </div>
+              <button type="button" class="btn btn-primary btn-block" data-start-tool="organize">開始整理頁面</button>
             </div>
 
             <!-- Drawer: Merge Files -->
@@ -1058,6 +1084,7 @@
               </div>
               <p class="muted batch-steps-hint">點選項目即可勾選並展開設定，可複選多項串接而不互蓋。</p>
               <div class="batch-pipeline-summary muted hidden" id="batch-pipeline-summary"></div>
+              <div class="batch-picture-note muted hidden" id="batch-picture-note" role="status"></div>
 
               <div class="batch-step-list" id="batch-pipeline-list" role="group" aria-label="勾選要串接執行的批次項目">
                 <!-- Step 1: Unlock Password-Protected PDFs -->
@@ -2190,7 +2217,7 @@
     <section class="about-manual-panel" aria-label="完整使用手冊">
       <div class="about-manual-copy">
         <strong>完整圖文使用手冊（100% 離線）</strong>
-        <span>含 6 大辦公情境教學、標號介面圖解、資安說明與 FAQ</span>
+        <span>含分割檢視、灰階／黑白、批次處理教學，標號圖解與常見問題</span>
       </div>
       <div class="about-manual-actions">
         <button type="button" id="btn-open-manual" class="btn btn-primary btn-xs">開啟完整使用手冊</button>
@@ -2261,6 +2288,9 @@
         <li>Ctrl+H 開啟搜尋取代，輸入替代文字後核對預覽，再按「取代這筆」或「全部取代」。Ctrl+Z 可復原。</li>
         <li>Ctrl+Tab 切換下一個分頁，Ctrl+Shift+Tab 切換上一個。對分頁按右鍵可關閉其他分頁。</li>
         <li>從縮圖或「組織頁面」把選取的頁面拖到另一個文件分頁，可依原頁序複製到該文件末端。</li>
+        <li>按上方的分割按鈕可並排編輯兩份 PDF。先點要操作的一側，工具列、快捷鍵與「檔案」選單就會處理那一側的文件。</li>
+        <li>「轉灰階／黑白」可保持文字清晰。淡色文字或細線消失時，把「文字濃度」改為「濃」，或改用灰階。</li>
+        <li>批次處理可拖入整個資料夾。完成後按「存到資料夾…」，會保留子資料夾，不必解壓縮。</li>
         <li>拖曳分頁可排序，按滑鼠中鍵關閉。Ctrl+Shift+T 重新開啟來源檔，已放棄的變更無法復原。</li>
         <li>啟用「最近開啟」時會記住一般本機 PDF 的頁碼、縮放模式與捲動位置。清除紀錄也會移除已記住的位置。</li>
         <li>在閱讀區的內嵌圖片上按右鍵，可複製或另存 PNG、JPG。原圖可能包含裁切或遮蓋下的內容，分享前請先檢查。</li>
@@ -2562,6 +2592,7 @@
           <span id="loading-progress-text"></span>
         </div>
       </div>
+      <button type="button" class="btn btn-secondary btn-xs hidden" id="btn-loading-stop">中止</button>
     </div>
   </div>
 
