@@ -4234,6 +4234,32 @@ def test_dual_pane_split_live_editing(tmp_path):
             expect(loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")).to_have_text("beta_quote.pdf")
             expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
 
+            # 4b. Clicking '+' (#btn-new-tab) during Split View opens independent blank tabs AFTER the pill WITHOUT overwriting Left pane or shifting the split pill rightward!
+            split_idx_before = page.evaluate(
+                "() => [...document.getElementById('doc-tabs-strip').children].findIndex(el => el.classList.contains('doc-tab-split-group'))"
+            )
+            page.click("#btn-new-tab")
+            expect(loc("#split-pane-host")).to_be_hidden()
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("未命名文件.pdf")
+            expect(loc(".doc-tab-split-group .split-half-left .doc-tab-title")).to_have_text("beta_quote.pdf")
+            expect(loc(".doc-tab-split-group .split-half-right .doc-tab-title")).to_have_text("alpha_contract.pdf")
+            split_idx_after_1 = page.evaluate(
+                "() => [...document.getElementById('doc-tabs-strip').children].findIndex(el => el.classList.contains('doc-tab-split-group'))"
+            )
+            assert split_idx_after_1 == split_idx_before, f"Split pill drifted: {split_idx_before} -> {split_idx_after_1}"
+            page.click("#btn-new-tab")
+            split_idx_after_2 = page.evaluate(
+                "() => [...document.getElementById('doc-tabs-strip').children].findIndex(el => el.classList.contains('doc-tab-split-group'))"
+            )
+            assert split_idx_after_2 == split_idx_before, f"Split pill drifted on 2nd +: {split_idx_before} -> {split_idx_after_2}"
+            # Close the two temporary blank tabs and jump right back into the intact split pair!
+            loc(".doc-tab.active .tab-close").click()
+            loc(".doc-tab.active .tab-close").click()
+            loc(".doc-tab-split-group .split-half-left").click()
+            expect(loc("#split-pane-host")).to_be_visible()
+            expect(loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")).to_have_text("beta_quote.pdf")
+            expect(loc(".source-edit")).to_have_text("BETA EDITED LEFT")
+
             # 5. Import brand-new PDF via Right pane (#input-split-open): Left stays beta_quote.pdf, Right loads delta_invoice.pdf!
             loc("#input-split-open").set_input_files(str(doc_d))
             expect(loc(".doc-tab-split-group.active .split-half-left .doc-tab-title")).to_have_text("beta_quote.pdf")

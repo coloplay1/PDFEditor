@@ -234,6 +234,9 @@
     if (data && Array.isArray(data.tabs)) {
       state.tabs = data.tabs;
       if (data.active_tab_id !== undefined && state.activeTabId !== data.active_tab_id) {
+        if (!IS_SPLIT_PANE && state.splitOpen && !state.splitMutatingLeft && state.doc.has_document) {
+          closeSplitView({ preservePair: true, stayInReader: true, skipRender: true });
+        }
         state.activeTabId = data.active_tab_id;
         if (state.activeDrawer === "watermark") resetWatermarkForm();
       }
@@ -921,13 +924,8 @@
 
     let splitRendered = false;
     (state.tabs || []).forEach((tab) => {
-      if (pair && pair.left && tab.tab_id === pair.left) {
-        appendSplitGroup();
-        splitRendered = true;
-        return;
-      }
-      if (pair && pair.right && tab.tab_id === pair.right) {
-        if (!pair.left && !splitRendered) {
+      if (pair && ((pair.left && tab.tab_id === pair.left) || (pair.right && tab.tab_id === pair.right))) {
+        if (!splitRendered) {
           appendSplitGroup();
           splitRendered = true;
         }
@@ -991,6 +989,8 @@
       // Clicking a normal tab outside the split pair preserves the paired pill in the tab bar (Chrome Split View style)
       closeSplitView({ preservePair: true, stayInReader: true });
     }
+    const mutateLeft = Boolean(fromSwap || fromSplitDrop);
+    if (mutateLeft) state.splitMutatingLeft = true;
     try {
       const res = await apiPost("/api/tabs/switch", { tab_id: tabId });
       state.selectedUids.clear();
@@ -1001,6 +1001,8 @@
       applyDocState(res.document, { animateOpen: false, switchToReader: true });
     } catch (err) {
       toast(err.message, "error");
+    } finally {
+      if (mutateLeft) state.splitMutatingLeft = false;
     }
   }
 
@@ -3851,7 +3853,7 @@
     );
   }
 
-  function closeSplitView({ preservePair = false, stayInReader = false } = {}) {
+  function closeSplitView({ preservePair = false, stayInReader = false, skipRender = false } = {}) {
     if (IS_SPLIT_PANE || !state.splitOpen) return;
     closeSplitViewMenu();
     pullSplitDraftToParent();
@@ -3882,12 +3884,14 @@
       frame.classList.add("hidden");
       frame.src = "about:blank";
     }
-    renderDocTabs();
-    syncSharedActionBar();
-    if (!state.doc.has_document && !stayInReader) {
-      setCenterView("home");
-    } else if (state.centerView === "reader" && state.doc.has_document) {
-      requestAnimationFrame(() => renderMainPreview(false, { scrollToCurrent: true }));
+    if (!skipRender) {
+      renderDocTabs();
+      syncSharedActionBar();
+      if (!state.doc.has_document && !stayInReader) {
+        setCenterView("home");
+      } else if (state.centerView === "reader" && state.doc.has_document) {
+        requestAnimationFrame(() => renderMainPreview(false, { scrollToCurrent: true }));
+      }
     }
   }
 
