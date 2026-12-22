@@ -6331,6 +6331,7 @@ def test_split_only_takes_what_is_put_into_it(tmp_path):
 
             # The split button takes the current document only.
             group.nth(0).click()
+            expect(loc(".doc-tab-split-group.active")).to_be_visible()
             page.click("#btn-split-view")
             page.click("#btn-split-close")
             expect(singles).to_have_count(5)
