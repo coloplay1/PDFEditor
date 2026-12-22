@@ -720,7 +720,7 @@
   }
 
   // Percent. foldpdf/workspace.py accepts the same range for remembered views.
-  const MIN_ZOOM = 40;
+  const MIN_ZOOM = 10;
   const MAX_ZOOM = 220;
 
   const pageDragType = "application/x-foldpdf-pages";
@@ -1396,11 +1396,13 @@
       ? Math.max(180, (container.clientWidth - 48 - 18) / 2)
       : Math.max(240, container.clientWidth - 48);
     const availH = Math.max(240, container.clientHeight - 48);
+    // Slides and drawings can be far larger than A4. Fitting must show all of them, so it has its own low limit.
+    const fit = (zoom) => Math.max(0.02, Math.min(MAX_ZOOM / 100, zoom));
     if (state.zoomMode === "fit-width") {
-      return Math.max(MIN_ZOOM / 100, Math.min(MAX_ZOOM / 100, availW / page.width));
+      return fit(availW / page.width);
     }
     if (state.zoomMode === "fit-page") {
-      return Math.max(MIN_ZOOM / 100, Math.min(MAX_ZOOM / 100, Math.min(availW / page.width, availH / page.height)));
+      return fit(Math.min(availW / page.width, availH / page.height));
     }
     return state.zoom;
   }
@@ -4142,6 +4144,8 @@
     state.splitRatio = clamped;
     const body = $("reader-split-body");
     if (body) body.style.setProperty("--split-left-n", String(clamped / 100));
+    $("btn-split-even").hidden = clamped === 50;
+    $("btn-split-even-menu").disabled = clamped === 50;
     if (persist) {
       try { localStorage.setItem("foldpdf.splitRatio", String(clamped)); } catch {}
     }
@@ -4304,11 +4308,29 @@
     }
   }
 
-  function openSplitView(preferredTabId = "", focusSide = "") {
+  // Home offers an empty split. Documents that are already open stay in their own tabs.
+  async function openBlankSplit() {
+    if (state.splitOpen) return setCenterView("reader");
+    if (getActiveSplitPairIds()) return restoreSplitPair("left");
+    try {
+      if (state.tabs.length) {
+        const res = await apiPost("/api/tabs/empty_slot");
+        state.selectedUids.clear();
+        state.currentUid = null;
+        hidePreviewBanner();
+        applyDocState(res.document);
+      }
+      openSplitView("", "left", { blank: true });
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  function openSplitView(preferredTabId = "", focusSide = "", { blank = false } = {}) {
     if (IS_SPLIT_PANE) return;
     closeSplitViewMenu();
     state.splitOpen = true;
-    state.splitRightVacant = false;
+    state.splitRightVacant = blank;
     if (state.centerView !== "reader") setCenterView("reader");
     const body = $("reader-split-body");
     const divider = $("split-divider");
@@ -4323,7 +4345,7 @@
     syncSplitLeftEmptyState();
 
     const others = (state.tabs || []).filter((t) => t.tab_id !== state.activeTabId && t.page_count > 0);
-    const chosen = (preferredTabId && others.some((t) => t.tab_id === preferredTabId))
+    const chosen = blank ? "" : (preferredTabId && others.some((t) => t.tab_id === preferredTabId))
       ? preferredTabId
       : (state.splitTabId && others.some((t) => t.tab_id === state.splitTabId) ? state.splitTabId : (others[0]?.tab_id || ""));
     state.splitTabId = chosen;
@@ -5723,7 +5745,7 @@
     $("btn-home-open").addEventListener("click", openNativeOrBrowserFile);
     $("btn-home-empty-open")?.addEventListener("click", openNativeOrBrowserFile);
     $("btn-drawer-create-open").addEventListener("click", openNativeOrBrowserFile);
-    $("btn-home-split")?.addEventListener("click", () => openSplitView());
+    $("btn-home-split")?.addEventListener("click", openBlankSplit);
     $("btn-split-left-open")?.addEventListener("click", () => {
       setSplitFocus("left");
       openNativeOrBrowserFile();
@@ -6044,6 +6066,15 @@
     // Draggable vertical divider between left and right live PDF editors
     const splitDivider = $("split-divider");
     if (splitDivider && !IS_SPLIT_PANE) {
+      const evenSides = () => {
+        closeSplitViewMenu();
+        applySplitRatio(50);
+        if (state.zoomMode !== "custom") renderMainPreview(false, { scrollToCurrent: true });
+      };
+      splitDivider.addEventListener("dblclick", evenSides);
+      $("btn-split-even").addEventListener("pointerdown", (ev) => ev.stopPropagation());
+      $("btn-split-even").addEventListener("click", evenSides);
+      $("btn-split-even-menu").addEventListener("click", evenSides);
       splitDivider.addEventListener("pointerdown", (ev) => {
         if (!state.splitOpen) return;
         ev.preventDefault();
@@ -6077,6 +6108,7 @@
         state.organizeRatio = Math.max(20, Math.min(80, Math.round(Number(pct) || 50)));
         document.querySelector(".center-stage").style.setProperty("--organize-top", state.organizeRatio);
         orgDivider.setAttribute("aria-valuenow", String(state.organizeRatio));
+        $("btn-org-even").hidden = state.organizeRatio === 50;
         if (persist) try { localStorage.setItem("foldpdf.organizeRatio", String(state.organizeRatio)); } catch {}
       };
       setRatio(state.organizeRatio, false);
@@ -6098,6 +6130,8 @@
         orgDivider.addEventListener("lostpointercapture", onEnd);
       });
       orgDivider.addEventListener("dblclick", () => setRatio(50, true));
+      $("btn-org-even").addEventListener("pointerdown", (ev) => ev.stopPropagation());
+      $("btn-org-even").addEventListener("click", () => setRatio(50, true));
       orgDivider.addEventListener("keydown", (ev) => {
         const step = { ArrowUp: -5, ArrowDown: 5 }[ev.key];
         if (!step) return;

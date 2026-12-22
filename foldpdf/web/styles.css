@@ -4769,6 +4769,8 @@ body.is-split-pane .reader-main-col::before {
 }
 .reader-split-body.is-split > .reader-main-col:has(> #split-left-empty:not(.hidden)) { padding-top: 0; }
 .reader-split-body.is-split > .reader-main-col:has(> #split-left-empty:not(.hidden))::before { display: none; }
+/* An empty side has no page position or file size to report. */
+.reader-main-col:has(> #split-left-empty:not(.hidden)) > #edit-status { display: none; }
 .split-pane-pager {
   display: flex;
   align-items: center;
@@ -4954,6 +4956,30 @@ body.is-split-pane.has-pane-tools .workspace { background: var(--surface-subtle)
   background: var(--border-strong);
   transition: background 120ms ease, height 120ms ease;
 }
+
+/* Shown on the divider only while the two sides differ in size */
+.split-even {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 48px);
+  z-index: 23;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+.split-even[hidden] { display: none; }
+.split-even .ico { display: block; width: 16px; height: 16px; }
+.split-even:hover { color: var(--accent-text); border-color: var(--brand-primary); }
+.split-org-divider .split-even { left: calc(50% + 64px); top: 50%; }
+.split-org-divider .split-even .ico { transform: rotate(90deg); }
+:is(.split-divider, .split-org-divider).dragging .split-even { pointer-events: none; }
 
 .split-divider:hover::after,
 .split-divider.dragging::after {

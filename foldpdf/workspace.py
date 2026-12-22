@@ -61,7 +61,7 @@ def _reading_view(view):
     if not isinstance(view, dict) or view.get("mode") not in ("custom", "fit-page", "fit-width"):
         return None
     clean = {"mode": view["mode"]}
-    for key, low, high in (("zoom", .4, 2.2), ("x", 0, 1), ("y", -1, 1)):
+    for key, low, high in (("zoom", .02, 2.2), ("x", 0, 1), ("y", -1, 1)):
         value = view.get(key)
         if type(value) not in (int, float) or not low <= value <= high:
             return None

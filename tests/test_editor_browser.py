@@ -5467,3 +5467,158 @@ def test_zoom_shows_exact_percentage_of_the_pane_in_use(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_home_split_starts_blank_and_sides_can_be_made_even(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    docs = {}
+    for name, pages in (("single", 2), ("other", 3)):
+        docs[name] = tmp_path / f"{name}.pdf"
+        c = Canvas(str(docs[name]), pagesize=(500, 680))
+        for n in range(pages):
+            c.drawString(60, 600, f"{name} {n + 1}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(docs["single"])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 850})
+            page.set_default_timeout(9000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#stage-reader")).to_be_visible()
+            single = loc(".doc-tab:not(.split-half)", has_text="single.pdf")
+
+            # Unsaved work on the open document has to survive as well.
+            page.click('#edit-rail [data-canvas-tool="rect"]')
+            box = loc(".preview-canvas-wrap").first.bounding_box()
+            page.mouse.move(box["x"] + 60, box["y"] + 60)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 160, box["y"] + 120, steps=4)
+            page.mouse.up()
+            page.click('#edit-rail [data-canvas-tool=""]')
+
+            # Both sides start empty and the open document keeps its own tab.
+            page.click("#tab-home")
+            page.click("#btn-home-split")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc("#split-empty-state")).to_be_visible()
+            expect(single).to_have_count(1)
+            single.click()
+            expect(loc("#page-total-label")).to_have_text("2")
+            assert page.evaluate("() => FoldPDFEditor.pending().edits") == 1
+
+            # The empty split can be filled from both sides.
+            page.click("#tab-home")
+            page.click("#btn-home-split")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc("#edit-status")).to_be_hidden()
+            loc("#input-split-open").set_input_files(str(docs["other"]))
+            expect(loc("#split-right-total")).to_have_text("3")
+            expect(loc("#split-left-empty")).to_be_visible()
+            single.drag_to(loc("#split-left-empty"))
+            expect(loc("#split-left-total")).to_have_text("2")
+            assert page.evaluate("() => FoldPDFEditor.pending().edits") == 1
+
+            # With a pair in place, Home returns to it instead of taking it apart.
+            page.click("#tab-home")
+            page.click("#btn-home-split")
+            expect(loc("#split-left-total")).to_have_text("2")
+            expect(loc("#split-right-total")).to_have_text("3")
+
+            # Every way back to equal sides.
+            width = lambda sel: loc(sel).bounding_box()["width"]
+            even = loc("#btn-split-even")
+
+            def drag():
+                grip = loc("#split-divider").bounding_box()
+                page.mouse.move(grip["x"] + 4, grip["y"] + 60)
+                page.mouse.down()
+                page.mouse.move(grip["x"] - 180, grip["y"] + 60, steps=5)
+                page.mouse.up()
+                expect(even).to_be_visible()
+                assert width("#split-pane-host") - width("#reader-main-col") > 200
+
+            def by_menu():
+                page.click("#btn-split-view")
+                page.click("#btn-split-even-menu")
+
+            expect(even).to_be_hidden()
+            for reset in (even.click, by_menu, lambda: loc("#split-divider").dblclick(position={"x": 4, "y": 60})):
+                drag()
+                reset()
+                expect(even).to_be_hidden()
+                assert abs(width("#split-pane-host") - width("#reader-main-col")) <= 4
+            page.click("#btn-split-view")
+            expect(loc("#btn-split-even-menu")).to_be_disabled()
+            page.keyboard.press("Escape")
+            assert page.evaluate("() => localStorage.getItem('foldpdf.splitRatio')") == "50"
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_large_landscape_pages_fit_in_split_and_single_view(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name in ("slides", "poster"):
+        source = tmp_path / f"{name}.pdf"
+        c = Canvas(str(source), pagesize=(1920, 1080))
+        for n in range(2):
+            c.rect(20, 20, 1880, 1040)
+            c.drawString(100, 900, f"{name} {n + 1}")
+            c.showPage()
+        c.save()
+        server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_default_timeout(9000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#stage-reader")).to_be_visible()
+
+            def fits(scope):
+                area = scope.locator("#reader-scroll")
+                expect(scope.locator(".preview-canvas-wrap").first).to_be_visible()
+                page.wait_for_timeout(500)
+                inside, sheet = area.bounding_box(), scope.locator(".preview-canvas-wrap").first.bounding_box()
+                assert area.evaluate("e => e.scrollWidth <= e.clientWidth"), (inside, sheet)
+                assert sheet["x"] >= inside["x"] and sheet["x"] + sheet["width"] <= inside["x"] + inside["width"]
+                assert sheet["width"] / sheet["height"] == pytest.approx(1920 / 1080, rel=.01)
+
+            page.click("#btn-split-view")
+            right = page.frame_locator("#split-pane-frame")
+            for scope in (page, right):
+                fits(scope)
+            for side, scope in (("left", page), ("right", right)):
+                loc(f".doc-tab-split-group .split-half-{side}").click()
+                page.click("#btn-fit-page")
+                fits(scope)
+                page.click("#btn-fit-width")
+                fits(scope)
+                percent = int(scope.locator("#status-zoom").inner_text().rstrip("%"))
+                assert percent < 40
+                expect(loc("#zoom-slider")).to_have_value(str(round(percent / 5) * 5))
+                page.click("#btn-zoom-in")
+                expect(scope.locator("#status-zoom")).to_have_text(f"{percent // 10 * 10 + 10}%")
+                page.click("#btn-fit-width")
+
+            loc(".doc-tab-split-group .split-half-left").click()
+            page.click("#btn-split-view")
+            page.click("#btn-split-close")
+            page.set_viewport_size({"width": 900, "height": 700})
+            fits(page)
+            browser.close()
+    finally:
+        server.stop()

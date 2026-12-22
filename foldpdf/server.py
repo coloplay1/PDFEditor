@@ -1649,6 +1649,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     return {"document": document, "first": first, "copied": len(indices),
                             "tabs": app.get_tabs_state(), "active_tab_id": target_id}
 
+        if path == "/api/tabs/empty_slot":
+            # A blank split starts without a left document. Open documents stay in their own tabs.
+            app = self.app_state
+            with app._lock:
+                if app.session.pages:
+                    slot = "tab_" + uuid.uuid4().hex[:8]
+                    app.tabs[slot] = app.new_session()
+                    app._activate_tab(slot)
+                return {"document": app.session.get_state(), "tabs": app.get_tabs_state(),
+                        "active_tab_id": app.active_tab_id}
+
         if path == "/api/tabs/reorder":
             app = self.app_state
             with app._lock:

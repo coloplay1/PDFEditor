@@ -448,6 +448,8 @@ def test_named_stamps_and_reading_view(tmp_path):
     assert Workspace(tmp_path).reading_view(source) == view
     ws.reading_page(source, 2, dict(view, zoom=float("nan")))
     assert ws.reading_view(source) == view
+    ws.reading_page(source, 2, dict(view, zoom=.3))
+    assert ws.reading_view(source)["zoom"] == .3
     ws.reading_page(source, 2, dict(view, x=.8))
     assert Workspace(tmp_path).reading_view(source)["x"] == .8
     ws.preferences({"remember": False})
