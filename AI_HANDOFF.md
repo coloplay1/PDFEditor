@@ -95,6 +95,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **批次預覽**：`mono` 由 `/api/batch/preview?mono=…` 實際轉換該頁，不用 CSS 濾鏡模擬。縮放以 `offsetWidth` 計算，避免捲軸反覆出現與消失造成晃動。
 - **批次子資料夾**：佇列項目的 `subfolder` 是相對於所選資料夾的路徑，經 `_clean_subfolder()` 清理後用於輸出位置。`output_name` 是相對輸出根目錄的路徑，也是 ZIP 內的名稱。
 - **批次存到資料夾**：`/api/batch/save_folder` 由 `save_results()` 把結果 ZIP 解到所選位置下的新資料夾，同名時加編號，不覆寫既有檔案。只有桌面版（有原生對話框）顯示。使用者曾回報 ZIP 解壓後子資料夾仍像壓縮檔，之後重新解壓確認正常。
+- **右側空白檔取代**：`openFileInSplitPane()` 會先等右側回報 `splitChildState`（最多 2 秒），否則剛切換文件就拖入檔案會多開一個分頁。
 - **轉換進度**：`convert_pdf_to_mono(progress=…)` 回報完成比例。灰階分改寫與檢查兩輪，各佔一半。單檔以 `progress_id` 輪詢 `/api/tool_progress`，批次寫入作業的 `current_page`／`percent`。
 - **批次圖片與勾選**：批次項目新增 `kind`，圖片與 `mono` 以外的步驟搭配時先轉成 PDF。前端以 `bState.skipped` 記錄未勾選項目，經 `item_ids` 送出。壓縮會略過 1 位元圖片。
 - **首頁空白分割**：`openBlankSplit()` 先呼叫 `/api/tabs/empty_slot` 取得空的左側，再以 `blank` 開啟分割，不帶入既有分頁。已有配對時改為回到該配對。

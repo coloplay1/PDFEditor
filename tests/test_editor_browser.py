@@ -5010,8 +5010,7 @@ def test_dropped_file_replaces_untouched_blank_and_close_button_is_right_aligned
             page.click("#btn-split-view")
             page.click("#btn-split-view")
             loc("#split-tab-select").select_option(label="未命名文件 (2).pdf（1 頁）")
-            expect(right).to_contain_text("未命名文件 (2)")
-            expect(loc("#split-right-total")).to_have_text("1")
+            # Without waiting: the right side has not reported yet that it shows a blank sheet.
             drop("e", "#split-drop-right")
             expect(right).to_have_text("e.pdf")
             expect(left).to_have_text("d.pdf")

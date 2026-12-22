@@ -4526,6 +4526,8 @@
   async function openFileInSplitPane(fileObj = null, pathOverride = "", password = "") {
     if (IS_SPLIT_PANE) return;
     closeSplitViewMenu();
+    // The right side may still be loading. Only it knows whether its blank sheet is untouched.
+    for (let i = 0; i < 40 && state.splitTabId && !state.splitChildState; i++) await new Promise((done) => setTimeout(done, 50));
     const replace_tab = state.splitTabId && state.splitChildState?.blank ? state.splitTabId : "";
     try {
       let res = null;
