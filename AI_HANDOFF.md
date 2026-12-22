@@ -39,12 +39,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.3) 已由 [PR #35](https://github.com/coloplay1/PDFEditor/pull/35) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50831551873)。
 - [v1.0.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.4) 已由 [PR #36](https://github.com/coloplay1/PDFEditor/pull/36) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50911847329)。
 - [v1.0.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.5) 已由 [PR #37](https://github.com/coloplay1/PDFEditor/pull/37) 合併發布，三份 Windows 下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/50935785181)。
-- [v1.0.6](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.6) 已由 [PR #38](https://github.com/coloplay1/PDFEditor/pull/38) 合併發布，三份下載檔案可公開下載，建置紀錄本輪未核對。本輪準備 **[v1.0.7](releases/RELEASE-1.0.7.md)**，尚未推送或發布。
+- [v1.0.6](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.6) 已由 [PR #38](https://github.com/coloplay1/PDFEditor/pull/38) 合併發布，三份下載檔案可公開下載，建置紀錄本輪未核對。本輪準備 **[v1.0.7](releases/RELEASE-1.0.7.md)**，已開 [PR #39](https://github.com/coloplay1/PDFEditor/pull/39)，等待 Windows 實機測試，尚未合併或發布。
 
 ## 接下來怎麼做
 
 1. 在 Windows 實機驗收 `v1.0.7`：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。通過後再由使用者決定是否發布（以 `Release FoldPDF v1.0.7 (Windows)` 為標題合併到 `main` 會自動發布）。
-2. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
+2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup` 這一項下載即可（免安裝版另列為 `FoldPDF-win64-portable`）。
+3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 
 ## 程式位置與限制
 
