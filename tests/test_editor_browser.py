@@ -5622,3 +5622,113 @@ def test_large_landscape_pages_fit_in_split_and_single_view(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_files_opened_from_explorer_fill_the_split_and_keep_it(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    docs = {}
+    for pages, name in enumerate("abcde", start=1):
+        docs[name] = tmp_path / f"{name}.pdf"
+        c = Canvas(str(docs[name]), pagesize=(500, 680))
+        for n in range(pages):
+            c.drawString(60, 600, f"{name} {n + 1}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    app = server.app_state
+
+    def explorer(name):
+        opened = app.open_external_file(str(docs[name]))
+        app.emit_event("open", {"already_open": bool(opened.get("already_open")),
+                                "replaced_blank": bool(opened.get("replaced_blank"))})
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1440, "height": 850})
+            page.set_default_timeout(9000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            left = loc(".doc-tab-split-group .split-half-left .doc-tab-title")
+            right = loc(".doc-tab-split-group .split-half-right .doc-tab-title")
+            active = loc(".doc-tab-split-group.active")
+
+            # An empty split can be left and reached again from the tab strip without choosing a file.
+            page.click("#btn-home-split")
+            choosers = []
+            page.on("filechooser", choosers.append)
+            for away in ("#tab-home", "#tab-tools"):
+                for half in (left, right):
+                    expect(loc("#split-left-empty")).to_be_visible()
+                    page.click(away)
+                    expect(loc("#stage-reader")).to_be_hidden()
+                    half.click()
+                    expect(loc("#split-left-empty")).to_be_visible()
+                    expect(active).to_be_visible()
+            page.wait_for_timeout(300)
+            assert not choosers
+            with page.expect_file_chooser():
+                right.click()
+
+            # It takes the first two files, left side first.
+            explorer("a")
+            expect(left).to_have_text("a.pdf", timeout=8000)
+            explorer("b")
+            expect(right).to_have_text("b.pdf", timeout=8000)
+            expect(left).to_have_text("a.pdf")
+            expect(active).to_be_visible()
+            expect(loc("#split-left-total")).to_have_text("1")
+            expect(loc("#split-right-total")).to_have_text("2")
+
+            # With both sides in use the next file gets its own tab and the pair stays together.
+            explorer("c")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("c.pdf", timeout=8000)
+            expect(loc("#page-total-label")).to_have_text("3")
+            expect(left).to_have_text("a.pdf")
+            expect(right).to_have_text("b.pdf")
+            left.click()
+            expect(active).to_be_visible()
+
+            # A side emptied with its ✕ is filled the same way from inside the program.
+            page.click("#btn-split-right-close")
+            expect(loc("#split-empty-state")).to_be_visible()
+            loc("#input-open-pdf").set_input_files(str(docs["d"]))
+            expect(right).to_have_text("d.pdf")
+            expect(left).to_have_text("a.pdf")
+            expect(loc("#split-right-total")).to_have_text("4")
+
+            # The same from Home, where the split is only visible in the tab strip.
+            page.click("#btn-split-right-close")
+            expect(loc("#split-empty-state")).to_be_visible()
+            page.click("#tab-home")
+            loc("#input-open-pdf").set_input_files(str(docs["b"]))
+            expect(active).to_be_visible()
+            expect(right).to_have_text("b.pdf")
+            expect(left).to_have_text("a.pdf")
+            page.click("#btn-split-right-close")
+            expect(loc("#split-empty-state")).to_be_visible()
+            page.click("#btn-split-left-close")
+            expect(loc("#split-left-empty")).to_be_visible()
+            for name, side in (("a", left), ("d", right)):
+                page.click("#tab-home")
+                explorer(name)
+                expect(side).to_have_text(f"{name}.pdf", timeout=8000)
+                expect(active).to_be_visible()
+
+            # A new tab does not count as an opened file, and a file opened there later stays there.
+            page.click("#btn-split-right-close")
+            expect(loc("#split-empty-state")).to_be_visible()
+            page.click("#btn-new-tab")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_contain_text("未命名")
+            page.wait_for_timeout(1500)
+            explorer("e")
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("e.pdf", timeout=8000)
+            expect(loc(".doc-tab-split-group")).to_have_count(0)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

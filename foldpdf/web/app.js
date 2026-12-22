@@ -239,10 +239,17 @@
     $("loading-overlay").classList.toggle("hidden", !visible);
   }
 
+  // Set when another document became active while the right side of the split was waiting for one.
+  let vacantSplit = null;
+
   function syncTabsFromPayload(data) {
     if (data && Array.isArray(data.tabs)) {
       state.tabs = data.tabs;
       if (data.active_tab_id !== undefined && state.activeTabId !== data.active_tab_id) {
+        // Home shows the waiting split in the tab strip, so files opened there fill it as well.
+        if (!IS_SPLIT_PANE && state.splitOpen && !state.splitTabId && !state.splitMutatingLeft && data.tabs.some((t) => t.tab_id === state.activeTabId)) {
+          vacantSplit = { left: state.activeTabId, right: data.active_tab_id };
+        }
         if (!IS_SPLIT_PANE && state.splitOpen && !state.splitMutatingLeft && state.doc.has_document) {
           closeSplitView({ preservePair: true, stayInReader: true, skipRender: true });
         }
@@ -1049,14 +1056,18 @@
         });
       } else {
         const label = side === "left" ? "＋ 選擇左側…" : "＋ 選擇右側…";
-        el.title = side === "left" ? "點此挑選左側 PDF" : "點此挑選右側 PDF";
+        el.title = !groupActive ? "回到分割畫面" : side === "left" ? "點此挑選左側 PDF" : "點此挑選右側 PDF";
         el.innerHTML = `
           <span class="doc-tab-title">${label}</span>
           <button class="tab-close" type="button" title="關閉分割檢視">✕</button>
         `;
         el.addEventListener("click", (ev) => {
           if (ev.target.classList.contains("tab-close")) return;
+          // From Home and other pages a tab first brings its view back. Only there does it ask for a file.
+          const away = !showsBothSplitDocuments();
+          if (away) setCenterView("reader");
           setSplitFocus(side);
+          if (away) return;
           if (side === "right") openFileInSplitPane();
           else openNativeOrBrowserFile();
         });
@@ -1524,6 +1535,7 @@
       window.parent?.__foldpdfSplitHost?.openResultTab?.(docState.tab_id, docState.doc_name);
       return;
     }
+    vacantSplit = null;
     const previous = state.doc;
     const prevPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const prevPageNum = prevPage ? prevPage.page_number : 1;
@@ -2623,6 +2635,14 @@
   // existing tabs or redrawing the document should respect a manual collapse.
   function showOpenedDocument(doc, initial = false) {
     state.docFromMerge = false;
+    // A split with an empty right side takes the next opened document instead of being closed by it.
+    const vacant = vacantSplit;
+    vacantSplit = null;
+    if (vacant && vacant.right === state.activeTabId && doc.has_document) {
+      state.splitPair = vacant;
+      restoreSplitPair("right").catch((err) => toast(err.message, "error"));
+      return;
+    }
     const alreadyOpen = Boolean(doc && doc.already_open);
     if (alreadyOpen && ["reader", "organize"].includes(state.centerView) &&
         doc.pages.some(p => p.uid === state.currentUid) && state.doc.revision === doc.revision) {
