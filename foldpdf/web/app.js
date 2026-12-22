@@ -143,7 +143,9 @@
     leftTab: "thumbs",
     rightOpen: prefs.rightOpen !== false,
     rightCompact: prefs.compact !== false,
-    rightRailWidth: Math.max(150, Math.min(360, prefs.railWidth || 212)),
+    // The tool list and an open tool share one width, so the page does not jump between them.
+    rightRailWidth: Math.max(230, Math.min(480, prefs.railWidth || 230)),
+    // Only the batch centre, which fills the window with its own layout, keeps a separate width.
     rightDrawerWidth: Math.max(260, Math.min(560, prefs.drawerWidth || 344)),
     activeDrawer: null, // null -> show vertical tool rail; string -> show drawer
     advanced: {
@@ -177,6 +179,7 @@
     rightTools: "",
     pendingCloseKeepSplit: false,
     splitRatio: Math.max(28, Math.min(72, Number(localStorage.getItem("foldpdf.splitRatio")) || 50)),
+    organizeRatio: Math.max(20, Math.min(80, Number(localStorage.getItem("foldpdf.organizeRatio")) || 50)),
     splitSyncScroll: false,
     splitSyncing: false,
     lastEventSeq: 0,
@@ -474,7 +477,7 @@
     if (!state.rightOpen) {
       pane.style.width = "";
     } else if (state.activeDrawer) {
-      pane.style.width = `${state.rightDrawerWidth}px`;
+      pane.style.width = `${state.activeDrawer === "batch" ? state.rightDrawerWidth : state.rightRailWidth}px`;
     } else if (state.rightCompact) {
       pane.style.width = "54px";
     } else {
@@ -534,7 +537,18 @@
 
   // In split view the right document runs tools in its own window, which has the complete panel.
   // Its panel takes the exact place of the main one, so every tool works without a second implementation.
+  // Leaving a tool ends what it armed, such as stamping, and returns to the selection arrow.
+  const TOOL_MODES = { annotate: ["stamp", "signature", "image"], redact: ["redact"] };
+  function endToolMode(from, to) {
+    if (!from || from === to) return;
+    const child = getSplitChild();
+    if (!TOOL_MODES[from]?.includes(Editor?.getMode?.() || child?.getMode?.())) return;
+    Editor.setMode("");
+    child?.setMode?.("");
+  }
+
   function openRightDrawer(drawerName) {
+    if (!IS_SPLIT_PANE) endToolMode(state.rightTools || state.activeDrawer, drawerName);
     const splitHost = IS_SPLIT_PANE ? window.parent?.__foldpdfSplitHost : null;
     if (splitHost) {
       if (DOCUMENT_TOOLS.has(drawerName)) return splitHost.openRightTools(drawerName);
@@ -555,7 +569,7 @@
     if (state.activeDrawer) showDrawer(null, { render: false });
     state.rightTools = drawerName;
     syncRightTools();
-    child.showTools(drawerName, state.rightDrawerWidth + 21, render);
+    child.showTools(drawerName, state.rightRailWidth + 21, render);
     if (render) refreshLeftPreview();
   }
 
@@ -571,7 +585,7 @@
     const open = Boolean(state.rightTools);
     document.querySelector(".workspace").classList.toggle("tools-in-right-pane", open);
     // 21px is the resize handle and collapse strip that disappear together with the main panel.
-    $("reader-split-body").style.setProperty("--tools-w", open ? `${state.rightDrawerWidth + 21}px` : "0px");
+    $("reader-split-body").style.setProperty("--tools-w", open ? `${state.rightRailWidth + 21}px` : "0px");
     syncSharedActionBar();
   }
 
@@ -1091,6 +1105,7 @@
         state.splitChildState = null;
         state.splitRightVacant = true;
         syncSplitSelector();
+        syncSplitView();
         renderDocTabs();
       } else {
         state.selectedUids.clear();
@@ -1421,7 +1436,7 @@
     $("btn-insert-blank").disabled = !hasDoc;
     $("btn-insert-file").disabled = !hasDoc;
     $("btn-toggle-organize").disabled = !hasDoc;
-    $("btn-primary-cta").textContent = hasDoc ? "儲存 PDF" : "合併檔案";
+    $("btn-primary-cta").textContent = leftSaveLabel();
 
     $("page-total-label").textContent = String(docState.page_count);
     $("thumb-summary").textContent = String(docState.page_count);
@@ -3810,7 +3825,7 @@
     $("btn-rotate-right").disabled = !hasDoc;
     $("btn-insert-blank").disabled = !hasDoc;
     $("btn-insert-file").disabled = !hasDoc;
-    $("btn-primary-cta").textContent = hasDoc ? "儲存 PDF" : "合併檔案";
+    $("btn-primary-cta").textContent = leftSaveLabel();
     $("btn-history").disabled = !hasDoc;
     $("btn-history").classList.toggle("is-active", state.rightOpen && state.activeDrawer === "history");
     $("btn-two-page").disabled = !hasDoc;
@@ -3820,6 +3835,11 @@
     $("btn-cover-page").classList.toggle("hidden", !state.twoPageMode);
     $("btn-cover-page").setAttribute("aria-pressed", String(Boolean(state.twoPageCover)));
     workspace?.syncDocStarButton?.();
+  }
+
+  function leftSaveLabel() {
+    if (!state.doc.has_document) return "合併檔案";
+    return hasRightDocument() && showsBothSplitDocuments() ? "儲存左側 PDF" : "儲存 PDF";
   }
 
   function hasRightDocument() {
@@ -4333,8 +4353,14 @@
         await switchDocTab(tabId);
         toast(`已在新分頁開啟「${name}」，原本的分割可從上方分頁切回。`, "success");
       },
-      openRightTools: (name) => openRightTools(name),
-      closeRightTools: () => closeRightTools(),
+      openRightTools(name) {
+        endToolMode(state.rightTools || state.activeDrawer, name);
+        openRightTools(name);
+      },
+      closeRightTools() {
+        endToolMode(state.rightTools, null);
+        closeRightTools();
+      },
       openMainDrawer(name) {
         setSplitFocus("left");
         openRightDrawer(name);
@@ -5220,11 +5246,13 @@
       window.addEventListener("mousemove", (ev) => {
         if (!dragging) return;
         const rawW = window.innerWidth - ev.clientX;
-        if (state.activeDrawer) {
+        if (state.activeDrawer && state.activeDrawer !== "batch") {
+          state.rightRailWidth = Math.max(230, Math.min(480, Math.round(rawW)));
+        } else if (state.activeDrawer) {
           state.rightDrawerWidth = Math.max(260, Math.min(560, Math.round(rawW)));
         } else {
           state.rightCompact = rawW < 110;
-          if (!state.rightCompact) state.rightRailWidth = Math.max(150, Math.min(360, Math.round(rawW)));
+          if (!state.rightCompact) state.rightRailWidth = Math.max(230, Math.min(480, Math.round(rawW)));
         }
         applyRightPaneWidth();
       });
@@ -5245,6 +5273,28 @@
 
     document.querySelectorAll("[data-left-tab]").forEach((btn) => {
       btn.addEventListener("click", () => switchLeftTab(btn.dataset.leftTab));
+    });
+
+    // Long explanations stay available behind an info button instead of filling the panel.
+    document.querySelectorAll("#right-drawer-view .drawer-help").forEach((help) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "help-toggle";
+      button.textContent = "ⓘ";
+      button.title = "說明";
+      button.setAttribute("aria-label", "顯示說明");
+      button.setAttribute("aria-expanded", "false");
+      button.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        button.setAttribute("aria-expanded", String(help.classList.toggle("open")));
+      });
+      const heading = help.closest(".form-field")?.querySelector("label") ||
+        help.closest(".sub-card")?.querySelector("h4") || help.previousElementSibling ||
+        help.parentElement.querySelector(".history-group-head > span");
+      heading.append(button);
+    });
+    $("cmp-preset").addEventListener("change", (ev) => {
+      if (ev.target.value === "custom") $("cmp-more").open = true;
     });
 
     // Right rail search & drawer triggers
@@ -5776,8 +5826,9 @@
         splitDivider.classList.add("dragging");
         body.classList.add("resizing");
         const rect = body.getBoundingClientRect();
+        const width = rect.width - (state.rightTools ? state.rightRailWidth + 21 : 0);
         const onMove = (moveEv) => {
-          const pct = ((moveEv.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+          const pct = ((moveEv.clientX - rect.left) / Math.max(1, width)) * 100;
           applySplitRatio(pct, false);
         };
         const onUp = () => {
@@ -5792,6 +5843,43 @@
         window.addEventListener("pointerup", onUp);
       });
     }
+
+    // Horizontal divider between the two documents while organizing a split
+    const orgDivider = $("split-org-divider");
+    if (!IS_SPLIT_PANE) {
+      const setRatio = (pct, persist) => {
+        state.organizeRatio = Math.max(20, Math.min(80, Math.round(Number(pct) || 50)));
+        document.querySelector(".center-stage").style.setProperty("--organize-top", state.organizeRatio);
+        orgDivider.setAttribute("aria-valuenow", String(state.organizeRatio));
+        if (persist) try { localStorage.setItem("foldpdf.organizeRatio", String(state.organizeRatio)); } catch {}
+      };
+      setRatio(state.organizeRatio, false);
+      orgDivider.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        const top = $("stage-organize").getBoundingClientRect().top;
+        const bottom = $("stage-reader").getBoundingClientRect().bottom;
+        orgDivider.setPointerCapture(ev.pointerId);
+        orgDivider.classList.add("dragging");
+        const onMove = (move) => setRatio((move.clientY - top) / Math.max(1, bottom - top) * 100, false);
+        const onEnd = () => {
+          orgDivider.classList.remove("dragging");
+          orgDivider.removeEventListener("pointermove", onMove);
+          orgDivider.removeEventListener("lostpointercapture", onEnd);
+          setRatio(state.organizeRatio, true);
+        };
+        orgDivider.addEventListener("pointermove", onMove);
+        orgDivider.addEventListener("lostpointercapture", onEnd);
+      });
+      orgDivider.addEventListener("dblclick", () => setRatio(50, true));
+      orgDivider.addEventListener("keydown", (ev) => {
+        const step = { ArrowUp: -5, ArrowDown: 5 }[ev.key];
+        if (!step) return;
+        ev.preventDefault();
+        setRatio(state.organizeRatio + step, true);
+      });
+    }
+
     $("btn-zoom-in").addEventListener("click", () => {
       if (forwardIfRightFocused("zoom_in")) return;
       state.zoomMode = "custom";
@@ -7074,7 +7162,8 @@
       showTools(name, width, render) {
         document.body.classList.toggle("has-pane-tools", Boolean(name));
         showDrawer(name, { render });
-        if (name) $("right-pane").style.width = `${width}px`;
+        // The gap matches the resize handle and collapse strip beside the main panel.
+        if (name) $("right-pane").style.width = `${width - 21}px`;
       },
       press(id) {
         $(id)?.click();
@@ -7084,6 +7173,7 @@
         document.body.classList.toggle("is-pane-active", active);
         Editor?.closeToolMenus?.();
       },
+      getMode: () => Editor?.getMode?.() || "",
       save: () => saveCurrentDocument(),
       canFile: (id) => files.canRun(id),
       runFile: (id) => files.runById(id),

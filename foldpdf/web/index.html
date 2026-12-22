@@ -480,6 +480,7 @@
         </section>
 
         <!-- Center View 3: Document Preview & Continuous Multi-Page Reader -->
+        <div class="split-org-divider" id="split-org-divider" role="separator" aria-orientation="horizontal" aria-label="調整上下兩份文件的高度" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" tabindex="0" title="上下拖曳調整高度，點兩下恢復各半"></div>
         <section class="stage-view" id="stage-reader">
           <div class="reader-split-body" id="reader-split-body">
             <div class="reader-main-col" id="reader-main-col">
@@ -860,24 +861,23 @@
               <span>保護與解密</span>
             </button>
           </div>
-          <div class="rail-footer">
-            FoldPDF 本機離線處理引擎<br/>所有編輯皆先預覽，確認後再列印或儲存。
-          </div>
         </div>
 
         <!-- Mode B: Active Tool Setting Drawer -->
         <div class="drawer-wrap hidden" id="right-drawer-view">
           <div class="drawer-head">
-            <button class="btn btn-ghost" id="btn-drawer-back">← 工具清單</button>
-            <span class="drawer-head-title" id="drawer-title">工具</span>
-            <span id="drawer-doc-name" class="hidden"></span>
+            <button class="btn btn-ghost btn-icon" id="btn-drawer-back" title="返回工具清單" aria-label="返回工具清單"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+            <div class="drawer-titles">
+              <span class="drawer-head-title" id="drawer-title">工具</span>
+              <span id="drawer-doc-name" class="hidden"></span>
+            </div>
           </div>
           <div class="drawer-body">
             <!-- Drawer: Create PDF -->
             <div class="drawer-section" id="drawer-create">
               <div class="sub-card">
                 <h4>從圖片或 Office 建立 PDF</h4>
-                <p class="muted" style="margin:0 0 10px;">選取 JPG / PNG / TIFF 或 Word / Excel / PowerPoint，將直接轉換並載入中央預覽畫布供編輯、列印或儲存。</p>
+                <p class="muted drawer-help" style="margin:0 0 10px;">選取 JPG / PNG / TIFF 或 Word / Excel / PowerPoint，將直接轉換並載入中央預覽畫布供編輯、列印或儲存。</p>
                 <button class="btn btn-primary btn-block" id="btn-drawer-create-open">選擇檔案並預覽</button>
               </div>
             </div>
@@ -938,13 +938,13 @@
             <!-- Drawer: Crop & Normalize Page Sizes -->
             <div class="drawer-section" id="drawer-crop-resize">
               <div class="radio-row" style="margin-bottom:10px;">
-                <label class="radio-pill"><input type="radio" name="cr-mode" value="resize" checked /> 統一頁面尺寸</label>
+                <label class="radio-pill"><input type="radio" name="cr-mode" value="resize" checked /> 統一尺寸</label>
                 <label class="radio-pill"><input type="radio" name="cr-mode" value="crop" /> 裁切邊距</label>
               </div>
 
               <div id="cr-resize-panel" class="sub-card">
                 <h4>統一為標準紙張（等比例置中）</h4>
-                <p class="muted" style="margin:0 0 10px;">將混合來源的異形頁面等比例縮放至標準紙張，保留向量文字清晰度不失真。</p>
+                <p class="muted drawer-help" style="margin:0 0 10px;">將混合來源的異形頁面等比例縮放至標準紙張，保留向量文字清晰度不失真。</p>
                 <div class="form-field">
                   <label for="cr-target-size">目標紙張尺寸</label>
                   <select id="cr-target-size">
@@ -962,7 +962,7 @@
                     <option value="portrait">全部轉為直向</option>
                     <option value="landscape">全部轉為橫向</option>
                   </select>
-                  <div class="muted" style="font-size:11.5px;margin-top:4px;line-height:1.45;">註：此項會將紙張畫布調整為直向或橫向並把內容等比例置中；若要將頁面內容旋轉 90°，請使用上方工具列的旋轉按鈕。</div>
+                  <div class="muted drawer-help" style="font-size:11.5px;margin-top:4px;line-height:1.45;">註：此項會將紙張畫布調整為直向或橫向並把內容等比例置中；若要將頁面內容旋轉 90°，請使用上方工具列的旋轉按鈕。</div>
                 </div>
                 <div class="form-field">
                   <label for="cr-margin-mm">額外留白邊距（mm）</label>
@@ -985,7 +985,7 @@
 
               <div id="cr-crop-panel" class="sub-card hidden">
                 <h4>裁切頁面邊距（去除掃描黑邊／白邊）</h4>
-                <p class="muted" style="margin:0 0 8px;">依畫面上看到的上、下、左、右方向裁切指定公釐（mm），可隨時復原或從歷史紀錄回復。</p>
+                <p class="muted drawer-help" style="margin:0 0 8px;">依畫面上看到的上、下、左、右方向裁切指定公釐（mm），可隨時復原或從歷史紀錄回復。</p>
                 <div class="btn-row" style="margin-bottom:10px; flex-wrap:wrap;">
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="5">四邊 5 mm</button>
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="10">四邊 10 mm</button>
@@ -1033,7 +1033,7 @@
             <div class="drawer-section" id="drawer-compare">
               <div class="sub-card">
                 <h4>選擇要比對的兩份 PDF</h4>
-                <p class="muted" style="margin:0 0 10px;">100% 本機離線比對文字增刪改與影像變動，不修改原始檔案。</p>
+                <p class="muted drawer-help" style="margin:0 0 10px;">100% 本機離線比對文字增刪改與影像變動，不修改原始檔案。</p>
 
                 <div class="form-field">
                   <label for="cmp-old-source">舊版文件（左側）</label>
@@ -1423,19 +1423,19 @@
             <!-- Drawer: Watermark -->
             <div class="drawer-section" id="drawer-watermark">
               <div class="radio-row">
-                <label class="radio-pill"><input type="radio" name="wm-type" value="text" checked /> 文字浮水印</label>
-                <label class="radio-pill"><input type="radio" name="wm-type" value="image" /> 圖片浮水印</label>
+                <label class="radio-pill"><input type="radio" name="wm-type" value="text" checked /> 文字</label>
+                <label class="radio-pill"><input type="radio" name="wm-type" value="image" /> 圖片</label>
               </div>
               <label class="check-row"><input type="checkbox" id="wm-combine" /> 同時套用文字與圖片</label>
-              <p class="muted">勾選後，切換上方選項可分別調整位置、角度和透明度。兩者共用頁碼範圍與平鋪設定。</p>
+              <p class="muted drawer-help">勾選後，切換上方選項可分別調整位置、角度和透明度。兩者共用頁碼範圍與平鋪設定。</p>
               <div id="wm-text-fields">
                 <div class="form-field">
-                  <label for="wm-text">浮水印文字（支援繁中）</label>
+                  <label for="wm-text">文字</label>
                   <input type="text" id="wm-text" autocomplete="off" placeholder="請輸入浮水印文字" />
                 </div>
                 <div class="form-grid-2">
                   <div class="form-field">
-                    <label for="wm-font-id">浮水印字型</label>
+                    <label for="wm-font-id">字型</label>
                     <select id="wm-font-id" data-font-picker></select>
                   </div>
                   <div class="form-field">
@@ -1444,7 +1444,7 @@
                   </div>
                 </div>
                 <div class="form-field wm-slider-field">
-                  <div class="wm-slider-head"><label for="wm-fontsize">字級大小</label><strong id="wm-fontsize-val">36 pt</strong></div>
+                  <div class="wm-slider-head"><label for="wm-fontsize">字級</label><strong id="wm-fontsize-val">36 pt</strong></div>
                   <input type="range" id="wm-fontsize" value="36" min="10" max="140" step="1" />
                 </div>
                 <div class="form-field wm-slider-field">
@@ -1468,7 +1468,7 @@
               </div>
 
               <div class="form-field wm-slider-field">
-                <div class="wm-slider-head"><label for="wm-opacity">不透明度（即時深淺）</label><strong id="wm-opacity-val">25%</strong></div>
+                <div class="wm-slider-head"><label for="wm-opacity">不透明度</label><strong id="wm-opacity-val">25%</strong></div>
                 <input type="range" id="wm-opacity" value="0.25" step="0.01" min="0.05" max="1.0" />
               </div>
 
@@ -1488,6 +1488,10 @@
                   <button type="button" class="wm-pos-btn" data-wm-pos="0.50,0.84" title="中下">↓</button>
                   <button type="button" class="wm-pos-btn" data-wm-pos="0.82,0.84" title="右下">↘</button>
                 </div>
+              </div>
+
+              <details class="drawer-more">
+                <summary>更多選項</summary>
                 <div class="form-grid-2" style="margin-top:8px;">
                   <div class="form-field wm-slider-field" style="margin-bottom:0;">
                     <div class="wm-slider-head"><label for="wm-pos-x">水平 X</label><strong id="wm-pos-x-val">50%</strong></div>
@@ -1498,17 +1502,16 @@
                     <input type="range" id="wm-pos-y" value="50" min="5" max="95" step="1" />
                   </div>
                 </div>
-              </div>
-
               <div class="form-field">
-                <label for="wm-ranges">頁碼範圍（留空為全部頁面，例如 1-3, 5）</label>
-                <input type="text" id="wm-ranges" placeholder="全部" />
+                <label for="wm-ranges">頁碼範圍</label>
+                <input type="text" id="wm-ranges" placeholder="全部，或例如 1-3, 5" />
               </div>
               <label class="check-row"><input type="checkbox" id="wm-tiled" /> 全頁平鋪浮水印</label>
+              </details>
               <button type="button" class="btn btn-primary btn-block" id="btn-run-watermark">套用並寫入 PDF 預覽</button>
               <div class="btn-row" style="margin-top:8px;">
-                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-cancel">取消並清空浮水印</button>
-                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-undo" disabled>復原已套用浮水印</button>
+                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-cancel" title="取消並清空浮水印">清空</button>
+                <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-wm-undo" title="復原已套用浮水印" disabled>復原</button>
               </div>
             </div>
 
@@ -1533,6 +1536,8 @@
                 <div class="inline-field-row"><label for="hf-fc">中</label><input type="text" id="hf-fc" value="第 {n} 頁 / 共 {total} 頁" /></div>
                 <div class="inline-field-row"><label for="hf-fr">右</label><input type="text" id="hf-fr" placeholder="頁尾靠右文字" /></div>
               </div>
+              <details class="drawer-more">
+                <summary>字型、頁碼範圍與更多選項</summary>
               <div class="form-field">
                 <label for="hf-font-id">頁首頁尾字型</label>
                 <select id="hf-font-id" data-font-picker></select>
@@ -1546,6 +1551,7 @@
                 <div class="form-field"><label for="hf-color">文字顏色</label><input type="color" id="hf-color" value="#202124" /></div>
                 <div class="form-field"><label for="hf-ranges">套用頁碼（留空全頁）</label><input type="text" id="hf-ranges" placeholder="例如：2-10" /></div>
               </div>
+              </details>
               <button class="btn btn-primary btn-block" id="btn-run-hf">套用到預覽（可復原）</button>
             </div>
 
@@ -1568,6 +1574,8 @@
                 <div class="muted" id="cmp-preset-desc" style="margin-top:2px;">均衡縮放內嵌大圖，兼顧閱讀清晰度與瘦身效果。</div>
               </div>
 
+              <details class="drawer-more" id="cmp-more">
+                <summary>自訂畫質與進階設定</summary>
               <div class="sub-card">
                 <h4>圖片與畫質設定</h4>
                 <div class="form-field">
@@ -1606,6 +1614,7 @@
                 <label class="check-row"><input type="checkbox" id="cmp-rasterize" /> 強力全頁重繪壓縮（適合難瘦身的掃描／複雜向量檔；文字將轉影像）</label>
               </div>
 
+              </details>
               <button class="btn btn-primary btn-block" id="btn-run-compress">壓縮並載入預覽（可復原）</button>
               <div class="result-box hidden" id="cmp-result-box"></div>
             </div>
@@ -1713,15 +1722,15 @@
                   <select id="stamp-presets"></select>
                 </div>
                 <div class="btn-row">
-                  <button class="btn btn-secondary btn-xs" id="stamp-save">儲存目前設定</button>
-                  <button class="btn btn-primary btn-xs" id="stamp-use" disabled>套用並蓋章</button>
+                  <button class="btn btn-secondary btn-xs" id="stamp-save" title="將目前的印章設定存為常用章">儲存設定</button>
+                  <button class="btn btn-primary btn-xs" id="stamp-use" title="套用選取的常用章並開始蓋章" disabled>套用</button>
                   <button class="btn btn-ghost btn-xs btn-danger-text" id="stamp-delete" disabled>刪除</button>
                 </div>
               </div>
 
               <div class="sub-card">
                 <h4>手寫簽名</h4>
-                <p class="muted" style="margin:0 0 8px;">選擇已儲存的簽名或開啟簽名板，再點選頁面放置。</p>
+                <p class="muted drawer-help" style="margin:0 0 8px;">選擇已儲存的簽名或開啟簽名板，再點選頁面放置。</p>
                 <div class="saved-sig-list" id="saved-sig-list"></div>
                 <button class="btn btn-primary btn-block" id="btn-open-sig-modal">開啟手寫簽名板</button>
               </div>
@@ -1729,7 +1738,7 @@
             </div>
 
             <div class="drawer-section" id="drawer-history">
-              <div class="history-intro">點選任一步驟即可直接回復或重做。紀錄僅在本次開啟期間暫存，關閉分頁自動清除、不增加原 PDF 體積。</div>
+              <div class="history-intro drawer-help">點選任一步驟即可直接回復或重做。紀錄僅在本次開啟期間暫存，關閉分頁自動清除、不增加原 PDF 體積。</div>
               <div class="history-group" id="doc-history-section">
                 <div class="history-group-head">
                   <span>文件與頁面紀錄</span>
@@ -1750,7 +1759,7 @@
             <div class="drawer-section" id="drawer-forms">
               <div class="sub-card">
                 <h4>PDF 表單填寫</h4>
-                <p class="muted" style="margin:0 0 8px;">自動偵測文件中的互動表單欄位（文字框、核取方塊、單選鈕、下拉選單），支援繁體中文直接寫入與平面化鎖定。</p>
+                <p class="muted drawer-help" style="margin:0 0 8px;">自動偵測文件中的互動表單欄位（文字框、核取方塊、單選鈕、下拉選單），支援繁體中文直接寫入與平面化鎖定。</p>
                 <button class="btn btn-secondary btn-block" id="btn-reload-forms">重新掃描表單欄位</button>
               </div>
               <div class="forms-fields-list" id="forms-fields-list">
@@ -1766,7 +1775,7 @@
             <div class="drawer-section" id="drawer-redact">
               <div class="sub-card">
                 <h4>真正的敏感資料塗黑（Redaction）</h4>
-                <p class="muted" style="margin:0 0 8px;">不只是蓋上黑框！執行塗黑時會將受影響頁面徹底重繪並<strong>永久清除底層文字與原始物件</strong>，確保無法搜尋或複製出個資。</p>
+                <p class="muted" style="margin:0 0 8px;"><strong>永久清除底層文字與原始物件</strong>，執行後無法再搜尋或複製。</p>
                 <button class="btn btn-secondary btn-block" id="btn-start-redact-draw">在頁面上框選塗黑區域</button>
               </div>
               <div class="sub-card">
@@ -1800,8 +1809,8 @@
             <!-- Drawer: Offline OCR -->
             <div class="drawer-section" id="drawer-ocr">
               <div class="sub-card">
-                <h4>掃描檔全離線 OCR（繁體中文／英文）</h4>
-                <p class="muted" style="margin:0 0 10px;">使用 RapidOCR 在本機辨識，全程不上傳雲端。結果會在新分頁開啟，保留原始畫面並加入可搜尋、可複製的文字層。</p>
+                <h4>離線辨識（繁中／英文）</h4>
+                <p class="muted drawer-help" style="margin:0 0 10px;">使用 RapidOCR 在本機辨識，全程不上傳雲端。結果會在新分頁開啟，保留原始畫面並加入可搜尋、可複製的文字層。</p>
                 <div class="form-field">
                   <label for="ocr-ranges">頁碼範圍（留空＝全部頁面）</label>
                   <input type="text" id="ocr-ranges" placeholder="留空處理全部頁面，例如：1-5" />

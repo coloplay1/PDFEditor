@@ -1408,7 +1408,7 @@ def test_recent_restores_collapsed_tool_rail(tmp_path, monkeypatch):
             loc("#file-recent").click()
             loc("#file-sub button", has_text="recent.pdf").click()
             expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(1)
-            expect(pane).to_have_css("width", "212px")
+            expect(pane).to_have_css("width", "230px")
             expect(loc("#tool-search-input")).to_have_value("")
             expect(loc('#tool-rail-list [data-open-drawer="merge"]')).to_be_visible()
             # Opening a distinct recent file creates tab 2.
@@ -4528,7 +4528,7 @@ def test_split_commands_follow_the_document_in_use(tmp_path):
             expect(loc("#btn-primary-cta")).to_have_text("儲存右側 PDF")
             assert saved(lambda: page.click("#btn-top-save")) == "alpha.pdf"
             loc("#stage-organize .organize-header strong").click()
-            expect(loc("#btn-primary-cta")).to_have_text("儲存 PDF")
+            expect(loc("#btn-primary-cta")).to_have_text("儲存左側 PDF")
             page.click("#btn-undo")
             expect(loc("#btn-redo")).to_be_enabled()
             assert turned() == {"alpha.pdf": 0, "gamma.pdf": 0, "beta.pdf": 0}
@@ -4711,6 +4711,24 @@ def test_split_organize_stacks_both_documents(tmp_path):
             assert upper["y"] + upper["height"] <= lower["y"], (upper, lower)
             assert abs(upper["height"] - lower["height"]) < 24, (upper, lower)
 
+            # The line between them can be dragged, stops before hiding either half, and resets on double click.
+            line = loc("#split-org-divider").bounding_box()
+            x, y = line["x"] + 300, line["y"] + line["height"] / 2
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x, y + 150, steps=5)
+            page.mouse.up()
+            taller = loc("#stage-organize").bounding_box()["height"]
+            assert abs(taller - upper["height"] - 150) < 14, (upper, taller)
+            line = loc("#split-org-divider").bounding_box()
+            page.mouse.move(x, line["y"] + 6)
+            page.mouse.down()
+            page.mouse.move(x, 890, steps=5)
+            page.mouse.up()
+            assert loc("#split-pane-host").bounding_box()["height"] > 100
+            loc("#split-org-divider").dblclick()
+            assert abs(loc("#stage-organize").bounding_box()["height"] - upper["height"]) <= 1
+
             # Each half works on its own document.
             bottom.nth(1).click()
             right.locator("#org-rot-r").click()
@@ -4843,8 +4861,51 @@ def test_split_document_tools_follow_the_pane_in_use(tmp_path):
             place(right, 300, 450)
             assert page.evaluate(counts) == [1, 2]
 
-            # Merge belongs to the main window whichever pane is highlighted.
+            # The tool list and an open tool have the same width, on either side.
+            focus("left")
+            loc("#btn-drawer-back").click()
+            page.click("#btn-right-compact")
+            page.wait_for_timeout(400)
+            width = loc("#right-pane").bounding_box()["width"]
+            page.click('#tool-rail-list [data-open-drawer="annotate"]')
+            page.wait_for_timeout(400)
+            assert abs(loc("#right-pane").bounding_box()["width"] - width) <= 1
+            focus("right")
+            assert abs(right.locator("#right-pane").bounding_box()["width"] - width) <= 1
+
+            # Long explanations open on request.
+            hint = right.locator("#drawer-annotate .drawer-help")
+            expect(hint).to_be_hidden()
+            right.locator("#drawer-annotate .help-toggle").click()
+            expect(hint).to_be_visible()
+
+            # The highlight frames the page area only, not the tool panel beside it.
+            focus("right")
+            frame = page.evaluate("""() => {
+                const host = document.getElementById('split-pane-host');
+                return host.getBoundingClientRect().right - parseFloat(getComputedStyle(host, '::after').right);
+            }""")
+            assert frame < right.locator("#right-pane").bounding_box()["x"]
+
+            # Tools stay armed when switching sides, and end when leaving the tool on either side.
+            modes = """() => [FoldPDFEditor.getMode(),
+                document.getElementById('split-pane-frame').contentWindow.FoldPDFEditor.getMode()]"""
+            right.locator("#btn-place-custom-stamp").click()
+            focus("left")
+            assert page.evaluate(modes) == ["stamp", "stamp"]
+            loc("#btn-drawer-back").click()
+            assert page.evaluate(modes) == ["", ""]
+            expect(loc('#edit-rail [data-canvas-tool=""]')).to_have_class(re.compile(r"\bactive\b"))
+            page.wait_for_timeout(500)
+            place(page, 200, 500)
+            assert page.evaluate(counts) == [1, 2]
+            focus("right")
+            page.click('#tool-rail-list [data-open-drawer="redact"]')
+            assert page.evaluate(modes) == ["redact", "redact"]
             right.locator("#btn-drawer-back").click()
+            assert page.evaluate(modes) == ["", ""]
+
+            # Merge belongs to the main window whichever pane is highlighted.
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             focus("right")
             expect(loc("#drawer-merge")).to_be_visible()

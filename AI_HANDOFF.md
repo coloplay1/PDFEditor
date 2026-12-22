@@ -75,6 +75,9 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **右側文件的工具面板**：`DOCUMENT_TOOLS` 列出單一文件工具。焦點在右時 `openRightTools()` 改由子視窗顯示自己的 `#right-pane`，位置與主面板重疊（`--tools-w`），切換焦點由 `handOverTools()` 交接，版面不位移。合併、批次、比對與設定固定留在主視窗。新增單一文件工具時要加入這個清單。
 - **印章／簽名／圖片**：`Editor.placement()` 與 `mirrorMode()` 讓備妥的內容在兩側都能放置。
 - **組織頁面上下並列**：`syncSplitView()` 切換 `.split-organize`，上半為 `#stage-organize`，下半為子視窗的組織頁面。
+- **離開工具**：`endToolMode()` 依 `TOOL_MODES` 結束蓋章／簽名／圖片／塗黑。切換左右側的交接不會結束模式。
+- **工具面板寬度與精簡**：清單與面板共用 `rightRailWidth`（230–480），只有批次中心使用 `rightDrawerWidth`。長說明加上 `.drawer-help` 就會自動收進「ⓘ」，少用設定放在 `details.drawer-more`。
+- **組織頁面分隔線**：`#split-org-divider` 調整 `--organize-top`（20–80），可用滑鼠、方向鍵或點兩下重設。
 - **開新分頁的結果**：右側抽取頁面或 OCR 產生的新分頁由 `openResultTab()` 在主視窗開啟。後端 OCR 改以 `X-FoldPDF-Tab` 判斷來源分頁，修正右側 OCR 必定失敗的問題。
 - **待處理**：左側縮圖與書籤面板只顯示左側文件，兩份文件的縮圖不能互相拖曳。`test_dual_pane_split_live_editing` 的偶發失敗已確認是測試點到先載入的第 2 頁，已改為指定第 1 頁。Windows 實機尚未驗收。
 

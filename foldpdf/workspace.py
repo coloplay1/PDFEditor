@@ -47,7 +47,7 @@ def _preferences(data):
         clean["historyLimit"] = data["historyLimit"]
     if data.get("editRailPosition") in ("left", "right", "top", "bottom"):
         clean["editRailPosition"] = data["editRailPosition"]
-    for key, low, high in (("railWidth", 150, 360), ("drawerWidth", 260, 560)):
+    for key, low, high in (("railWidth", 230, 480), ("drawerWidth", 260, 560)):
         if type(data.get(key)) is int:
             clean[key] = max(low, min(high, data[key]))
     for key in ("order", "hidden", "favorites", "hubOrder"):
