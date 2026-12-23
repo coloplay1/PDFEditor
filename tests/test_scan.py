@@ -15,7 +15,7 @@ from pikepdf import Dictionary, Name
 from foldpdf.editor_ops import extract_page_text_blocks
 from foldpdf.mono_ops import _image_stream, _Renderer
 from foldpdf.pdf_engine import PDFEngineError
-from foldpdf.scan_ops import _color_stream, _paint_out, _specks, _whitened, _without_edges, fix_scan_image, fix_scan_pdf, measure_tilt
+from foldpdf.scan_ops import _color_stream, _paint_out, _specks, _whitened, _without_edges, fix_scan_image, fix_scan_pdf, measure_page, measure_tilt
 
 FONT = "foldpdf/assets/fonts/NotoSansTC-Regular.ttf"
 W, H = 595, 842
@@ -642,16 +642,107 @@ def test_each_split_side_keeps_its_scan_preview(tmp_path):
             assert loc("#reader-pages-stack .preview-canvas-wrap img").first.get_attribute("src") == shown
             expect(loc(".scan-preview")).to_have_count(0)
 
-            # Saving while it is only a preview says so.
-            right.locator("body").press("Control+s")
-            expect(right.locator(".toast", has_text="尚未套用")).to_be_visible()
-
             # Closing the tool, or taking another one, ends the previews on both sides.
             focus("left")
             expect(right.locator(".scan-preview")).to_be_visible()
             loc("#btn-drawer-back").click()
             expect(right.locator(".scan-preview")).to_have_count(0)
             expect(loc(".scan-preview")).to_have_count(0)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_a_scan_preview_counts_as_unsaved(tmp_path):
+    """The page looked corrected, but the tab had no mark, closing did not ask and saving kept the old page."""
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    server = FoldPDFServer()
+    for name, tilt in (("left.pdf", 2.1), ("right.pdf", -1.4), ("even.pdf", 0)):
+        scan(tilt, 0, SPOTS).save(tmp_path / name, resolution=200)
+        server.app_state.open_in_new_tab(tmp_path / name)
+    names = {s.doc_name: s for s in server.app_state.tabs.values()}
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 900})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            tab = lambda name: loc(".doc-tab", has=page.get_by_text(name, exact=True))
+            dot = lambda name: tab(name).locator(".dirty-dot")
+
+            # Nothing to correct on this page, so there is nothing to lose.
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            expect(loc("#scan-status")).to_contain_text("沒有傾斜")
+            expect(dot("even.pdf")).to_be_hidden()
+
+            # A choice belongs to the document it was made for.
+            tab("left.pdf").click()
+            expect(loc("#scan-straighten")).not_to_be_checked()
+            loc("#scan-straighten").check()
+            expect(loc(".scan-preview")).to_be_visible()
+            expect(dot("left.pdf")).to_be_visible()
+            expect(loc("#status-save")).to_have_text("尚未儲存")
+            assert not names["left.pdf"].dirty
+            tab("right.pdf").click()
+            expect(loc("#scan-straighten")).not_to_be_checked()
+            expect(dot("right.pdf")).to_be_hidden()
+            expect(dot("left.pdf")).to_be_visible()
+
+            # Closing asks, also while another document is shown.
+            tab("left.pdf").locator(".tab-close").click()
+            expect(loc("#close-tab-dirty-warn")).to_contain_text("掃描檔修正尚未儲存")
+            expect(loc("#btn-close-tab-save-and-close")).to_be_visible()
+            page.click("#btn-close-tab-cancel")
+            tab("left.pdf").click()
+            expect(loc("#scan-straighten")).to_be_checked()
+            expect(loc(".scan-preview")).to_be_visible()
+
+            # The same for the right side of a split.
+            tab("right.pdf").drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            right.locator("#scan-clean").check()
+            expect(right.locator(".scan-preview")).to_be_visible()
+            expect(dot("right.pdf")).to_be_visible()
+            expect(dot("left.pdf")).to_be_visible()
+            tab("right.pdf").locator(".tab-close").click()
+            expect(loc("#close-tab-dirty-warn")).to_contain_text("掃描檔修正尚未儲存")
+            page.click("#btn-close-tab-cancel")
+
+            # Saving keeps what is on screen.
+            loc(".doc-tab-split-group.active .split-half-left").click()
+            before, other = names["left.pdf"].revision, names["right.pdf"].revision
+            with page.expect_download() as saved:
+                page.keyboard.press("Control+s")
+            assert names["left.pdf"].revision > before and names["right.pdf"].revision == other
+            saved.value.save_as(tmp_path / "saved.pdf")
+            assert abs(measure_page(tmp_path / "saved.pdf").angle) < 0.15
+            expect(dot("left.pdf")).to_be_hidden()
+            expect(loc("#scan-straighten")).not_to_be_checked()
+            with page.expect_download():
+                loc(".doc-tab-split-group.active .split-half-right").click()
+                tab("right.pdf").locator(".tab-close").click()
+                page.click("#btn-close-tab-save-and-close")
+            expect(tab("right.pdf")).to_have_count(0)
+
+            # Without the tool there is no correction on screen and nothing to ask about.
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-clean").check()
+            expect(dot("left.pdf")).to_be_visible()
+            loc("#btn-drawer-back").click()
+            expect(dot("left.pdf")).to_be_hidden()
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            expect(loc("#scan-clean")).not_to_be_checked()
             assert not errors, errors
             browser.close()
     finally:

@@ -76,13 +76,14 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **紙張變白**：`_whitened()` 找出頁面最常見的淺色當作紙色，估計各處的紙色後逐色相除，所以墨水顏色不變。比周圍紙張暗 6% 以上的平整區塊視為表格底色而保留；紙色範圍不到 35% 的頁面視為照片，不處理。黑白單色圖不處理。測試為 `test_paper_turns_white_and_ink_keeps_its_color`。
 - **只轉一次**：自動轉正的頁面會留下 `/FoldPDFStraight` 標記，之後不再量測。預覽的角度與清除結果依頁面存在 `app_state.scan_results`（批次為 `BatchManager._scans`），改變其中一項不會重算另一項。兩個選項預設不勾，套用後也會取消勾選（使用者要求）。
 - **介面**：單一文件為 `scan_fix.js`（`/api/doc/page/<uid>/scan_preview` 與 `/api/tools/scan_fix`），批次步驟為 `scan`，排在解除密碼之後。兩邊的選項、預設值與文字須一致：偵測結果都由 `window.describeScan()` 組字，預覽都由 `scan_ops.scan_page()` 產生（傾斜與清除分開快取），批次以 `X-Scan-Found` 標頭回傳結果。測試為 `test_batch_step_works_like_the_tool_for_one_document`。`PICTURE_OPERATIONS` 內的步驟可直接處理圖片並保留圖片格式。
-- **分割時的預覽**：工具面板會跟著使用中的一側移動。`scan_fix.js` 的 `waiting()` 讓另一側保留自己的預覽，直到工具關閉或換成別的工具。`handOverTools()` 移動面板期間以 `movingTools` 暫停同步，結束後由 `syncScanPreviews()` 更新兩側。只有預覽、尚未套用就儲存時會提示。由使用者回報，測試為 `test_each_split_side_keeps_its_scan_preview`。
+- **分割時的預覽**：工具面板會跟著使用中的一側移動。`scan_fix.js` 的 `active()` 看的是整個視窗正在用的工具（`toolInUse()`），所以另一側會保留自己的預覽，直到工具關閉或換成別的工具。`handOverTools()` 移動面板期間以 `movingTools` 暫停同步，結束後由 `syncScanPreviews()` 更新兩側。由使用者回報，測試為 `test_each_split_side_keeps_its_scan_preview`。
+- **預覽視為未儲存**：使用者把勾選後的預覽當成已完成，因此回報沒有橘色圓點、關閉不詢問。現在 `choices` 依分頁記住勾選，偵測到會改變頁面時 `unapplied()` 為真，圓點、關閉、全部儲存與結束程式都會計入（`hasUnapplied()`），`saveCurrentDocument()` 會先執行 `scanFix.run()`。關閉工具會清除勾選。測試為 `test_a_scan_preview_counts_as_unsaved`。
 - **建議中，尚未核定**：OCR 與「擷取頁面到新分頁」完成後，在提示列加「取代原本的分頁」按鈕（使用者詢問工具儲存後是否要取代目前頁面，已回覆此建議，等待決定）。
 - **批次預覽滾輪**：`batch_preview.js` 的 `#batch-viewport` 處理 `wheel`，頁面還能捲動時不翻頁，往回翻會停在上一頁底部。捲動條 `#batch-scroll` 把所有頁面當成上下相接，`syncBar()` 換算位置，拖曳中略過的頁面不會繪製。鍵盤操作也在同一個檔案。測試為 `test_wheel_turns_pages_in_the_batch_preview`、`test_batch_preview_has_a_scroll_bar_for_all_pages`。
 - **限制**：不處理梯形與彎曲。以上數據都來自合成頁面，尚未用真實掃描檔驗證。
 - **黑邊與摺痕**：掃描器留下的黑邊是直的，會誤導直線的角度，所以先移除碰到頁邊的筆畫，並要求至少三條直線才校正表格的垂直。
 - **測試**：`tests/test_scan.py`、`test_several_splits_stay_side_by_side_in_the_tab_bar`。
-- **驗證**：完整測試 259 項，Linux 與 Windows 建置各執行一次。
+- **驗證**：完整測試 260 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.0.9 跨文件拖曳頁面
 

@@ -726,7 +726,7 @@
   }
 
   // The tool on screen, whichever document it is for.
-  const toolInUse = () => (state.rightTools || (state.rightOpen ? state.activeDrawer : "")) || "";
+  const toolInUse = () => (state.rightTools || state.activeDrawer) || "";
 
   // Each side keeps showing what was chosen for it while the tool is used on the other side.
   function syncScanPreviews() {
@@ -824,8 +824,9 @@
     if (!IS_SPLIT_PANE && state.splitOpen && tabId === state.splitTabId) {
       pullSplitDraftToParent();
     }
-    const pending = Editor?.pending(tabId).total || 0;
-    if (isCloseConfirmDisabled() && !pending && !tab.dirty) {
+    const unapplied = hasUnapplied(tabId), pending = Editor?.pending(tabId).total || 0;
+    const changed = Boolean(tab.dirty || pending || unapplied);
+    if (isCloseConfirmDisabled() && !changed) {
       closeDocTab(tabId, tab.revision, { keepSplit });
       return;
     }
@@ -836,16 +837,17 @@
     const dirtyWarn = $("close-tab-dirty-warn");
     const saveCloseBtn = $("btn-close-tab-save-and-close");
     if (dirtyWarn) {
-      dirtyWarn.textContent = pending ? `有 ${pending} 項未儲存的編輯，直接關閉會遺失變更。` : "此文件尚未儲存，直接關閉會遺失變更。";
-      dirtyWarn.classList.toggle("hidden", !tab.dirty && !pending);
+      dirtyWarn.textContent = pending ? `有 ${pending} 項未儲存的編輯，直接關閉會遺失變更。` : unapplied
+        ? "掃描檔修正尚未儲存，直接關閉會遺失。選擇儲存時會先套用修正。" : "此文件尚未儲存，直接關閉會遺失變更。";
+      dirtyWarn.classList.toggle("hidden", !changed);
     }
-    if (saveCloseBtn) saveCloseBtn.classList.toggle("hidden", !tab.dirty && !pending);
+    if (saveCloseBtn) saveCloseBtn.classList.toggle("hidden", !changed);
     const dontAsk = $("chk-close-dont-ask");
     if (dontAsk) {
       dontAsk.checked = false;
       dontAsk.closest("label").classList.toggle("hidden", isCloseConfirmDisabled());
     }
-    $("btn-close-tab-confirm").textContent = pending || tab.dirty ? "不儲存並關閉" : "確認關閉";
+    $("btn-close-tab-confirm").textContent = changed ? "不儲存並關閉" : "確認關閉";
     $("close-tab-confirm-modal").classList.remove("hidden");
   }
 
@@ -1327,7 +1329,7 @@
         el.dataset.tabId = tab.tab_id;
         bindDocTab(el, tab.tab_id, strip);
         el.title = `${tab.doc_name}（${tab.page_count} 頁）· ${side === "left" ? "左側分割" : "右側分割"}`;
-        const isDirty = tab.dirty || Editor?.pending(tab.tab_id).total ||
+        const isDirty = tab.dirty || hasUnapplied(tab.tab_id) || Editor?.pending(tab.tab_id).total ||
           (side === "right" && isLivePair(pair) && state.splitTabId === tab.tab_id && (state.splitChildState?.dirty || state.splitChildState?.pending));
         el.innerHTML = `
           <span class="dirty-dot ${isDirty ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
@@ -1402,7 +1404,7 @@
       el.setAttribute("role", "tab");
       el.title = `${tab.doc_name}（${tab.page_count} 頁）`;
       el.innerHTML = `
-        <span class="dirty-dot ${tab.dirty || Editor?.pending(tab.tab_id).total ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
+        <span class="dirty-dot ${tab.dirty || hasUnapplied(tab.tab_id) || Editor?.pending(tab.tab_id).total ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
         <span class="doc-tab-title">${escapeHtml(tab.doc_name)}</span>
         <button class="tab-close" type="button" title="關閉此分頁">✕</button>
       `;
@@ -1773,7 +1775,7 @@
 
   function syncEditControls() {
     const history = Editor?.historyState();
-    const pending = Editor?.pending().total || 0;
+    const pending = Editor?.pending().total || 0, unapplied = Boolean(scanFix?.unapplied());
     $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
     $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
     $("banner-btn-undo").disabled = $("btn-undo").disabled;
@@ -1784,10 +1786,10 @@
     $("btn-history").disabled = !state.doc.has_document;
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
-      pending || state.doc.dirty ? "尚未儲存" : state.doc.untitled ? "空白文件" : "已儲存";
-    $("status-save").classList.toggle("unsaved", !!pending || state.doc.dirty);
+      pending || unapplied || state.doc.dirty ? "尚未儲存" : state.doc.untitled ? "空白文件" : "已儲存";
+    $("status-save").classList.toggle("unsaved", !!pending || unapplied || state.doc.dirty);
     const current = document.querySelector(`.doc-tab[data-tab-id="${state.activeTabId}"] .dirty-dot`);
-    if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
+    if (current) current.classList.toggle("hidden", !pending && !unapplied && !state.doc.dirty);
     if (IS_SPLIT_PANE && splitPinnedTabId) {
       notifySplitParentState();
     } else if (state.splitOpen && state.splitFocusedSide === "right") {
@@ -2875,6 +2877,8 @@
 
   async function saveCurrentDocument(saveAs = false) {
     if (saving || !state.doc.has_document) return false;
+    // What is on screen is what gets saved.
+    if (scanFix?.unapplied() && !await scanFix.run()) return false;
     saving = true;
     const tabId = state.activeTabId;
     try {
@@ -2904,7 +2908,6 @@
       } else return false;
       if (annotations.length) Editor.clearEdits();
       if (Anim) Anim.showFeedback("save", "PDF 已儲存完成");
-      if (scanFix?.previewing()) toast("掃描檔修正還在預覽，尚未套用，所以這次儲存的是修正前的內容。請先按「修正掃描頁」再儲存。");
       if (res.document) applyDocState(res.document);
       hidePreviewBanner();
       return true;
@@ -2937,6 +2940,10 @@
       else if (state.activeTabId !== active && state.tabs.some((t) => t.tab_id === active)) await switchDocTab(active);
     };
   }
+
+  // Corrections that are on screen and not in the document yet.
+  const hasUnapplied = (tabId) => (hasRightDocument() && tabId === state.splitTabId
+    ? Boolean(state.splitChildState?.unapplied) : Boolean(scanFix?.unapplied(tabId)));
 
   function hasSplitChanges(tabId) {
     return Boolean(state.splitOpen && tabId === state.splitTabId && (state.splitChildState?.dirty || state.splitChildState?.pending));
@@ -4202,13 +4209,14 @@
 
   function notifySplitParentState() {
     if (!IS_SPLIT_PANE || !splitPinnedTabId) return;
-    const history = Editor?.historyState?.();
+    const history = Editor?.historyState?.(), unapplied = Boolean(scanFix?.unapplied());
     const pending = Editor?.pending?.().total || 0;
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const pageNum = curPage ? curPage.page_number : (state.doc.page_count > 0 ? 1 : 0);
     window.parent?.__foldpdfSplitHost?.onChildUpdate?.(splitPinnedTabId, {
       dirty: Boolean(state.doc.dirty),
-      pending,
+      pending: pending || Number(unapplied),
+      unapplied,
       tabs: state.tabs,
       hasDoc: Boolean(state.doc.has_document),
       blank: Boolean(state.doc.untitled && !state.doc.dirty && !pending && state.doc.page_count === 1),
@@ -7880,6 +7888,7 @@
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
       applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
+      onUnapplied: () => { syncEditControls(); if (!IS_SPLIT_PANE) renderDocTabs(); },
       tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId),
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
@@ -7891,7 +7900,7 @@
   batchCenter?.init();
   const workspace = window.createWorkspace({
     state, Editor, prefs, apiPost, toast, openRecent, applyDocState, filterToolRail,
-    saveCurrentDocument, switchDocTab, saveTab, rememberTabView, hasSplitChanges,
+    saveCurrentDocument, switchDocTab, saveTab, rememberTabView, hasSplitChanges, hasUnapplied,
     isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({

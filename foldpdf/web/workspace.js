@@ -11,7 +11,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       if (state.activeTabId !== original && state.tabs.some(t => t.tab_id === original)) await switchDocTab(original);
     };
   },
-  hasSplitChanges = () => false }) {
+  hasSplitChanges = () => false, hasUnapplied = () => false }) {
   const $ = id => document.getElementById(id);
   const send = (name, payload) => apiPost("/api/workspace/" + name, payload);
   const report = err => toast(err.message, "error");
@@ -950,7 +950,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     };
   }
 
-  const dirtyTabs = () => state.tabs.filter(t => t.dirty || Editor.pending(t.tab_id).total || hasSplitChanges(t.tab_id));
+  const dirtyTabs = () => state.tabs.filter(t => t.dirty || hasUnapplied(t.tab_id) || Editor.pending(t.tab_id).total || hasSplitChanges(t.tab_id));
   const dialog = $("exit-dialog");
   let showing = false, closingTabs = false, bulkSaving = false;
   const normalHint = $("exit-hint").textContent;
