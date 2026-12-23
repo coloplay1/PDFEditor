@@ -4373,7 +4373,7 @@ def test_split_panes_have_own_pages_and_close_without_unsplitting(tmp_path):
             # Right edit + pane ✕ -> cancel keeps it, "save and close" saves it, then only that side empties.
             page.click("#btn-split-right-prev")
             page.click('#edit-rail [data-canvas-tool="text_edit"]')
-            right.locator(".overlay-text-block").first.click()
+            right.locator(".preview-canvas-wrap").first.locator(".overlay-text-block").first.click()
             right.locator(".inline-pdf-text").fill("RIGHT SAVED")
             right.locator(".inline-pdf-text").press("Enter")
             expect(right.locator(".source-edit")).to_have_text("RIGHT SAVED")
@@ -6689,7 +6689,7 @@ def test_pages_are_copied_or_moved_between_split_documents(tmp_path):
 
             # An unsaved edit in the document that will lose pages stays on its page.
             page.click('#edit-rail [data-canvas-tool="text_edit"]')
-            right.locator(".overlay-text-block").first.click()
+            right.locator(".preview-canvas-wrap").first.locator(".overlay-text-block").first.click()
             right.locator(".inline-pdf-text").fill("ALPHA-EDIT")
             right.locator(".inline-pdf-text").press("Enter")
             expect(right.locator(".source-edit").first).to_have_text("ALPHA-EDIT")
