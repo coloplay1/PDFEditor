@@ -993,6 +993,7 @@
     if (ed.mode !== "text_edit") {
       ed.selectedBlocks.clear();
     }
+    if (ed.mode) host.modeStarting?.();
     if (ed.mode && host.ensureReaderView) {
       host.ensureReaderView();
     }

@@ -1,7 +1,7 @@
 /* Desktop File menu and snapshot-based print preview. */
 window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, workspace, applyDocState,
   openNativeOrBrowserFile, openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab,
-  reopenTab, canReopen, rightPaneCommands, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions }) {
+  reopenTab, canReopen, rightPaneCommands, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan = async () => true }) {
   const $ = id => document.getElementById(id);
   const trigger = $("file-button"), menu = $("file-menu"), sub = $("file-sub");
   const hasDoc = () => state.doc.has_document;
@@ -127,8 +127,8 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     ["export", "匯出為", "›", null, hasDoc],
     null,
     ["print", "列印…", "Ctrl+P", printCurrentDocument, hasDoc],
-    ["print-advanced", "進階列印選項…", "", () => {
-      if (!state.doc.has_document) return;
+    ["print-advanced", "進階列印選項…", "", async () => {
+      if (!state.doc.has_document || !await settleScan()) return;
       Editor.finishInline();
       if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
       openPrint();
@@ -145,7 +145,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     ["close-all", "關閉所有文件", "Ctrl+Shift+W", () => workspace.requestExit(true), hasDoc],
     ["exit", "結束 FoldPDF", "Alt+F4", () => workspace.requestExit(), () => BOOT.nativeExit],
   ];
-  const wordEntry = ["word", "Word 文件（.docx）", "", openWord, hasDoc];
+  const wordEntry = ["word", "Word 文件（.docx）", "", async () => { if (await settleScan()) openWord(); }, hasDoc];
   const documentCommands = new Set(["save", "save-as", "print", "print-advanced", "info", "reveal", "word", "close"]);
   // In split view a focused right pane receives document commands. Everything else stays with this window.
   function resolve(entry) {

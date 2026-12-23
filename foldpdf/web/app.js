@@ -371,6 +371,7 @@
         if (closedTabs.length > 10) closedTabs.shift();
       }
       tabSources.delete(id);
+      scanChoices.delete(id);
       tabPages.delete(id);
       tabViews.delete(id);
       tabSpreads.delete(id);
@@ -394,7 +395,7 @@
 
   // The same tab now holds another document. Nothing remembered for the blank sheet may leak into it.
   function forgetReplacedBlank() {
-    for (const cache of [tabPages, tabViews, tabSources, tabSpreads]) cache.delete(state.activeTabId);
+    for (const cache of [tabPages, tabViews, tabSources, tabSpreads, scanChoices]) cache.delete(state.activeTabId);
     clearTimeout(positionTimer);
     pendingPosition = null;
     lastPositionKey = "";
@@ -411,6 +412,17 @@
       (path.startsWith("/api/tools/") && !["/api/tools/annotate", "/api/tools/redact", "/api/tools/redact_search"].includes(path));
     if (needsDocument && state.activeTabId) {
       payload = { expected_tab_id: state.activeTabId, ...payload };
+    }
+    // The same goes for a scan correction that is on screen and not in the document yet.
+    if (needsDocument && path !== "/api/tools/scan_fix" && scanFix?.unapplied()) {
+      const shown = state.doc.pages, tab = state.activeTabId;
+      if (!await scanFix.run() || state.activeTabId !== tab) throw new Error("掃描檔修正尚未套用，已停止操作。");
+      const ids = new Map(shown.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
+      payload = { ...payload };
+      if (payload.uid) payload.uid = ids.get(payload.uid);
+      for (const key of ["uids", "ordered_uids"]) {
+        if (payload[key]) payload[key] = payload[key].map((uid) => ids.get(uid));
+      }
     }
     if (path === "/api/tools/ocr") {
       if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
@@ -1582,6 +1594,7 @@
     } else if (viewName === "reader" && !state.doc.has_document && !state.splitOpen) {
       viewName = "home";
     }
+    if (viewName === "organize" && scanFix?.unapplied()) scanFix.run();  // The small pages show the document itself
     if (viewName === "home") workspace.recent();
     if (viewName === "organize" || viewName === "compare" || viewName === "batch") {
       Editor?.finishInline();
@@ -2951,8 +2964,7 @@
 
   async function saveCurrentDocument(saveAs = false) {
     if (saving || !state.doc.has_document) return false;
-    // What is on screen is what gets saved.
-    if (scanFix?.unapplied() && !await scanFix.run()) return false;
+    if (!await settleScan()) return false;
     saving = true;
     const tabId = state.activeTabId;
     try {
@@ -3016,15 +3028,18 @@
   }
 
   // Corrections that are on screen and not in the document yet.
-  const hasUnapplied = (tabId) => (hasRightDocument() && tabId === state.splitTabId
-    ? Boolean(state.splitChildState?.unapplied) : Boolean(scanFix?.unapplied(tabId)));
+  const scanChoices = new Map();
+  const hasUnapplied = (tabId) => Boolean(scanChoices.get(tabId)?.changes);
 
   function hasSplitChanges(tabId) {
     return Boolean(state.splitOpen && tabId === state.splitTabId && (state.splitChildState?.dirty || state.splitChildState?.pending));
   }
 
+  // What is on screen is what gets saved, printed and exported.
+  const settleScan = async () => !scanFix?.unapplied() || Boolean(await scanFix.run());
+
   async function printCurrentDocument() {
-    if (!state.doc.has_document) return;
+    if (!state.doc.has_document || !await settleScan()) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
     await files.printDirect();
@@ -4320,7 +4335,6 @@
     window.parent?.__foldpdfSplitHost?.onChildUpdate?.(splitPinnedTabId, {
       dirty: Boolean(state.doc.dirty),
       pending: pending || Number(unapplied),
-      unapplied,
       tabs: state.tabs,
       hasDoc: Boolean(state.doc.has_document),
       blank: Boolean(state.doc.untitled && !state.doc.dirty && !pending && state.doc.page_count === 1),
@@ -5046,6 +5060,7 @@
     window.__foldpdfSyncSplitDrafts = pullSplitDraftToParent;
     window.__foldpdfSplitHost = {
       toolInUse,
+      scanChoices,
       toolsAreMoving: () => movingTools,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
@@ -6089,6 +6104,7 @@
       });
     });
     $("btn-drawer-back").addEventListener("click", () => {
+      if (state.activeDrawer === "scan" && scanFix?.unapplied()) toast("掃描檔修正會保留在畫面上，儲存時一併套用。要取消請回到這個工具取消勾選。");
       if (state.activeDrawer === "settings") toggleSettings();
       else openRightDrawer(null);
     });
@@ -7989,6 +8005,8 @@
       getCurrentUid: () => state.currentUid,
       hasSplitDocument: () => Boolean(!IS_SPLIT_PANE && state.splitOpen && state.splitTabId),
       // Both panes share one active tool, including a prepared stamp, signature or picture.
+      // What is written or drawn has to land where the page shows it.
+      modeStarting: () => { if (scanFix?.unapplied()) scanFix.run(); },
       onModeChanged: (mode, placement) => {
         if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildMode?.(splitPinnedTabId, mode || "", placement);
         else if (hasRightDocument()) getSplitChild()?.setMode?.(mode || "", placement);
@@ -8004,6 +8022,7 @@
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
       applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
+      choices: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanChoices || scanChoices : scanChoices,
       onUnapplied: () => { syncEditControls(); if (!IS_SPLIT_PANE) renderDocTabs(); },
       tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId),
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
@@ -8022,7 +8041,7 @@
   const files = window.createFileMenu({
     state, BOOT, Editor, apiGet, apiPost, toast, workspace, applyDocState, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
-    printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions,
+    printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
     reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands,
   });
   applyRightPaneWidth();
