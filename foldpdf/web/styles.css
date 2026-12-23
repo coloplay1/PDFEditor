@@ -2865,7 +2865,10 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 #tools-dialog { width: 440px; }
 #custom-tools-list { overflow-y: auto; max-height: 56vh; margin: 14px 0; }
 #custom-tools-list .work-row { cursor: grab; }
-#custom-tools-list input, #chk-sig-save-local { width: auto; margin: 0 10px; accent-color: var(--brand-primary); }
+#custom-tools-list label { display: flex; align-items: center; gap: 9px; }
+#custom-tools-list input { margin: 0 3px 0 10px; }
+#custom-tools-list input, #chk-sig-save-local { width: auto; accent-color: var(--brand-primary); }
+#chk-sig-save-local { margin: 0 10px; accent-color: var(--brand-primary); }
 #custom-tools-list button[aria-pressed] { font-size: 18px; }
 #custom-tools-list button[aria-pressed=true] { color: var(--accent-text); }
 .rail-item.favorite { position: relative; background: var(--accent-soft); }

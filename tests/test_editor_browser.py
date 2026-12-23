@@ -7805,6 +7805,12 @@ def test_drawn_lines_and_shapes_can_be_resized(tmp_path):
             # The settings of the tool list are within reach below the list.
             page.click("#btn-customize-rail")
             expect(loc("#tools-dialog")).to_be_visible()
+            rows = loc("#custom-tools-list .work-row")
+            assert rows.count() == loc("#tool-rail-list .rail-item").count() == loc("#custom-tools-list .rail-ico svg").count()
+            shape = "node => node.querySelector('.rail-ico').innerHTML"
+            assert rows.filter(has_text="浮水印").evaluate(shape) == loc('#tool-rail-list [data-open-drawer="watermark"]').evaluate(shape)
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "tools.png")
             loc("#tools-dialog").get_by_text("浮水印", exact=True).click()
             page.click("#tools-save")
             expect(loc('#tool-rail-list [data-open-drawer="watermark"]')).to_be_hidden()
