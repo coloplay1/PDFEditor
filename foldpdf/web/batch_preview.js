@@ -209,7 +209,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (ops.includes("scan")) {
       const o = collectOperationOptions("scan");
       if (o.straighten || o.clean || o.edges || o.white) {
-        Object.assign(query, { scan: 1, straighten: o.straighten ? 1 : 0, clean: o.clean, edges: o.edges ? 1 : 0, white: o.white ? 1 : 0 });
+        Object.assign(query, { scan: 1, straighten: o.straighten ? 1 : 0, clean: o.clean, edges: o.edges ? 1 : 0, white: o.white ? 1 : 0, ...(o.angle !== null && { angle: o.angle }) });
       }
     }
     if (ops.includes("mono")) {
@@ -232,6 +232,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       return;
     }
     message.textContent = shownMono ? "正在轉換這一頁…" : "載入預覽中…";
+    $("batch-scan-status").textContent = /scan=1/.test(shownMono) ? `正在分析第 ${page} 頁…` : "勾選要修正的項目後，預覽會顯示修正後的樣子。";
     const controller = request = new AbortController();
     const q = new URLSearchParams({ id: item.id, page });
     if (mode === "result") q.set("job", resultJob);
@@ -242,6 +243,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
         signal: controller.signal, headers: { "X-FoldPDF-Token": BOOT.token },
       });
       if (!res.ok) throw new Error((await res.json()).error);
+      const found = JSON.parse(res.headers.get("X-Scan-Found") || "null");
       const dimensions = { width: Number(res.headers.get("X-Page-Width")), height: Number(res.headers.get("X-Page-Height")) };
       next = URL.createObjectURL(await res.blob());
       const decoded = new Image();
@@ -251,6 +253,9 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       url = next;
       image.src = url;
       size = dimensions;
+      const scanning = found && collectOperationOptions("scan");
+      $("batch-scan-status").textContent = found ? `第 ${page} 頁：${window.describeScan(found, scanning)}` : "";
+      sheet.classList.toggle("with-lines", Boolean(found && scanning.straighten && scanning.angle !== null));
       message.classList.add("hidden");
       sheet.classList.remove("hidden");
       controls();

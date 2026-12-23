@@ -387,12 +387,30 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     syncMonoFields();
   }
 
-  function fillScan({ straighten = true, clean = "normal", edges = false, white = false }) {
+  // The same options and the same start as the tool for one document: nothing is chosen yet.
+  function fillScan({ straighten = false, angle = null, clean = "", edges = false, white = false }) {
     $("batch-scan-straighten").checked = Boolean(straighten);
+    $("batch-scan-angle-mode").value = angle === null ? "auto" : "manual";
+    $("batch-scan-angle").value = -(angle || 0);
     $("batch-scan-clean").checked = Boolean(clean);
     $("batch-scan-edges").checked = Boolean(edges);
     $("batch-scan-white").checked = Boolean(white);
     $("batch-scan-level").value = ["light", "normal", "strong"].includes(clean) ? clean : "normal";
+    syncScanFields();
+  }
+
+  function syncScanFields() {
+    $("batch-scan-angle-box").classList.toggle("hidden", !$("batch-scan-straighten").checked);
+    $("batch-scan-manual").classList.toggle("hidden", $("batch-scan-angle-mode").value !== "manual");
+    $("batch-scan-level-box").classList.toggle("hidden", !$("batch-scan-clean").checked);
+    $("batch-scan-angle-value").textContent = window.scanAngleText(Number($("batch-scan-angle").value));
+  }
+
+  for (const [id, step] of [["btn-batch-scan-angle-less", -0.1], ["btn-batch-scan-angle-more", 0.1]]) {
+    $(id).addEventListener("click", () => {
+      $("batch-scan-angle").value = (Number($("batch-scan-angle").value) + step).toFixed(1);
+      $("batch-scan-angle").dispatchEvent(new Event("input", { bubbles: true }));
+    });
   }
 
   function syncMonoFields() {
@@ -476,7 +494,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     }
     if (op === "scan") {
       const parts = [opts.straighten && "轉正", opts.edges && "去黑邊", opts.white && "變白", opts.clean && "去黑點"].filter(Boolean);
-      return parts.length ? { text: parts.join(" · "), incomplete: false } : { text: "尚未勾選", incomplete: true };
+      return parts.length ? { text: parts.join(" · "), incomplete: false } : { text: "尚未勾選項目", incomplete: true };
     }
     if (op === "mono") {
       if (opts.mode === "gray") return { text: opts.enhance ? "灰階 · 加深文字" : "灰階", incomplete: false };
@@ -751,6 +769,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     if (op === "scan") {
       return {
         straighten: $("batch-scan-straighten").checked,
+        angle: $("batch-scan-angle-mode").value === "manual" ? -Number($("batch-scan-angle").value) : null,
         clean: $("batch-scan-clean").checked ? $("batch-scan-level").value : "",
         edges: $("batch-scan-edges").checked,
         white: $("batch-scan-white").checked,
@@ -1148,12 +1167,14 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       }
       if (ev.target.closest(".batch-op-panel")) {
         syncMonoFields();
+        syncScanFields();
         syncAccordionUI();
         if (ev.target.closest('[data-batch-op="mono"], [data-batch-op="scan"]')) preview.update();
       }
     });
     listEl?.addEventListener("input", (ev) => {
       if (ev.target.closest(".batch-op-panel")) {
+        syncScanFields();
         syncAccordionUI();
       }
     });

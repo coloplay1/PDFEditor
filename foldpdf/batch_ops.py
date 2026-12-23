@@ -23,7 +23,7 @@ from typing import Any, Callable, Optional
 import pikepdf
 from PIL import Image
 
-from .scan_ops import check_scan_options, fix_scan_image, fix_scan_pdf
+from .scan_ops import Recent, check_scan_options, fix_scan_image, fix_scan_pdf, scan_page
 from .mono_ops import (
     BW_LEVELS,
     MONO_MODES,
@@ -213,7 +213,7 @@ def validate_batch_request(operation: str, options: dict[str, Any]) -> None:
         if not any(str(f or "").strip() for f in fields):
             raise PDFEngineError("請至少填寫一項頁首、頁尾或頁碼內容。")
     elif operation == "scan":
-        check_scan_options(options.get("straighten", True), None, options.get("clean", ""), options.get("edges", False),
+        check_scan_options(options.get("straighten", True), options.get("angle"), options.get("clean", ""), options.get("edges", False),
                            options.get("white", False))
     elif operation == "mono":
         if str(options.get("mode") or "gray") not in MONO_MODES or str(options.get("level") or "normal") not in BW_LEVELS:
@@ -271,7 +271,7 @@ def _mono_options(options: dict[str, Any]) -> dict[str, Any]:
 
 
 def _scan_options(options: dict[str, Any]) -> dict[str, Any]:
-    return {"straighten": bool(options.get("straighten", True)), "clean": str(options.get("clean") or ""),
+    return {"straighten": bool(options.get("straighten", True)), "angle": options.get("angle"), "clean": str(options.get("clean") or ""),
             "edges": bool(options.get("edges", False)), "white": bool(options.get("white", False))}
 
 
@@ -375,7 +375,7 @@ def process_single_batch_file(
             made, found = fix_scan_image(src_path, scratch_dir / f"scan_{uuid.uuid4().hex[:8]}", **scan)
             out_path = _unique_output_path(dest_root, display_stem, suffix, made.suffix, source_path=src_path)
             shutil.move(str(made), str(out_path))
-            turned, specks, edged = int(bool(found["angle"])), found["specks"], int(bool(found["edges"]))
+            turned, specks, edged = int(bool(found["angle"] or found["lean"])), found["specks"], int(bool(found["edges"]))
             whitened = int(bool(found["white"]))
         else:
             out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
@@ -602,6 +602,7 @@ class BatchManager:
         self.export_dir = Path(export_dir)
         self.export_dir.mkdir(parents=True, exist_ok=True)
         self._register_download = register_download
+        self._scans = Recent(400, 60 * 1024 * 1024)  # What the preview of a scan already found out
         self._lock = threading.RLock()
         self._queue: list[dict[str, Any]] = []
         self._jobs: dict[str, dict[str, Any]] = {}
@@ -645,21 +646,24 @@ class BatchManager:
             return io.BytesIO(image_to_pdf_bytes(copy, "fit", quality=90))
 
     def _scan_preview(self, path: Path, page: int, folder: Path, scan: dict[str, Any], mono: Optional[dict[str, Any]]):
-        single, done = folder / "page.pdf", folder / "done.pdf"
+        """Adds what was found on the page to the usual picture and size."""
+        key = str(path), path.stat().st_mtime_ns, page
         if is_batch_image(path):
-            made, _found = fix_scan_image(path, folder / "scan", **_scan_options(scan))
+            made, found = scan_page(self._scans, key, path, folder, _scan_options(scan))
+            done = folder / "shown.pdf"
             with open(made, "rb") as picture:
                 done.write_bytes(self._picture_page(picture, made.name).getvalue())
         else:
+            single = folder / "page.pdf"
             with pikepdf.open(path) as pdf, pikepdf.new() as one:
                 one.pages.append(pdf.pages[page - 1])
                 one.save(single)
-            fix_scan_pdf(single, done, **_scan_options(scan))
+            done, found = scan_page(self._scans, key, single, folder, _scan_options(scan))
             page = 1
         if not mono:
-            return render_batch_preview(io.BytesIO(done.read_bytes()), page - 1)
+            return *render_batch_preview(io.BytesIO(done.read_bytes()), page - 1), found
         validate_batch_request("mono", mono)
-        return render_batch_preview(preview_page_as_mono(done, page - 1, _mono_options(mono)), 0)
+        return *render_batch_preview(preview_page_as_mono(done, page - 1, _mono_options(mono)), 0), found
 
     def preview(self, item_id: str, page: int, *, thumbnail: bool = False, job_id: str = "",
                 mono: Optional[dict[str, Any]] = None, scan: Optional[dict[str, Any]] = None):

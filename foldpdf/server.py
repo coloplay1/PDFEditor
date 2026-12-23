@@ -45,7 +45,7 @@ from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
 from .batch_ops import BATCH_OPERATIONS, BatchManager
 from .mono_ops import convert_pdf_to_mono
-from .scan_ops import check_scan_options, fix_scan_pdf, measure_page
+from .scan_ops import Recent, check_scan_options, fix_scan_pdf, scan_page
 from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
     PAPER_SIZES_PT,
@@ -148,29 +148,6 @@ def _save_theme(mode: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
-class _Recent:
-    """The latest results of a slow step, oldest out first."""
-
-    def __init__(self, count: int, size: int):
-        self._items: OrderedDict[Any, Any] = OrderedDict()
-        self._lock = threading.Lock()
-        self._count, self._size = count, size
-
-    def get(self, key: Any) -> Any:
-        with self._lock:
-            if key in self._items:
-                self._items.move_to_end(key)
-            return self._items.get(key)
-
-    def keep(self, key: Any, value: Any) -> Any:
-        with self._lock:
-            self._items[key] = value
-            weight = lambda: sum(len(v[0]) for v in self._items.values() if isinstance(v[0], bytes))
-            while len(self._items) > self._count or (len(self._items) > 1 and weight() > self._size):
-                self._items.popitem(last=False)
-        return value
-
-
 def scan_key(page: dict[str, Any]) -> tuple[Any, ...]:
     return page["source_id"], page["page_index"], int(page["rotation"]) % 360
 
@@ -204,7 +181,7 @@ class FoldPDFAppState:
         self.word = word_export.ExportProgress()
         self.tool_progress: dict[str, tuple[float, int]] = {}  # request id -> (finished share, pages)
         self.tool_stops: deque[str] = deque(maxlen=32)  # requests the user wants to stop
-        self.scan_results = _Recent(400, 60 * 1024 * 1024)  # What the scan preview already found out about a page
+        self.scan_results = Recent(400, 60 * 1024 * 1024)  # What the scan preview already found out about a page
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
         self._download_used: OrderedDict[str, float] = OrderedDict()
         self._download_users: Counter[str] = Counter()
@@ -993,19 +970,24 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     number = int(query.get("page", ["1"])[0])
                 except ValueError as exc:
                     raise PDFEngineError("無效的預覽頁碼。") from exc
-                png, width, height = self.app_state.batch_manager.preview(
+                try:
+                    angle = float(query["angle"][0]) if "angle" in query else None
+                except ValueError as exc:
+                    raise PDFEngineError("角度格式無效。") from exc
+                png, width, height, *found = self.app_state.batch_manager.preview(
                     query.get("id", [""])[0], number, thumbnail=query.get("thumb") == ["1"],
                     job_id=query.get("job", [""])[0],
                     mono={"mode": query["mono"][0], "level": query.get("level", ["normal"])[0],
                           "dots": query.get("dots") == ["1"], "enhance": query.get("enhance") == ["1"]}
                     if query.get("mono") else None,
                     scan={"straighten": query.get("straighten") == ["1"], "clean": query.get("clean", [""])[0],
-                          "edges": query.get("edges") == ["1"], "white": query.get("white") == ["1"]}
+                          "edges": query.get("edges") == ["1"], "white": query.get("white") == ["1"], "angle": angle}
                     if query.get("scan") else None,
                 )
                 try:
                     self._send_bytes(png, "image/png", extra_headers={
                         "X-Page-Width": str(width), "X-Page-Height": str(height),
+                        **({"X-Scan-Found": json.dumps(found[0])} if found else {}),
                     })
                 except ConnectionError:
                     pass  # A new selection cancelled the prior preview.
@@ -1122,27 +1104,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             raise PDFEngineError("角度格式無效。") from exc
         check_scan_options(straighten, angle, clean, edges, white)
-        known, key = self.app_state.scan_results, scan_key(page)
         with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as folder:
-            current, done = Path(folder) / "page.pdf", Path(folder) / "done.pdf"
+            current = Path(folder) / "page.pdf"
             assemble_document(sources, [page], current, source_passwords=passwords)
-            found: dict[str, Any] = {}
-            # Each half is worked out once per page, so changing one does not repeat the other.
-            tilt = None
-            if straighten and angle is None:
-                tilt = known.get(("tilt", key)) or known.keep(("tilt", key), measure_page(current))
-            if clean or edges or white:
-                ready = known.get(("clean", clean, edges, white, key))
-                if not ready:
-                    cleaned = Path(folder) / "clean.pdf"
-                    summary = fix_scan_pdf(current, cleaned, straighten=False, clean=clean, edges=edges, white=white)
-                    ready = known.keep(("clean", clean, edges, white, key), (cleaned.read_bytes(), summary["found"][0]))
-                current.write_bytes(ready[0])
-                found.update(ready[1])
-            if straighten:
-                turned = fix_scan_pdf(current, done, angle=angle, tilts={0: tilt} if tilt else None)["found"][0]
-                found = {**turned, **{name: found.get(name, 0) for name in ("specks", "edges", "white")}}
-                current = done
+            current, found = scan_page(self.app_state.scan_results, scan_key(page), current, Path(folder), dict(
+                straighten=straighten, angle=angle, clean=clean, edges=edges, white=white))
             png = render_page_png(current, 0, scale=min(3.0, 1900 / max(page["width"], page["height"], 1)))
         return {"found": found, "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
 

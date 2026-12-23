@@ -1142,18 +1142,50 @@
                     </button>
                   </div>
                   <div class="batch-op-panel batch-step-body hidden" data-batch-op="scan">
-                    <label class="check-row"><input type="checkbox" id="batch-scan-straighten" checked /> 校正傾斜（自動偵測每一頁）</label>
-                    <label class="check-row"><input type="checkbox" id="batch-scan-edges" /> 清除四周的黑邊</label>
-                    <label class="check-row"><input type="checkbox" id="batch-scan-white" /> 發黃、發灰的紙張變白</label>
-                    <label class="check-row"><input type="checkbox" id="batch-scan-clean" checked /> 去除黑點雜訊</label>
-                    <div class="form-field">
-                      <label for="batch-scan-level">黑點清除強度</label>
-                      <select id="batch-scan-level">
+                    <div class="scan-parts">
+              <div class="scan-part">
+                <label class="check-row"><input type="checkbox" id="batch-scan-straighten" /> <strong>校正傾斜</strong></label>
+                <p class="muted drawer-help">依文字行與表格線判斷角度，不降低畫質。拍照造成的梯形與紙張彎曲無法校正。</p>
+                <div id="batch-scan-angle-box">
+                  <div class="form-field">
+                    <label for="batch-scan-angle-mode">角度</label>
+                    <select id="batch-scan-angle-mode">
+                      <option value="auto" selected>自動偵測每一頁</option>
+                      <option value="manual">自己調整</option>
+                    </select>
+                  </div>
+                  <div id="batch-scan-manual" class="hidden">
+                    <div class="scan-angle-row">
+                      <button type="button" class="btn btn-ghost btn-icon" id="btn-batch-scan-angle-less" title="逆時針 0.1°" aria-label="逆時針 0.1 度">−</button>
+                      <input type="range" id="batch-scan-angle" min="-10" max="10" step="0.1" value="0" aria-label="轉動角度" />
+                      <button type="button" class="btn btn-ghost btn-icon" id="btn-batch-scan-angle-more" title="順時針 0.1°" aria-label="順時針 0.1 度">＋</button>
+                    </div>
+                    <div class="scan-note">轉動 <strong id="batch-scan-angle-value">0.0°</strong>，每一份檔案的每一頁都會轉動相同角度。</div>
+                  </div>
+                </div>
+              </div>
+              <div class="scan-part">
+                <label class="check-row"><input type="checkbox" id="batch-scan-edges" /> <strong>清除黑邊</strong></label>
+                <p class="muted drawer-help">清除掃描時留在頁面四周的黑色邊條與陰影，補上旁邊紙張的顏色。</p>
+              </div>
+              <div class="scan-part">
+                <label class="check-row"><input type="checkbox" id="batch-scan-white" /> <strong>紙張變白</strong></label>
+                <p class="muted drawer-help">把發黃、發灰或有陰影的紙變成白色，印章、簽名與表格底色會保留。</p>
+              </div>
+              <div class="scan-part">
+                <label class="check-row"><input type="checkbox" id="batch-scan-clean" /> <strong>去除黑點雜訊</strong></label>
+                <p class="muted drawer-help">依旁邊文字的大小與位置分辨標點與黑點。</p>
+                <div class="form-field" id="batch-scan-level-box">
+                  <label for="batch-scan-level">強度</label>
+                  <select id="batch-scan-level">
                       <option value="light">輕微（只清離文字較遠的點）</option>
                       <option value="normal" selected>標準（保留標點與小數點）</option>
                       <option value="strong">加強（可能誤刪小標點，請先看預覽）</option>
-                      </select>
+                  </select>
+                </div>
+              </div>
                     </div>
+                    <div class="scan-note" id="batch-scan-status" role="status"></div>
                     <div class="batch-step-foot">
                       <button type="button" class="btn btn-ghost btn-xs" data-batch-reset="scan">清空並取消此項</button>
                     </div>
@@ -1723,6 +1755,7 @@
             <div class="drawer-section" id="drawer-scan">
               <div class="sub-card">
                 <label class="check-row"><input type="checkbox" id="scan-straighten" /> <strong>校正傾斜</strong></label>
+                <p class="muted drawer-help">依文字行與表格線判斷角度，不降低畫質。拍照造成的梯形與紙張彎曲無法校正。</p>
                 <div id="scan-angle-box">
                   <div class="form-field">
                     <label for="scan-angle-mode">角度</label>
@@ -1740,7 +1773,6 @@
                     <div class="scan-note">轉動 <strong id="scan-angle-value">0.0°</strong>，可對照頁面上的水平線。</div>
                   </div>
                 </div>
-                <p class="muted drawer-help">依文字行與表格線判斷角度，不降低畫質。拍照造成的梯形與紙張彎曲無法校正。</p>
               </div>
               <div class="sub-card">
                 <label class="check-row"><input type="checkbox" id="scan-edges" /> <strong>清除黑邊</strong></label>
@@ -1752,6 +1784,7 @@
               </div>
               <div class="sub-card">
                 <label class="check-row"><input type="checkbox" id="scan-clean" /> <strong>去除黑點雜訊</strong></label>
+                <p class="muted drawer-help">依旁邊文字的大小與位置分辨標點與黑點。</p>
                 <div class="form-field" id="scan-level-box">
                   <label for="scan-level">強度</label>
                   <select id="scan-level">
@@ -1760,7 +1793,6 @@
                       <option value="strong">加強（可能誤刪小標點，請先看預覽）</option>
                   </select>
                 </div>
-                <p class="muted drawer-help">依旁邊文字的大小與位置分辨標點與黑點。</p>
               </div>
               <div class="form-field">
                 <label for="scan-scope">套用範圍</label>

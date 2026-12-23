@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-23（台灣）。前一版為 [v1.0.9](releases/RELEASE-1.0.9.md)，本次版本為 **[v1.1.0](releases/RELEASE-1.1.0.md)**（測試中，尚未發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-23（台灣）。前一版為 [v1.0.9](releases/RELEASE-1.0.9.md)，本次版本為 **[v1.1.0](releases/RELEASE-1.1.0.md)**（使用者已於 2026-12-23 同意發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.0) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.0 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.0) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -43,11 +43,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.7](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.7) 已由 [PR #39](https://github.com/coloplay1/PDFEditor/pull/39) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51017533586)。
 - [v1.0.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.8) 已由 [PR #40](https://github.com/coloplay1/PDFEditor/pull/40) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51096989724)。使用者選擇「分割空著一側時，開啟檔案一律成為獨立分頁」，取代 v1.0.7 自動補空位的做法。
 - [v1.0.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.9) 已由 [PR #41](https://github.com/coloplay1/PDFEditor/pull/41) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51220675291)與回下載驗證。
-- 本輪準備 **[v1.1.0](releases/RELEASE-1.1.0.md)**：使用者同意「同時保留多組分割頁」的做法，並要求掃描檔校正傾斜與清除黑點，單一文件與批次都要能用。使用者第一次測試後回報：校正傾斜正常；黑點清得太少、清黑點時會重跑傾斜校正、只有第一頁有預覽、批次預覽不能用滾輪、捲動條與鍵盤翻頁、希望辨識黑邊與將紙張變白，並要求預設不勾選，都已處理。等待再次測試，尚未合併或發布。
+- 本輪準備 **[v1.1.0](releases/RELEASE-1.1.0.md)**：使用者同意「同時保留多組分割頁」的做法，並要求掃描檔校正傾斜與清除黑點，單一文件與批次都要能用。使用者第一次測試後回報：校正傾斜正常；黑點清得太少、清黑點時會重跑傾斜校正、只有第一頁有預覽、批次預覽不能用滾輪、捲動條與鍵盤翻頁、希望辨識黑邊與將紙張變白，並要求預設不勾選，都已處理。第二次測試後要求批次的「掃描檔修正」與右側工具相同（四項預設不勾、可自己調整角度、顯示偵測結果），並同意完成後直接發布。同日另回報分割時點另一側會讓預覽消失，已修正。這兩項改動在發布前未經使用者實機測試。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.1.0`：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
+1. 發布後在 Windows 實機驗收 `v1.1.0`：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 4. 暫不處理：分割的「組織頁面」中，從檔案總管拖入檔案會開成獨立分頁並離開分割，與分割閱讀「拖到哪一邊就換哪一邊」不一致。使用者於 2026-12-23 決定先不改，也不新增「取代目前文件」的進階選項。
@@ -74,13 +74,15 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **去除黑點**：`_specks()` 先估計黑點旁文字的高度，再看大小（句點約為字高的 1/7）、是否與文字同一行、是否在字母正上方、是否成排或密集。表格線不算文字。只改有黑點的圖片。以使用者的測試範本量測，「標準」清除約 82–89%，沒有誤刪標點；「加強」每頁會誤刪數個小點。標點的保護在 `test_punctuation_survives`，清除率在 `test_most_specks_go_even_between_letters_and_table_rules`，調整門檻時兩項都要看。
 - **清除黑邊**：`_without_edges()` 逐邊計算黑色從邊緣往內延伸多深，須連續達該邊的五分之一。離邊緣有距離的細線視為表格外框，有顏色的色帶與深色大圖不處理。補色取自緊鄰的紙張。分條存放的掃描圖只處理左右兩側。測試為 `test_black_scanner_edges_are_removed`。
 - **紙張變白**：`_whitened()` 找出頁面最常見的淺色當作紙色，估計各處的紙色後逐色相除，所以墨水顏色不變。比周圍紙張暗 6% 以上的平整區塊視為表格底色而保留；紙色範圍不到 35% 的頁面視為照片，不處理。黑白單色圖不處理。測試為 `test_paper_turns_white_and_ink_keeps_its_color`。
-- **只轉一次**：自動轉正的頁面會留下 `/FoldPDFStraight` 標記，之後不再量測。預覽的角度與清除結果依頁面存在 `app_state.scan_results`，改變其中一項不會重算另一項。兩個選項預設不勾，套用後也會取消勾選（使用者要求）。
-- **介面**：單一文件為 `scan_fix.js`（`/api/doc/page/<uid>/scan_preview` 與 `/api/tools/scan_fix`），批次步驟為 `scan`，排在解除密碼之後。`PICTURE_OPERATIONS` 內的步驟可直接處理圖片並保留圖片格式。
+- **只轉一次**：自動轉正的頁面會留下 `/FoldPDFStraight` 標記，之後不再量測。預覽的角度與清除結果依頁面存在 `app_state.scan_results`（批次為 `BatchManager._scans`），改變其中一項不會重算另一項。兩個選項預設不勾，套用後也會取消勾選（使用者要求）。
+- **介面**：單一文件為 `scan_fix.js`（`/api/doc/page/<uid>/scan_preview` 與 `/api/tools/scan_fix`），批次步驟為 `scan`，排在解除密碼之後。兩邊的選項、預設值與文字須一致：偵測結果都由 `window.describeScan()` 組字，預覽都由 `scan_ops.scan_page()` 產生（傾斜與清除分開快取），批次以 `X-Scan-Found` 標頭回傳結果。測試為 `test_batch_step_works_like_the_tool_for_one_document`。`PICTURE_OPERATIONS` 內的步驟可直接處理圖片並保留圖片格式。
+- **分割時的預覽**：工具面板會跟著使用中的一側移動。`scan_fix.js` 的 `waiting()` 讓另一側保留自己的預覽，直到工具關閉或換成別的工具。`handOverTools()` 移動面板期間以 `movingTools` 暫停同步，結束後由 `syncScanPreviews()` 更新兩側。只有預覽、尚未套用就儲存時會提示。由使用者回報，測試為 `test_each_split_side_keeps_its_scan_preview`。
+- **建議中，尚未核定**：OCR 與「擷取頁面到新分頁」完成後，在提示列加「取代原本的分頁」按鈕（使用者詢問工具儲存後是否要取代目前頁面，已回覆此建議，等待決定）。
 - **批次預覽滾輪**：`batch_preview.js` 的 `#batch-viewport` 處理 `wheel`，頁面還能捲動時不翻頁，往回翻會停在上一頁底部。捲動條 `#batch-scroll` 把所有頁面當成上下相接，`syncBar()` 換算位置，拖曳中略過的頁面不會繪製。鍵盤操作也在同一個檔案。測試為 `test_wheel_turns_pages_in_the_batch_preview`、`test_batch_preview_has_a_scroll_bar_for_all_pages`。
 - **限制**：不處理梯形與彎曲。以上數據都來自合成頁面，尚未用真實掃描檔驗證。
 - **黑邊與摺痕**：掃描器留下的黑邊是直的，會誤導直線的角度，所以先移除碰到頁邊的筆畫，並要求至少三條直線才校正表格的垂直。
 - **測試**：`tests/test_scan.py`、`test_several_splits_stay_side_by_side_in_the_tab_bar`。
-- **驗證**：完整測試 257 項，Linux 與 Windows 建置各執行一次。
+- **驗證**：完整測試 259 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.0.9 跨文件拖曳頁面
 

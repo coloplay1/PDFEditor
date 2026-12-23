@@ -4195,6 +4195,13 @@ body:has(#stage-batch.active) .right-pane.drawer-open:not(.collapsed) { max-widt
 .scan-angle-row input { flex: 1; min-width: 0; }
 #drawer-scan .check-row { margin-bottom: 8px; }
 .scan-angle-row input { accent-color: var(--brand-primary); }
+.scan-part { padding: 9px 10px; margin-bottom: 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.scan-part .check-row { margin-bottom: 0; }
+.scan-part .form-field { margin: 8px 0 4px; }
+#batch-sheet.with-lines::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(transparent 0 39px, rgba(0, 150, 200, .45) 39px 40px);
+}
 .scan-note { margin: 4px 0 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .scan-note strong { color: var(--text); }
 #scan-status { min-height: 1.5em; }

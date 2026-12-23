@@ -1,6 +1,23 @@
 /* Straighten scans and remove specks. The page on screen shows the result before anything is changed. */
+// What the tool found on a page. The panel and the batch say it in the same words.
+window.describeScan = function (found, o) {
+  const parts = [];
+  if (o.straighten && o.angle === null) {
+    parts.push(found.done_before ? "已經轉正過" : found.angle ? `歪了 ${Math.abs(found.angle).toFixed(1)}°` : found.lean ? "表格線不垂直" : "沒有傾斜");
+  }
+  if ((o.clean || o.edges || o.white) && !found.scan) parts.push("不是掃描頁，只能校正傾斜");
+  else {
+    if (o.edges) parts.push(found.edges ? "清除黑邊" : "沒有黑邊");
+    if (o.white) parts.push(found.white ? "紙張變白" : "紙張不需要變白");
+    if (o.clean) parts.push(found.specks ? `清除 ${found.specks} 個黑點` : "沒有黑點");
+  }
+  return parts.join("，") || "依設定的角度轉動";
+};
+
+window.scanAngleText = (value) => (value ? `${value > 0 ? "順時針" : "逆時針"} ${Math.abs(value).toFixed(1)}°` : "0.0°");
+
 window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
-  applyDocState, showPreviewBanner, Editor, openBatch }) {
+  applyDocState, showPreviewBanner, Editor, openBatch, toolInUse, toolsAreMoving, tabId }) {
   const $ = (id) => document.getElementById(id);
   const section = $("drawer-scan");
   const scroller = $("reader-scroll");
@@ -9,7 +26,6 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
 
   const hint = "勾選要修正的項目後，頁面上會顯示修正後的樣子。";
   const manual = () => $("scan-angle-mode").value === "manual";
-  const degrees = (value) => `${Math.abs(value).toFixed(1)}°`;
 
   function options() {
     return {
@@ -36,8 +52,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     $("scan-angle-box").classList.toggle("hidden", !straighten);
     $("scan-manual").classList.toggle("hidden", !manual());
     $("scan-level-box").classList.toggle("hidden", !clean);
-    const value = Number($("scan-angle").value);
-    $("scan-angle-value").textContent = value ? `${value > 0 ? "順時針" : "逆時針"} ${degrees(value)}` : "0.0°";
+    $("scan-angle-value").textContent = window.scanAngleText(Number($("scan-angle").value));
     const count = state.selectedUids.size;
     const picked = $("scan-scope").querySelector('[value="selected"]');
     picked.textContent = count ? `勾選的 ${count} 頁` : "勾選的頁面（尚未勾選）";
@@ -46,7 +61,11 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     $("btn-run-scan").disabled = nothing(options());
   }
 
-  const active = () => state.activeDrawer === "scan" && state.rightOpen && state.centerView === "reader" && state.doc.has_document;
+  let shownFor = "";  // The document this pane shows a preview of
+  const own = () => state.activeDrawer === "scan" && state.rightOpen;
+  // In a split the panel follows the side in use. The other side keeps its preview until the tool is closed.
+  const waiting = () => toolInUse() === "scan" && shownFor === (tabId());
+  const active = () => (own() || waiting()) && state.centerView === "reader" && state.doc.has_document;
   const items = () => [...document.querySelectorAll("#reader-pages-stack .reader-page-item")];
 
   function clear() {
@@ -70,6 +89,9 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
 
   // Called whenever the panel, its options, the pages on screen or their size may have changed.
   function sync() {
+    if (toolsAreMoving()) return;
+    if (own()) shownFor = tabId();
+    else if (!waiting()) shownFor = "";
     if (state.activeDrawer === "scan") {
       syncForm();
       $("scan-status").textContent = hint;
@@ -116,19 +138,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     sync();
   }
 
-  function describe(page, o, found) {
-    const parts = [];
-    if (o.straighten && !manual()) {
-      parts.push(found.done_before ? "已經轉正過" : found.angle ? `歪了 ${degrees(found.angle)}` : found.lean ? "表格線不垂直" : "沒有傾斜");
-    }
-    if ((o.clean || o.edges || o.white) && !found.scan) parts.push("不是掃描頁，只能校正傾斜");
-    else {
-      if (o.edges) parts.push(found.edges ? "清除黑邊" : "沒有黑邊");
-      if (o.white) parts.push(found.white ? "紙張變白" : "紙張不需要變白");
-    }
-    if (o.clean && found.scan) parts.push( found.specks ? `清除 ${found.specks} 個黑點` : "沒有黑點");
-    return `第 ${page.page_number} 頁：${parts.join("，") || "依設定的角度轉動"}`;
-  }
+  const describe = (page, o, found) => `第 ${page.page_number} 頁：${window.describeScan(found, o)}`;
 
   function place(item, source, key) {
     const wrap = item.querySelector(".preview-canvas-wrap");
@@ -200,7 +210,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
   }
   $("btn-run-scan").addEventListener("click", run);
   $("btn-scan-batch").addEventListener("click", () => {
-    const { angle, ...chosen } = options();
+    const chosen = options();
     (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost.openBatchFor : openBatch)("scan", nothing(chosen) ? null : chosen);
   });
   let scrolled = 0;
@@ -208,5 +218,6 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     if (scrolled || !active()) return;
     scrolled = setTimeout(() => { scrolled = 0; sync(); }, 120);
   }, { passive: true });
-  return { sync, opened() { $("scan-show").checked = true; $("scan-result-box").classList.add("hidden"); sync(); } };
+  const previewing = () => active() && !nothing(options()) && items().some((el) => el.querySelector(".scan-preview"));
+  return { sync, previewing, opened() { $("scan-show").checked = true; $("scan-result-box").classList.add("hidden"); sync(); } };
 };

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import io
 import math
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional, Sequence
 
@@ -739,14 +741,17 @@ def fix_scan_image(
     clean: str = "",
     edges: bool = False,
     white: bool = False,
+    tilt: Optional[Tilt] = None,
 ) -> tuple[Path, dict[str, Any]]:
-    """The same for a picture file, at its full size. The returned path carries the fitting extension."""
+    """The same for a picture file, at its full size. The returned path carries the fitting extension.
+
+    `tilt` is what a single picture was already measured to have."""
     check_scan_options(straighten, angle, clean, edges, white)
     source = Path(input_path)
     if source.suffix.lower() not in IMAGE_EXTS:
         raise PDFEngineError(f"不支援的圖片格式：{source.name}")
     frames: list[Image.Image] = []
-    summary: dict[str, Any] = {"angle": 0.0, "specks": 0, "edges": 0, "white": 0}
+    summary: dict[str, Any] = {"angle": 0.0, "lean": 0.0, "specks": 0, "edges": 0, "white": 0}
     try:
         with Image.open(source) as image:
             multi = image.format == "TIFF" and getattr(image, "n_frames", 1) > 1
@@ -777,10 +782,11 @@ def fix_scan_image(
                     frame = cleaned or frame
                     summary["specks"] += count
                 if straighten:
-                    tilt = Tilt(float(angle)) if angle is not None else measure_tilt(frame.convert("L"))
-                    if tilt.needed:
-                        frame = _turn_picture(frame, tilt)
-                        summary["angle"] = tilt.angle if abs(tilt.angle) > abs(summary["angle"]) else summary["angle"]
+                    own = Tilt(float(angle)) if angle is not None else tilt or measure_tilt(frame.convert("L"))
+                    if own.needed:
+                        frame = _turn_picture(frame, own)
+                        if abs(own.angle) + abs(own.lean) > abs(summary["angle"]) + abs(summary["lean"]):
+                            summary["angle"], summary["lean"] = own.angle, own.lean
                 frames.append(frame)
     except PDFEngineError:
         raise
@@ -801,6 +807,72 @@ def fix_scan_image(
         target = base.with_name(base.name + ".png")
         frames[0].save(target, optimize=True, **options)
     return target, summary
+
+
+# --- One page for a preview -------------------------------------------------
+
+class Recent:
+    """The latest results of a slow step, oldest out first."""
+
+    def __init__(self, count: int, size: int):
+        self._items: OrderedDict[Any, Any] = OrderedDict()
+        self._lock = threading.Lock()
+        self._count, self._size = count, size
+
+    def get(self, key: Any) -> Any:
+        with self._lock:
+            if key in self._items:
+                self._items.move_to_end(key)
+            return self._items.get(key)
+
+    def keep(self, key: Any, value: Any) -> Any:
+        with self._lock:
+            self._items[key] = value
+            weight = lambda: sum(len(v[0]) for v in self._items.values() if isinstance(v[0], bytes))
+            while len(self._items) > self._count or (len(self._items) > 1 and weight() > self._size):
+                self._items.popitem(last=False)
+        return value
+
+
+def scan_page(known: Recent, key: Any, page: Path, folder: Path, options: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
+    """The first page of a PDF, or a picture file, as the tool would leave it, and what was found on it.
+
+    Turning and cleaning are each worked out once per page, so changing one does not repeat the other."""
+    straighten, angle = options.get("straighten"), options.get("angle")
+    cleaning = {name: options.get(name) or ("" if name == "clean" else False) for name in ("clean", "edges", "white")}
+    picture = page.suffix.lower() in IMAGE_EXTS
+    found: dict[str, Any] = {}
+
+    def fix(source: Path, name: str, **chosen: Any) -> tuple[Path, dict[str, Any]]:
+        if picture:
+            made, summary = fix_scan_image(source, folder / name, **chosen)
+            return made, {**summary, "scan": True, "done_before": False}
+        made = folder / f"{name}.pdf"
+        tilt = chosen.pop("tilt", None)
+        return made, fix_scan_pdf(source, made, tilts={0: tilt} if tilt else None, **chosen)["found"][0]
+
+    tilt = None
+    if straighten and angle is None:
+        tilt = known.get(("tilt", key))
+        if tilt is None:
+            if not picture:
+                tilt = known.keep(("tilt", key), measure_page(page))
+            elif page.suffix.lower() not in (".tif", ".tiff"):  # These can hold several pages, each with its own tilt.
+                with Image.open(page) as image:
+                    tilt = known.keep(("tilt", key), measure_tilt(ImageOps.exif_transpose(image).convert("L")))
+    if any(cleaning.values()):
+        name = ("clean", *cleaning.values(), key)
+        ready = known.get(name)
+        if not ready:
+            made, summary = fix(page, "clean", straighten=False, **cleaning)
+            ready = known.keep(name, (made.read_bytes(), summary, made.suffix))
+        page = folder / f"ready{ready[2]}"
+        page.write_bytes(ready[0])
+        found.update(ready[1])
+    if straighten:
+        page, turned = fix(page, "turned", angle=angle, tilt=tilt)
+        found = {**turned, **{name: found.get(name, 0) for name in ("specks", "edges", "white")}}
+    return page, found
 
 
 def _turn_picture(picture: Image.Image, tilt: Tilt) -> Image.Image:

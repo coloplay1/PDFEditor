@@ -370,6 +370,8 @@ def test_batch_repairs_scans_and_previews_them(tmp_path):
         for mono in (None, {"mode": "gray"}):
             shown = manager.preview(item["id"], 1, scan={"straighten": True, "clean": "normal"}, mono=mono)[0]
             assert abs(measure_tilt(Image.open(io.BytesIO(shown))).angle) <= 0.1
+        _png, _w, _h, found = manager.preview(item["id"], 1, scan={"straighten": True, "angle": -4.0, "white": True})
+        assert found["angle"] == -4 and found["specks"] == 0 and found["scan"]
     out = tmp_path / "out"
     out.mkdir()
     job = _wait_job(manager, manager.start_job(operation="scan", options={"clean": "normal"}, output_dir=str(out))["job_id"])
@@ -399,7 +401,7 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
             expect(loc("#splash-overlay")).to_be_hidden()
             preview, status, run = loc(".scan-preview"), loc("#scan-status"), loc("#btn-run-scan")
             measured = []
-            import foldpdf.server as served
+            import foldpdf.scan_ops as served
             real = served.measure_page
             monkeypatch.setattr(served, "measure_page", lambda *a: measured.append(1) or real(*a))
 
@@ -488,6 +490,164 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
             page.click("#btn-scan-batch")
             expect(loc('input[data-batch-pipe="scan"]')).to_be_checked()
             expect(loc('[data-batch-summary="scan"]')).to_have_text("去黑點")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_batch_step_works_like_the_tool_for_one_document(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    pages = [scan(2.1, 0, SPOTS), scan(-1.4, 0, SPOTS)]
+    pages[0].save(tmp_path / "scan.pdf", save_all=True, append_images=pages[1:], resolution=200)
+    with_edge(scan(-2.0, 0, SPOTS), "gap").save(tmp_path / "photo.png")
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(tmp_path / "scan.pdf")
+    server.app_state.batch_manager.add_paths([tmp_path / "scan.pdf", tmp_path / "photo.png"], images=True)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 900})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            box = lambda name: loc(f"#batch-scan-{name}")
+            status, summary = box("status"), loc('[data-batch-summary="scan"]')
+
+            # Nothing is chosen at first, and what depends on a choice is not shown.
+            loc('input[data-batch-pipe="scan"]').check()
+            for name in ("straighten", "edges", "white", "clean"):
+                expect(box(name)).to_be_visible()
+                expect(box(name)).not_to_be_checked()
+            expect(summary).to_have_text("尚未勾選項目")
+            for name in ("angle-box", "level-box"):
+                expect(box(name)).to_be_hidden()
+            page.click("#btn-batch-run")
+            expect(loc(".toast.error")).to_contain_text("請至少勾選一項")
+
+            # Each choice shows what it finds on this page, in the words of the tool.
+            box("straighten").check()
+            expect(status).to_have_text("第 1 頁：歪了 2.1°")
+            expect(box("angle-box")).to_be_visible()
+            box("clean").check()
+            expect(status).to_contain_text("第 1 頁：歪了 2.1°，清除")
+            expect(box("level-box")).to_be_visible()
+            page.click("#batch-next")
+            expect(status).to_contain_text("第 2 頁：歪了 1.4°")
+            loc(".batch-file-select", has_text="photo.png").click()
+            box("edges").check()
+            box("white").check()
+            expect(status).to_contain_text("第 1 頁：歪了 2.0°，清除黑邊，紙張不需要變白，清除")
+            expect(summary).to_have_text("轉正 · 去黑邊 · 變白 · 去黑點")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "same.png")
+
+            # An angle of one's own, with lines to compare.
+            box("angle-mode").select_option("manual")
+            page.click("#btn-batch-scan-angle-more")
+            expect(box("angle-value")).to_have_text("順時針 0.1°")
+            expect(loc("#batch-sheet.with-lines")).to_be_visible()
+            box("angle-mode").select_option("auto")
+            expect(loc("#batch-sheet.with-lines")).to_have_count(0)
+            page.click('[data-batch-reset="scan"]')
+            for name in ("straighten", "edges", "white", "clean"):
+                expect(box(name)).not_to_be_checked()
+
+            # What was chosen for one document is taken along.
+            page.click("#btn-batch-exit") if loc("#btn-batch-exit").count() else page.click("#tab-tools")
+            page.click("#tab-tools")
+            page.click('#tools-hub-grid [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            loc("#scan-white").check()
+            page.click("#btn-scan-batch")
+            expect(summary).to_have_text("轉正 · 變白")
+            expect(box("clean")).not_to_be_checked()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_each_split_side_keeps_its_scan_preview(tmp_path):
+    """Clicking the other side moves the panel there; the page left behind went back to how it was."""
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    server = FoldPDFServer()
+    for name, tilt in (("left.pdf", 2.1), ("right.pdf", -1.4)):
+        scan(tilt, 0, SPOTS).save(tmp_path / name, resolution=200)
+        server.app_state.open_in_new_tab(tmp_path / name)
+    names = {s.doc_name: s for s in server.app_state.tabs.values()}
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 900})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            expect(loc("#split-pane-frame")).to_be_visible()
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            focus = lambda side: loc(f".doc-tab-split-group.active .split-half-{side}").click()
+
+            focus("left")
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            expect(loc(".scan-preview")).to_be_visible()
+
+            # The panel is now for the right side, where nothing is chosen. The left keeps its preview.
+            focus("right")
+            expect(right.locator("#scan-straighten")).to_be_visible()
+            expect(right.locator("#scan-straighten")).not_to_be_checked()
+            page.wait_for_timeout(600)
+            expect(loc(".scan-preview")).to_be_visible()
+            expect(right.locator(".scan-preview")).to_have_count(0)
+            right.locator("#scan-clean").check()
+            expect(right.locator(".scan-preview")).to_be_visible()
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "both.png")
+
+            # And the other way round. Each side still has its own choice.
+            focus("left")
+            expect(loc("#scan-straighten")).to_be_checked()
+            expect(loc("#scan-clean")).not_to_be_checked()
+            page.wait_for_timeout(600)
+            expect(right.locator(".scan-preview")).to_be_visible()
+
+            # What was applied stays when the other side is used.
+            before, mine = names["right.pdf"].revision, names["left.pdf"].revision
+            page.click("#btn-run-scan")
+            expect(loc("#scan-result-box")).to_contain_text("轉正 1 頁")
+            assert names["left.pdf"].revision != mine and names["right.pdf"].revision == before
+            shown = loc("#reader-pages-stack .preview-canvas-wrap img").first.get_attribute("src")
+            focus("right")
+            page.wait_for_timeout(600)
+            assert loc("#reader-pages-stack .preview-canvas-wrap img").first.get_attribute("src") == shown
+            expect(loc(".scan-preview")).to_have_count(0)
+
+            # Saving while it is only a preview says so.
+            right.locator("body").press("Control+s")
+            expect(right.locator(".toast", has_text="尚未套用")).to_be_visible()
+
+            # Closing the tool, or taking another one, ends the previews on both sides.
+            focus("left")
+            expect(right.locator(".scan-preview")).to_be_visible()
+            loc("#btn-drawer-back").click()
+            expect(right.locator(".scan-preview")).to_have_count(0)
+            expect(loc(".scan-preview")).to_have_count(0)
             assert not errors, errors
             browser.close()
     finally:

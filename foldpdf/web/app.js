@@ -598,6 +598,7 @@
     workspace.savePrefs({ rightOpen: state.rightOpen });
     applyRightPaneWidth();
     if (state.activeDrawer === "watermark" && !open) resetWatermarkForm();
+    syncScanPreviews();
     if (state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
     }
@@ -665,6 +666,7 @@
     showDrawer(drawerName);
   }
 
+  let movingTools = false;
   function openRightTools(drawerName, { render = true } = {}) {
     const child = getSplitChild();
     if (!hasRightDocument() || !child) return;
@@ -673,6 +675,7 @@
     state.rightTools = drawerName;
     syncRightTools();
     child.showTools(drawerName, state.rightRailWidth + 21, render);
+    syncScanPreviews();
     if (render) refreshLeftPreview();
   }
 
@@ -681,6 +684,7 @@
     state.rightTools = "";
     syncRightTools();
     getSplitChild()?.showTools?.(null, 0, render);
+    syncScanPreviews();
     if (render) refreshLeftPreview();
   }
 
@@ -709,6 +713,7 @@
 
   // An open tool follows the pane in use. Both panels cover the same area, so no page moves.
   function handOverTools(side) {
+    movingTools = true;
     if (side === "left" && state.rightTools) {
       const name = state.rightTools;
       closeRightTools({ render: false });
@@ -716,6 +721,18 @@
     } else if (side === "right" && state.rightOpen && DOCUMENT_TOOLS.has(state.activeDrawer) && isRightPaneActive()) {
       openRightTools(state.activeDrawer, { render: false });
     }
+    movingTools = false;
+    syncScanPreviews();
+  }
+
+  // The tool on screen, whichever document it is for.
+  const toolInUse = () => (state.rightTools || (state.rightOpen ? state.activeDrawer : "")) || "";
+
+  // Each side keeps showing what was chosen for it while the tool is used on the other side.
+  function syncScanPreviews() {
+    if (movingTools) return;
+    scanFix?.sync();
+    if (!IS_SPLIT_PANE) getSplitChild()?.syncScanPreview?.();
   }
 
   function showDrawer(drawerName, { render = true } = {}) {
@@ -752,7 +769,7 @@
       batchCenter?.onOpened();
     }
     if (drawerName === "scan") scanFix?.opened();
-    else scanFix?.sync();
+    syncScanPreviews();
     if (Editor && drawerName) {
       Editor.onDrawerOpened(drawerName);
     }
@@ -2887,6 +2904,7 @@
       } else return false;
       if (annotations.length) Editor.clearEdits();
       if (Anim) Anim.showFeedback("save", "PDF 已儲存完成");
+      if (scanFix?.previewing()) toast("掃描檔修正還在預覽，尚未套用，所以這次儲存的是修正前的內容。請先按「修正掃描頁」再儲存。");
       if (res.document) applyDocState(res.document);
       hidePreviewBanner();
       return true;
@@ -4914,6 +4932,8 @@
   if (!IS_SPLIT_PANE) {
     window.__foldpdfSyncSplitDrafts = pullSplitDraftToParent;
     window.__foldpdfSplitHost = {
+      toolInUse,
+      toolsAreMoving: () => movingTools,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
@@ -7859,7 +7879,10 @@
   const reader = window.createReaderTools({ state, Editor, apiGet, apiPost, toast, setCenterView, setActivePageIndicator });
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
-      applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor })
+      applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
+      tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId),
+      toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
+      toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
   const batchCenter = window.createBatchCenter
     ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer })
@@ -7921,6 +7944,7 @@
       setMode(mode, placement) {
         Editor?.mirrorMode?.(mode || "", placement);
       },
+      syncScanPreview: () => scanFix?.sync(),
       showTools(name, width, render) {
         document.body.classList.toggle("has-pane-tools", Boolean(name));
         showDrawer(name, { render });
