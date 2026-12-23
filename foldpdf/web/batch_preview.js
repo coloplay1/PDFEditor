@@ -29,7 +29,43 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     hint.textContent = "";
   }
 
+  // The bar shows the document as if its pages stood below each other. Dragging it turns to the page at that place.
+  const bar = $("batch-scroll");
+  let barAt = 0, barMoved = 0, dragTimer = 0, tall = 1, wantedTop = null;
+
+  function syncBar() {
+    const seen = viewport.clientHeight;
+    // While a page loads, the next one is expected to be as tall as the last.
+    if (size) tall = Math.max(1, viewport.scrollHeight / Math.max(1, seen));
+    const one = seen * tall, count = item?.page_count || 0;
+    bar.firstElementChild.style.height = Math.round(count ? one * count : 0) + "px";
+    if (performance.now() - barMoved < 400) return;  // It is being dragged and must not jump back.
+    barAt = Math.round((page - 1) * one + (size ? viewport.scrollTop : 0));
+    bar.scrollTop = barAt;
+  }
+
+  bar.addEventListener("scroll", () => {
+    if (!item?.page_count || Math.abs(bar.scrollTop - barAt) < 2) return;
+    barAt = bar.scrollTop;
+    barMoved = performance.now();
+    const seen = viewport.clientHeight, one = seen * tall, inner = one - seen;
+    let target = Math.min(item.page_count, Math.floor(barAt / one) + 1), top = barAt - (target - 1) * one;
+    // Between two pages the nearer one is shown.
+    if (top - inner > seen / 2 && target < item.page_count) [target, top] = [target + 1, 0];
+    top = Math.min(top, inner);
+    if (target === page && size) {
+      viewport.scrollTop = top;
+      return;
+    }
+    wantedTop = top;
+    if (target !== page) go(target, false, 90);
+    clearTimeout(dragTimer);
+    dragTimer = setTimeout(syncBar, 450);
+  }, { passive: true });
+  viewport.addEventListener("scroll", syncBar, { passive: true });
+
   function controls() {
+    syncBar();
     $("batch-page").value = page;
     $("batch-total").textContent = "/ " + (item?.page_count || "—");
     $("batch-prev").disabled = page <= 1;
@@ -141,6 +177,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (ops.includes("unlock")) hints.push(ops.length === 1 ? "解除密碼 · 處理完成後可查看成品" : "解除密碼");
     if (ops.includes("watermark")) hints.push(watermark(collectOperationOptions("watermark"), effDim));
     if (ops.includes("header_footer")) hints.push(headerFooter(collectOperationOptions("header_footer"), effDim));
+    if (ops.includes("scan")) hints.push("掃描檔修正");
     if (ops.includes("mono")) {
       layers.style.filter = "grayscale(1)";
       hints.push(collectOperationOptions("mono").mode === "gray" ? "灰階" : "黑白");
@@ -157,6 +194,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       hints.push((ops.length === 1 ? "原稿 · " : "加密 · ") + (allow.length ? "允許" + allow.join("、") : "限制列印、複製及修改"));
     }
     hint.textContent = hints.filter(Boolean).join(" ｜ ");
+    syncBar();
   }
 
   function schedule() {
@@ -164,15 +202,25 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     frame = requestAnimationFrame(() => { frame = 0; paint(); });
   }
 
-  // The preview of this step is the converted page itself, not an imitation of it.
+  // The preview of these steps is the converted page itself, not an imitation of it.
   function monoQuery() {
-    if (mode !== "preview" || !getEnabledOperations().includes("mono")) return "";
-    const o = collectOperationOptions("mono");
-    return new URLSearchParams({ mono: o.mode, level: o.level, dots: o.dots ? 1 : 0, enhance: o.enhance ? 1 : 0 }).toString();
+    if (mode !== "preview") return "";
+    const query = {}, ops = getEnabledOperations();
+    if (ops.includes("scan")) {
+      const o = collectOperationOptions("scan");
+      if (o.straighten || o.clean || o.edges || o.white) {
+        Object.assign(query, { scan: 1, straighten: o.straighten ? 1 : 0, clean: o.clean, edges: o.edges ? 1 : 0, white: o.white ? 1 : 0, ...(o.angle !== null && { angle: o.angle }) });
+      }
+    }
+    if (ops.includes("mono")) {
+      const o = collectOperationOptions("mono");
+      Object.assign(query, { mono: o.mode, level: o.level, dots: o.dots ? 1 : 0, enhance: o.enhance ? 1 : 0 });
+    }
+    return new URLSearchParams(query).toString();
   }
 
   let shownMono = "", reloadTimer = 0;
-  async function load() {
+  async function load(fromBelow = false) {
     clearTimeout(reloadTimer);
     shownMono = monoQuery();
     release();
@@ -184,6 +232,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       return;
     }
     message.textContent = shownMono ? "正在轉換這一頁…" : "載入預覽中…";
+    $("batch-scan-status").textContent = /scan=1/.test(shownMono) ? `正在分析第 ${page} 頁…` : "勾選要修正的項目後，預覽會顯示修正後的樣子。";
     const controller = request = new AbortController();
     const q = new URLSearchParams({ id: item.id, page });
     if (mode === "result") q.set("job", resultJob);
@@ -194,6 +243,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
         signal: controller.signal, headers: { "X-FoldPDF-Token": BOOT.token },
       });
       if (!res.ok) throw new Error((await res.json()).error);
+      const found = JSON.parse(res.headers.get("X-Scan-Found") || "null");
       const dimensions = { width: Number(res.headers.get("X-Page-Width")), height: Number(res.headers.get("X-Page-Height")) };
       next = URL.createObjectURL(await res.blob());
       const decoded = new Image();
@@ -203,11 +253,16 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       url = next;
       image.src = url;
       size = dimensions;
+      const scanning = found && collectOperationOptions("scan");
+      $("batch-scan-status").textContent = found ? `第 ${page} 頁：${window.describeScan(found, scanning)}` : "";
+      sheet.classList.toggle("with-lines", Boolean(found && scanning.straighten && scanning.angle !== null));
       message.classList.add("hidden");
       sheet.classList.remove("hidden");
       controls();
       paint();
-      viewport.scrollTo(0, 0);
+      viewport.scrollTo(0, wantedTop ?? (fromBelow ? viewport.scrollHeight : 0));
+      wantedTop = null;
+      syncBar();
     } catch (err) {
       if (controller === request) message.textContent = err.message || "無法載入預覽";
     } finally {
@@ -254,14 +309,21 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     else { controls(); schedule(); }
   }
 
-  function go(n) {
+  function go(n, fromBelow = false, wait = 0) {
     if (!item?.page_count) return;
     n = Math.max(1, Math.min(item.page_count, Math.trunc(n) || page));
     $("batch-page").value = n;
     if (n === page) return;
     page = n;
     pages.set(item.id, n);
-    load();
+    if (!wait) {
+      wantedTop = null;
+      return load(fromBelow);
+    }
+    // Pages that are only passed while dragging are not drawn. Their numbers count along.
+    controls();
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => load(), wait);
   }
 
   function magnify(factor) {
@@ -270,6 +332,55 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     paint();
   }
 
+  // The wheel moves within an enlarged page first. At its edge it turns to the next one, as in the reader.
+  let turned = 0, pushed = 0, lastWheel = 0;
+  viewport.addEventListener("wheel", ev => {
+    if (!item?.page_count || !ev.deltaY) return;
+    if (ev.ctrlKey) {
+      ev.preventDefault();
+      if (size) magnify(ev.deltaY < 0 ? 1.25 : 0.8);
+      return;
+    }
+    if (ev.shiftKey) return;
+    const down = ev.deltaY > 0, now = performance.now();
+    const room = down ? viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop : viewport.scrollTop;
+    if (size && room > 1) {
+      pushed = 0;
+      turned = now;  // Reaching the edge does not turn the page with the same push.
+      return;
+    }
+    ev.preventDefault();
+    if (now - lastWheel > 250 || (pushed > 0) !== down) pushed = 0;
+    lastWheel = now;
+    // One notch turns one page. A touchpad sends many small steps instead.
+    pushed += ev.deltaY * (ev.deltaMode === 1 ? 34 : ev.deltaMode === 2 ? 100 : 1);
+    if (Math.abs(pushed) < 60 || now - turned < 160) return;
+    pushed = 0;
+    turned = now;
+    go(page + (down ? 1 : -1), !down);
+  }, { passive: false });
+  // Arrow keys move within an enlarged page and turn to the next one at its edge. Other keys always turn pages.
+  document.addEventListener("keydown", ev => {
+    if (state.centerView !== "batch" || !item?.page_count || ev.defaultPrevented || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+    if (ev.target.closest?.("input:not([type=checkbox]), select, textarea, [contenteditable], dialog, [role=menu]") || document.querySelector("dialog[open]")) return;
+    const step = { ArrowUp: -1, ArrowDown: 1, PageUp: -1, PageDown: 1 }[ev.key];
+    const side = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+    if (side) {
+      if (viewport.scrollWidth <= viewport.clientWidth) return;
+      viewport.scrollLeft += side * 80;
+    } else if (ev.key === "Home" || ev.key === "End") go(ev.key === "Home" ? 1 : item.page_count);
+    else if (step) {
+      const room = step > 0 ? viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop : viewport.scrollTop;
+      if (ev.key.startsWith("Arrow") && size && room > 1) {
+        viewport.scrollTop += step * 80;
+        turned = performance.now();
+      } else if (!ev.repeat || performance.now() - turned > 160) {
+        turned = performance.now();
+        go(page + step, step < 0 && ev.key === "ArrowUp");
+      }
+    } else return;
+    ev.preventDefault();
+  });
   $("batch-prev").onclick = () => go(page - 1);
   $("batch-next").onclick = () => go(page + 1);
   $("batch-page").onchange = ev => go(Number(ev.target.value));
@@ -284,7 +395,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (mode !== "preview") return setMode("preview");
     schedule();
     clearTimeout(reloadTimer);
-    if (item && monoQuery() !== shownMono) reloadTimer = setTimeout(load, 120);
+    if (item && monoQuery() !== shownMono) reloadTimer = setTimeout(() => load(), 120);
   };
   $("drawer-batch").addEventListener("input", ev => {
     if (ev.target.closest(".batch-op-panel")) update();

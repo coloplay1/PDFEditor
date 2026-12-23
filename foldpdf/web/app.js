@@ -105,6 +105,7 @@
     "header-footer": "頁碼與頁首頁尾",
     compress: "壓縮最佳化",
     mono: "轉灰階／黑白",
+    scan: "掃描檔修正",
     "to-images": "轉存為圖片",
     security: "保護與解密",
     settings: "設定與右鍵整合",
@@ -175,7 +176,8 @@
     orgZoom: Math.max(60, Math.min(200, Number(localStorage.getItem("foldpdf.orgZoom")) || 100)),
     splitOpen: false,
     splitTabId: "",
-    splitPair: null,
+    splitPairs: [],  // Every split in the tab bar: { left, right } with "" for an empty side
+    splitPair: null,  // The one on the screen, or the last one that was
     splitFocusedSide: "left",
     splitChildState: null,
     rightTools: "",
@@ -596,6 +598,7 @@
     workspace.savePrefs({ rightOpen: state.rightOpen });
     applyRightPaneWidth();
     if (state.activeDrawer === "watermark" && !open) resetWatermarkForm();
+    syncScanPreviews();
     if (state.centerView === "reader") {
       setTimeout(() => renderMainPreview(false, { scrollToCurrent: true }), 220);
     }
@@ -615,7 +618,7 @@
 
   // Tools that read or change one document. Merge, batch, compare and settings always belong to the main window.
   const DOCUMENT_TOOLS = new Set(["annotate", "history", "forms", "redact", "ocr", "split", "crop-resize", "watermark",
-    "header-footer", "compress", "mono", "to-images", "security"]);
+    "header-footer", "compress", "mono", "scan", "to-images", "security"]);
 
   // Tools without settings of their own. They work on the page itself, so they start as soon as it is on screen.
   const START_TOOLS = {
@@ -663,6 +666,7 @@
     showDrawer(drawerName);
   }
 
+  let movingTools = false;
   function openRightTools(drawerName, { render = true } = {}) {
     const child = getSplitChild();
     if (!hasRightDocument() || !child) return;
@@ -671,6 +675,7 @@
     state.rightTools = drawerName;
     syncRightTools();
     child.showTools(drawerName, state.rightRailWidth + 21, render);
+    syncScanPreviews();
     if (render) refreshLeftPreview();
   }
 
@@ -679,6 +684,7 @@
     state.rightTools = "";
     syncRightTools();
     getSplitChild()?.showTools?.(null, 0, render);
+    syncScanPreviews();
     if (render) refreshLeftPreview();
   }
 
@@ -707,6 +713,7 @@
 
   // An open tool follows the pane in use. Both panels cover the same area, so no page moves.
   function handOverTools(side) {
+    movingTools = true;
     if (side === "left" && state.rightTools) {
       const name = state.rightTools;
       closeRightTools({ render: false });
@@ -714,6 +721,18 @@
     } else if (side === "right" && state.rightOpen && DOCUMENT_TOOLS.has(state.activeDrawer) && isRightPaneActive()) {
       openRightTools(state.activeDrawer, { render: false });
     }
+    movingTools = false;
+    syncScanPreviews();
+  }
+
+  // The tool on screen, whichever document it is for.
+  const toolInUse = () => (state.rightTools || state.activeDrawer) || "";
+
+  // Each side keeps showing what was chosen for it while the tool is used on the other side.
+  function syncScanPreviews() {
+    if (movingTools) return;
+    scanFix?.sync();
+    if (!IS_SPLIT_PANE) getSplitChild()?.syncScanPreview?.();
   }
 
   function showDrawer(drawerName, { render = true } = {}) {
@@ -749,6 +768,8 @@
     } else if (drawerName === "batch") {
       batchCenter?.onOpened();
     }
+    if (drawerName === "scan") scanFix?.opened();
+    syncScanPreviews();
     if (Editor && drawerName) {
       Editor.onDrawerOpened(drawerName);
     }
@@ -778,9 +799,13 @@
     $("btn-drawer-target").title = chosen ? "在畫面上顯示這份文件，再使用工具" : "";
   }
 
-  function openMonoBatch() {
+  function openBatchFor(operation, options = null) {
     openRightDrawer("batch");
-    batchCenter?.enable("mono");
+    batchCenter?.enable(operation, options);
+  }
+
+  function openMonoBatch() {
+    openBatchFor("mono");
   }
 
   function isCloseConfirmDisabled() {
@@ -799,8 +824,9 @@
     if (!IS_SPLIT_PANE && state.splitOpen && tabId === state.splitTabId) {
       pullSplitDraftToParent();
     }
-    const pending = Editor?.pending(tabId).total || 0;
-    if (isCloseConfirmDisabled() && !pending && !tab.dirty) {
+    const unapplied = hasUnapplied(tabId), pending = Editor?.pending(tabId).total || 0;
+    const changed = Boolean(tab.dirty || pending || unapplied);
+    if (isCloseConfirmDisabled() && !changed) {
       closeDocTab(tabId, tab.revision, { keepSplit });
       return;
     }
@@ -811,16 +837,17 @@
     const dirtyWarn = $("close-tab-dirty-warn");
     const saveCloseBtn = $("btn-close-tab-save-and-close");
     if (dirtyWarn) {
-      dirtyWarn.textContent = pending ? `有 ${pending} 項未儲存的編輯，直接關閉會遺失變更。` : "此文件尚未儲存，直接關閉會遺失變更。";
-      dirtyWarn.classList.toggle("hidden", !tab.dirty && !pending);
+      dirtyWarn.textContent = pending ? `有 ${pending} 項未儲存的編輯，直接關閉會遺失變更。` : unapplied
+        ? "掃描檔修正尚未儲存，直接關閉會遺失。選擇儲存時會先套用修正。" : "此文件尚未儲存，直接關閉會遺失變更。";
+      dirtyWarn.classList.toggle("hidden", !changed);
     }
-    if (saveCloseBtn) saveCloseBtn.classList.toggle("hidden", !tab.dirty && !pending);
+    if (saveCloseBtn) saveCloseBtn.classList.toggle("hidden", !changed);
     const dontAsk = $("chk-close-dont-ask");
     if (dontAsk) {
       dontAsk.checked = false;
       dontAsk.closest("label").classList.toggle("hidden", isCloseConfirmDisabled());
     }
-    $("btn-close-tab-confirm").textContent = pending || tab.dirty ? "不儲存並關閉" : "確認關閉";
+    $("btn-close-tab-confirm").textContent = changed ? "不儲存並關閉" : "確認關閉";
     $("close-tab-confirm-modal").classList.remove("hidden");
   }
 
@@ -1024,16 +1051,19 @@
       ev.preventDefault();
       Editor.finishInline();
       const tabInfo = (state.tabs || []).find(t => t.tab_id === id);
-      const inSplit = !IS_SPLIT_PANE && state.splitOpen && (id === state.activeTabId || id === state.splitTabId);
+      const pair = splitGroups().find((p) => p.left === id || p.right === id);
       const items = [];
-      if (inSplit) {
-        items.push(
+      if (pair) {
+        if (isLivePair(pair)) items.push(
           { ico: "⇄", label: "左右互換分割畫面", disabled: !state.splitTabId || !state.doc.has_document, action: () => swapSplitPanes() },
-          { ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => closeSplitView() },
         );
+        items.push({ ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => dissolvePair(pair) });
       } else {
         items.push(
-          { ico: "◫", label: "加入分割檢視（右側並排）", disabled: id === state.activeTabId || !tabInfo?.page_count, action: () => openSplitView(id, "right") },
+          { ico: "◫", label: state.splitOpen ? "放到目前分割的右側" : "與目前文件並排（放在右側）",
+            disabled: (!state.splitOpen && (id === state.activeTabId || !state.doc.has_document)) || !tabInfo?.page_count,
+            action: () => (state.splitOpen ? handleSplitDropTab("right", id) : openSplitView(id, "right")) },
+          { ico: "＋", label: "用這份文件開新的分割", disabled: !tabInfo?.page_count, action: () => startSplit(id) },
         );
       }
       items.push(
@@ -1124,16 +1154,15 @@
 
   // Tabs in the order of the tab strip. A split pair counts as one entry with two documents.
   function tabGroups() {
-    const pair = getActiveSplitPairIds();
-    const members = pair ? [pair.left, pair.right].filter(Boolean) : [];
+    const pairs = splitGroups();
     const byId = new Map(state.tabs.map((tab) => [tab.tab_id, tab]));
-    const groups = [];
-    let placed = false;
+    const groups = [], placed = new Set();
     for (const tab of state.tabs) {
-      if (!members.includes(tab.tab_id)) groups.push([tab]);
-      else if (!placed) {
-        placed = true;
-        groups.push(members.map((id) => byId.get(id)));
+      const pair = pairs.find((p) => p.left === tab.tab_id || p.right === tab.tab_id);
+      if (!pair) groups.push([tab]);
+      else if (!placed.has(pair)) {
+        placed.add(pair);
+        groups.push([pair.left, pair.right].map((id) => byId.get(id)).filter(Boolean));
       }
     }
     return groups;
@@ -1163,7 +1192,7 @@
       button.lastChild.textContent = (dirty ? "未儲存 · " : "") + tab.page_count + " 頁";
       button.onclick = () => {
         $("tab-search").close();
-        if (tab.active && !splitPairSide(tab.tab_id) && !state.splitOpen && ["reader", "organize"].includes(state.centerView)) layoutTabs();
+        if (tab.active && !waitingPair(tab.tab_id) && !state.splitOpen && ["reader", "organize"].includes(state.centerView)) layoutTabs();
         else switchDocTab(tab.tab_id);
       };
       box.appendChild(button);
@@ -1240,24 +1269,42 @@
     });
   }
 
-  function getActiveSplitPairIds() {
-    if (IS_SPLIT_PANE) return null;
-    const validIds = new Set((state.tabs || []).map((t) => t.tab_id));
+  // Every split in the tab bar. The one on the screen follows what is shown, and a document belongs to one split only.
+  function splitGroups() {
+    if (IS_SPLIT_PANE) return [];
+    const valid = new Set((state.tabs || []).map((t) => t.tab_id));
     if (state.splitOpen) {
-      const leftId = state.doc.has_document && validIds.has(state.activeTabId) ? state.activeTabId : "";
-      const rightId = state.splitTabId && validIds.has(state.splitTabId) && state.splitTabId !== leftId ? state.splitTabId : "";
-      if (leftId && rightId) state.splitPair = { left: leftId, right: rightId };
-      return { left: leftId, right: rightId, live: true };
-    }
-    if (state.splitPair) {
-      const { left, right } = state.splitPair;
-      // An empty side is kept as well, so the split waits unchanged until something is put into it.
-      if ([left, right].every((id) => !id || validIds.has(id)) && (left !== right || !left)) {
-        return { left, right, live: false };
+      const left = state.doc.has_document && valid.has(state.activeTabId) ? state.activeTabId : "";
+      const right = valid.has(state.splitTabId) && state.splitTabId !== left ? state.splitTabId : "";
+      if (!state.splitPairs.includes(state.splitPair)) state.splitPairs.push(state.splitPair = {});
+      Object.assign(state.splitPair, { left, right });
+      for (const pair of state.splitPairs) {
+        if (pair === state.splitPair) continue;
+        const taken = ["left", "right"].filter((side) => pair[side] && [left, right].includes(pair[side]));
+        for (const side of taken) pair[side] = "";
+        if (taken.length && !pair.left && !pair.right) forgetPair(pair);
       }
-      state.splitPair = null;
     }
-    return null;
+    // An empty side is kept as well, so a split waits unchanged until something is put into it.
+    // Without one of its documents a split that is not on the screen ends, and the other document gets its own tab.
+    for (const pair of [...state.splitPairs]) {
+      if (!isLivePair(pair) && [pair.left, pair.right].some((id) => id && !valid.has(id))) forgetPair(pair);
+    }
+    return [...state.splitPairs];
+  }
+
+  function isLivePair(pair) {
+    return Boolean(state.splitOpen && pair && pair === state.splitPair);
+  }
+
+  function forgetPair(pair) {
+    state.splitPairs = state.splitPairs.filter((p) => p !== pair);
+    if (state.splitPair === pair) state.splitPair = null;
+  }
+
+  // The split that is waiting in the tab bar with this document
+  function waitingPair(tabId) {
+    return (tabId && splitGroups().find((p) => !isLivePair(p) && (p.left === tabId || p.right === tabId))) || null;
   }
 
   function renderDocTabs() {
@@ -1268,11 +1315,11 @@
     strip.innerHTML = "";
     const inDocView = state.centerView === "reader" || state.centerView === "organize";
     const tabsById = new Map((state.tabs || []).map((t) => [t.tab_id, t]));
-    const pair = getActiveSplitPairIds();
+    const pairs = splitGroups();
     // Nothing can bring the split back any more, so its hidden right document must not stay in memory.
-    if (!IS_SPLIT_PANE && !pair && $("split-pane-host").classList.contains("is-parked")) unloadSplitPane();
+    if (!IS_SPLIT_PANE && !state.splitPair && $("split-pane-host").classList.contains("is-parked")) unloadSplitPane();
 
-    const makeSplitHalf = (tab, side, groupActive) => {
+    const makeSplitHalf = (pair, tab, side, groupActive) => {
       const el = document.createElement("div");
       const isFocused = Boolean(groupActive && state.splitFocusedSide === side);
       const isPlaceholder = !tab;
@@ -1282,8 +1329,8 @@
         el.dataset.tabId = tab.tab_id;
         bindDocTab(el, tab.tab_id, strip);
         el.title = `${tab.doc_name}（${tab.page_count} 頁）· ${side === "left" ? "左側分割" : "右側分割"}`;
-        const isDirty = tab.dirty || Editor?.pending(tab.tab_id).total ||
-          (side === "right" && state.splitOpen && state.splitTabId === tab.tab_id && (state.splitChildState?.dirty || state.splitChildState?.pending));
+        const isDirty = tab.dirty || hasUnapplied(tab.tab_id) || Editor?.pending(tab.tab_id).total ||
+          (side === "right" && isLivePair(pair) && state.splitTabId === tab.tab_id && (state.splitChildState?.dirty || state.splitChildState?.pending));
         el.innerHTML = `
           <span class="dirty-dot ${isDirty ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
           <span class="doc-tab-title">${escapeHtml(tab.doc_name)}</span>
@@ -1291,12 +1338,10 @@
         `;
         el.addEventListener("click", async (ev) => {
           if (ev.target.classList.contains("tab-close")) return;
-          if (state.splitOpen) {
+          if (isLivePair(pair)) {
             if (!showsBothSplitDocuments()) setCenterView("reader");
             setSplitFocus(side);
-          } else if (pair) {
-            await restoreSplitPair(side);
-          }
+          } else await restoreSplitPair(side, pair);
         });
         el.querySelector(".tab-close").addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -1311,7 +1356,7 @@
         `;
         el.addEventListener("click", (ev) => {
           if (ev.target.classList.contains("tab-close")) return;
-          if (!state.splitOpen) return restoreSplitPair(side);
+          if (!isLivePair(pair)) return restoreSplitPair(side, pair);
           // From Home and other pages a tab first brings its view back. Only there does it ask for a file.
           const away = !showsBothSplitDocuments();
           if (away) setCenterView("reader");
@@ -1322,37 +1367,33 @@
         });
         el.querySelector(".tab-close").addEventListener("click", (ev) => {
           ev.stopPropagation();
-          if (state.splitOpen) return closeSplitView();
-          state.splitPair = null;
-          renderDocTabs();
+          dissolvePair(pair);
         });
       }
       return el;
     };
 
-    const appendSplitGroup = () => {
-      if (!pair) return;
+    const appendSplitGroup = (pair) => {
       const leftTab = pair.left ? tabsById.get(pair.left) || null : null;
       const rightTab = pair.right ? tabsById.get(pair.right) || null : null;
-      const groupActive = Boolean(pair.live && inDocView);
+      const groupActive = Boolean(isLivePair(pair) && inDocView);
       const group = document.createElement("div");
       group.className = "doc-tab-split-group" + (groupActive ? " active" : "");
       group.dataset.splitPair = `${pair.left || ""}|${pair.right || ""}`;
       const sep = document.createElement("span");
       sep.className = "split-tab-sep";
-      group.appendChild(makeSplitHalf(leftTab, "left", groupActive));
+      group.appendChild(makeSplitHalf(pair, leftTab, "left", groupActive));
       group.appendChild(sep);
-      group.appendChild(makeSplitHalf(rightTab, "right", groupActive));
+      group.appendChild(makeSplitHalf(pair, rightTab, "right", groupActive));
       strip.appendChild(group);
     };
 
-    let splitRendered = false;
+    const rendered = new Set();
     (state.tabs || []).forEach((tab) => {
-      if (pair && ((pair.left && tab.tab_id === pair.left) || (pair.right && tab.tab_id === pair.right))) {
-        if (!splitRendered) {
-          appendSplitGroup();
-          splitRendered = true;
-        }
+      const pair = pairs.find((p) => p.left === tab.tab_id || p.right === tab.tab_id);
+      if (pair) {
+        if (!rendered.has(pair)) appendSplitGroup(pair);
+        rendered.add(pair);
         return;
       }
       const el = document.createElement("div");
@@ -1363,7 +1404,7 @@
       el.setAttribute("role", "tab");
       el.title = `${tab.doc_name}（${tab.page_count} 頁）`;
       el.innerHTML = `
-        <span class="dirty-dot ${tab.dirty || Editor?.pending(tab.tab_id).total ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
+        <span class="dirty-dot ${tab.dirty || hasUnapplied(tab.tab_id) || Editor?.pending(tab.tab_id).total ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
         <span class="doc-tab-title">${escapeHtml(tab.doc_name)}</span>
         <button class="tab-close" type="button" title="關閉此分頁">✕</button>
       `;
@@ -1378,9 +1419,7 @@
       });
       strip.appendChild(el);
     });
-    if (pair && !splitRendered) {
-      appendSplitGroup();
-    }
+    pairs.filter((pair) => !rendered.has(pair)).forEach(appendSplitGroup);
 
     layoutTabs(before !== strip.querySelector(".active")?.dataset.tabId, previousLeft);
     syncDrawerTarget();
@@ -1391,25 +1430,42 @@
     }
   }
 
-  async function restoreSplitPair(focusSide = "left") {
-    if (IS_SPLIT_PANE || !state.splitPair) return;
-    const { left, right } = state.splitPair;
+  async function restoreSplitPair(focusSide = "left", pair = state.splitPair) {
+    if (IS_SPLIT_PANE || !pair) return;
+    if (isLivePair(pair)) {
+      if (!showsBothSplitDocuments()) setCenterView("reader");
+      return setSplitFocus(focusSide);
+    }
+    // Another split stays in the tab bar. Its sides are read before anything changes on the screen.
+    if (state.splitOpen) closeSplitView({ preservePair: true, stayInReader: true, skipRender: true });
+    const { left, right } = pair;
     if (!left) await emptyLeftSide();
     else if (left !== state.activeTabId) await switchDocTab(left, { fromSplitDrop: true });
-    openSplitView(right, focusSide);
+    openSplitView(right, focusSide, pair);
   }
 
-  // Which half of a remembered, currently closed split shows this tab
-  function splitPairSide(tabId) {
-    if (IS_SPLIT_PANE || state.splitOpen) return "";
-    const pair = getActiveSplitPairIds();
-    return pair ? Object.keys(pair).find((side) => tabId && pair[side] === tabId) || "" : "";
+  function dissolvePair(pair) {
+    if (isLivePair(pair)) return closeSplitView();
+    forgetPair(pair);
+    renderDocTabs();
+  }
+
+  // A further split with this document on the left, or an empty one. The split on the screen stays in the tab bar.
+  async function startSplit(tabId = "") {
+    try {
+      if (state.splitOpen) closeSplitView({ preservePair: true, stayInReader: true, skipRender: true });
+      if (!tabId) await emptyLeftSide();
+      else if (tabId !== state.activeTabId || !state.doc.has_document) await switchDocTab(tabId, { fromSplitDrop: true });
+      openSplitView("", tabId ? "right" : "left");
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   // Paired documents always come back together, whichever way they are reached.
   async function restoreActivePair() {
-    const side = splitPairSide(state.activeTabId);
-    if (side) await restoreSplitPair(side);
+    const pair = state.splitOpen ? null : waitingPair(state.activeTabId);
+    if (pair) await restoreSplitPair(pair.left === state.activeTabId ? "left" : "right", pair);
   }
 
   // solo shows one document without its split partner, for jobs that work through the tabs one by one.
@@ -1422,7 +1478,8 @@
   }
 
   async function runTabSwitch(tabId, { fromSwap = false, fromSplitDrop = false, solo = false } = {}) {
-    if (!fromSwap && !fromSplitDrop && !solo && splitPairSide(tabId)) return restoreSplitPair(splitPairSide(tabId));
+    const waiting = !fromSwap && !fromSplitDrop && !solo && waitingPair(tabId);
+    if (waiting) return restoreSplitPair(waiting.left === tabId ? "left" : "right", waiting);
     if (!fromSwap && !fromSplitDrop && !IS_SPLIT_PANE && state.splitOpen) {
       if (tabId && tabId === state.splitTabId) {
         if (!showsBothSplitDocuments()) setCenterView("reader");
@@ -1461,7 +1518,6 @@
       const res = await apiPost("/api/tabs/close", {
         tab_id: tabId, clean_revision: cleanRevision, keep_slot: side === "left",
       });
-      state.splitPair = null;
       if (side === "right") {
         closeRightTools();
         state.splitTabId = "";
@@ -1491,9 +1547,8 @@
     const closingRightSplit = !IS_SPLIT_PANE && state.splitOpen && tabId && tabId === state.splitTabId;
     const closingLeftSplit = !IS_SPLIT_PANE && state.splitOpen && tabId && tabId === state.activeTabId;
     const savedRightTabId = closingLeftSplit ? state.splitTabId : "";
-    if (!IS_SPLIT_PANE && state.splitPair && (state.splitPair.left === tabId || state.splitPair.right === tabId)) {
-      state.splitPair = null;
-    }
+    const waiting = waitingPair(tabId);
+    if (waiting) forgetPair(waiting);
     if (closingRightSplit || closingLeftSplit) {
       closeSplitView({ stayInReader: true });
     }
@@ -1720,7 +1775,7 @@
 
   function syncEditControls() {
     const history = Editor?.historyState();
-    const pending = Editor?.pending().total || 0;
+    const pending = Editor?.pending().total || 0, unapplied = Boolean(scanFix?.unapplied());
     $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
     $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
     $("banner-btn-undo").disabled = $("btn-undo").disabled;
@@ -1731,10 +1786,10 @@
     $("btn-history").disabled = !state.doc.has_document;
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
-      pending || state.doc.dirty ? "尚未儲存" : state.doc.untitled ? "空白文件" : "已儲存";
-    $("status-save").classList.toggle("unsaved", !!pending || state.doc.dirty);
+      pending || unapplied || state.doc.dirty ? "尚未儲存" : state.doc.untitled ? "空白文件" : "已儲存";
+    $("status-save").classList.toggle("unsaved", !!pending || unapplied || state.doc.dirty);
     const current = document.querySelector(`.doc-tab[data-tab-id="${state.activeTabId}"] .dirty-dot`);
-    if (current) current.classList.toggle("hidden", !pending && !state.doc.dirty);
+    if (current) current.classList.toggle("hidden", !pending && !unapplied && !state.doc.dirty);
     if (IS_SPLIT_PANE && splitPinnedTabId) {
       notifySplitParentState();
     } else if (state.splitOpen && state.splitFocusedSide === "right") {
@@ -2548,6 +2603,7 @@
     rememberPage(page);
     Editor?.updateTextHint();
 
+    scanFix?.sync();
     $("input-page-jump").value = String(page.page_number);
     $("status-page").textContent = "第 " + page.page_number + " / " + state.doc.page_count + " 頁";
     const mm = length => Math.round(length * 25.4 / 72);
@@ -2796,6 +2852,7 @@
       Anim.animateSheetUnfold(activeWrapEl);
     }
     renderWatermarkLivePreview();
+    scanFix?.sync();
   }
 
   function getTargetUids() {
@@ -2820,6 +2877,8 @@
 
   async function saveCurrentDocument(saveAs = false) {
     if (saving || !state.doc.has_document) return false;
+    // What is on screen is what gets saved.
+    if (scanFix?.unapplied() && !await scanFix.run()) return false;
     saving = true;
     const tabId = state.activeTabId;
     try {
@@ -2874,13 +2933,17 @@
 
   // Working through all tabs may leave the split. Returns a function that brings the same view back.
   function rememberTabView() {
-    const active = state.activeTabId, side = state.splitFocusedSide, split = state.splitOpen;
+    const active = state.activeTabId, side = state.splitFocusedSide, split = state.splitOpen && state.splitPair;
     return async () => {
-      if (split && state.splitOpen) return;
-      if (split && state.splitPair) await restoreSplitPair(side);
+      if (split && isLivePair(split)) return;
+      if (splitGroups().includes(split)) await restoreSplitPair(side, split);
       else if (state.activeTabId !== active && state.tabs.some((t) => t.tab_id === active)) await switchDocTab(active);
     };
   }
+
+  // Corrections that are on screen and not in the document yet.
+  const hasUnapplied = (tabId) => (hasRightDocument() && tabId === state.splitTabId
+    ? Boolean(state.splitChildState?.unapplied) : Boolean(scanFix?.unapplied(tabId)));
 
   function hasSplitChanges(tabId) {
     return Boolean(state.splitOpen && tabId === state.splitTabId && (state.splitChildState?.dirty || state.splitChildState?.pending));
@@ -4146,13 +4209,14 @@
 
   function notifySplitParentState() {
     if (!IS_SPLIT_PANE || !splitPinnedTabId) return;
-    const history = Editor?.historyState?.();
+    const history = Editor?.historyState?.(), unapplied = Boolean(scanFix?.unapplied());
     const pending = Editor?.pending?.().total || 0;
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const pageNum = curPage ? curPage.page_number : (state.doc.page_count > 0 ? 1 : 0);
     window.parent?.__foldpdfSplitHost?.onChildUpdate?.(splitPinnedTabId, {
       dirty: Boolean(state.doc.dirty),
-      pending,
+      pending: pending || Number(unapplied),
+      unapplied,
       tabs: state.tabs,
       hasDoc: Boolean(state.doc.has_document),
       blank: Boolean(state.doc.untitled && !state.doc.dirty && !pending && state.doc.page_count === 1),
@@ -4644,19 +4708,16 @@
 
   // Home offers an empty split.
   async function openBlankSplit() {
-    if (state.splitOpen) return setCenterView("reader");
-    if (getActiveSplitPairIds()) return restoreSplitPair("left");
-    try {
-      await emptyLeftSide();
-      openSplitView("", "left");
-    } catch (err) {
-      toast(err.message, "error");
-    }
+    // Once a split has both documents, this makes another one. A split with room is used first.
+    const open = splitGroups().find((p) => !p.left || !p.right);
+    if (open) return restoreSplitPair(open.left && !open.right ? "right" : "left", open);
+    await startSplit();
   }
 
-  function openSplitView(preferredTabId = "", focusSide = "") {
+  function openSplitView(preferredTabId = "", focusSide = "", pair = null) {
     if (IS_SPLIT_PANE) return;
     closeSplitViewMenu();
+    if (!state.splitOpen) state.splitPair = pair;
     state.splitOpen = true;
     if (state.centerView !== "reader") setCenterView("reader");
     const body = $("reader-split-body");
@@ -4697,7 +4758,8 @@
     closeRightTools({ render: false });
     pullSplitDraftToParent();
     clearSplitDropState();
-    state.splitPair = preservePair ? { left: state.doc.has_document ? state.activeTabId : "", right: state.splitTabId } : null;
+    splitGroups();
+    if (!preservePair) forgetPair(state.splitPair);
     const parked = preservePair && parkSplitPane();
     state.splitOpen = false;
     state.splitTabId = "";
@@ -4878,6 +4940,8 @@
   if (!IS_SPLIT_PANE) {
     window.__foldpdfSyncSplitDrafts = pullSplitDraftToParent;
     window.__foldpdfSplitHost = {
+      toolInUse,
+      toolsAreMoving: () => movingTools,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
@@ -4940,6 +5004,10 @@
       openMonoBatch() {
         setSplitFocus("left");
         openMonoBatch();
+      },
+      openBatchFor(operation, options) {
+        setSplitFocus("left");
+        openBatchFor(operation, options);
       },
       openMainDrawer(name) {
         setSplitFocus("left");
@@ -6399,6 +6467,10 @@
       state.splitSyncScroll = Boolean(ev.target.checked);
     });
     $("btn-split-close")?.addEventListener("click", () => closeSplitView());
+    $("btn-split-new")?.addEventListener("click", () => {
+      closeSplitViewMenu();
+      startSplit();
+    });
 
     // Per-pane page controls act on their own side, whichever pane is focused.
     if (!IS_SPLIT_PANE) {
@@ -7813,6 +7885,14 @@
     });
   }
   const reader = window.createReaderTools({ state, Editor, apiGet, apiPost, toast, setCenterView, setActivePageIndicator });
+  const scanFix = window.createScanFix
+    ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
+      applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
+      onUnapplied: () => { syncEditControls(); if (!IS_SPLIT_PANE) renderDocTabs(); },
+      tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId),
+      toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
+      toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
+    : null;
   const batchCenter = window.createBatchCenter
     ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer })
     : null;
@@ -7820,7 +7900,7 @@
   batchCenter?.init();
   const workspace = window.createWorkspace({
     state, Editor, prefs, apiPost, toast, openRecent, applyDocState, filterToolRail,
-    saveCurrentDocument, switchDocTab, saveTab, rememberTabView, hasSplitChanges,
+    saveCurrentDocument, switchDocTab, saveTab, rememberTabView, hasSplitChanges, hasUnapplied,
     isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({
@@ -7873,6 +7953,7 @@
       setMode(mode, placement) {
         Editor?.mirrorMode?.(mode || "", placement);
       },
+      syncScanPreview: () => scanFix?.sync(),
       showTools(name, width, render) {
         document.body.classList.toggle("has-pane-tools", Boolean(name));
         showDrawer(name, { render });

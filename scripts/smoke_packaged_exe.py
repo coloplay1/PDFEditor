@@ -78,7 +78,7 @@ def main() -> int:
 
     # Verify brand SVG, favicon, animations & Phase 2/3 editor script
     for asset in ("/brand/Logo.svg", "/favicon.ico", "/brand-tokens.css", "/animations.js", "/editor_tools.js",
-                  "/workspace.js", "/file_menu.js", "/batch_preview.js", "/batch_center.js", "/app.js"):
+                  "/workspace.js", "/file_menu.js", "/scan_fix.js", "/batch_preview.js", "/batch_center.js", "/app.js"):
         with urllib.request.urlopen(f"{base}{asset}", timeout=5) as resp:
             if resp.status != 200 or len(resp.read()) == 0:
                 print(f"ERROR: failed to serve {asset}", file=sys.stderr)
@@ -175,6 +175,15 @@ def main() -> int:
                 assert result["summary"]["pages"] == 4
                 assert result["summary"]["drawn_pages"] == (4 if mode == "bw" else 0)
     print("Packaged grayscale and black-and-white conversion verified.")
+
+    for path, body in (("tools/scan_fix", {"straighten": True, "clean": "normal", "angle": 1.5}), ("doc/undo", {})):
+        req = urllib.request.Request(f"{base}/api/{path}", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "X-FoldPDF-Token": token})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            result = json.load(resp)
+        if path == "tools/scan_fix":
+            assert result["summary"]["straightened"] == 4
+    print("Packaged scan correction verified.")
 
     # Exercise lazy model loading and the embedded character dictionary too.
     from PIL import Image, ImageDraw, ImageFont

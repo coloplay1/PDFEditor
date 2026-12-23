@@ -41,6 +41,37 @@ def _register_tc_font() -> str:
     return name
 
 
+def _make_sample_scan_pdf(path: Path) -> None:
+    """A page as a scanner would deliver it: turned a little and with specks."""
+    import random
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    font_path = str(Path(__file__).resolve().parents[1] / "foldpdf/assets/fonts/NotoSansTC-Regular.ttf")
+    big, small = ImageFont.truetype(font_path, 44), ImageFont.truetype(font_path, 28)
+    image = Image.new("L", (1654, 2339), 249)
+    draw = ImageDraw.Draw(image)
+    draw.text((600, 170), "設備檢查紀錄表", font=big, fill=25)
+    columns, rows = (170, 480, 820, 1150, 1490), 24
+    for row in range(rows + 1):
+        draw.line((columns[0], 300 + row * 68, columns[-1], 300 + row * 68), fill=50, width=3)
+    for x in columns:
+        draw.line((x, 300, x, 300 + rows * 68), fill=50, width=3)
+    for row in range(rows):
+        cells = ("項目", "檢查內容", "數值", "結果") if not row else (f"範例 {row:02d}", "外觀與接點", f"{20 + row * 0.7:.1f}", "正常")
+        for x, text in zip(columns, cells):
+            draw.text((x + 18, 312 + row * 68), text, font=small, fill=30)
+    image = image.rotate(-2.3, Image.Resampling.BICUBIC, fillcolor=249)
+    draw, spots = ImageDraw.Draw(image), random.Random(7)
+    for _ in range(130):
+        x, y = spots.randrange(60, 1590), spots.randrange(60, 2280)
+        draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=30)
+    draw.rectangle((0, 0, 26, 2339), fill=22)
+    color = image.convert("RGB")
+    color.putdata([(v, round(v * 0.96), round(v * 0.82)) for v in image.getdata()])
+    color.save(path, resolution=200)
+
+
 def _make_sample_quotation_pdf(path: Path, *, version_label: str = "v1.0", total_text: str = "NT$ 128,000", extra_line: str = "") -> None:
     font = _register_tc_font()
     c = Canvas(str(path), pagesize=(595.28, 841.89))
@@ -545,6 +576,32 @@ def capture_all() -> list[Path]:
                         {"num": 2, "box": _box(page, "#mono-bw-options"), "pos": "left-center"},
                         {"num": 3, "box": _box(page, "#btn-run-mono"), "pos": "left-center"},
                         {"num": 4, "box": _box(page, "#btn-mono-batch"), "pos": "left-center"},
+                    ],
+                ))
+
+                # 11. A tilted scan with specks, drawn here like every other sample
+                scan = tmp_dir / "掃描的檢查紀錄.pdf"
+                _make_sample_scan_pdf(scan)
+                app.open_in_new_tab(scan)
+                page.goto(url)
+                expect(page.locator("#splash-overlay")).to_be_hidden(timeout=10000)
+                page.click('#tool-rail-list [data-open-drawer="scan"]')
+                page.click("#btn-fit-page")
+                page.locator("#scan-straighten").check()
+                page.locator("#scan-edges").check()
+                page.locator("#scan-white").check()
+                page.locator("#scan-clean").check()
+                expect(page.locator("#scan-status")).to_contain_text("清除", timeout=20000)
+                expect(page.locator(".scan-preview").first).to_be_visible()
+                page.wait_for_timeout(1000)
+                saved.append(_shoot(
+                    page,
+                    ASSETS_OUT / "11-scan.jpg",
+                    [
+                        {"num": 1, "box": _box(page, "#drawer-scan .sub-card >> nth=0"), "pos": "left-center"},
+                        {"num": 2, "box": _box(page, "#drawer-scan .sub-card >> nth=3"), "pos": "left-center"},
+                        {"num": 3, "box": _box(page, "#scan-status"), "pos": "left-center"},
+                        {"num": 4, "box": _box(page, "#btn-run-scan"), "pos": "left-center"},
                     ],
                 ))
 
