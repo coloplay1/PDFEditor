@@ -5538,9 +5538,12 @@ def test_home_split_starts_blank_and_sides_can_be_made_even(tmp_path):
             expect(loc("#split-left-total")).to_have_text("2")
             assert page.evaluate("() => FoldPDFEditor.pending().edits") == 1
 
-            # With a pair in place, Home returns to it instead of taking it apart.
+            # With a full pair in place, Home starts another split and leaves that pair as it is.
             page.click("#tab-home")
             page.click("#btn-home-split")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc(".doc-tab-split-group")).to_have_count(2)
+            loc(".doc-tab-split-group .split-half-left", has_text="single.pdf").click()
             expect(loc("#split-left-total")).to_have_text("2")
             expect(loc("#split-right-total")).to_have_text("3")
 
@@ -6883,6 +6886,117 @@ def test_replace_marks_cover_the_whole_word(tmp_path):
                 page.click("#btn-undo")
                 expect(loc(".source-edit")).to_have_count(0)
                 expect(loc(".find-hit")).to_have_count(3)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_several_splits_stay_side_by_side_in_the_tab_bar(tmp_path):
+    """A second split used to take the first one apart without a word."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        for name, count in (("e", 6), ("d", 5), ("c", 4), ("b", 3), ("a", 2)):
+            c = Canvas(str(tmp_path / f"{name}.pdf"))
+            for i in range(count):
+                c.drawString(50, 700, f"{name} {i}")
+                c.showPage()
+            c.save()
+            server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 860})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            expect(page.locator("#splash-overlay")).to_be_hidden()
+            loc = page.locator
+            groups = lambda: [[t.strip() for t in g.locator(".doc-tab-title").all_inner_texts()]
+                              for g in loc(".doc-tab-split-group").all()]
+            tab = lambda name: loc("#doc-tabs-strip .doc-tab", has_text=f"{name}.pdf")
+
+            def shows(left, right, *names):
+                expect(loc(".doc-tab-split-group.active .doc-tab-title")).to_have_text(list(names))
+                expect(loc("#split-left-total")).to_have_text(left)
+                expect(loc("#split-right-total")).to_have_text(right)
+
+            def menu(name, entry):
+                tab(name).click(button="right")
+                loc(".context-menu .ctx-item", has_text=entry).click()
+
+            menu("b", "與目前文件並排")
+            shows("2", "3", "a.pdf", "b.pdf")
+
+            # An unsaved edit in the right document has to survive while other splits are used.
+            right = page.frame_locator("#split-pane-frame")
+            page.click('#edit-rail [data-canvas-tool="rect"]')
+            box = right.locator(".preview-canvas-wrap").first.bounding_box()
+            page.mouse.move(box["x"] + 60, box["y"] + 60)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 160, box["y"] + 120, steps=4)
+            page.mouse.up()
+            page.click('#edit-rail [data-canvas-tool=""]')
+            edits = lambda: page.evaluate("document.getElementById('split-pane-frame').contentWindow.FoldPDFEditor.pending().edits")
+            assert edits() == 1
+
+            # A second one from a single tab, filled from the list on its empty side.
+            menu("c", "用這份文件開新的分割")
+            expect(loc("#split-empty-state")).to_be_visible()
+            loc("#split-right-tabs button", has_text="d.pdf").click()
+            shows("4", "5", "c.pdf", "d.pdf")
+            assert sorted(groups()) == [["a.pdf", "b.pdf"], ["c.pdf", "d.pdf"]]
+
+            # Either half brings its own split back, with the edit.
+            tab("b").click()
+            shows("2", "3", "a.pdf", "b.pdf")
+            expect(loc(".split-half-right.is-focused")).to_have_text("b.pdf\n✕", use_inner_text=True)
+            page.wait_for_function("document.getElementById('split-pane-frame').contentWindow.FoldPDFEditor?.pending().edits === 1")
+            tab("c").click()
+            shows("4", "5", "c.pdf", "d.pdf")
+            tab("e").click()
+            expect(loc(".doc-tab-split-group.active")).to_have_count(0)
+            expect(loc("#page-total-label")).to_have_text("6")
+            assert len(groups()) == 2
+            page.keyboard.press("Control+Tab")
+            expect(loc(".doc-tab-split-group.active")).to_have_count(1)
+
+            # A document belongs to one split. Taken into another one, it leaves an empty side behind.
+            tab("c").click()
+            tab("b").drag_to(loc("#reader-main-col"))
+            shows("3", "5", "b.pdf", "d.pdf")
+            assert ["a.pdf", "＋ 選擇右側…"] in groups() and len(groups()) == 2
+            assert page.evaluate("FoldPDFEditor.pending().edits") == 1
+
+            # Closing and undoing one split leaves the other alone.
+            loc(".doc-tab-split-group:not(.active) .is-placeholder .tab-close").click()
+            assert groups() == [["b.pdf", "d.pdf"]]
+            menu("a", "用這份文件開新的分割")
+            loc("#split-right-tabs button", has_text="e.pdf").click()
+            shows("2", "6", "a.pdf", "e.pdf")
+            menu("d", "解除分割")
+            assert groups() == [["a.pdf", "e.pdf"]]
+            shows("2", "6", "a.pdf", "e.pdf")
+
+            # Closing a document of a waiting split ends only that one.
+            menu("c", "用這份文件開新的分割")
+            loc("#split-right-tabs button", has_text="d.pdf").click()
+            shows("4", "5", "c.pdf", "d.pdf")
+            tab("e").locator(".tab-close").click()
+            if loc("#close-tab-confirm-modal").is_visible():
+                page.click("#btn-close-tab-confirm")
+            expect(tab("e")).to_have_count(0)
+            shows("4", "5", "c.pdf", "d.pdf")
+            assert groups() == [["c.pdf", "d.pdf"]]
+
+            # The split menu starts an empty one as well.
+            page.click("#btn-split-view")
+            page.click("#btn-split-new")
+            expect(loc("#split-left-empty")).to_be_visible()
+            expect(loc("#split-empty-state")).to_be_visible()
+            assert len(groups()) == 2 and ["c.pdf", "d.pdf"] in groups()
             assert not errors, errors
             browser.close()
     finally:
