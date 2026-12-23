@@ -75,10 +75,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **底部空白**：停在背景的右側分割（`.split-pane-host.is-parked`）保留原本高度，上方出現提示列時會超出中央區域 36 px，`scrollIntoView()` 便把整塊往上推。改為 `position: fixed`，不參與版面。
 - **重複開啟**：多開時檔案總管每個檔案各啟動一次程式並轉交給主視窗。原本只等 1 秒，逾時便在 20 秒內持續重送，主視窗每次都再開一次。現在 `try_forward_with_retry()` 每次轉交帶 `request_id`，`FoldPDFAppState.first_time()` 只處理一次，等待時間改為 5 秒。
 - **找不到頁面**：外部開檔會先切換伺服器的使用中分頁，視窗約 0.45 秒後才知道，期間要求的頁面會到錯的分頁找。`pageRenderUrl()` 與 `apiGet("/api/doc/page/…")` 現在一律註明分頁。
+- **組織頁面快捷鍵**：使用者要求。`organizeAction(ev)` 判斷按鍵並回傳動作，全選、旋轉、刪除直接觸發既有按鈕，因此按鈕停用時按鍵也無效。`selectRange()` 處理 Shift，`shiftSelected()` 以 `reorderPagesByDrop()` 移動並依序執行。分割時由 `forwardKeyToRightPane()` 轉給使用中的一側。測試為 `test_organize_view_works_from_the_keyboard`。
 - **切換按鈕**：掃描檔修正的角度與強度由系統選單改為 `.segmented`（單選按鈕），`scan_fix.js` 在群組元素上定義 `value`，讀寫方式與選單相同。其他工具的系統選單尚未調整。
 - **合併完成視窗**：依使用者建議移除「直接列印」，主要按鈕改為「繼續編輯」並與「另存合併 PDF」交換位置，開啟時焦點在主要按鈕。
 - **測試**：`test_a_slow_opening_is_not_repeated_after_the_tab_was_closed`、`test_opening_several_files_at_once_loads_every_page_from_its_own_tab`、`test_files_from_explorer_start_a_new_list_after_a_merge`、`test_merging_from_explorer_twice_with_a_split_open`、`test_a_new_merge_never_replaces_a_document_in_a_split`，均確認在修正前會失敗。
-- **驗證**：完整測試 266 項，Linux 與 Windows 建置各執行一次。
+- **驗證**：完整測試 267 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.1.0 多組分割與掃描檔修正
 

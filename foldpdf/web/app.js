@@ -2095,11 +2095,78 @@
     $("organize-grid").children[i]?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }
 
-  function selectCard(uid, additive = false) {
+  let rangeAnchor = null;  // Where a selection with Shift starts
+  function selectRange(uid) {
+    const at = (id) => state.doc.pages.findIndex((page) => page.uid === id);
+    if (at(rangeAnchor) < 0) rangeAnchor = state.currentUid;
+    const [from, to] = [at(rangeAnchor), at(uid)].sort((a, b) => a - b);
+    state.selectedUids.clear();
+    for (const page of state.doc.pages.slice(Math.max(0, from), to + 1)) state.selectedUids.add(page.uid);
+    syncGridSelection(uid);
+  }
+
+  // Keys of the organize view. The buttons do the work, so what they do not allow is not possible here either.
+  function organizeAction(ev) {
+    if (state.centerView !== "organize" || ev.isComposing) return null;
+    const el = ev.target;
+    if (el.isContentEditable || ["TEXTAREA", "SELECT"].includes(el.tagName) || (el.tagName === "INPUT" && el.type !== "checkbox") ||
+        el.closest?.("#right-pane, [role=menu], [role=separator], .zoom-control, #doc-tabs-strip")) return null;
+    const ctrl = ev.ctrlKey || ev.metaKey, arrow = /^Arrow/.test(ev.key), plain = !ctrl && !ev.altKey;
+    const press = (id) => () => { if (!ev.repeat) $(id).click(); };
+    if (ctrl && !ev.altKey && !ev.shiftKey) {
+      if (ev.key.toLowerCase() === "a") return press("org-select-all");
+      if (ev.key === "ArrowLeft") return press("org-rot-l");
+      if (ev.key === "ArrowRight") return press("org-rot-r");
+    }
+    if (ev.altKey && !ctrl && !ev.shiftKey && ["ArrowLeft", "ArrowRight"].includes(ev.key)) return () => shiftSelected(ev.key === "ArrowLeft" ? -1 : 1);
+    if (!plain) return null;
+    if (ev.key === "Delete" && !ev.shiftKey) return press("org-delete");
+    if (ev.key === "Escape" && state.selectedUids.size && state.activeDrawer !== "settings") return press("org-clear-select");
+    if (arrow || ev.key === "Home" || ev.key === "End") return () => walkCards(ev.key, ev.shiftKey);
+    const uid = el === document.body ? state.currentUid : el.closest?.(".org-card")?.dataset.uid;
+    if (uid && !ev.shiftKey && !el.closest?.(".org-view-btn")) {
+      if (ev.key === "Enter") return () => { if (!ev.repeat) scrollToPageUid(uid, { smooth: false }); };
+      if (ev.key === " " && el.tagName !== "INPUT") return () => { if (!ev.repeat) selectCard(uid, true, true); };
+    }
+    return null;
+  }
+
+  function walkCards(key, extend) {
+    const pages = state.doc.pages, cards = [...$("organize-grid").children];
+    const now = pages.findIndex((page) => page.uid === state.currentUid);
+    const columns = Math.max(1, cards.filter((card) => card.offsetTop === cards[0].offsetTop).length);
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[key];
+    let next = key === "Home" ? 0 : key === "End" ? pages.length - 1 : now + step;
+    if (now < 0 || (!state.selectedUids.size && step)) next = Math.max(0, now);  // The first press shows where one is
+    if (!pages[next]) return;
+    if (extend) selectRange(pages[next].uid);
+    else selectCard(pages[next].uid);
+    focusCard(pages[next].uid);
+    cards[next].querySelector(".org-thumb").focus({ preventScroll: true });
+  }
+
+  // One place earlier or later. Pages apart from each other come together, as when they are dragged.
+  let shifting = Promise.resolve();
+  function shiftSelected(step) {
+    const tab = state.activeTabId;
+    shifting = shifting.then(async () => {
+      if (tab !== state.activeTabId) return;
+      const spots = state.doc.pages.flatMap((page, i) => (state.selectedUids.has(page.uid) ? [i] : []));
+      if (!spots.length) return;
+      const index = step < 0 ? spots[0] - 1 : spots.at(-1) + 2;
+      if (index < 0 || index > state.doc.pages.length) return;
+      await reorderPagesByDrop([...state.selectedUids], index);
+      focusCard(state.doc.pages[step < 0 ? index : index - 1]?.uid);
+    });
+  }
+
+  // stay keeps the page as the current one when it is taken out of the selection
+  function selectCard(uid, additive = false, stay = false) {
+    rangeAnchor = uid;
     if (!additive) state.selectedUids.clear();
     if (additive && state.selectedUids.has(uid)) state.selectedUids.delete(uid);
     else state.selectedUids.add(uid);
-    syncGridSelection(state.selectedUids.has(uid) ? uid : lastSelection());
+    syncGridSelection(stay || state.selectedUids.has(uid) ? uid : lastSelection());
   }
 
   function orgRenderScale(pct) {
@@ -2162,7 +2229,7 @@
       const checked = state.selectedUids.has(page.uid) ? "checked" : "";
       card.dataset.uid = page.uid;
       card.innerHTML = `
-        <button class="org-thumb" type="button" title="點選此頁，雙擊直接檢視，Ctrl 加選，拖曳排序，或拖到另一份文件">
+        <button class="org-thumb" type="button" title="點選此頁，雙擊直接檢視，Ctrl 加選，Shift 選取一段，拖曳排序，或拖到另一份文件">
           <img draggable="false" loading="lazy" src="${pageRenderUrl(page.uid, thumbScale, page.rotation)}" alt="第 ${page.page_number} 頁" />
         </button>
         <div class="org-foot">
@@ -2178,7 +2245,8 @@
       });
       card.addEventListener("click", (ev) => {
         if (ev.target.closest("label, .org-view-btn")) return;
-        selectCard(page.uid, ev.ctrlKey || ev.metaKey);
+        if (ev.shiftKey) selectRange(page.uid);
+        else selectCard(page.uid, ev.ctrlKey || ev.metaKey);
       });
       card.querySelector(".org-thumb").addEventListener("dblclick", () => {
         scrollToPageUid(page.uid, { smooth: false });
@@ -4494,7 +4562,8 @@
 
   // Toolbar and tab clicks leave the keyboard in this window. Send reading and editing keys to the right document.
   function forwardKeyToRightPane(ev) {
-    if (!isRightPaneActive() || ev.isComposing || ev.altKey) return;
+    const organizing = Boolean(organizeAction(ev));
+    if (!isRightPaneActive() || ev.isComposing || (ev.altKey && !organizing)) return;
     if (document.querySelector("dialog[open], .modal-backdrop:not(.hidden), .file-popup:not([hidden])")) return;
     if (!$("loading-overlay").classList.contains("hidden")) return;
     const el = ev.target;
@@ -4506,7 +4575,7 @@
     const edit = ctrl && (["z", "y"].includes(key) || (key === "a" && !ev.shiftKey));
     const move = !ctrl && !ev.shiftKey && ["ArrowLeft", "ArrowRight", "PageUp", "PageDown"].includes(ev.key) &&
       !el.closest?.("#right-pane, [role=menu], .zoom-control");
-    if (!find && (typing || !(edit || move))) return;
+    if (!find && (typing || !(edit || move || organizing))) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
     const child = state.splitTabId && $("split-pane-frame").contentWindow;
@@ -7851,6 +7920,13 @@
         return;
       }
       if (reader.handleKey(ev) || files.handleKey(ev)) return;
+      // An open menu closes first.
+      const action = $("pdf-context-menu").classList.contains("hidden") && organizeAction(ev);
+      if (action) {
+        ev.preventDefault();
+        action();
+        return;
+      }
       if (ev.key === "F1") {
         ev.preventDefault();
         $("btn-help").click();

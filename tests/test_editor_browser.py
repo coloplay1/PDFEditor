@@ -7413,3 +7413,143 @@ def test_opening_several_files_at_once_loads_every_page_from_its_own_tab(tmp_pat
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_organize_view_works_from_the_keyboard(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name, count in (("left", 12), ("right", 4)):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(300, 400))
+        for number in range(count):
+            canvas.drawString(60, 300, f"{name} {number + 1}")
+            canvas.showPage()
+        canvas.save()
+        server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+    docs = {item.doc_name: item for item in server.app_state.tabs.values()}
+    left, other = docs["left.pdf"], docs["right.pdf"]
+    order = lambda doc: [page["page_index"] + 1 for page in doc.pages]
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 800})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            page.click("#btn-toggle-organize")
+            cards = loc("#organize-grid .org-card")
+            expect(cards).to_have_count(12)
+
+            def picked(where=loc):
+                return where("#organize-grid .org-card").evaluate_all(
+                    "cards => cards.flatMap((c, i) => c.classList.contains('selected') ? [i + 1] : [])")
+
+            # Selecting: everything, nothing, one page, and a run of pages by key and by mouse.
+            key("Control+a")
+            assert picked() == list(range(1, 13))
+            key("Delete")  # A document keeps at least one page, as with the button.
+            page.wait_for_timeout(300)
+            assert len(left.pages) == 12
+            key("Escape")
+            assert picked() == []
+            key("ArrowRight")
+            assert picked() == [1]
+            key("ArrowRight")
+            assert picked() == [2]
+            key("Shift+ArrowRight")
+            key("Shift+ArrowRight")
+            assert picked() == [2, 3, 4]
+            key("Shift+ArrowLeft")
+            assert picked() == [2, 3]
+            key("Home")
+            columns = cards.evaluate_all("c => c.filter(x => x.offsetTop === c[0].offsetTop).length")
+            key("ArrowDown")
+            assert picked() == [columns + 1]
+            key("ArrowUp")
+            key("Space")
+            assert picked() == []
+            key("Space")
+            assert picked() == [1]
+            cards.nth(1).locator(".org-thumb").click()
+            cards.nth(4).locator(".org-thumb").click(modifiers=["Shift"])
+            assert picked() == [2, 3, 4, 5]
+            # The keys still work with a check box in focus.
+            cards.nth(6).locator(".org-check").click()
+            assert picked() == [2, 3, 4, 5, 7]
+            key("Control+a")
+            assert len(picked()) == 12
+
+            # Moving, turning and deleting, each of which can be undone.
+            cards.nth(1).locator(".org-thumb").click()
+            key("Shift+ArrowRight")
+            key("Alt+ArrowLeft")
+            key("Alt+ArrowLeft")  # Already first
+            page.wait_for_timeout(700)
+            assert order(left)[:4] == [2, 3, 1, 4] and picked() == [1, 2]
+            key("Alt+ArrowRight")
+            key("Alt+ArrowRight")
+            page.wait_for_timeout(900)
+            assert order(left)[:5] == [1, 4, 2, 3, 5] and picked() == [3, 4]
+            key("Control+ArrowRight")
+            page.wait_for_timeout(500)
+            assert [p["rotation"] for p in left.pages[:5]] == [0, 0, 90, 90, 0]
+            key("Control+ArrowLeft")
+            page.wait_for_timeout(500)
+            assert not any(p["rotation"] for p in left.pages)
+            key("Delete")
+            expect(cards).to_have_count(10)
+            assert order(left)[:3] == [1, 4, 5]
+            key("Control+z")
+            expect(cards).to_have_count(12)
+
+            # Typing in a field is not a command.
+            cards.nth(0).locator(".org-thumb").click()
+            loc("#input-page-jump").focus()
+            key("Delete")
+            page.wait_for_timeout(300)
+            assert len(left.pages) == 12
+
+            # In a split the keys belong to the side in use.
+            page.click("#org-done")
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            page.click("#btn-toggle-organize")
+            expect(right.locator("#organize-grid .org-card")).to_have_count(4)
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            key("Control+a")
+            page.wait_for_timeout(200)
+            assert picked(right.locator) == [1, 2, 3, 4] and len(picked()) < 12
+            right.locator("#organize-grid .org-thumb").nth(0).click()
+            key("Alt+ArrowRight")
+            page.wait_for_timeout(700)
+            assert order(other) == [2, 1, 3, 4]
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            key("Alt+ArrowRight")
+            page.wait_for_timeout(700)
+            assert order(other) == [2, 3, 1, 4]
+            page.click("#btn-toggle-organize")
+            loc(".doc-tab-split-group.active .split-half-left").click()
+
+            # Enter opens the page, and the shortcuts are listed in the help.
+            page.click("#btn-toggle-organize")
+            cards.nth(2).locator(".org-thumb").click()
+            key("Enter")
+            expect(loc("#stage-reader")).to_be_visible()
+            expect(loc("#input-page-jump")).to_have_value("3")
+            key("F1")
+            expect(loc("#about-shortcuts-details")).to_contain_text("往前／往後移一頁")
+            if os.environ.get("FOLDPDF_SHOT"):
+                loc("#about-shortcuts-details").scroll_into_view_if_needed()
+                page.wait_for_timeout(300)
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "keys.png")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

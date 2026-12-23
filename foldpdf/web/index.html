@@ -610,14 +610,14 @@
                 <button type="button" class="btn-icon" id="org-zoom-in" title="放大縮圖" aria-label="放大縮圖">＋</button>
                 <button type="button" class="org-zoom-val" id="org-zoom-val" title="點此重設為 100%">100%</button>
               </div>
-              <button class="btn btn-secondary" id="org-select-all">全選</button>
-              <button class="btn btn-secondary" id="org-clear-select">取消選取</button>
-              <button class="btn btn-secondary" id="org-rot-l">↺ 左轉</button>
-              <button class="btn btn-secondary" id="org-rot-r">↻ 右轉</button>
+              <button class="btn btn-secondary" id="org-select-all" title="選取全部頁面（Ctrl+A）">全選</button>
+              <button class="btn btn-secondary" id="org-clear-select" title="取消選取（Esc）">取消選取</button>
+              <button class="btn btn-secondary" id="org-rot-l" title="左轉選取的頁面（Ctrl+←）">↺ 左轉</button>
+              <button class="btn btn-secondary" id="org-rot-r" title="右轉選取的頁面（Ctrl+→）">↻ 右轉</button>
               <button class="btn btn-secondary" id="org-insert-blank">＋ 空白頁</button>
               <button class="btn btn-secondary" id="org-insert-file">＋ 插入檔案</button>
               <button class="btn btn-secondary" id="org-extract">擷取至新分頁</button>
-              <button class="btn btn-secondary btn-danger-text" id="org-delete">刪除選取</button>
+              <button class="btn btn-secondary btn-danger-text" id="org-delete" title="刪除選取的頁面（Delete）">刪除選取</button>
               <button class="btn btn-primary" id="org-done">返回閱讀預覽</button>
             </div>
           </div>
@@ -2408,6 +2408,18 @@
           <div class="about-shortcut-row"><span>切換分頁</span><kbd>Ctrl+Tab</kbd></div>
           <div class="about-shortcut-row"><span>關閉分頁</span><kbd>Ctrl+W</kbd></div>
           <div class="about-shortcut-row"><span>重開分頁</span><kbd>Ctrl+Shift+T</kbd></div>
+        </div>
+        <div class="about-shortcut-group">
+          <h4>組織頁面</h4>
+          <div class="about-shortcut-row"><span>全選頁面</span><kbd>Ctrl+A</kbd></div>
+          <div class="about-shortcut-row"><span>取消選取</span><kbd>Esc</kbd></div>
+          <div class="about-shortcut-row"><span>移到其他頁</span><kbd>← → ↑ ↓</kbd></div>
+          <div class="about-shortcut-row"><span>選取連續多頁</span><kbd>Shift+方向鍵</kbd></div>
+          <div class="about-shortcut-row"><span>加選或取消一頁</span><kbd>空白鍵</kbd></div>
+          <div class="about-shortcut-row"><span>左轉／右轉</span><kbd>Ctrl+← →</kbd></div>
+          <div class="about-shortcut-row"><span>往前／往後移一頁</span><kbd>Alt+← →</kbd></div>
+          <div class="about-shortcut-row"><span>刪除選取的頁面</span><kbd>Delete</kbd></div>
+          <div class="about-shortcut-row"><span>檢視這一頁</span><kbd>Enter</kbd></div>
         </div>
         <div class="about-shortcut-group">
           <h4>編輯與工具</h4>

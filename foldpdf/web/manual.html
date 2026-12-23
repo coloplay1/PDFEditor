@@ -441,7 +441,7 @@
     /* Shortcut Grid */
     .shortcut-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 12px;
       margin: 12px 0 16px;
     }
@@ -572,7 +572,7 @@
         page-break-inside: avoid;
       }
       .legend-list { grid-template-columns: repeat(2, 1fr); }
-      .shortcut-grid { grid-template-columns: repeat(3, 1fr); }
+      .shortcut-grid { grid-template-columns: repeat(2, 1fr); }
       /* Headings stay with what follows, and steps are not cut in two. */
       h3 { break-after: avoid; page-break-after: avoid; }
       .steps { display: block; }
@@ -1075,6 +1075,17 @@
             <div class="shortcut-row"><span>關閉目前分頁</span><kbd>Ctrl+W</kbd></div>
             <div class="shortcut-row"><span>重開已關分頁</span><kbd>Ctrl+Shift+T</kbd></div>
             <div class="shortcut-row"><span>縮放頁面／字級</span><kbd>Ctrl+滾輪</kbd></div>
+          </div>
+          <div class="shortcut-box">
+            <h4>組織頁面</h4>
+            <div class="shortcut-row"><span>全選／取消選取</span><kbd>Ctrl+A / Esc</kbd></div>
+            <div class="shortcut-row"><span>移到其他頁</span><kbd>← → ↑ ↓</kbd></div>
+            <div class="shortcut-row"><span>選取連續多頁</span><kbd>Shift+方向鍵</kbd></div>
+            <div class="shortcut-row"><span>加選或取消一頁</span><kbd>空白鍵</kbd></div>
+            <div class="shortcut-row"><span>左轉／右轉</span><kbd>Ctrl+← / Ctrl+→</kbd></div>
+            <div class="shortcut-row"><span>往前／往後移一頁</span><kbd>Alt+← / Alt+→</kbd></div>
+            <div class="shortcut-row"><span>刪除選取的頁面</span><kbd>Delete</kbd></div>
+            <div class="shortcut-row"><span>檢視這一頁</span><kbd>Enter</kbd></div>
           </div>
           <div class="shortcut-box">
             <h4>編輯與說明</h4>
