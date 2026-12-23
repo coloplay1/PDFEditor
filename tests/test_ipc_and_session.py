@@ -341,3 +341,33 @@ def test_unlocked_tab_matches_only_unchanged_source(tmp_path, monkeypatch):
         assert app.open_external_file(str(first)) is None
     finally:
         app.close()
+
+
+def test_files_from_explorer_start_a_new_list_after_a_merge(tmp_path):
+    files = [_make_pdf(tmp_path / f"{name}.pdf") for name in "abcd"]
+    queue = MergeQueue(staging_dir=tmp_path / "queue")
+    names = lambda: [item["name"] for item in queue.items]
+    # Explorer starts the program once per file, so a list arrives in parts.
+    queue.add_paths(files[:1], from_external=True)
+    queue.add_paths(files[1:2], from_external=True)
+    with queue.borrow_files() as entries:
+        state = queue.mark_merged(entries)
+    assert state["merged"] and names() == ["a.pdf", "b.pdf"]  # Kept, to change the order
+    queue.add_paths(files[2:3], from_external=True)
+    state = queue.add_paths(files[3:], from_external=True)
+    assert names() == ["c.pdf", "d.pdf"] and state["batch"] == 1 and not state["merged"]
+
+    # The same files can be merged again, and a list in use is added to.
+    queue.mark_merged(queue.get_file_entries())
+    queue.add_paths(files[2:3], from_external=True)
+    assert names() == ["c.pdf"]
+    queue.mark_merged(queue.get_file_entries())
+    queue.reorder([queue.items[0]["id"]])
+    queue.add_paths(files[:1], from_external=True)
+    assert names() == ["c.pdf", "a.pdf"]
+
+    # Files that came in during a merge were not part of it.
+    entries = queue.get_file_entries()
+    queue.add_paths(files[1:2], from_external=True)
+    assert not queue.mark_merged(entries)["merged"]
+    queue.close()

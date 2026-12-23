@@ -194,6 +194,7 @@
     scrollSyncRaf: null,
     suppressScrollSyncUntil: 0,
     docFromMerge: false,
+    mergeResult: { tab: "", revision: -1 },
     pendingInsertIndex: null,
     mergeSortReverse: false,
     wmImageBase64: "",
@@ -3139,15 +3140,23 @@
   }
 
   function applyMergeQueue(qState) {
+    if ((qState.batch || 0) !== (state.mergeQueue.batch || 0)) {
+      // Another merge from Explorer. The document from the last one stays as it is, in its own tab.
+      state.docFromMerge = false;
+      resetMergeFilename();
+      closeMergeConfirmModal();
+    }
     state.mergeQueue = qState;
+    // Files that were merged already are not waiting for anything.
+    const waiting = qState.merged ? 0 : qState.count;
     const badge = $("merge-count-badge");
     badge.textContent = String(qState.count);
-    badge.classList.toggle("hidden", qState.count === 0);
+    badge.classList.toggle("hidden", waiting === 0);
 
     const callout = $("home-queue-callout");
     if (callout) {
-      callout.classList.toggle("hidden", qState.count === 0);
-      if (qState.count > 0) {
+      callout.classList.toggle("hidden", waiting === 0);
+      if (waiting > 0) {
         $("home-queue-title").textContent = `合併清單已有 ${qState.count} 個待合併檔案`;
         $("home-queue-desc").textContent = "可調整合併順序、增刪檔案，或按右側按鈕開始合併並預覽。";
       }
@@ -3277,13 +3286,17 @@
     if (modal) modal.classList.add("hidden");
   }
 
+  const showsMergeResult = () => Boolean(state.docFromMerge && state.doc.has_document && state.activeTabId === state.mergeResult.tab);
+
   async function runMergePreview({ isAuto = false } = {}) {
     if (!state.mergeQueue.count) return;
     if (state.autoMergeInFlight) return;
     state.autoMergeInFlight = true;
     const seqAtStart = state.mergeQueue.incoming_seq || 0;
     const itemsSnapshot = [...state.mergeQueue.items];
-    const openNewTab = Boolean(state.doc.has_document && !state.docFromMerge);
+    // Merging again replaces the result it is a new version of, never another document or later edits.
+    const openNewTab = Boolean(state.doc.has_document && !(showsMergeResult() && state.doc.dirty &&
+      state.doc.revision === state.mergeResult.revision && !Editor?.pending().total));
     setLoading(true, `正在合併 ${state.mergeQueue.count} 個檔案並載入預覽…`);
     let mergedRes = null;
     try {
@@ -3297,11 +3310,13 @@
       });
       mergedRes = res;
       state.lastAutoMergedSeq = Math.max(state.lastAutoMergedSeq, seqAtStart);
+      if (res.merge_queue) applyMergeQueue(res.merge_queue);
       state.docFromMerge = true;
       state.selectedUids.clear();
       state.currentUid = null;
       if (res.document) {
         applyDocState(res.document, { animateOpen: true, switchToReader: true });
+        state.mergeResult = { tab: state.activeTabId, revision: state.doc.revision };
         if (!state.leftOpen) {
           setLeftOpen(true);
         }
@@ -6935,7 +6950,7 @@
       $("merge-result-box").classList.add("hidden");
       closeMergeConfirmModal();
 
-      if (state.docFromMerge && state.doc.has_document) {
+      if (showsMergeResult()) {
         const desc = $("merge-clear-confirm-desc");
         if (desc) {
           desc.textContent = `右側合併清單已清空。目前畫面仍有合併後的預覽檔案「${state.doc.doc_name || "合併結果.pdf"}」，請問要繼續瀏覽、儲存或關閉此預覽檔？`;
@@ -7700,7 +7715,7 @@
       applyMergeQueue(qRes.merge_queue);
       resetMergeFilename();
       $("merge-result-box").classList.add("hidden");
-      if (state.docFromMerge && state.doc.has_document) {
+      if (showsMergeResult()) {
         if (Editor?.pending().total) {
           requestCloseDocTab(state.activeTabId);
           return;
@@ -7715,8 +7730,11 @@
       }
       toast("已取消此次合併。");
     });
-    $("btn-merge-modal-reorder").addEventListener("click", () => {
+    $("btn-merge-modal-reorder").addEventListener("click", async () => {
       closeMergeConfirmModal();
+      // The list is in use again, so files sent from Explorer meanwhile are added to it.
+      const res = await apiPost("/api/merge/reorder", { ordered_ids: state.mergeQueue.items.map((x) => x.id) });
+      applyMergeQueue(res.merge_queue);
       openMergePrepModal();
     });
     $("btn-merge-modal-preview").addEventListener("click", closeMergeConfirmModal);

@@ -5115,9 +5115,12 @@ body.is-split-pane.lower-tools dialog.modal-card { max-height: calc(100vh - var(
 /* The page panel of the document that is not in use */
 #left-pane.panel-idle { display: none; }
 
-/* Loaded but out of sight while another tab is shown */
+/* Loaded but out of sight while another tab is shown. It keeps its size, so it must not take part in the
+   layout: where less height was left, it made the stage scroll and left an empty strip below the status bar. */
 .reader-split-body > .split-pane-host.is-parked {
-  position: absolute;
+  position: fixed;
+  top: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

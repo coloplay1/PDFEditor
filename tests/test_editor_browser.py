@@ -7191,3 +7191,150 @@ def test_batch_preview_has_a_scroll_bar_for_all_pages(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
+    """The second merge listed the files of the first, and a strip stayed empty below the status bar."""
+    from playwright.sync_api import expect, sync_playwright
+
+    paths = []
+    for name in ("left", "right", "a", "b", "c", "d"):
+        paths.append(tmp_path / f"{name}.pdf")
+        canvas = Canvas(str(paths[-1]), pagesize=(595, 842))
+        canvas.drawString(60, 700, name)
+        canvas.showPage()
+        canvas.save()
+    server = FoldPDFServer()
+    for path in paths[:2]:
+        server.app_state.open_in_new_tab(path)
+
+    def send(files):
+        for path in files:  # One call per file, like Explorer
+            queue = server.app_state.merge_queue.add_paths([path], from_external=True)
+            server.app_state.emit_event("merge", {"count": queue["count"], "incoming_seq": queue["incoming_seq"]})
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 760})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            expect(page.frame_locator("#split-pane-frame").locator(".reader-page-item img").first).to_be_visible()
+
+            names = lambda: loc("#merge-prep-list").inner_text()
+            send(paths[2:4])
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            assert "a.pdf" in names() and "b.pdf" in names()
+            page.click("#btn-prep-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            page.click("#btn-merge-modal-preview")
+
+            # The split waits behind the page with its size. Going to a page must not push the stage up.
+            expect(loc("#split-pane-host.is-parked")).to_have_count(1)
+            gap = "innerHeight - document.getElementById('edit-status').getBoundingClientRect().bottom"
+            assert loc("#center-stage").evaluate("e => e.scrollHeight - e.clientHeight") == 0
+            loc("#thumb-list > *").nth(1).click()
+            page.wait_for_timeout(700)
+            assert page.evaluate(gap) == 0
+            expect(loc("#merge-count-badge")).to_be_hidden()
+
+            # The next merge has its own files and its own tab.
+            tabs = len(server.app_state.tabs)
+            send(paths[4:])
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            expect(loc("#merge-prep-list")).to_contain_text("d.pdf")
+            assert "a.pdf" not in names() and "b.pdf" not in names()
+            page.click("#btn-prep-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            assert len(server.app_state.tabs) == tabs + 1
+
+            # Changing the order replaces this result, and what arrives meanwhile joins the list.
+            page.click("#btn-merge-modal-reorder")
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            send(paths[2:3])
+            expect(loc("#merge-prep-list")).to_contain_text("a.pdf")
+            assert "c.pdf" in names() and "d.pdf" in names()
+            page.click("#btn-prep-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            assert len(server.app_state.tabs) == tabs + 1
+
+            # A result that was edited since is a document of its own.
+            page.click("#btn-merge-modal-preview")
+            page.click("#btn-rotate-right")
+            expect(loc("#btn-undo")).to_be_enabled()
+            page.click("#btn-merge-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            assert len(server.app_state.tabs) == tabs + 2
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+@pytest.mark.parametrize("shown", ["result", "other"])
+def test_a_new_merge_never_replaces_a_document_in_a_split(tmp_path, shown):
+    """Merging the same files again wrote the result over the document on the left of the split."""
+    from playwright.sync_api import expect, sync_playwright
+
+    paths = []
+    for name in ("left", "right", "a", "b"):
+        paths.append(tmp_path / f"{name}.pdf")
+        canvas = Canvas(str(paths[-1]), pagesize=(595, 842))
+        canvas.drawString(60, 700, name)
+        canvas.showPage()
+        canvas.save()
+    server = FoldPDFServer()
+    for path in paths[:2]:
+        server.app_state.open_in_new_tab(path)
+
+    def merge(page):
+        for path in paths[2:]:
+            queue = server.app_state.merge_queue.add_paths([path], from_external=True)
+            server.app_state.emit_event("merge", {"count": queue["count"], "incoming_seq": queue["incoming_seq"]})
+        expect(page.locator("#merge-prep-modal")).to_be_visible()
+        page.wait_for_timeout(300)
+        page.click("#btn-prep-run")
+        expect(page.locator("#merge-confirm-modal")).to_be_visible()
+        page.click("#btn-merge-modal-preview")
+        page.wait_for_timeout(500)
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 760})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            merge(page)
+            first = server.app_state.active_tab_id
+            if shown == "other":
+                loc(".doc-tab", has_text="left.pdf").first.click()
+                expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+                page.wait_for_timeout(500)
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            expect(page.frame_locator("#split-pane-frame").locator(".reader-page-item img").first).to_be_visible()
+            page.wait_for_timeout(500)
+
+            before = {tab: (item.doc_name, item.revision) for tab, item in server.app_state.tabs.items()}
+            merge(page)
+            now = {tab: (item.doc_name, item.revision) for tab, item in server.app_state.tabs.items()}
+            assert len(now) == len(before) + 1 and {tab: now.get(tab) for tab in before} == before
+            assert server.app_state.active_tab_id not in before and first in now
+            # The two documents are still a pair, and the new one is beside them.
+            expect(loc(".doc-tab-split-group")).to_have_count(1)
+            expect(loc("#split-pane-frame")).not_to_be_visible()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

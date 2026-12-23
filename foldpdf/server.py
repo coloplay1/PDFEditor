@@ -2097,6 +2097,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
             res["summary"] = summary
+            if not res.get("cancelled"):
+                res["merge_queue"] = queue.mark_merged(entries)
             if (preview_only or body.get("open_after_merge")) and not res.get("cancelled"):
                 if body.get("open_in_new_tab"):
                     res["document"] = self.app_state.open_in_new_tab(
