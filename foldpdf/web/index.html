@@ -430,7 +430,7 @@
         </section>
 
         <!-- Center View 3: Document Preview & Continuous Multi-Page Reader -->
-        <div class="split-org-divider" id="split-org-divider" role="separator" aria-orientation="horizontal" aria-label="調整上下兩份文件的高度" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" tabindex="0" title="上下拖曳調整高度，點兩下恢復各半"><button type="button" class="split-even" id="btn-org-even" title="恢復上下各半" aria-label="恢復上下各半" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg></button></div>
+        <div class="split-org-divider" id="split-org-divider" role="separator" aria-orientation="horizontal" aria-label="調整上下兩份文件的高度" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" tabindex="0" title="上下拖曳調整高度，點兩下恢復各半"><div class="page-drag-mode" id="page-drag-mode" role="group" aria-label="拖到另一份文件時"><span>拖到另一份文件時</span><button type="button" id="btn-drag-copy" aria-pressed="true" title="原文件保留頁面（拖曳時按住 Ctrl 可暫時改為複製）">複製</button><button type="button" id="btn-drag-move" aria-pressed="false" title="原文件移除頁面（拖曳時按住 Shift 可暫時改為移動）">移動</button></div><button type="button" class="split-even" id="btn-org-even" title="恢復上下各半" aria-label="恢復上下各半" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg></button></div>
         <section class="stage-view" id="stage-reader">
           <div class="reader-split-body" id="reader-split-body">
             <div class="reader-main-col" id="reader-main-col">

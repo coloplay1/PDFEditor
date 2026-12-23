@@ -686,8 +686,18 @@
     const open = Boolean(state.rightTools);
     document.querySelector(".workspace").classList.toggle("tools-in-right-pane", open);
     // 21px is the resize handle and collapse strip that disappear together with the main panel.
-    $("reader-split-body").style.setProperty("--tools-w", open ? `${state.rightRailWidth + 21}px` : "0px");
+    document.querySelector(".workspace").style.setProperty("--tools-w", open ? `${state.rightRailWidth + 21}px` : "0px");
+    syncLowerTools();
     syncSharedActionBar();
+  }
+
+  // While organizing, the right document's window covers only the lower half. For its tool panel it reaches
+  // up to the top, and everything except that half and the panel is cut away (see .lower-tools).
+  function syncLowerTools() {
+    const stage = document.querySelector(".center-stage");
+    const lower = Boolean(state.rightTools) && stage.classList.contains("split-organize") && !stage.classList.contains("left-vacant");
+    stage.classList.toggle("lower-tools", lower);
+    getSplitChild()?.setLowerTools?.(lower ? state.organizeRatio : 0);
   }
 
   function refreshLeftPreview() {
@@ -853,23 +863,37 @@
     if (drag.expected_tab_id !== source || drag.revision !== state.doc.revision) throw new Error("文件已變更，請重新拖曳。");
     Editor.finishInline();
     if (Editor.pending().redactions) throw new Error("請先確認或移除來源文件的待塗黑區域。");
+    if (target.move) {
+      // The pages leave this document, so its edits go into the PDF first. That gives the pages new ids.
+      let { uids } = drag;
+      if (uids.length >= state.doc.pages.length) throw new Error("原文件至少要保留一頁，無法全部移走。請改用「複製」。");
+      if (Editor.pending().total) {
+        const at = state.doc.pages.flatMap((page, i) => (uids.includes(page.uid) ? [i] : []));
+        if (!await Editor.commitAnnotations()) throw new Error("編輯尚未寫入，已停止操作。");
+        uids = at.map((i) => state.doc.pages[i].uid);
+      }
+      const res = await apiPost("/api/tabs/copy_pages", { ...drag, ...target, uids, revision: state.doc.revision });
+      state.selectedUids.clear();
+      applyDocState(res.source_document);
+      return res;
+    }
     const pages = new Set(drag.uids);
     const annotations = Editor.annotationPayload().filter(a => pages.has(state.doc.pages[a.page_index]?.uid));
     return apiPost("/api/tabs/copy_pages", { ...drag, ...target, annotations });
   }
 
   // Runs in the window that shows the target.
-  async function insertDraggedPages(index) {
+  async function insertDraggedPages(index, move = false) {
     const other = otherPane(), drag = other?.draggedPages();
     const tab = IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId;
     if (!drag || drag.expected_tab_id === tab || !state.doc.has_document) return;
-    setLoading(true, "正在複製頁面…");
+    setLoading(true, move ? "正在移動頁面…" : "正在複製頁面…");
     try {
       Editor.finishInline();
       if (Editor.pending().redactions) throw new Error("請先確認或移除目標文件的待塗黑區域。");
       // Edits are placed by page number, so they go into the PDF before its pages shift.
       if (Editor.pending().total && !await Editor.commitAnnotations()) throw new Error("編輯尚未寫入，已停止操作。");
-      const res = await other.requestPageCopy(drag, { target_tab_id: tab, target_revision: state.doc.revision, at_index: index });
+      const res = await other.requestPageCopy(drag, { target_tab_id: tab, target_revision: state.doc.revision, at_index: index, move });
       syncTabsFromPayload({ ...res, active_tab_id: tab });
       const added = res.document.pages.slice(res.first, res.first + res.copied);
       state.selectedUids.clear();
@@ -879,9 +903,46 @@
       window.focus();  // Ctrl+Z now belongs to the document that has changed.
       if (IS_SPLIT_PANE) other.onChildFocus(tab);
       else setSplitFocus("left");
-      showPreviewBanner(`已複製 ${res.copied} 頁，放在第 ${res.first + 1} 頁起，來源頁保留。可按 Ctrl+Z 復原。`);
+      showPreviewBanner(move
+        ? `已移動 ${res.copied} 頁，放在第 ${res.first + 1} 頁起，並從「${res.source_document.doc_name}」移除。按 Ctrl+Z 會同時復原兩份文件。`
+        : `已複製 ${res.copied} 頁，放在第 ${res.first + 1} 頁起，來源頁保留。可按 Ctrl+Z 復原。`);
     } catch (err) { toast(err.message, "error"); }
     finally { setLoading(false); }
+  }
+
+  // Pages dropped on the other split document are copied or moved. The choice sits on the line between them.
+  // As in Windows, Shift moves and Ctrl copies for a single drag.
+  let movesPages = false;
+  try { movesPages = localStorage.getItem("foldpdf.pageDrag") === "move"; } catch {}
+
+  function setMovesPages(moves, persist = true) {
+    movesPages = moves;
+    $("btn-drag-copy").setAttribute("aria-pressed", String(!moves));
+    $("btn-drag-move").setAttribute("aria-pressed", String(moves));
+    if (persist) try { localStorage.setItem("foldpdf.pageDrag", moves ? "move" : "copy"); } catch {}
+  }
+
+  function dropMoves(ev) {
+    if (ev.shiftKey !== ev.ctrlKey) return ev.shiftKey;
+    return IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost.movesPages() : movesPages;
+  }
+
+  // Documents whose pages may shift during a linked undo: edits that are not in the PDF yet are placed by page number.
+  function tabsWithoutEdits() {
+    if (IS_SPLIT_PANE) return window.parent?.__foldpdfSplitHost?.tabsWithoutEdits() || [];
+    const right = hasRightDocument() ? state.splitTabId : "";
+    return state.tabs.map((t) => t.tab_id).filter((id) => !(id === right ? getSplitChild()?.pendingEdits?.() : Editor.pending(id).total));
+  }
+
+  // The other half of an undone or repeated move. A document that is not on the screen loads when it is opened.
+  function showLinkedStep(res, done, name) {
+    if (res.other) {
+      const pane = otherPane();
+      if (pane?.shownTab() === res.other.tab_id) pane.applyLinkedDocument(res.other.document);
+      return pageFeedback(`已${name}頁面移動，兩份文件都已更新。`);
+    }
+    if (res.left_behind) return toast(`只${name}了這份文件。移動的另一半請到「${res.left_behind}」的歷史紀錄處理。`, "info");
+    pageFeedback(done);
   }
 
   function clearDropMarks() {
@@ -916,7 +977,10 @@
       const drag = draggedPages();
       if (!drag || !state.doc.has_document || !ev.dataTransfer.types.includes(pageDragType)) return;
       ev.preventDefault();
-      ev.dataTransfer.dropEffect = pageDrag ? "move" : "copy";
+      const moves = Boolean(pageDrag) || dropMoves(ev);
+      ev.dataTransfer.dropEffect = moves ? "move" : "copy";
+      const effect = pageDrag ? "sort" : moves ? "move" : "copy";
+      if (list.dataset.drop !== effect) list.dataset.drop = effect;
       const { el, side } = slotAt(ev);
       if (el?.classList.contains(`drop-${side}`)) return;
       clearDropMarks();
@@ -931,7 +995,7 @@
       ev.preventDefault();
       const { index } = slotAt(ev);
       if (pageDrag) reorderPagesByDrop(pageDrag.uids, index);
-      else insertDraggedPages(index);
+      else insertDraggedPages(index, dropMoves(ev));
     });
   }
 
@@ -2039,7 +2103,7 @@
       const checked = state.selectedUids.has(page.uid) ? "checked" : "";
       card.dataset.uid = page.uid;
       card.innerHTML = `
-        <button class="org-thumb" type="button" title="點選此頁，雙擊直接檢視，Ctrl 加選，拖曳排序，或拖到另一份文件複製">
+        <button class="org-thumb" type="button" title="點選此頁，雙擊直接檢視，Ctrl 加選，拖曳排序，或拖到另一份文件">
           <img draggable="false" loading="lazy" src="${pageRenderUrl(page.uid, thumbScale, page.rotation)}" alt="第 ${page.page_number} 頁" />
         </button>
         <div class="org-foot">
@@ -4268,6 +4332,7 @@
     const stage = document.querySelector(".center-stage");
     stage.classList.toggle("split-organize", both);
     stage.classList.toggle("left-vacant", both && !state.doc.has_document);
+    syncLowerTools();
     $("btn-toggle-organize").disabled = !state.doc.has_document && !hasRightDocument();
     getSplitChild()?.setView?.(both ? "organize" : "reader");
   }
@@ -4816,6 +4881,10 @@
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
+      movesPages: () => movesPages,
+      tabsWithoutEdits,
+      shownTab: () => state.activeTabId,
+      applyLinkedDocument: (doc) => applyDocState(doc),
       tabSpreads,
       onChildReady(tabId) {
         if (pendingSplitDraftForChild && pendingSplitDraftForChild.tabId === tabId) {
@@ -5395,7 +5464,8 @@
     const mw = menu.offsetWidth;
     const mh = menu.offsetHeight;
     const left = Math.max(8, Math.min(ev.clientX, window.innerWidth - mw - 8));
-    const top = Math.max(8, Math.min(ev.clientY, window.innerHeight - mh - 8));
+    const ceiling = document.body.classList.contains("lower-tools") ? $("stage-organize").getBoundingClientRect().top : 0;
+    const top = Math.max(ceiling + 8, Math.min(ev.clientY, window.innerHeight - mh - 8));
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
   }
@@ -6109,14 +6179,14 @@
     const doUndo = async () => {
       if (Editor?.stepHistory() || Editor?.pending().total) return;
       try {
-        const res = await apiPost("/api/doc/undo");
+        const res = await apiPost("/api/doc/undo", { linked_tabs: tabsWithoutEdits() });
         hidePreviewBanner();
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
         const crBox = $("cr-result-box");
         if (crBox) crBox.classList.add("hidden");
         applyDocState(res.document);
-        pageFeedback("已復原上一步變更。");
+        showLinkedStep(res, "已復原上一步變更。", "復原");
       } catch (err) {
         toast(err.message, "error");
       }
@@ -6124,14 +6194,14 @@
     const doRedo = async () => {
       if (Editor?.stepHistory(true) || Editor?.pending().total) return;
       try {
-        const res = await apiPost("/api/doc/redo");
+        const res = await apiPost("/api/doc/redo", { linked_tabs: tabsWithoutEdits() });
         hidePreviewBanner();
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
         const crBox = $("cr-result-box");
         if (crBox) crBox.classList.add("hidden");
         applyDocState(res.document);
-        pageFeedback("已重做變更。");
+        showLinkedStep(res, "已重做變更。", "重做");
       } catch (err) {
         toast(err.message, "error");
       }
@@ -6422,6 +6492,7 @@
         document.querySelector(".center-stage").style.setProperty("--organize-top", state.organizeRatio);
         orgDivider.setAttribute("aria-valuenow", String(state.organizeRatio));
         $("btn-org-even").hidden = state.organizeRatio === 50;
+        syncLowerTools();
         if (persist) try { localStorage.setItem("foldpdf.organizeRatio", String(state.organizeRatio)); } catch {}
       };
       setRatio(state.organizeRatio, false);
@@ -6432,7 +6503,10 @@
         const bottom = $("stage-reader").getBoundingClientRect().bottom;
         orgDivider.setPointerCapture(ev.pointerId);
         orgDivider.classList.add("dragging");
-        const onMove = (move) => setRatio((move.clientY - top) / Math.max(1, bottom - top) * 100, false);
+        // The line stays under the pointer at the point where it was taken.
+        const line = orgDivider.getBoundingClientRect();
+        const grip = ev.clientY - line.top;
+        const onMove = (move) => setRatio((move.clientY - grip - top) / Math.max(1, bottom - top - line.height) * 100, false);
         const onEnd = () => {
           orgDivider.classList.remove("dragging");
           orgDivider.removeEventListener("pointermove", onMove);
@@ -6443,6 +6517,10 @@
         orgDivider.addEventListener("lostpointercapture", onEnd);
       });
       orgDivider.addEventListener("dblclick", () => setRatio(50, true));
+      setMovesPages(movesPages, false);
+      for (const type of ["pointerdown", "dblclick", "keydown"]) $("page-drag-mode").addEventListener(type, (ev) => ev.stopPropagation());
+      $("btn-drag-copy").addEventListener("click", () => setMovesPages(false));
+      $("btn-drag-move").addEventListener("click", () => setMovesPages(true));
       $("btn-org-even").addEventListener("pointerdown", (ev) => ev.stopPropagation());
       $("btn-org-even").addEventListener("click", () => setRatio(50, true));
       orgDivider.addEventListener("keydown", (ev) => {
@@ -6719,6 +6797,15 @@
         openFileInLeftPane(ev.dataTransfer.files[0]);
       } else {
         openUploadedFile(ev.dataTransfer.files[0]);
+      }
+    });
+
+    // pywebview turns every drop that reaches the body into text for Python, with the whole page for each element
+    // the event names. That froze the window for over a second. Only a file waiting for its path needs to go there.
+    document.body.addEventListener("drop", (ev) => {
+      if (!ev.foldpdfDropId) return ev.stopImmediatePropagation();
+      for (const key in ev) {
+        if (ev[key] instanceof Node) Object.defineProperty(ev, key, { value: null, enumerable: true });
       }
     });
 
@@ -7792,6 +7879,10 @@
         // The gap matches the resize handle and collapse strip beside the main panel.
         if (name) $("right-pane").style.width = `${width - 21}px`;
       },
+      setLowerTools(ratio) {
+        document.body.classList.toggle("lower-tools", Boolean(ratio));
+        if (ratio) document.body.style.setProperty("--organize-top", ratio);
+      },
       press(id) {
         $(id)?.click();
         notifySplitParentState();
@@ -7805,6 +7896,9 @@
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
+      pendingEdits: () => Editor.pending().total,
+      shownTab: () => splitPinnedTabId,
+      applyLinkedDocument: (doc) => applyDocState(doc),
       copyDraggedPages: (id) => copyPagesToTab(id, pageDrag),
       showPagePanel(open, tab) {
         const opened = open && !state.leftOpen;

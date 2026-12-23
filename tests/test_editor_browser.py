@@ -6554,3 +6554,235 @@ def test_dragged_pages_keep_unsaved_edits_of_both_documents(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_tool_panel_keeps_its_height_for_the_lower_document(tmp_path):
+    """The panel of the lower document used to be squeezed into the lower half."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 4), ("beta", 3)])
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            loc = page.locator
+            sessions = {s.doc_name: s for s in server.app_state.tabs.values()}
+            page.click("#btn-toggle-organize")
+            top, bottom = loc("#organize-grid .org-card"), right.locator("#organize-grid .org-card")
+            expect(bottom).to_have_count(4)
+
+            def places(panel):
+                boxes = [loc("#stage-organize").bounding_box(), right.locator(".organize-header").bounding_box(),
+                         right.locator("#organize-grid").bounding_box(), panel.bounding_box()]
+                return [[box[k] for k in ("x", "y", "width", "height")] for box in boxes]
+
+            def same(a, b):
+                return all(abs(m - n) <= 2 for x, y in zip(a, b) for m, n in zip(x, y))
+
+            # History and an ordinary tool: whichever document is used, nothing moves and nothing shrinks.
+            for button in ("#btn-history", '#tool-rail-list [data-open-drawer="watermark"]'):
+                top.nth(0).click()
+                page.click(button)
+                expect(loc("#drawer-doc-name")).to_have_text("beta.pdf")
+                page.wait_for_timeout(500)
+                upper = places(loc("#right-pane"))
+                assert upper[3][3] > 700
+                bottom.nth(1).click()
+                expect(right.locator("#drawer-doc-name")).to_have_text("alpha.pdf")
+                page.wait_for_timeout(300)
+                lower = places(right.locator("#right-pane"))
+                assert same(upper, lower), (upper, lower)
+                if button == "#btn-history":
+                    right.locator("#btn-drawer-back").click()
+
+            # The line can still be moved, and both halves follow it.
+            line = loc("#split-org-divider").bounding_box()
+            page.mouse.move(line["x"] + 500, line["y"] + 6)
+            page.mouse.down()
+            page.mouse.move(line["x"] + 500, line["y"] + 106, steps=5)
+            page.mouse.up()
+            moved = places(right.locator("#right-pane"))
+            assert abs(moved[1][1] - lower[1][1] - 100) <= 8 and moved[3] == lower[3], (lower, moved)
+            bar = loc("#split-org-divider").bounding_box()
+            assert moved[0][1] + moved[0][3] <= bar["y"] + 1 and bar["y"] + bar["height"] <= moved[1][1] + 1
+            loc("#split-org-divider").dblclick()
+            assert same(places(right.locator("#right-pane")), lower)
+
+            # Pages can be dragged both ways while the panel is open.
+            bottom.nth(1).drag_to(top.nth(0), target_position={"x": 12, "y": 80})
+            expect(top).to_have_count(4)
+            expect(loc("#drawer-watermark")).to_be_visible()
+            bottom.nth(0).click()
+            expect(right.locator("#drawer-watermark")).to_be_visible()
+            top.nth(3).drag_to(bottom.nth(0), target_position={"x": 12, "y": 80})
+            expect(bottom).to_have_count(5)
+
+            # The page menu and questions of the lower window appear where they can be seen.
+            bottom.nth(0).click(button="right")
+            menu, half = right.locator(".context-menu").bounding_box(), right.locator("#stage-organize").bounding_box()
+            assert menu["y"] >= half["y"] and menu["y"] + menu["height"] <= 900, (menu, half)
+            page.keyboard.press("Escape")
+            right.locator("body").evaluate("() => { document.getElementById('insert-dialog').showModal(); }")
+            box, half = right.locator("#insert-dialog").bounding_box(), right.locator("#organize-grid").bounding_box()
+            assert box["y"] >= half["y"] - 80 and box["y"] + box["height"] <= 880, (box, half)
+            right.locator("body").evaluate("() => { document.getElementById('insert-dialog').close(); }")
+
+            # The panel still works on its own document, also after going back to reading.
+            right.locator("#drawer-watermark input[type=text]").first.fill("LOWER")
+            revision = sessions["alpha.pdf"].revision, sessions["beta.pdf"].revision
+            right.locator("#btn-run-watermark").click()
+            for _ in range(60):
+                if sessions["alpha.pdf"].revision != revision[0]:
+                    break
+                page.wait_for_timeout(100)
+            assert sessions["alpha.pdf"].revision != revision[0] and sessions["beta.pdf"].revision == revision[1]
+            expect(right.locator("#loading-overlay")).to_be_hidden()
+            page.click("#btn-toggle-organize")
+            expect(loc("#reader-main-col")).to_be_visible()
+            assert right.locator("#right-pane").bounding_box()["height"] > 700
+            assert right.locator("#reader-scroll").bounding_box()["height"] > 600
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_pages_are_copied_or_moved_between_split_documents(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import extract_page_text_blocks
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 3), ("beta", 3)])
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            loc = page.locator
+            sessions = {s.doc_name: s for s in server.app_state.tabs.values()}
+
+            def texts(name):
+                out = tmp_path / "check.pdf"
+                sessions[name].export_assembled_pdf(out)
+                return [" ".join(b["text"] for b in extract_page_text_blocks(out, i)["blocks"])
+                        for i in range(len(sessions[name].pages))]
+
+            def drag(card, target, key=""):
+                a, b = card.bounding_box(), target.bounding_box()
+                page.mouse.move(a["x"] + 60, a["y"] + 60)
+                page.mouse.down()
+                if key:
+                    page.keyboard.down(key)
+                page.mouse.move(b["x"] + 20, b["y"] + 70, steps=5)
+                page.mouse.move(b["x"] + 12, b["y"] + 80, steps=3)
+                shown = [f.locator("#organize-grid").get_attribute("data-drop") for f in (page, right)]
+                page.mouse.up()
+                if key:
+                    page.keyboard.up(key)
+                return shown
+
+            # An unsaved edit in the document that will lose pages stays on its page.
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            right.locator(".overlay-text-block").first.click()
+            right.locator(".inline-pdf-text").fill("ALPHA-EDIT")
+            right.locator(".inline-pdf-text").press("Enter")
+            expect(right.locator(".source-edit").first).to_have_text("ALPHA-EDIT")
+            page.click("#btn-toggle-organize")
+            top, bottom = loc("#organize-grid .org-card"), right.locator("#organize-grid .org-card")
+            expect(bottom).to_have_count(3)
+            alpha, beta = texts("alpha.pdf"), texts("beta.pdf")
+            expect(loc("#btn-drag-copy")).to_have_attribute("aria-pressed", "true")
+
+            # Move from below: the page is gone there. One undo brings both back, one redo repeats both.
+            page.click("#btn-drag-move")
+            expect(loc("#btn-drag-move")).to_have_attribute("aria-pressed", "true")
+            bottom.nth(1).click()
+            assert drag(bottom.nth(1), top.nth(0))[0] == "move"
+            expect(top).to_have_count(4)
+            expect(bottom).to_have_count(2)
+            moved = texts("alpha.pdf"), texts("beta.pdf")
+            assert "ALPHA-EDIT" in moved[0][0] and moved[0][1] == alpha[2] and moved[1] == [alpha[1], *beta], moved
+            page.keyboard.press("Control+z")
+            expect(top).to_have_count(3)
+            expect(bottom).to_have_count(3)
+            page.keyboard.press("Control+y")
+            expect(top).to_have_count(4)
+            expect(bottom).to_have_count(2)
+            assert (texts("alpha.pdf"), texts("beta.pdf")) == moved
+
+            # The other way, undone from the source.
+            top.nth(3).click()
+            assert drag(top.nth(3), bottom.nth(0))[1] == "move"
+            expect(bottom).to_have_count(3)
+            expect(top).to_have_count(3)
+            top.nth(0).click()
+            page.keyboard.press("Control+z")
+            expect(bottom).to_have_count(2)
+            expect(top).to_have_count(4)
+
+            # Ctrl copies this once. The last page of a document cannot be moved away.
+            assert drag(bottom.nth(0), top.nth(0), "Control")[0] == "copy"
+            expect(top).to_have_count(5)
+            expect(bottom).to_have_count(2)
+            bottom.nth(0).click()
+            bottom.nth(1).click(modifiers=["Control"])
+            drag(bottom.nth(0), top.nth(0))
+            expect(loc(".toast.error")).to_contain_text("至少要保留一頁")
+            expect(top).to_have_count(5)
+            expect(bottom).to_have_count(2)
+
+            # The choice is remembered, and Shift moves once while copying is chosen.
+            assert page.evaluate("localStorage.getItem('foldpdf.pageDrag')") == "move"
+            page.click("#btn-drag-copy")
+            top.nth(4).click()
+            assert drag(top.nth(4), bottom.nth(0), "Shift")[1] == "move"
+            expect(bottom).to_have_count(3)
+            expect(top).to_have_count(4)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_dropped_pages_do_not_reach_the_desktop_bridge(tmp_path):
+    """The desktop window writes the whole page into text for each drop it sees, which froze it for over a second."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 3), ("beta", 3)])
+            # The bridge listens on the body after the page has loaded.
+            page.evaluate("""() => {
+                window.seen = [];
+                document.body.addEventListener('drop', (ev) => {
+                    let nodes = 0;
+                    for (const key in ev) if (ev[key] instanceof Node) nodes += 1;
+                    seen.push({ id: Boolean(ev.foldpdfDropId), files: ev.dataTransfer.files.length, nodes });
+                });
+            }""")
+            page.click("#btn-toggle-organize")
+            top, bottom = page.locator("#organize-grid .org-card"), right.locator("#organize-grid .org-card")
+            expect(bottom).to_have_count(3)
+            bottom.nth(0).click()
+            bottom.nth(0).drag_to(top.nth(0), target_position={"x": 12, "y": 80})  # From the other document
+            expect(top).to_have_count(4)
+            first = top.nth(0).get_attribute("data-uid")
+            top.nth(0).drag_to(top.nth(2), target_position={"x": 150, "y": 80})  # Sorting
+            expect(top.nth(2)).to_have_attribute("data-uid", first)
+            assert page.evaluate("seen") == []
+
+            # A file still gets there to learn its path, but without the page around it.
+            page.evaluate("""() => {
+                document.body.dataset.nativeDrop = '1';
+                const data = new DataTransfer();
+                data.items.add(new File(['x'], 'note.pdf', { type: 'application/pdf' }));
+                document.getElementById('stage-organize').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+            }""")
+            assert page.evaluate("seen") == [{"id": True, "files": 1, "nodes": 0}]
+            browser.close()
+    finally:
+        server.stop()

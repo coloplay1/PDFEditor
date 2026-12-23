@@ -42,11 +42,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.6](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.6) 已由 [PR #38](https://github.com/coloplay1/PDFEditor/pull/38) 合併發布，三份下載檔案可公開下載，建置紀錄本輪未核對。
 - [v1.0.7](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.7) 已由 [PR #39](https://github.com/coloplay1/PDFEditor/pull/39) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51017533586)。
 - [v1.0.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.8) 已由 [PR #40](https://github.com/coloplay1/PDFEditor/pull/40) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51096989724)。使用者選擇「分割空著一側時，開啟檔案一律成為獨立分頁」，取代 v1.0.7 自動補空位的做法。
-- 本輪準備 **[v1.0.9](releases/RELEASE-1.0.9.md)**：使用者同意在「組織頁面」以拖曳「複製到指定位置」，不做「移動」。等待使用者測試，尚未合併或發布。
+- 本輪準備 **[v1.0.9](releases/RELEASE-1.0.9.md)**：「組織頁面」可拖曳頁面到另一份文件的指定位置。使用者測試後回報三點，都已處理：右側面板縮到下半部、需要區分複製與移動、由下往上拖曳會卡頓。等待使用者再次測試，尚未合併或發布。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.0.9`：分割後按「組織頁面」，在上下兩份文件之間拖曳一頁與多頁，確認插入線、位置與 `Ctrl+Z`。通過後由使用者決定是否發布（以 `Release FoldPDF v1.0.9 (Windows)` 為標題合併到 `main` 會自動發布）。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
+1. 在 Windows 實機驗收 `v1.0.9`：分割後按「組織頁面」，在上下兩份文件之間拖曳一頁與多頁，確認插入線、位置與 `Ctrl+Z`；開啟歷史紀錄後輪流點上下文件，確認右側面板高度不變；分別以「複製」與「移動」拖曳並復原；由下往上拖曳確認不再停頓。通過後由使用者決定是否發布（以 `Release FoldPDF v1.0.9 (Windows)` 為標題合併到 `main` 會自動發布）。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 
@@ -71,7 +71,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **分工**：來源視窗以 `requestPageCopy()` 送出請求，因為只有它知道尚未寫入的編輯。目標視窗先寫入自己的編輯再插入，否則頁碼位移後編輯會落在錯的頁。
 - **伺服器**：`/api/tabs/copy_pages` 加上 `at_index`。有指定位置時不切換分頁，`active_tab_id` 回傳來源分頁，避免右側視窗誤認自己的文件。
 - **測試**：`test_pages_are_dragged_to_a_place_in_the_other_document`、`test_dragged_pages_keep_unsaved_edits_of_both_documents`、`test_cross_tab_copy_is_independent_and_undoable`。
-- **驗證**：完整測試 208 項通過（Linux）。
+- **右側面板高度**：使用者回報選下方文件時，歷史紀錄與工具面板縮到下半部。下方文件的面板畫在它自己的 iframe 內，所以有面板時（`.lower-tools`）iframe 改為涵蓋整個高度，再以 `clip-path` 只露出下半部與右側面板；子視窗的內容以 `--lower-y` 下移，對話框與右鍵選單也限制在下半部。調整分界高度的算式在主視窗與子視窗各有一份（`styles.css`），修改時要同步。
+- **複製與移動**：選擇在分隔線上的 `#page-drag-mode`，存於 `localStorage` 的 `foldpdf.pageDrag`，`Shift`／`Ctrl` 可暫時切換（`dropMoves()`）。移動時 `copy_pages` 帶 `move`，先插入目標再從來源刪除，兩邊的歷史紀錄寫入同一個 `move` 標記。`/api/doc/undo`、`redo` 收到 `linked_tabs`（沒有未寫入編輯的分頁）時一起復原或重做；另一份文件之後又有變更時只處理目前這份，並以 `left_behind` 提示。從歷史紀錄清單直接跳步不會連動。
+- **由下往上卡頓的原因**：pywebview 在主視窗的 `body` 監聽 `drop`，會把事件中的每個元素連同整個頁面轉成文字傳給 Python。以 pywebview 6.2.1 的程式碼在 Linux 的 Chrome 實測，約 11–15 MB、停住 1.2–1.7 秒；下方是 iframe，沒有這個監聽。現在 `body` 的最後一個 `drop` 處理只放行等待路徑的檔案，並清空事件中的元素。新增拖放功能時不要讓事件繞過這裡。
+- **新增測試**：`test_moved_pages_leave_the_source_and_one_undo_restores_both`、`test_pages_are_copied_or_moved_between_split_documents`、`test_dropped_pages_do_not_reach_the_desktop_bridge`、`test_tool_panel_keeps_its_height_for_the_lower_document`。
+- **驗證**：完整測試 212 項通過（Linux）。
 
 ## v1.0.8 雙頁閱讀與使用手冊
 

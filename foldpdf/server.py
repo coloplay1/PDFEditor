@@ -299,6 +299,23 @@ class FoldPDFAppState:
                 self.active_tab_id = tid
             return self.tabs[self.active_tab_id]
 
+    def step_history(self, tab_id: str, session: DocumentSession, body: dict[str, Any], redo: bool = False) -> dict[str, Any]:
+        """One undo takes back moved pages in both documents. `linked_tabs` names those without unsaved edits,
+        which are placed by page number and would end up on another page."""
+        step = "redo" if redo else "undo"
+        with self._lock:
+            mark = session.pending_move(redo)
+            others = [(key, s) for key, s in self.tabs.items() if s is not session] if mark else []
+            other = next(((key, s) for key, s in others
+                          if key in (body.get("linked_tabs") or []) and s.pending_move(redo) == mark), None)
+            reply: dict[str, Any] = {"document": getattr(session, step)()}
+            if other:
+                reply["other"] = {"tab_id": other[0], "document": getattr(other[1], step)()}
+                reply.update(tabs=self.get_tabs_state(), active_tab_id=tab_id)
+            elif mark:
+                reply["left_behind"] = next((s.doc_name for _, s in others if s.has_move(mark)), "")
+            return reply
+
     def get_tabs_state(self) -> list[dict[str, Any]]:
         with self._lock:
             items: list[dict[str, Any]] = []
@@ -1685,6 +1702,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     indices = [i for i, page in enumerate(session.pages) if page["uid"] in selected]
                     if len(indices) != len(selected):
                         raise PDFEngineError("選取頁面已變更。")
+                    move = body.get("move") is True and place is not None
+                    if move and len(indices) == len(session.pages):
+                        raise PDFEngineError("原文件至少要保留一頁，無法全部移走。請改用「複製」。")
                     output = Path(folder) / "pages.pdf"
                     assemble_document(session.sources, [session.pages[i] for i in indices], output,
                                       source_passwords=session.source_passwords)
@@ -1699,13 +1719,21 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     document = target.insert_path(
                         output,
                         at_index=first,
-                        history_label="跨分頁複製頁面",
+                        history_label="移入頁面" if move else "跨分頁複製頁面",
                         history_detail=f"第 {first + 1} 頁起 · 新增 {len(indices)} 頁",
                     )
                     target.private_source |= session.private_source
                     if place is None:
                         app._activate_tab(target_id)
-                    return {"document": document, "first": first, "copied": len(indices),
+                    moved = {}
+                    if move:
+                        # Taken out only after the other document has them. The mark lets one undo restore both.
+                        moved["source_document"] = session.delete_pages(
+                            uids, label="移出頁面", detail=f"{len(indices)} 頁移到「{target.doc_name}」")
+                        mark = uuid.uuid4().hex
+                        session.mark_move(mark)
+                        target.mark_move(mark)
+                    return {**moved, "document": document, "first": first, "copied": len(indices),
                             "tabs": app.get_tabs_state(),
                             # Beside each other, both windows keep the document they show.
                             "active_tab_id": target_id if place is None else body["expected_tab_id"]}
@@ -1862,10 +1890,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"document": session.delete_pages(body.get("uids") or [])}
 
         if path == "/api/doc/undo":
-            return {"document": session.undo()}
+            return self.app_state.step_history(req_tab_id, session, body)
 
         if path == "/api/doc/redo":
-            return {"document": session.redo()}
+            return self.app_state.step_history(req_tab_id, session, body, redo=True)
 
         if path == "/api/doc/history/jump":
             if "index" not in body:

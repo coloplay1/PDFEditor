@@ -551,8 +551,8 @@ html, body {
 
 .thumb-item:hover { border-color: var(--brand-primary); }
 .thumb-item.active { border-color: var(--brand-primary); background: var(--accent-soft); }
-.thumb-item.drop-before { box-shadow: 0 -5px 0 -1px var(--brand-primary); }
-.thumb-item.drop-after { box-shadow: 0 5px 0 -1px var(--brand-primary); }
+.thumb-item.drop-before { box-shadow: 0 -5px 0 -1px var(--drop-line, var(--brand-primary)); }
+.thumb-item.drop-after { box-shadow: 0 5px 0 -1px var(--drop-line, var(--brand-primary)); }
 
 .thumb-img-wrap {
   width: 100%;
@@ -815,12 +815,34 @@ html, body {
   bottom: -4px;
   width: 4px;
   border-radius: 2px;
-  background: var(--brand-primary);
+  background: var(--drop-line, var(--brand-primary));
   pointer-events: none;
 }
 .org-card.drop-before::before { left: var(--org-line, -12px); }
 .org-card.drop-after::after { right: var(--org-line, -12px); }
 .organize-grid.is-compact { --org-line: -9px; }
+/* Pages of the other document: say what letting go will do */
+.org-card.drop-before::after,
+.org-card.drop-after::before {
+  position: absolute;
+  top: 8px;
+  z-index: 2;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #00695C;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.org-card.drop-before::after { left: 4px; }
+.org-card.drop-after::before { right: 4px; }
+[data-drop="copy"] > .org-card.drop-before::after,
+[data-drop="copy"] > .org-card.drop-after::before { content: "複製到這裡"; }
+[data-drop="move"] > .org-card.drop-before::after,
+[data-drop="move"] > .org-card.drop-after::before { content: "移動到這裡"; background: #92400e; }
+[data-drop="move"] > :is(.drop-before, .drop-after) { --drop-line: #d97706; }
 
 .org-thumb {
   background: #FFFFFF;
@@ -4961,12 +4983,46 @@ body.is-split-pane.has-pane-tools .workspace { background: var(--surface-subtle)
   overflow: hidden;
 }
 .split-org-divider { display: none; }
+/* Height of the line between the two documents, which also holds the choice between copying and moving */
+:root { --org-bar: 32px; }
+.page-drag-mode {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 2px 1px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: default;
+}
+.page-drag-mode span { margin-right: 5px; }
+.page-drag-mode button {
+  padding: 2px 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.page-drag-mode button:hover { background: var(--accent-soft); }
+.page-drag-mode button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 700; }
+#btn-drag-move[aria-pressed="true"] { background: rgba(217, 119, 6, 0.16); color: var(--drag-move-text); }
+:root { --drag-move-text: #92400e; }
+[data-theme="dark"] { --drag-move-text: #fbbf24; }
 .center-stage.split-organize > .split-org-divider {
   order: 2;
   position: relative;
   display: block;
   flex: none;
-  height: 13px;
+  height: var(--org-bar);
   cursor: ns-resize;
   touch-action: none;
   user-select: none;
@@ -4989,6 +5045,38 @@ body.is-split-pane.has-pane-tools .workspace { background: var(--surface-subtle)
 .center-stage.split-organize :is(#reader-main-col, #split-divider, #split-right-bar) { display: none; }
 .center-stage.split-organize.left-vacant > #stage-organize,
 .center-stage.split-organize.left-vacant > .split-org-divider { display: none; }
+
+/* The lower document's tool panel uses the full height, exactly where the main panel is. Its window then
+   spans both halves, and the part over the upper document is cut away for the eye and for the mouse. */
+.center-stage.lower-tools > #stage-organize {
+  flex: none;
+  height: clamp(110px, (100% - 4px - var(--org-bar)) * var(--organize-top, 50) / 100 + 4px, 100% - 110px - var(--org-bar));
+  margin-right: var(--tools-w);
+}
+.center-stage.lower-tools > .split-org-divider { margin-right: var(--tools-w); }
+.center-stage.lower-tools > #stage-reader {
+  --lower-y: calc(6px + var(--org-bar) + clamp(110px, (100% - 16px - var(--org-bar)) * var(--organize-top, 50) / 100 + 4px, 100% - 122px - var(--org-bar)));
+  position: absolute;
+  inset: 0 0 0 6px;
+  z-index: 1;
+  clip-path: polygon(0 var(--lower-y), calc(100% - var(--tools-w)) var(--lower-y), calc(100% - var(--tools-w)) 0, 100% 0, 100% 100%, 0 100%);
+}
+.center-stage.lower-tools .split-pane-host { border: 0 !important; border-radius: 0; }
+.workspace.tools-in-right-pane .center-stage.lower-tools .split-pane-host::after {
+  inset: var(--lower-y) calc(var(--tools-w) + 6px) 6px 0;
+}
+body.is-split-pane.lower-tools {
+  --lower-y: calc(6px + var(--org-bar) + clamp(110px, (100vh - 16px - var(--org-bar)) * var(--organize-top, 50) / 100 + 4px, 100vh - 122px - var(--org-bar)));
+}
+body.is-split-pane.lower-tools .center-stage {
+  margin: var(--lower-y) 6px 6px 0;
+  padding: 2px;
+  border-radius: 10px;
+}
+/* Messages of that window stay in the half that is visible */
+body.is-split-pane.lower-tools :is(.modal-backdrop, .loading-overlay, dialog.modal-card) { top: var(--lower-y); }
+body.is-split-pane.lower-tools .context-menu { max-height: calc(100vh - var(--lower-y) - 16px); }
+body.is-split-pane.lower-tools dialog.modal-card { max-height: calc(100vh - var(--lower-y) - 12px); overflow: auto; }
 
 /* The page panel of the document that is not in use */
 #left-pane.panel-idle { display: none; }

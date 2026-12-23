@@ -561,3 +561,53 @@ def test_ocr_does_not_replace_source_or_leave_private_backup(tmp_path):
             assert len(saved["tabs"]) == 2
     finally:
         server.stop()
+
+
+def test_moved_pages_leave_the_source_and_one_undo_restores_both(tmp_path):
+    from urllib.error import HTTPError
+    import pytest
+
+    server = FoldPDFServer()
+    server.start()
+    try:
+        app = server.app_state
+        app.open_in_new_tab(pdf(tmp_path / "dest.pdf", 2))
+        target_id, target = app.active_tab_id, app.session
+        app.open_in_new_tab(pdf(tmp_path / "source.pdf", 3))
+        source_id, source = app.active_tab_id, app.session
+        before = [p["uid"] for p in source.pages], [p["uid"] for p in target.pages]
+        now = lambda: ([p["uid"] for p in source.pages], [p["uid"] for p in target.pages])
+
+        def move(uids):
+            return post(server, "tabs/copy_pages", uids=uids, at_index=1, move=True, expected_tab_id=source_id,
+                        revision=source.revision, target_tab_id=target_id, target_revision=target.revision)
+
+        with pytest.raises(HTTPError):
+            move(before[0])  # A document keeps at least one page.
+        assert now() == before and not source.dirty and not target.dirty
+
+        reply = move(before[0][:2])
+        after = now()
+        assert after[0] == before[0][2:] and len(after[1]) == 4
+        assert [p["uid"] for p in reply["source_document"]["pages"]] == after[0]
+        assert [e["label"] for e in (source.get_state()["history"][-1], target.get_state()["history"][-1])] == ["移出頁面", "移入頁面"]
+
+        # The request comes from the source here. Both documents go back and forth together.
+        reply = post(server, "doc/undo", linked_tabs=[source_id, target_id])
+        assert now() == before and reply["other"]["tab_id"] == target_id and reply["active_tab_id"] == source_id
+        assert not source.dirty and not target.dirty
+        assert "other" in post(server, "doc/redo", linked_tabs=[target_id]) and now() == after
+
+        # Not with unsaved edits in the other document, and not after a later change there.
+        reply = post(server, "doc/undo", linked_tabs=[source_id])
+        assert "other" not in reply and reply["left_behind"] == "dest.pdf"
+        assert now() == (before[0], after[1])
+        post(server, "doc/redo", linked_tabs=[])
+        target.rotate_pages([target.pages[0]["uid"]])
+        assert post(server, "doc/undo", linked_tabs=[target_id])["left_behind"] == "dest.pdf"
+        assert now() == (before[0], after[1])
+        # Any other step concerns one document.
+        source.rotate_pages([source.pages[0]["uid"]])
+        assert not {"other", "left_behind"} & set(post(server, "doc/undo", linked_tabs=[target_id]))
+    finally:
+        server.stop()
