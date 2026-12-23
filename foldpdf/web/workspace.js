@@ -630,7 +630,9 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
         }
         renderTools();
       };
-      label.append(visible, title);
+      // The icon is what the narrow tool list shows, so it is how a tool is known.
+      const icon = tools.get(key).querySelector(".rail-ico")?.cloneNode(true);
+      label.append(visible, ...(icon ? [icon] : []), title);
       const star = action(config.stars.has(key) ? "★" : "☆", title + " 加入或移除最愛", () => {
         if (config.stars.has(key)) config.stars.delete(key);
         else {
@@ -651,7 +653,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     $("tools-save").disabled = config.order.every(k => config.hidden.has(k));
   }
 
-  $("customize-tools").onclick = () => {
+  $("btn-customize-rail").onclick = $("customize-tools").onclick = () => {
     config = { order: ordered(prefs.order), hidden: new Set(prefs.hidden), stars: new Set(prefs.favorites) };
     renderTools();
     $("tools-dialog").showModal();

@@ -211,6 +211,7 @@
     if (tab === activeTab) return;
     if (painter) setPainter(null);
     finishInline();
+    restoreToolStyle();
     previewFont = colorGesture = null;
     if (activeTab && open.has(activeTab)) {
       tabDrafts.set(activeTab, {
@@ -301,8 +302,11 @@
       (forward ? undo : redo).push(entry);
       Object.assign(ed, restore);
     }
-    ed.selectedId = null;
+    // A line or shape stays selected, so after an undo it can be tried again.
+    if (!ed.drafts.some((d) => d.id === ed.selectedId && DRAWING_MODES.includes(d.type))) ed.selectedId = null;
     selectionRequest++;
+    styleShown = null;
+    restyling = "";
     syncSelectionStyle();
     updateFloatingBar();
     refreshAllPageOverlays();
@@ -998,6 +1002,7 @@
       host.ensureReaderView();
     }
 
+    restoreToolStyle();
     $("brush-opacity").max = mode === "highlight" ? 85 : 100;
     $("brush-opacity").value = mode === "highlight" ? 36 : 100;
     const colInput = $("ann-color");
@@ -1053,15 +1058,19 @@
     const selected = ed.drafts.find(d => d.id === ed.selectedId);
     const hasActiveTextBox = Boolean(inlineBoxEdit || selected?.type === "textbox");
     const typography = text || hasActiveTextBox;
-    const stroke = ["ink", "underline", "line", "arrow", "rect", "ellipse"].includes(ed.mode);
-    const drawing = stroke || ed.mode === "highlight";
+    // A line or shape that is selected shows the same settings as the tool it was drawn with.
+    const object = styledObject();
+    const stroke = object ? !["highlight", "note"].includes(object.type) : ["ink", "underline", "line", "arrow", "rect", "ellipse"].includes(ed.mode);
+    const drawing = object ? object.type !== "note" : stroke || ed.mode === "highlight";
+    if (object) showObjectStyle(bar, object);
+    bar.classList.toggle("for-object", Boolean(object));
     const meta = MODE_META[ed.mode];
-    bar.classList.toggle("hidden", !ed.mode || typography);
+    bar.classList.toggle("hidden", !(ed.mode || object) || typography);
     bar.classList.toggle("mode-redact", ed.mode === "redact");
-    $("editor-mode-pill").textContent = meta?.pill || "";
+    $("editor-mode-pill").textContent = object ? objectName(object) : meta?.pill || "";
     $("editor-mode-hint").textContent = drawing ? "" : meta?.hint || "";
     updateStampHint();
-    $("draw-color").classList.toggle("hidden", !drawing && ed.mode !== "note");
+    $("draw-color").classList.toggle("hidden", !drawing && ed.mode !== "note" && !object);
     $("brush-settings").classList.toggle("hidden", !stroke);
     $("draw-pattern").classList.toggle("hidden", !stroke);
     $("draw-opacity").classList.toggle("hidden", !drawing);
@@ -1960,7 +1969,9 @@
         del.textContent = "✕";
         del.addEventListener("mousedown", (ev) => ev.stopPropagation());
         del.addEventListener("click", () => removeDraftById(chosen.id));
+        if (b.ny * layer.clientHeight < 32) Object.assign(del.style, { top: "auto", bottom: "-26px" });
         frame.appendChild(del);
+        addGrips(frame, chosen, uid);
       }
       layer.appendChild(frame);
     }
@@ -2254,6 +2265,121 @@
     window.addEventListener("mouseup", onUp);
   }
 
+  // --- Resizing: the ends of a line or an arrow, the corners and sides of everything else ---
+  const isArrow = (item) => item.points?.length === 5 && item.summaryLabel === MODE_META.arrow.pill;
+  const isLine = (item) => item.points?.length === 2;
+
+  function addGrips(frame, item, uid) {
+    const { layer } = ed.pageElements.get(uid), b = objectBounds(item);
+    const add = (name, x, y, cursor, change) => {
+      const grip = document.createElement("div");
+      grip.className = "shape-grip";
+      grip.dataset.grip = name;
+      grip.title = name === "start" || name === "end" ? "拖曳調整長度與方向，按住 Shift 對齊水平、垂直或 45 度" : "拖曳調整大小，按住 Shift 維持比例";
+      Object.assign(grip.style, { left: x, top: y, cursor });
+      grip.addEventListener("mousedown", (ev) => dragGrip(ev, item, uid, change));
+      frame.appendChild(grip);
+    };
+    if (isLine(item) || isArrow(item)) {
+      // The frame lies 5 px outside the line.
+      const along = (v, from, size) => `calc(5px + ${size ? (v - from) / size : 0} * (100% - 10px))`;
+      ["start", "end"].forEach((name, i) => {
+        const [x, y] = item.points[i];
+        add(name, along(x, b.nx, b.nw), along(y, b.ny, b.nh), "crosshair", (origin, x, y, shift, page) => withEnd(origin, i, x, y, shift, page));
+      });
+      return;
+    }
+    const wide = b.nw * layer.clientWidth >= 26, tall = b.nh * layer.clientHeight >= 26;
+    const corners = wide && tall ? ["nw", "ne", "sw", "se"] : !wide && !tall ? ["se"] : [];
+    const sides = wide || tall ? ["n", "e", "s", "w"] : [];
+    const cursors = { nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" };
+    for (const name of [...sides, ...corners]) {
+      const at = (low, high) => (name.includes(low) ? "0%" : name.includes(high) ? "100%" : "50%");
+      add(name, at("w", "e"), at("n", "s"), cursors[name] + "-resize", (origin, x, y, shift, page) => withSize(origin, name, x, y, shift, page));
+    }
+  }
+
+  function dragGrip(ev, item, uid, change) {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const { layer, pageInfo } = ed.pageElements.get(uid);
+    const box = layer.getBoundingClientRect(), origin = { ...item };
+    // The pointer need not hit the middle of the grip.
+    const grip = ev.currentTarget.getBoundingClientRect();
+    const ends = isLine(item) || isArrow(item);
+    const offX = ends ? ev.clientX - grip.left - grip.width / 2 : ev.clientX;
+    const offY = ends ? ev.clientY - grip.top - grip.height / 2 : ev.clientY;
+    let moved = false;
+    const onMove = (mv) => {
+      if (!moved && Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) < 2) return;
+      // For an end the place on the page, for a corner or side how far it went
+      const x = (mv.clientX - offX - (ends ? box.left : 0)) / box.width, y = (mv.clientY - offY - (ends ? box.top : 0)) / box.height;
+      const next = change(origin, x, y, mv.shiftKey, pageInfo);
+      if (!next) return;
+      if (!moved) {
+        checkpoint("調整物件大小");
+        moved = true;
+        updateFloatingBar();
+        document.body.style.cursor = getComputedStyle(ev.target).cursor;
+      }
+      Object.assign(item, next);
+      renderOverlayForPage(uid);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = "";
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  const onPage = (v) => Math.max(0, Math.min(1, v));
+
+  function withEnd(origin, index, x, y, shift, page) {
+    const fixed = origin.points[1 - index], underline = origin.summaryLabel === MODE_META.underline.pill;
+    let end = [onPage(x), underline ? fixed[1] : onPage(y)];
+    if (shift && !underline) {
+      let dx = (end[0] - fixed[0]) * page.width, dy = (end[1] - fixed[1]) * page.height;
+      const turn = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), cos = Math.cos(turn), sin = Math.sin(turn);
+      let length = Math.hypot(dx, dy);
+      // Shortened where it would leave the page, so the direction stays true
+      const room = (step, from, size) => (Math.abs(step) < 1e-9 ? Infinity : (step > 0 ? (1 - from) * size : from * size) / Math.abs(step));
+      length = Math.min(length, room(cos, fixed[0], page.width), room(sin, fixed[1], page.height));
+      dx = length * cos;
+      dy = length * sin;
+      end = [fixed[0] + dx / page.width, fixed[1] + dy / page.height];
+    }
+    if (Math.hypot((end[0] - fixed[0]) * page.width, (end[1] - fixed[1]) * page.height) < 3) return null;
+    const [start, stop] = index ? [fixed, end] : [end, fixed];
+    return { points: isArrow(origin) ? arrowPoints(start, stop, origin.stroke_width, page) : [start, stop] };
+  }
+
+  function withSize(origin, name, dx, dy, shift, page) {
+    const b = objectBounds(origin), least = 4;
+    const axis = (low, high, from, size, move, full) => {
+      const way = name.includes(high) ? 1 : name.includes(low) ? -1 : 0;
+      if (!way || size * full < 0.5) return { way: 0, anchor: from + size / 2, factor: 1, room: Infinity };
+      const anchor = way > 0 ? from : from + size;
+      return { way, anchor, factor: Math.max(least / (size * full), (size + way * move) / size), room: (way > 0 ? 1 - anchor : anchor) / size };
+    };
+    const h = axis("w", "e", b.nx, b.nw, dx, page.width), v = axis("n", "s", b.ny, b.nh, dy, page.height);
+    if (!h.way && !v.way) return null;
+    if (shift) {
+      // The side that went further decides. From a side the other direction grows around the middle.
+      const wanted = !h.way ? v.factor : !v.way ? h.factor : Math.abs(h.factor - 1) > Math.abs(v.factor - 1) ? h.factor : v.factor;
+      const middle = (a, from, size) => (a.way || !size ? a.room : 2 * Math.min(a.anchor, 1 - a.anchor) / size);
+      h.factor = v.factor = Math.min(wanted, middle(h, b.nx, b.nw), middle(v, b.ny, b.nh));
+    } else {
+      h.factor = Math.min(h.factor, h.room);
+      v.factor = Math.min(v.factor, v.room);
+    }
+    const px = (x) => h.anchor + (x - h.anchor) * h.factor, py = (y) => v.anchor + (y - v.anchor) * v.factor;
+    if (origin.points) return { points: origin.points.map(([x, y]) => [onPage(px(x)), onPage(py(y))]) };
+    return { nx: px(b.nx), ny: py(b.ny), nw: b.nw * h.factor, nh: b.nh * v.factor };
+  }
+
   const DRAWING_MODES = ["highlight", "underline", "rect", "ink", "line", "arrow", "ellipse"];
 
   // With a drawing tool in hand Ctrl reaches the objects below it, so a line just drawn can be pulled out again.
@@ -2307,7 +2433,7 @@
     const { id, page_index, ...rest } = item;
     // By page, how often it was pasted there. A copy goes beside its original, not on top of it.
     const pasted = cut ? {} : { [activeTab + ":" + page_index]: 1 };
-    Object.assign(clipboard(), { item: rest, width, height, pasted });
+    Object.assign(clipboard(), { id: uidShort(), item: rest, width, height, pasted });
     if (cut) {
       checkpoint("剪下" + objectName(item), "第 " + (page_index + 1) + " 頁");
       ed.drafts = ed.drafts.filter((d) => d !== item);
@@ -2341,6 +2467,132 @@
     selectObject(copy.id);
   }
 
+  // --- Color, width, opacity and pattern of the selected line or shape ---
+  let styleShown = null, restyling = "", toolStyle = null;
+  // The next drawing keeps the settings of the tools, whatever object was looked at in between.
+  function restoreToolStyle() {
+    for (const [id, value] of Object.entries(toolStyle || {})) $(id).value = value;
+    toolStyle = styleShown = null;
+    restyling = "";
+  }
+  const styledObject = () => (ed.mode ? null : ed.drafts.find((d) => d.id === ed.selectedId && (d.type === "note" || DRAWING_MODES.includes(d.type))));
+
+  function showObjectStyle(bar, item) {
+    // Not while a number is being typed there
+    if (styleShown === item.id && bar.contains(document.activeElement)) return;
+    styleShown = item.id;
+    toolStyle ||= Object.fromEntries(["ann-color", "brush-width", "brush-pattern"].map((id) => [id, $(id).value]));
+    if (/^#[0-9a-f]{6}$/i.test(item.color || "")) $("ann-color").value = item.color;
+    if (item.stroke_width) $("brush-width").value = Math.round(item.stroke_width * 10) / 10;
+    $("brush-opacity").max = item.type === "highlight" ? 85 : 100;
+    $("brush-opacity").value = Math.round((item.opacity || (item.type === "highlight" ? 0.36 : 1)) * 100);
+    $("brush-pattern").value = item.dashed ? "dash" : "solid";
+    // It lies over the page, so that selecting does not move the page, and out of the way of the object.
+    const layer = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index)?.layer, view = $("reader-scroll");
+    if (!layer || !view) return;
+    const box = layer.getBoundingClientRect(), b = objectBounds(item), top = view.getBoundingClientRect().top;
+    bar.classList.toggle("at-bottom", box.top + b.ny * box.height < top + 64 && box.top + (b.ny + b.nh) * box.height > top);
+  }
+
+  function restyleObject(control) {
+    const item = styledObject();
+    if (!item) return;
+    const style = drawingStyle();
+    const width = Number($("brush-width").value);
+    if (control === "brush-width" && !(width >= 0.8 && width <= 18)) return;  // Still being typed
+    const entry = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index);
+    // Dragging through the colors is one step to undo.
+    if (restyling !== item.id + control) checkpoint("變更" + objectName(item) + "樣式", "第 " + (item.page_index + 1) + " 頁");
+    restyling = item.id + control;
+    if (control === "ann-color") item.color = style.color;
+    if (control === "brush-opacity") item.opacity = style.opacity;
+    if (control === "brush-pattern") item.dashed = style.dashed;
+    if (control === "brush-width") {
+      item.stroke_width = style.stroke_width;
+      if (isArrow(item) && entry) item.points = arrowPoints(item.points[0], item.points[1], item.stroke_width, entry.pageInfo);
+    }
+    updateFloatingBar();
+    if (entry) renderOverlayForPage(entry.pageInfo.uid);
+  }
+
+  function bindObjectStyle() {
+    for (const id of ["ann-color", "brush-width", "brush-opacity", "brush-pattern"]) {
+      $(id).addEventListener("input", () => restyleObject(id));
+      $(id).addEventListener("change", () => { restyling = ""; });
+    }
+    for (const type of ["copy", "cut", "paste"]) {
+      document.addEventListener(type, (ev) => {
+        const el = ev.target?.nodeType === 1 ? ev.target : document.body;
+        const handled = host.sideClipboard?.(ev.type, ev.clipboardData, el) ?? clipboardEvent(ev.type, ev.clipboardData, el);
+        if (handled) ev.preventDefault();
+      });
+    }
+  }
+
+  // --- The clipboard of the system: it knows whether an object here or a picture elsewhere was copied last ---
+  const OBJECT_TYPE = "application/x-foldpdf-object";
+  function clipboardEvent(type, data, el) {
+    if (!data || !objectsReady(el)) return false;
+    if (type !== "paste") {
+      const item = selectedObject();
+      if (!item || !(window.getSelection()?.isCollapsed ?? true)) return false;
+      copyObject(item, type === "cut");
+      data.setData(OBJECT_TYPE, clipboard().id);
+      return true;
+    }
+    const own = data.getData(OBJECT_TYPE), clip = clipboard();
+    if (clip.item && own === clip.id) {
+      pasteObject();
+      return true;
+    }
+    const picture = [...data.items].find((entry) => entry.kind === "file" && /^image\/(png|jpe?g|webp|gif|bmp)$/.test(entry.type))?.getAsFile();
+    if (!picture) return false;
+    pastePicture(picture);
+    return true;
+  }
+
+  async function pastePicture(file) {
+    if (file.size > 30 * 1024 * 1024) return host.toast("這張圖片超過 30 MB，請先縮小再貼上。", "error");
+    if (host.settle && !await host.settle()) return;
+    let dataUrl, image;
+    try {
+      dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      image = new Image();
+      image.src = dataUrl;
+      await image.decode();
+    } catch (_) {
+      return host.toast("無法讀取剪貼簿裡的圖片。", "error");
+    }
+    const entry = getActivePageEntry();
+    if (!entry) return;
+    const { layer, pageInfo: page, pageIndex } = entry;
+    if (ed.mode) setMode(null);
+    // As large as on a screen, or as much of the page as is still easy to handle
+    const size = Math.min(0.75, page.width * 0.6 / image.naturalWidth, page.height * 0.6 / image.naturalHeight);
+    const nw = Math.max(12, image.naturalWidth * size) / page.width, nh = Math.max(12, image.naturalHeight * size) / page.height;
+    // In the middle of what is in view
+    const box = layer.getBoundingClientRect(), view = $("reader-scroll").getBoundingClientRect();
+    const middle = (from, to, low, high) => (Math.min(to, high) > Math.max(from, low) ? ((Math.max(from, low) + Math.min(to, high)) / 2 - from) / (to - from) : 0.5);
+    const item = {
+      id: uidShort(), type: "image", page_index: pageIndex, nw, nh, image_base64: dataUrl, opacity: 1, summaryLabel: "貼上的圖片",
+      nx: Math.max(0, Math.min(1 - nw, middle(box.left, box.right, view.left, view.right) - nw / 2)),
+      ny: Math.max(0, Math.min(1 - nh, middle(box.top, box.bottom, view.top, view.bottom) - nh / 2)),
+    };
+    while (ed.drafts.some((d) => d.page_index === pageIndex && Math.abs(d.nx - item.nx) < 0.002 && Math.abs(d.ny - item.ny) < 0.002)) {
+      const next = shiftedObject(item, 14 / page.width, 14 / page.height);
+      if (next.nx === item.nx && next.ny === item.ny) break;
+      Object.assign(item, next);
+    }
+    checkpoint("貼上圖片", "第 " + (pageIndex + 1) + " 頁");
+    ed.drafts.push(item);
+    selectObject(item.id);
+  }
+
   let nudged = { id: "", at: 0 };
   function nudgeObject(item, x, y) {
     const entry = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index);
@@ -2354,22 +2606,28 @@
   }
 
   // The keys for the selected object. Null when the key is for something else.
+  function objectsReady(el) {
+    if (inlineEdit || inlineBoxEdit || !hasDoc() || !$("stage-reader").classList.contains("active")) return false;
+    return !(el.isContentEditable || ["TEXTAREA", "SELECT"].includes(el.tagName) || el.closest?.("dialog, [role=menu]") ||
+      (el.tagName === "INPUT" && !["color", "range", "checkbox", "radio"].includes(el.type)));
+  }
+
+  // Copying and pasting come as events of the clipboard, see clipboardEvent.
   function objectAction(ev, el = ev.target) {
-    if (ev.isComposing || ev.altKey || inlineEdit || inlineBoxEdit || !hasDoc() || !$("stage-reader").classList.contains("active")) return null;
-    if (el.isContentEditable || ["TEXTAREA", "SELECT"].includes(el.tagName) || el.closest?.("dialog, [role=menu]") ||
-        (el.tagName === "INPUT" && !["color", "range", "checkbox", "radio"].includes(el.type))) return null;
-    const key = ev.key.toLowerCase(), item = selectedObject();
+    if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || !objectsReady(el)) return null;
+    const item = selectedObject();
     const once = (action) => () => { if (!ev.repeat) action(); };
-    if (ev.ctrlKey || ev.metaKey) {
-      if (ev.shiftKey) return null;
-      if (key === "v") return clipboard().item ? once(pasteObject) : null;
-      if (!item || !(window.getSelection()?.isCollapsed ?? true)) return null;
-      return key === "c" ? once(() => copyObject(item)) : key === "x" ? once(() => copyObject(item, true)) : null;
-    }
     const redaction = ed.redactions.find((d) => d.id === ed.selectedId);
     if (ev.key === "Delete" && !ev.shiftKey) return item ? once(() => removeDraftById(item.id)) : redaction ? once(() => removeRedactionById(redaction.id)) : null;
     if (!item) return null;
-    if (ev.key === "Escape") return () => selectObject(null);
+    // With a tool in hand Esc puts it down, and what was just drawn can be moved and resized.
+    if (ev.key === "Escape") {
+      return () => {
+        const drawing = Boolean(ed.mode);
+        if (drawing) setMode(null);
+        selectObject(drawing ? item.id : null);
+      };
+    }
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
     if (!way || el.type === "range") return null;
     const step = ev.shiftKey ? 10 : 1;
@@ -2412,6 +2670,14 @@
     return update;
   }
 
+  function arrowPoints(start, end, strokeWidth, { width, height }) {
+    const dx = (end[0] - start[0]) * width, dy = (end[1] - start[1]) * height;
+    const angle = Math.atan2(dy, dx);
+    const len = Math.min(Math.hypot(dx, dy) * 0.5, Math.max(9, 4 * strokeWidth));
+    const wing = (a) => [end[0] - len * Math.cos(a) / width, end[1] - len * Math.sin(a) / height];
+    return [start, end, wing(angle + 0.48), end, wing(angle - 0.48)];
+  }
+
   function bindBrush(layer, uid) {
     layer.addEventListener("pointerdown", (ev) => {
       if (!ev.isPrimary || ev.button !== 0 || !["underline", "ink", "line", "arrow"].includes(ed.mode)) return;
@@ -2441,12 +2707,7 @@
           if (straight || e.shiftKey) end[1] = start[1];
           item.points = [start, end];
           if (mode === "arrow") {
-            const {width, height} = entry.pageInfo;
-            const dx = (end[0] - start[0]) * width, dy = (end[1] - start[1]) * height;
-            const angle = Math.atan2(dy, dx);
-            const len = Math.min(Math.hypot(dx, dy) * 0.5, Math.max(9, 4 * item.stroke_width));
-            const wing = a => [end[0] - len * Math.cos(a) / width, end[1] - len * Math.sin(a) / height];
-            item.points.push(wing(angle + 0.48), end, wing(angle - 0.48));
+            item.points = arrowPoints(start, end, item.stroke_width, entry.pageInfo);
           }
         } else if (straight || e.shiftKey) {
           item.points = [start, [end[0], start[1]]];
@@ -3235,6 +3496,7 @@
         ed.selectedId = null;
         document.querySelectorAll(".overlay-draft-item.selected").forEach(node => node.classList.remove("selected"));
         document.querySelectorAll(".shape-frame").forEach(node => node.remove());
+        updateFloatingBar();
       } else if (!inlineBoxEdit && ed.selectedId && !ev.target.closest(".overlay-draft-item, #word-format-bar, #font-preview-menu")) {
         const sel = ed.drafts.find(d => d.id === ed.selectedId);
         if (sel?.type === "textbox" && ev.target.closest(".reader-page-card, .page-overlay-layer, #reader-scroll")) {
@@ -3454,6 +3716,7 @@
     });
 
     $("btn-canvas-commit").addEventListener("click", commitRedactions);
+    bindObjectStyle();
     $("btn-canvas-exit").addEventListener("click", () => setMode(ed.mode === "text_cover" ? "text_edit" : null));
 
     $("btn-te-modal-cancel").addEventListener("click", closeTextModal);
@@ -3569,6 +3832,7 @@
     },
     getCssFontFamily, editedLines, replaceLines, setHistoryLimit,
     objectAction,
+    clipboardEvent,
     activateTab, recoverySnapshot, exportTabDraft, importTabDraft, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,

@@ -1135,6 +1135,24 @@ html, body {
 }
 
 .rail-item:hover { background: var(--surface-subtle); }
+.rail-customize {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 6px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.rail-customize .ico { width: 17px; height: 17px; }
+.rail-customize:hover { background: var(--surface-subtle); color: var(--text); }
+.right-pane.compact-rail:not(.drawer-open) .rail-customize span { display: none; }
 .rail-item.active {
   background: var(--accent-soft);
   color: var(--accent-text);
@@ -2065,7 +2083,18 @@ html, body {
 .shape-hit { cursor: move; }
 .shape-frame { position: absolute; box-sizing: content-box; margin: -5px; padding: 5px; border: 1.5px dashed var(--brand-primary); pointer-events: none; }
 .shape-frame.can-move { pointer-events: auto; cursor: move; }
-.shape-frame .draft-del-btn { opacity: 1; }
+.shape-frame .draft-del-btn { opacity: 1; top: -26px; right: -26px; }
+.shape-grip {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+  border: 1.5px solid var(--brand-primary);
+  border-radius: 3px;
+  background: #fff;
+}
+.shape-grip::after { content: ""; position: absolute; inset: -5px; }
 .page-overlay-layer.copying, .copying :is(.shape-hit, .shape-frame, .overlay-draft-item) { cursor: copy; }
 
 .draft-del-btn {
@@ -2675,6 +2704,17 @@ html, body {
 #editor-floating-bar { gap: 16px; }
 #editor-floating-bar label { display: inline-flex; gap: 7px; align-items: center; }
 #btn-canvas-exit { margin-left: auto; }
+.reader-main-col:not(.pane-tools) > #editor-floating-bar.for-object {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(15, 40, 50, .18);
+}
+.reader-main-col:not(.pane-tools) > #editor-floating-bar.for-object.at-bottom { top: auto; bottom: 40px; }
 #brush-width { width: 60px; background: var(--surface-subtle); color: inherit; border: 1px solid var(--border); padding: 4px; border-radius: 4px; }
 #brush-opacity { accent-color: var(--brand-primary); width: 90px; }
 #opacity-value { width: 32px; }
@@ -2836,7 +2876,10 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 #tools-dialog { width: 440px; }
 #custom-tools-list { overflow-y: auto; max-height: 56vh; margin: 14px 0; }
 #custom-tools-list .work-row { cursor: grab; }
-#custom-tools-list input, #chk-sig-save-local { width: auto; margin: 0 10px; accent-color: var(--brand-primary); }
+#custom-tools-list label { display: flex; align-items: center; gap: 9px; }
+#custom-tools-list input { margin: 0 3px 0 10px; }
+#custom-tools-list input, #chk-sig-save-local { width: auto; accent-color: var(--brand-primary); }
+#chk-sig-save-local { margin: 0 10px; accent-color: var(--brand-primary); }
 #custom-tools-list button[aria-pressed] { font-size: 18px; }
 #custom-tools-list button[aria-pressed=true] { color: var(--accent-text); }
 .rail-item.favorite { position: relative; background: var(--accent-soft); }

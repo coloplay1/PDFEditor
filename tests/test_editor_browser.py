@@ -287,7 +287,8 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
             page.keyboard.press("Escape")
             expect(dialog).to_be_hidden()
             page.click("#btn-open-settings")
-            expect(loc("#drawer-settings #environment-card")).to_be_visible()
+            expect(loc("#select-theme-mode")).to_be_visible()
+            expect(loc("#drawer-settings #environment-card")).to_have_count(0)  # In the help only
             with page.expect_response("**/api/preferences/theme"):
                 page.select_option("#select-theme-mode", "light")
             page.reload()
@@ -7679,6 +7680,319 @@ def test_drawn_objects_are_copied_moved_and_deleted_like_in_a_drawing_program(tm
             page.wait_for_timeout(200)
             assert not page.frame(url=re.compile("split=1")).evaluate("FoldPDFEditor.annotationPayload()")
             assert len(items()) == count
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_drawn_lines_and_shapes_can_be_resized(tmp_path):
+    import math
+
+    from playwright.sync_api import expect, sync_playwright
+
+    source = tmp_path / "page.pdf"
+    canvas = Canvas(str(source), pagesize=(500, 700))
+    canvas.drawString(60, 60, "page")
+    canvas.showPage()
+    canvas.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 1500})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            layer = loc(".page-overlay-layer").first
+            last = lambda: page.evaluate("FoldPDFEditor.annotationPayload()")[-1]
+            count = lambda: len(page.evaluate("FoldPDFEditor.annotationPayload()"))
+
+            def at(x, y):  # In points on the page
+                box = layer.bounding_box()
+                return box["x"] + x / 500 * box["width"], box["y"] + y / 700 * box["height"]
+
+            def drag(start, end, keys=()):
+                page.mouse.move(*start)
+                page.mouse.down()
+                for name in keys:
+                    page.keyboard.down(name)
+                page.mouse.move((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
+                page.mouse.move(*end)
+                page.mouse.up()
+                for name in keys:
+                    page.keyboard.up(name)
+
+            def grip(name, end, keys=()):
+                box = loc(f'.shape-grip[data-grip="{name}"]').bounding_box()
+                x, y = at(*end)
+                if name not in ("start", "end"):  # The frame lies a little outside the shape
+                    x += 5.75 * (("e" in name) - ("w" in name))
+                    y += 5.75 * (("s" in name) - ("n" in name))
+                drag((box["x"] + box["width"] / 2, box["y"] + box["height"] / 2), (x, y), keys)
+
+            def draw(tool, start, end):
+                loc(f'#edit-rail [data-canvas-tool="{tool}"]').click()
+                drag(at(*start), at(*end))
+                expect(loc(".shape-grip")).to_have_count(0)  # The next line may start at the end of this one
+                key("Escape")
+
+            near = lambda got, want, by=1.5: all(abs(a - b) <= by for a, b in zip(got, want))
+            box_of = lambda item: (item["nx"] * 500, item["ny"] * 700, (item["nx"] + item["nw"]) * 500, (item["ny"] + item["nh"]) * 700)
+            ends = lambda item: [c * size for p in item["points"][:2] for c, size in zip(p, (500, 700))]
+
+            # A rectangle: a corner, a side, in proportion, across the opposite side and off the page.
+            draw("rect", (100, 100), (200, 150))
+            expect(loc(".shape-grip")).to_have_count(8)
+            grip("se", (260, 210))
+            assert near(box_of(last()), (100, 100, 260, 210))
+            grip("w", (60, 400))
+            assert near(box_of(last()), (60, 100, 260, 210))
+            grip("se", (360, 215), ["Shift"])
+            x0, y0, x1, y1 = box_of(last())
+            assert near((x0, y0, x1), (60, 100, 360)) and abs((x1 - x0) / (y1 - y0) - 200 / 110) < 0.02
+            grip("se", (30, 40))
+            x0, y0, x1, y1 = box_of(last())
+            assert near((x0, y0), (60, 100)) and 3 < x1 - x0 < 6 and 3 < y1 - y0 < 6
+            key("Control+z")
+            grip("ne", (490, -80))
+            assert near(box_of(last()), (60, 0, 490, y0 + 165), 2)
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "size1.png")
+            # At the top of the page the button to delete is below.
+            assert loc(".shape-frame .draft-del-btn").bounding_box()["y"] > loc(".shape-frame").bounding_box()["y"] + 100
+            key("Control+z")
+            assert count() == 1
+
+            # A line and an arrow: each end goes where it is dragged, and Shift keeps a clean direction.
+            draw("line", (100, 300), (200, 300))
+            expect(loc(".shape-grip")).to_have_count(2)
+            grip("end", (300, 380))
+            assert near(ends(last()), (100, 300, 300, 380))
+            grip("start", (80, 370), ["Shift"])
+            x0, y0, x1, y1 = ends(last())
+            assert near((x1, y1), (300, 380)) and abs(y0 - y1) < 0.01 and x0 < 90
+            draw("arrow", (100, 450), (200, 450))
+            grip("end", (200, 550))
+            points = [(x * 500, y * 700) for x, y in last()["points"]]
+            assert near(points[0] + points[1], (100, 450, 200, 550)) and points[1] == points[3]
+            # The head was drawn anew: both wings lie behind the tip, at the same distance.
+            wings = [math.dist(points[1], points[i]) for i in (2, 4)]
+            assert abs(wings[0] - wings[1]) < 0.01 and 5 < wings[0] < 40
+            assert all(points[i][0] < 200 and points[i][1] < 550 for i in (2, 4))
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "size2.png")
+            key("Control+z")
+            assert near(ends(last()), (100, 450, 200, 450))
+
+            # A stroke of the pen keeps its form, and a flat highlight has room for its side grips.
+            draw("ink", (300, 450), (400, 500))
+            stroke = last()["points"]
+            grip("se", (450, 550))
+            grown = last()["points"]
+            assert len(grown) == len(stroke) and near((grown[-1][0] * 500, grown[-1][1] * 700), (450, 550))
+            assert near((grown[0][0] * 500, grown[0][1] * 700), (300, 450))
+            draw("highlight", (100, 600), (200, 609))
+            expect(loc('.shape-grip[data-grip="se"]')).to_have_count(0)
+            grip("e", (320, 604.5))
+            assert near(box_of(last()), (100, 600, 320, 609))
+
+            # The settings of the tool list are within reach below the list.
+            page.click("#btn-customize-rail")
+            expect(loc("#tools-dialog")).to_be_visible()
+            rows = loc("#custom-tools-list .work-row")
+            assert rows.count() == loc("#tool-rail-list .rail-item").count() == loc("#custom-tools-list .rail-ico svg").count()
+            shape = "node => node.querySelector('.rail-ico').innerHTML"
+            assert rows.filter(has_text="浮水印").evaluate(shape) == loc('#tool-rail-list [data-open-drawer="watermark"]').evaluate(shape)
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "tools.png")
+            loc("#tools-dialog").get_by_text("浮水印", exact=True).click()
+            page.click("#tools-save")
+            expect(loc('#tool-rail-list [data-open-drawer="watermark"]')).to_be_hidden()
+            expect(loc('#tool-rail-list [data-open-drawer="scan"]')).to_be_visible()
+
+            # What was resized is what gets saved.
+            with page.expect_download() as saved:
+                key("Control+s")
+            assert saved.value.suggested_filename.endswith(".pdf")
+            expect(loc(".shape-frame")).to_have_count(0)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
+    import math
+
+    import numpy as np
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.mono_ops import _Renderer
+
+    server = FoldPDFServer()
+    for name in ("left", "right"):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(500, 700))
+        canvas.drawString(60, 60, name)
+        canvas.showPage()
+        canvas.save()
+        server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            context = browser.new_context(viewport={"width": 1400, "height": 1300})
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            address = server.start()
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page.goto(address)
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            items = lambda: page.evaluate("FoldPDFEditor.annotationPayload()")
+            layer, bar = loc(".page-overlay-layer").first, loc("#editor-floating-bar")
+
+            def at(x, y):
+                box = layer.bounding_box()
+                return box["x"] + x / 500 * box["width"], box["y"] + y / 700 * box["height"]
+
+            def draw(tool, start, end):
+                loc(f'#edit-rail [data-canvas-tool="{tool}"]').click()
+                page.mouse.move(*at(*start))
+                page.mouse.down()
+                page.mouse.move(*at(*end))
+                page.mouse.up()
+                key("Escape")
+
+            def click(x, y):
+                page.mouse.click(*at(x, y))
+
+            draw("arrow", (100, 200), (250, 200))
+            draw("rect", (100, 300), (250, 400))
+            click(400, 470)
+            expect(bar).to_be_hidden()
+
+            # The settings show what the object has, and lie over the page so that nothing moves.
+            still = layer.bounding_box()
+            click(170, 200)
+            expect(bar).to_be_visible()
+            assert layer.bounding_box() == still
+            expect(loc("#editor-mode-pill")).to_have_text("箭頭")
+            head = lambda item: math.dist([item["points"][3][0] * 500, item["points"][3][1] * 700],
+                                          [item["points"][2][0] * 500, item["points"][2][1] * 700])
+            before = items()[0]
+            loc("#brush-width").fill("6")
+            loc("#brush-width").press("Tab")
+            loc("#ann-color").fill("#1255aa")
+            loc("#brush-pattern").select_option("dash")
+            loc("#brush-opacity").fill("50")
+            arrow, other = items()
+            assert (arrow["stroke_width"], arrow["color"], arrow["dashed"], arrow["opacity"]) == (6, "#1255aa", True, 0.5)
+            assert head(arrow) > head(before) * 1.5 and arrow["points"][:2] == before["points"][:2]
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "style.png")
+
+            # Another object keeps its own, and is shown with its own.
+            click(100, 350)
+            expect(loc("#editor-mode-pill")).to_have_text("矩形")
+            assert items()[1] == other and loc("#ann-color").input_value() == other["color"].lower()
+            assert not other["dashed"] and loc("#brush-pattern").input_value() == "solid"
+            click(400, 470)
+
+            # Dragging through colors is one step to undo.
+            click(170, 200)
+            loc("#ann-color").evaluate("""el => { for (const c of ["#110000", "#220000", "#330000"]) {
+                el.value = c; el.dispatchEvent(new Event("input", { bubbles: true })); }
+                el.dispatchEvent(new Event("change", { bubbles: true })); }""")
+            assert items()[0]["color"] == "#330000"
+            key("Control+z")
+            assert items()[0]["color"] == "#1255aa"
+            expect(loc("#ann-color")).to_have_value("#1255aa")
+
+            # The next line is drawn with the settings of the tool, not with those of this object.
+            draw("line", (300, 200), (400, 200))
+            line = items()[-1]
+            assert (line["stroke_width"], line["dashed"], line["opacity"]) == (2, False, 1) and line["color"] != "#1255aa"
+            key("Delete")
+
+            # An object near the top is not covered by its settings.
+            draw("highlight", (100, 10), (300, 25))
+            expect(bar).to_have_class(re.compile("at-bottom"))
+            expect(loc("#brush-settings")).to_be_hidden()
+            click(400, 470)
+
+            # A picture copied elsewhere comes in at a fitting size, in view, and can be moved.
+            picture = """async ([w, h]) => {
+                const c = Object.assign(document.createElement("canvas"), { width: w, height: h });
+                const g = c.getContext("2d"); g.fillStyle = "#c03030"; g.fillRect(0, 0, w, h);
+                const blob = await new Promise(done => c.toBlob(done, "image/png"));
+                await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); }"""
+            images = loc(".overlay-draft-item img")
+            page.evaluate(picture, [200, 100])
+            key("Control+v")
+            expect(images).to_have_count(1)
+            shot = items()[-1]
+            assert shot["type"] == "image" and abs(shot["nw"] * 500 - 150) < 1 and abs(shot["nh"] * 700 - 75) < 1
+            assert 0.2 < shot["nx"] < 0.6 and 0.1 < shot["ny"] < 0.8
+            key("Control+v")
+            expect(images).to_have_count(2)
+            assert items()[-1]["nx"] > shot["nx"]
+            page.evaluate(picture, [3000, 1000])
+            key("Control+v")
+            expect(images).to_have_count(3)
+            assert abs(items()[-1]["nw"] - 0.6) < 0.01
+            key("Delete")
+            expect(images).to_have_count(2)
+
+            # What was copied last is what is pasted: an object here, or a picture from elsewhere.
+            click(100, 350)
+            key("Control+c")
+            click(400, 470)
+            key("Control+v")
+            assert items()[-1]["type"] == "rect"
+            page.evaluate(picture, [80, 80])
+            key("Control+v")
+            expect(images).to_have_count(3)
+            assert items()[-1]["type"] == "image"
+            count = len(items())
+            page.evaluate("navigator.clipboard.writeText('text')")
+            key("Control+v")
+            loc("#input-page-jump").focus()
+            page.evaluate(picture, [80, 80])
+            key("Control+v")
+            page.wait_for_timeout(300)
+            assert len(items()) == count
+
+            # In a split it goes to the side in use, also when the keys are pressed in the main window.
+            page.evaluate("document.activeElement.blur()")
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            page.wait_for_timeout(500)
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            key("Control+v")
+            expect(right.locator(".overlay-draft-item img")).to_have_count(1)
+            assert len(items()) == count
+
+            # And it is in the file.
+            loc(".doc-tab-split-group.active .split-half-left").click()
+            with page.expect_download() as saved:
+                key("Control+s")
+            saved.value.save_as(tmp_path / "saved.pdf")
+            renderer = _Renderer((tmp_path / "saved.pdf").read_bytes())
+            pixels = np.asarray(renderer.draw(0, longest=1400).convert("RGB")).astype(int)
+            renderer.close()
+            red = (abs(pixels - [192, 48, 48]).max(axis=2) < 12).sum()
+            assert red > 150 * 75 * 4 * 0.9
             assert not errors, errors
             browser.close()
     finally:

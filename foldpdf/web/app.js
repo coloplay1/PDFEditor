@@ -6113,11 +6113,6 @@
 
     const about = $("about-dialog");
     const email = $("about-email");
-    // Show the live settings card in the dialog, then return it on close.
-    // This also handles /api/info completing while Help is open.
-    const environment = $("environment-card");
-    const environmentHome = environment.parentElement;
-    about.addEventListener("close", () => environmentHome.appendChild(environment));
     $("about-version").textContent = "v" + BOOT.version;
     const check = $("check-update"), get = $("get-update"), cancel = $("cancel-update");
     const status = $("update-status"), title = $("update-title"), notes = $("update-notes");
@@ -6197,7 +6192,6 @@
       about.querySelectorAll("details").forEach(section => {
         section.open = section.id === "about-shortcuts-details";
       });
-      $("about-environment").appendChild(environment);
       about.showModal();
       about.scrollTop = 0;
     });
@@ -8009,6 +8003,9 @@
       // Both panes share one active tool, including a prepared stamp, signature or picture.
       // What is written or drawn has to land where the page shows it.
       settle: () => settleScan(),
+      // Keys pressed here can be meant for the document on the right.
+      sideClipboard: (type, data, el) => (isRightPaneActive() && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA"
+        ? Boolean(getSplitChild()?.clipboardEvent?.(type, data)) : undefined),
       modeStarting: () => { if (scanFix?.unapplied()) scanFix.run(); },
       onModeChanged: (mode, placement) => {
         if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildMode?.(splitPinnedTabId, mode || "", placement);
@@ -8092,6 +8089,7 @@
         Editor?.mirrorMode?.(mode || "", placement);
       },
       syncScanPreview: () => scanFix?.sync(),
+      clipboardEvent: (type, data) => Boolean(Editor?.clipboardEvent(type, data, document.body)),
       wantsObjectKey: (key) => Boolean(Editor?.objectAction({ ...key, target: document.body })),
       showTools(name, width, render) {
         document.body.classList.toggle("has-pane-tools", Boolean(name));
