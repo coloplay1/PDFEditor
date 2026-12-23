@@ -429,8 +429,8 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
             before = len(measured)
             loc("#scan-clean").check()
             expect(status).to_have_text("第 3 頁：沒有傾斜，沒有黑點")
-            loc("#scan-level").select_option("strong")
-            loc("#scan-level").select_option("normal")
+            loc("#scan-level").get_by_text("加強").click()
+            loc("#scan-level").get_by_text("標準").click()
             page.click("#btn-prev-page")
             expect(status).to_contain_text("第 2 頁：歪了 1.4°，清除")
             assert before == 3 and len(measured) == 3
@@ -449,7 +449,7 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
 
             # An angle of one's own is for this page, with lines to compare.
             loc("#scan-clean").uncheck()
-            loc("#scan-angle-mode").select_option("manual")
+            loc("#scan-angle-mode").get_by_text("自己調整").click()
             expect(loc("#scan-scope")).to_have_value("current")
             page.click("#btn-scan-angle-more")
             expect(loc("#scan-angle-value")).to_have_text("順時針 0.1°")
@@ -550,13 +550,21 @@ def test_batch_step_works_like_the_tool_for_one_document(tmp_path):
                 page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "same.png")
 
             # An angle of one's own, with lines to compare.
-            box("angle-mode").select_option("manual")
+            box("angle-mode").get_by_text("自己調整").click()
             page.click("#btn-batch-scan-angle-more")
             expect(box("angle-value")).to_have_text("順時針 0.1°")
             expect(loc("#batch-sheet.with-lines")).to_be_visible()
-            box("angle-mode").select_option("auto")
+            box("angle-mode").get_by_text("自動偵測").click()
             expect(loc("#batch-sheet.with-lines")).to_have_count(0)
+            # All choices are in sight, as in the tool, without the system's own menu.
+            expect(loc('[id^="batch-scan"] select, #drawer-scan .sub-card select')).to_have_count(0)
+            box("level").get_by_text("加強").click()
+            expect(box("level-hint")).to_contain_text("可能誤刪小標點")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.wait_for_timeout(400)
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "seg.png")
             page.click('[data-batch-reset="scan"]')
+            expect(box("level-hint")).to_contain_text("保留標點")
             for name in ("straighten", "edges", "white", "clean"):
                 expect(box(name)).not_to_be_checked()
 

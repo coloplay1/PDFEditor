@@ -14,6 +14,21 @@ window.describeScan = function (found, o) {
   return parts.join("，") || "依設定的角度轉動";
 };
 
+// A row of buttons with one value, read and set like a menu.
+for (const group of document.querySelectorAll(".segmented")) {
+  const inputs = [...group.querySelectorAll("input")], hint = document.getElementById(`${group.id}-hint`);
+  const chosen = () => inputs.find((input) => input.checked);
+  const explain = () => { if (hint) hint.textContent = chosen()?.dataset.hint || ""; };
+  Object.defineProperty(group, "value", {
+    get: () => chosen()?.value || "",
+    set(value) {
+      for (const input of inputs) input.checked = input.value === value;
+      explain();
+    },
+  });
+  group.addEventListener("change", explain);
+}
+
 window.scanAngleText = (value) => (value ? `${value > 0 ? "順時針" : "逆時針"} ${Math.abs(value).toFixed(1)}°` : "0.0°");
 
 window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
@@ -227,7 +242,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     // From the tools page: the first choice also brings up the document it is for.
     if (!active() && $("drawer-target-select").value) formFor = $("drawer-target-select").value;
     if (!active() && !$("drawer-target").classList.contains("hidden") && $("drawer-target-select").value) $("btn-drawer-target").click();
-    if (ev.target === $("scan-angle-mode") && manual()) $("scan-scope").value = "current";  // Every page is tilted differently.
+    if (ev.target.name === "scan-angle-mode" && manual()) $("scan-scope").value = "current";  // Every page is tilted differently.
     if (ev.target.id !== "scan-scope" && ev.target.id !== "scan-show") $("scan-show").checked = true;
     sync();
   });
