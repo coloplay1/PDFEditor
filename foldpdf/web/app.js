@@ -8003,6 +8003,9 @@
       // Both panes share one active tool, including a prepared stamp, signature or picture.
       // What is written or drawn has to land where the page shows it.
       settle: () => settleScan(),
+      // Keys pressed here can be meant for the document on the right.
+      sideClipboard: (type, data, el) => (isRightPaneActive() && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA"
+        ? Boolean(getSplitChild()?.clipboardEvent?.(type, data)) : undefined),
       modeStarting: () => { if (scanFix?.unapplied()) scanFix.run(); },
       onModeChanged: (mode, placement) => {
         if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildMode?.(splitPinnedTabId, mode || "", placement);
@@ -8086,6 +8089,7 @@
         Editor?.mirrorMode?.(mode || "", placement);
       },
       syncScanPreview: () => scanFix?.sync(),
+      clipboardEvent: (type, data) => Boolean(Editor?.clipboardEvent(type, data, document.body)),
       wantsObjectKey: (key) => Boolean(Editor?.objectAction({ ...key, target: document.body })),
       showTools(name, width, render) {
         document.body.classList.toggle("has-pane-tools", Boolean(name));

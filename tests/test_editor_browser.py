@@ -7825,3 +7825,175 @@ def test_drawn_lines_and_shapes_can_be_resized(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
+    import math
+
+    import numpy as np
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.mono_ops import _Renderer
+
+    server = FoldPDFServer()
+    for name in ("left", "right"):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(500, 700))
+        canvas.drawString(60, 60, name)
+        canvas.showPage()
+        canvas.save()
+        server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            context = browser.new_context(viewport={"width": 1400, "height": 1300})
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            address = server.start()
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page.goto(address)
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            items = lambda: page.evaluate("FoldPDFEditor.annotationPayload()")
+            layer, bar = loc(".page-overlay-layer").first, loc("#editor-floating-bar")
+
+            def at(x, y):
+                box = layer.bounding_box()
+                return box["x"] + x / 500 * box["width"], box["y"] + y / 700 * box["height"]
+
+            def draw(tool, start, end):
+                loc(f'#edit-rail [data-canvas-tool="{tool}"]').click()
+                page.mouse.move(*at(*start))
+                page.mouse.down()
+                page.mouse.move(*at(*end))
+                page.mouse.up()
+                key("Escape")
+
+            def click(x, y):
+                page.mouse.click(*at(x, y))
+
+            draw("arrow", (100, 200), (250, 200))
+            draw("rect", (100, 300), (250, 400))
+            click(400, 470)
+            expect(bar).to_be_hidden()
+
+            # The settings show what the object has, and lie over the page so that nothing moves.
+            still = layer.bounding_box()
+            click(170, 200)
+            expect(bar).to_be_visible()
+            assert layer.bounding_box() == still
+            expect(loc("#editor-mode-pill")).to_have_text("箭頭")
+            head = lambda item: math.dist([item["points"][3][0] * 500, item["points"][3][1] * 700],
+                                          [item["points"][2][0] * 500, item["points"][2][1] * 700])
+            before = items()[0]
+            loc("#brush-width").fill("6")
+            loc("#brush-width").press("Tab")
+            loc("#ann-color").fill("#1255aa")
+            loc("#brush-pattern").select_option("dash")
+            loc("#brush-opacity").fill("50")
+            arrow, other = items()
+            assert (arrow["stroke_width"], arrow["color"], arrow["dashed"], arrow["opacity"]) == (6, "#1255aa", True, 0.5)
+            assert head(arrow) > head(before) * 1.5 and arrow["points"][:2] == before["points"][:2]
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "style.png")
+
+            # Another object keeps its own, and is shown with its own.
+            click(100, 350)
+            expect(loc("#editor-mode-pill")).to_have_text("矩形")
+            assert items()[1] == other and loc("#ann-color").input_value() == other["color"].lower()
+            assert not other["dashed"] and loc("#brush-pattern").input_value() == "solid"
+            click(400, 470)
+
+            # Dragging through colors is one step to undo.
+            click(170, 200)
+            loc("#ann-color").evaluate("""el => { for (const c of ["#110000", "#220000", "#330000"]) {
+                el.value = c; el.dispatchEvent(new Event("input", { bubbles: true })); }
+                el.dispatchEvent(new Event("change", { bubbles: true })); }""")
+            assert items()[0]["color"] == "#330000"
+            key("Control+z")
+            assert items()[0]["color"] == "#1255aa"
+            expect(loc("#ann-color")).to_have_value("#1255aa")
+
+            # The next line is drawn with the settings of the tool, not with those of this object.
+            draw("line", (300, 200), (400, 200))
+            line = items()[-1]
+            assert (line["stroke_width"], line["dashed"], line["opacity"]) == (2, False, 1) and line["color"] != "#1255aa"
+            key("Delete")
+
+            # An object near the top is not covered by its settings.
+            draw("highlight", (100, 10), (300, 25))
+            expect(bar).to_have_class(re.compile("at-bottom"))
+            expect(loc("#brush-settings")).to_be_hidden()
+            click(400, 470)
+
+            # A picture copied elsewhere comes in at a fitting size, in view, and can be moved.
+            picture = """async ([w, h]) => {
+                const c = Object.assign(document.createElement("canvas"), { width: w, height: h });
+                const g = c.getContext("2d"); g.fillStyle = "#c03030"; g.fillRect(0, 0, w, h);
+                const blob = await new Promise(done => c.toBlob(done, "image/png"));
+                await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); }"""
+            images = loc(".overlay-draft-item img")
+            page.evaluate(picture, [200, 100])
+            key("Control+v")
+            expect(images).to_have_count(1)
+            shot = items()[-1]
+            assert shot["type"] == "image" and abs(shot["nw"] * 500 - 150) < 1 and abs(shot["nh"] * 700 - 75) < 1
+            assert 0.2 < shot["nx"] < 0.6 and 0.1 < shot["ny"] < 0.8
+            key("Control+v")
+            expect(images).to_have_count(2)
+            assert items()[-1]["nx"] > shot["nx"]
+            page.evaluate(picture, [3000, 1000])
+            key("Control+v")
+            expect(images).to_have_count(3)
+            assert abs(items()[-1]["nw"] - 0.6) < 0.01
+            key("Delete")
+            expect(images).to_have_count(2)
+
+            # What was copied last is what is pasted: an object here, or a picture from elsewhere.
+            click(100, 350)
+            key("Control+c")
+            click(400, 470)
+            key("Control+v")
+            assert items()[-1]["type"] == "rect"
+            page.evaluate(picture, [80, 80])
+            key("Control+v")
+            expect(images).to_have_count(3)
+            assert items()[-1]["type"] == "image"
+            count = len(items())
+            page.evaluate("navigator.clipboard.writeText('text')")
+            key("Control+v")
+            loc("#input-page-jump").focus()
+            page.evaluate(picture, [80, 80])
+            key("Control+v")
+            page.wait_for_timeout(300)
+            assert len(items()) == count
+
+            # In a split it goes to the side in use, also when the keys are pressed in the main window.
+            page.evaluate("document.activeElement.blur()")
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            page.wait_for_timeout(500)
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            key("Control+v")
+            expect(right.locator(".overlay-draft-item img")).to_have_count(1)
+            assert len(items()) == count
+
+            # And it is in the file.
+            loc(".doc-tab-split-group.active .split-half-left").click()
+            with page.expect_download() as saved:
+                key("Control+s")
+            saved.value.save_as(tmp_path / "saved.pdf")
+            renderer = _Renderer((tmp_path / "saved.pdf").read_bytes())
+            pixels = np.asarray(renderer.draw(0, longest=1400).convert("RGB")).astype(int)
+            renderer.close()
+            red = (abs(pixels - [192, 48, 48]).max(axis=2) < 12).sum()
+            assert red > 150 * 75 * 4 * 0.9
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

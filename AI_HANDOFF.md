@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-23（台灣）。前一版為 [v1.1.1](releases/RELEASE-1.1.1.md)，本次版本為 **[v1.1.2](releases/RELEASE-1.1.2.md)**（測試中，尚未取得發布同意）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-23（台灣）。前一版為 [v1.1.1](releases/RELEASE-1.1.1.md)，本次版本為 **[v1.1.2](releases/RELEASE-1.1.2.md)**（使用者已於 2026-12-23 同意發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.2) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.1 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.1) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -45,11 +45,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.9) 已由 [PR #41](https://github.com/coloplay1/PDFEditor/pull/41) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51220675291)與回下載驗證。
 - [v1.1.0](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.0) 已由 [PR #42](https://github.com/coloplay1/PDFEditor/pull/42) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51259415641)與回下載驗證。
 - [v1.1.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.1) 已由 [PR #43](https://github.com/coloplay1/PDFEditor/pull/43) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51295817327)與回下載驗證。使用者回報的「關閉的分頁又出現」是否為同一原因，尚未確認。
-- 本輪準備 **[v1.1.2](releases/RELEASE-1.1.2.md)**：線條與圖形調整大小、自訂工具列入口、環境與授權只留在說明，均為使用者提出，等待測試。
+- 本輪準備 **[v1.1.2](releases/RELEASE-1.1.2.md)**：線條與圖形調整大小與樣式、`Ctrl+V` 貼上截圖、自訂工具列入口與圖示、環境與授權只留在說明。使用者於 2026-12-23 同意完成後發布。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.1.2`：畫直線、箭頭與矩形後按 `Esc` 調整大小，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
+1. 在 Windows 實機驗收 `v1.1.2`：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製，以及用 Windows 剪取工具擷取畫面後按 `Ctrl+V`（發布前只用 Chrome 的剪貼簿測試，尚未在 WebView2 實機試過）。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 4. 暫不處理：分割的「組織頁面」中，從檔案總管拖入檔案會開成獨立分頁並離開分割，與分割閱讀「拖到哪一邊就換哪一邊」不一致。使用者於 2026-12-23 決定先不改，也不新增「取代目前文件」的進階選項。
@@ -72,9 +72,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 ## v1.1.2 物件調整大小
 
 - **調整大小**：`addGrips()` 在選取外框加上控制點，直線、箭頭與底線為兩個端點（`withEnd()`），其他為四角與四邊（`withSize()`）。箭頭由 `arrowPoints()` 重新產生，箭頭大小不隨長度變形。`Shift` 讓端點對齊 45 度、讓圖形維持比例。外框太小時只顯示放得下的控制點。拿著畫筆工具時不顯示控制點，避免接著畫的線被攔截，按 `Esc` 會放下工具並保留選取。線條與圖形在復原後仍保持選取。
+- **更改樣式**：選取線條、圖形或便利貼時，`updateFloatingBar()` 顯示同一條設定列並由 `showObjectStyle()` 帶入物件的值，`restyleObject()` 寫回物件。單頁時設定列浮在頁面上（`.for-object`），避免選取時頁面位移。連續拖曳顏色只算一個復原步驟。`restoreToolStyle()` 讓下一次繪製沿用工具原本的設定。
+- **貼上截圖**：複製、剪下與貼上改由 `copy`／`cut`／`paste` 事件處理（`clipboardEvent()`），不再攔截按鍵，否則瀏覽器不會送出貼上事件。複製物件時在系統剪貼簿放入 `application/x-foldpdf-object`，因此貼上的永遠是最後複製的內容。分割時由 `sideClipboard` 轉給右側。
 - **自訂工具列**：原本只在設定裡，使用者不知道已有此功能。右側工具列底部加入 `btn-customize-rail`，開啟同一個視窗。清單的圖示直接複製工具列按鈕的 `.rail-ico`。
 - **環境與授權**：原本在設定與說明之間搬移同一張卡片，現在固定放在說明。
-- **驗證**：新增 `test_drawn_lines_and_shapes_can_be_resized`，完整測試 272 項，Linux 與 Windows 建置各執行一次。
+- **驗證**：新增 `test_drawn_lines_and_shapes_can_be_resized`、`test_selected_objects_change_their_style_and_pictures_are_pasted`，完整測試 273 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.1.1 檔案總管合併與多開修正
 
