@@ -15,7 +15,7 @@ from pikepdf import Dictionary, Name
 from foldpdf.editor_ops import extract_page_text_blocks
 from foldpdf.mono_ops import _image_stream, _Renderer
 from foldpdf.pdf_engine import PDFEngineError
-from foldpdf.scan_ops import _color_stream, _paint_out, _specks, _without_edges, fix_scan_image, fix_scan_pdf, measure_tilt
+from foldpdf.scan_ops import _color_stream, _paint_out, _specks, _whitened, _without_edges, fix_scan_image, fix_scan_pdf, measure_tilt
 
 FONT = "foldpdf/assets/fonts/NotoSansTC-Regular.ttf"
 W, H = 595, 842
@@ -275,6 +275,67 @@ def test_edges_specks_and_tilt_work_together(tmp_path):
     assert summary["edges"] == 1 and np.asarray(Image.open(made).convert("L"))[:, :70].min() > 200
 
 
+def tinted(kind):
+    """A form with a stamp, a signature and filled areas on paper of different condition."""
+    image = scan(0, paper=250).convert("RGB")
+    width, height = image.size
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((1050, 1750, 1350, 2050), outline=(200, 30, 40), width=9)
+    draw.line([(300, 1950), (380, 1860), (420, 1980), (520, 1850)], fill=(30, 60, 170), width=6)
+    draw.rectangle((172, 952, 1498, 1003), fill=(215, 228, 238))
+    draw.rectangle((200, 2120, 700, 2260), fill=(40, 90, 160))
+    data = np.asarray(image).astype(float)
+    if kind == "yellow":
+        data *= np.array([0.97, 0.92, 0.74])
+    elif kind == "gray":
+        data *= 0.84
+    elif kind == "fold":
+        data *= (1 - 0.3 * np.exp(-np.arange(width) / 260))[None, :, None] * np.array([0.98, 0.95, 0.86])
+    data += np.random.default_rng(1).normal(0, 3, (height, width, 1))
+    return Image.fromarray(np.clip(data, 0, 255).astype(np.uint8))
+
+
+@pytest.mark.parametrize("kind", ["yellow", "gray", "fold"])
+def test_paper_turns_white_and_ink_keeps_its_color(kind):
+    result = np.asarray(_whitened(tinted(kind), 200)).astype(int)
+    mean = lambda y0, y1, x0, x1: result[y0:y1, x0:x1].reshape(-1, 3).mean(axis=0)
+    for place in ((60, 130, 100, 1600), (1068, 1102, 960, 1180), (2080, 2110, 700, 1500)):
+        assert mean(*place).min() >= 252, place
+    red, blue, fill, cell = mean(1754, 1757, 1196, 1204), mean(1948, 1951, 299, 302), mean(2140, 2240, 300, 600), mean(962, 995, 700, 890)
+    assert red[0] > 180 and red[1:].max() < 70
+    assert blue[2] > blue[0] + 60
+    assert fill[2] > 130 and fill[0] < 60
+    assert cell[0] < 246 and cell[2] > cell[0] + 6  # The light heading of the table is still tinted.
+    assert np.percentile(result[180:850, 170:900], 1) < 60
+    gray = _whitened(tinted(kind).convert("L"), 200)
+    assert gray.mode == "L" and np.asarray(gray)[60:130, 100:1600].mean() >= 252
+
+
+def test_photos_and_white_paper_are_left_alone(tmp_path):
+    colors = np.random.default_rng(3).random((30, 40, 3)) * 255
+    photo = Image.fromarray(colors.astype(np.uint8)).resize((1600, 1200), Image.Resampling.BICUBIC)
+    for image in (photo, scan(0, paper=252), Image.new("1", (1200, 1600), 1), Image.new("RGB", (1200, 1600), (20, 20, 30))):
+        assert _whitened(image, 200) is None
+
+
+def test_white_paper_in_a_tilted_pdf_has_no_colored_corners(tmp_path):
+    source = as_pdf(tmp_path / "scan.pdf", Image.fromarray((np.asarray(scan(3.0, paper=250).convert("RGB")) * [0.97, 0.92, 0.74]).astype(np.uint8)))
+    result = fix_scan_pdf(source, tmp_path / "out.pdf", white=True)
+    assert result["whitened"] == 1 and abs(result["found"][0]["angle"] - 3) <= 0.1
+    renderer = _Renderer((tmp_path / "out.pdf").read_bytes())
+    page = np.asarray(renderer.draw(0, longest=1200))
+    renderer.close()
+    for corner in (page[:20, :20], page[:20, -20:], page[-20:, :20], page[-20:, -20:]):
+        assert corner.reshape(-1, 3).mean(axis=0).min() >= 250
+    made, summary = fix_scan_image_white(tmp_path)
+    assert summary["white"] == 1 and np.asarray(Image.open(made).convert("L"))[60:130, 100:1600].mean() >= 250
+
+
+def fix_scan_image_white(folder):
+    tinted("yellow").save(folder / "a.jpg", quality=92)
+    return fix_scan_image(folder / "a.jpg", folder / "b", straighten=False, white=True)
+
+
 def test_printed_photo_dots_are_not_dirt():
     """The dots of a printed photo are small and separate too, but packed together."""
     dots = np.full((1200, 1200), 250, np.uint8)
@@ -379,7 +440,10 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
             loc("#scan-show").check()
             loc("#scan-edges").check()
             expect(status).to_contain_text("第 2 頁：歪了 1.4°，沒有黑邊，清除")
+            loc("#scan-white").check()
+            expect(status).to_contain_text("沒有黑邊，紙張不需要變白，清除")
             loc("#scan-edges").uncheck()
+            loc("#scan-white").uncheck()
 
             # An angle of one's own is for this page, with lines to compare.
             loc("#scan-clean").uncheck()

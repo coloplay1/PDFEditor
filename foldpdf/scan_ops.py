@@ -1,4 +1,4 @@
-"""Straighten scanned pages and remove the black edges and small specks a scanner leaves behind.
+"""Straighten scanned pages, whiten their paper and remove the black edges and specks of the scanner.
 
 Straightening does not redraw a page. The lines of text and the rules of tables show how far it is turned,
 and the page content gets a matrix that turns it back, so pictures keep every pixel and text stays text.
@@ -60,14 +60,14 @@ class Tilt(NamedTuple):
         return abs(self.angle) >= MIN_ANGLE or abs(self.lean) >= 0.15
 
 
-def check_scan_options(straighten: Any, angle: Any, clean: Any, edges: Any = False) -> None:
+def check_scan_options(straighten: Any, angle: Any, clean: Any, edges: Any = False, white: Any = False) -> None:
     if clean and clean not in CLEAN_LEVELS:
         raise PDFEngineError("不支援的雜訊清除強度。")
     if angle is not None and (isinstance(angle, bool) or not isinstance(angle, (int, float))
                               or not math.isfinite(angle) or abs(angle) > MAX_ANGLE):
         raise PDFEngineError(f"角度請填 -{MAX_ANGLE:g} 到 {MAX_ANGLE:g} 度。")
-    if not straighten and not clean and not edges:
-        raise PDFEngineError("請至少勾選一項：校正傾斜、清除黑邊或去除黑點。")
+    if not straighten and not clean and not edges and not white:
+        raise PDFEngineError("請至少勾選一項：校正傾斜、清除黑邊、紙張變白或去除黑點。")
 
 
 # --- How far a page is turned ----------------------------------------------
@@ -412,6 +412,66 @@ def _edge_depth(black: np.ndarray, tone: np.ndarray, paper: float, mm: float) ->
     return cut if cut.any() else None
 
 
+# --- White paper ----------------------------------------------------------
+
+def _whitened(picture: Image.Image, dpi: float) -> Optional[Image.Image]:
+    """Yellowed, gray or unevenly lit paper turned white, or None when it is white or no paper can be told.
+
+    Every color is divided by that of the paper around it, so ink, stamps and signatures keep theirs."""
+    import cv2
+
+    if picture.mode == "1":
+        return None
+    data = np.asarray(picture)
+    layers = data[..., None] if data.ndim == 2 else data
+    mm = dpi / 25.4
+    shrink = max(1, round(0.5 * mm))
+    small = cv2.resize(data, None, fx=1 / shrink, fy=1 / shrink, interpolation=cv2.INTER_AREA).astype(np.float32)
+    small = small.reshape(*small.shape[:2], -1)
+    tone = small.min(axis=2)
+    # The paper is the most common light color.
+    counts = np.bincount(tone[tone > 110].astype(int).ravel(), minlength=257)
+    if not counts.any():
+        return None
+    level = int(np.convolve(counts, np.ones(9), "same").argmax())
+    paper = np.median(small[np.abs(tone - level) <= 6], axis=0)
+    part = small / paper
+    like = (part.min(axis=2) > 0.72) & (np.ptp(part, axis=2) < 0.12)
+    if like.mean() < 0.35:
+        return None  # A photo or a page in color
+    noise = float(np.median(np.abs(layers[::3, ::3].min(axis=2).astype(np.float32)[
+        np.abs(layers[::3, ::3].min(axis=2).astype(np.float32) - level) <= 25] - level))) * 1.5
+    # Letters are thinner than this window, so only paper and larger areas remain.
+    size = max(3, int(3.5 * mm / shrink)) | 1
+    light = np.dstack([cv2.dilate(small[..., i], np.ones((size, size), np.uint8)) for i in range(small.shape[2])])
+    steps = light / paper
+    like = (steps.min(axis=2) > 0.6) & (np.ptp(steps, axis=2) < 0.12)
+    if paper.min() >= 246 and float((steps.min(axis=2)[like] < 0.96).mean()) < 0.05:
+        return None  # White already, without shadows
+
+    def around(mask: np.ndarray, reach: float) -> np.ndarray:
+        """The paper color near each place, read only from where paper is visible."""
+        sigma = reach * mm / shrink
+        weight = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), sigma)
+        result = np.empty_like(light)
+        for i in range(light.shape[2]):
+            total = cv2.GaussianBlur(light[..., i] * mask, (0, 0), sigma)
+            # A little of the overall color fills places without any paper.
+            result[..., i] = (total + 0.02 * paper[i]) / (weight + 0.02)
+        return result
+
+    wide = around(like, 20)
+    # A tinted table cell is darker than the paper around it. It is no shadow and stays tinted.
+    shadow = like & ((light / wide).min(axis=2) > 0.94)
+    local = around(shadow, 7)
+    white = float(np.clip(1 - 3.2 * noise / max(level, 1), 0.92, 0.985))
+    result = np.empty_like(layers)
+    for i in range(layers.shape[2]):
+        base = cv2.resize(np.clip(local[..., i], 40, 255), (data.shape[1], data.shape[0]), interpolation=cv2.INTER_LINEAR)
+        result[..., i] = cv2.divide(layers[..., i], base.astype(np.uint8), scale=255 / white)
+    return Image.fromarray(result[..., 0] if data.ndim == 2 else result)
+
+
 # --- PDF ------------------------------------------------------------------
 
 def _placed_images(page: pikepdf.Page) -> list[tuple[Any, float, float]]:
@@ -463,10 +523,11 @@ def _drawn(obj: Any) -> Image.Image:
             doc.close()
 
 
-def _clean_picture(pdf: pikepdf.Pdf, obj: Any, dpi: float, level: str, whole: bool, edges: bool) -> tuple[int, int]:
-    """Remove the specks and black edges of one picture in place. Returns how many there were of each."""
+def _clean_picture(pdf: pikepdf.Pdf, obj: Any, dpi: float, level: str, whole: bool, edges: bool,
+                   white: bool) -> tuple[int, int, int]:
+    """Clean one picture in place. Returns the number of specks and black edges, and whether its paper became white."""
     if isinstance(obj.get("/Mask"), pikepdf.Array):
-        return 0, 0
+        return 0, 0, 0
     stencil = bool(obj.get("/ImageMask", False))
     bits = 1 if stencil else int(obj.get("/BitsPerComponent", 8))
     picture = None
@@ -487,11 +548,13 @@ def _clean_picture(pdf: pikepdf.Pdf, obj: Any, dpi: float, level: str, whole: bo
     cleaned, count, sides = None, 0, 0
     if edges:
         cleaned, sides = _without_edges(picture, dpi, whole)
+    bleached = _whitened(cleaned or picture, dpi) if white and not stencil else None
+    cleaned = bleached or cleaned
     if level:
         spotless, count = _paint_out(cleaned or picture, dpi, level, whole)
         cleaned = spotless or cleaned
     if cleaned is None:
-        return 0, 0
+        return 0, 0, 0
     names = str(obj.get("/Filter"))
     lossy = "DCT" in names or "JPX" in names
     stream = _color_stream(pdf, cleaned, lossy) if cleaned.mode == "RGB" else _image_stream(pdf, cleaned, jpeg=lossy)
@@ -501,7 +564,7 @@ def _clean_picture(pdf: pikepdf.Pdf, obj: Any, dpi: float, level: str, whole: bo
     for key in ("/Decode", "/SMaskInData", "/Intent"):
         if key in obj:
             del obj[key]
-    return count, sides
+    return count, sides, int(bleached is not None)
 
 
 def _color_stream(pdf: pikepdf.Pdf, image: Image.Image, lossy: bool) -> pikepdf.Stream:
@@ -587,6 +650,7 @@ def fix_scan_pdf(
     angle: Optional[float] = None,
     clean: str = "",
     edges: bool = False,
+    white: bool = False,
     pages: Optional[Sequence[int]] = None,
     tilts: Optional[dict[int, Tilt]] = None,
     password: Optional[str] = None,
@@ -595,7 +659,7 @@ def fix_scan_pdf(
     """Straighten and clean the chosen pages (0-based, all by default) and report what was found on each.
 
     `angle` replaces the measured tilt, and `tilts` holds what is already known by page index. `progress` receives the finished share and the number of pages."""
-    check_scan_options(straighten, angle, clean, edges)
+    check_scan_options(straighten, angle, clean, edges, white)
     with _open_pikepdf(input_path, password) as pdf:
         wanted = range(len(pdf.pages)) if pages is None else sorted(set(pages))
         if not wanted or wanted[0] < 0 or wanted[-1] >= len(pdf.pages):
@@ -604,14 +668,14 @@ def fix_scan_pdf(
         pdf.save(plain)
         renderer = _Renderer(plain.getvalue(), forms=False)
         found: list[dict[str, Any]] = []
-        done: dict[tuple[int, int], tuple[int, int]] = {}  # A picture used on several pages is cleaned once.
+        done: dict[tuple[int, int], tuple[int, int, int]] = {}  # A picture used on several pages is cleaned once.
         try:
             for number, index in enumerate(wanted):
                 if progress:
                     progress(number / len(wanted), len(wanted))
                 page = pdf.pages[index]
                 box = _visible_box(page)
-                result: dict[str, Any] = {"page": index + 1, "angle": 0.0, "lean": 0.0, "specks": 0, "edges": 0, "scan": False}
+                result: dict[str, Any] = {"page": index + 1, "angle": 0.0, "lean": 0.0, "specks": 0, "edges": 0, "white": 0, "scan": False}
                 placed = []
                 try:
                     placed = _placed_images(page)
@@ -619,17 +683,18 @@ def fix_scan_pdf(
                     pass  # Content that cannot be read is still straightened as a whole.
                 size = (box[2] - box[0]) * (box[3] - box[1])
                 result["scan"] = sum(w * h for _obj, w, h in placed) >= 0.5 * size
-                if (clean or edges) and result["scan"]:
+                if (clean or edges or white) and result["scan"]:
                     for obj, width, height in placed:
                         key = obj.objgen
                         if key not in done:
-                            done[key] = 0, 0
+                            done[key] = 0, 0, 0
                             if width * height >= 0.02 * size and width > 1:
                                 whole = width >= 0.8 * (box[2] - box[0]) and height >= 0.8 * (box[3] - box[1])
                                 turned = height >= 0.8 * (box[2] - box[0]) and width >= 0.8 * (box[3] - box[1])
-                                done[key] = _clean_picture(pdf, obj, int(obj.Width) / width * 72, clean, whole or turned, edges)
+                                done[key] = _clean_picture(pdf, obj, int(obj.Width) / width * 72, clean, whole or turned, edges, white)
                         result["specks"] += done[key][0]
                         result["edges"] += done[key][1]
+                        result["white"] += done[key][2]
                 if straighten:
                     result["done_before"] = angle is None and STRAIGHT in page.obj
                     if result["done_before"]:
@@ -639,7 +704,7 @@ def fix_scan_pdf(
                     else:
                         tilt = Tilt(float(angle))
                     if tilt.needed:
-                        paper = _paper_color(renderer.draw(index, longest=600)) if result["scan"] else None
+                        paper = _paper_color(renderer.draw(index, longest=600)) if result["scan"] and not result["white"] else None
                         _straighten_page(pdf, page, tilt, box, paper)
                         result["angle"], result["lean"] = tilt.angle, tilt.lean
                         if angle is None:
@@ -659,6 +724,7 @@ def fix_scan_pdf(
         "cleaned": sum(bool(r["specks"]) for r in found),
         "specks": sum(r["specks"] for r in found),
         "edged": sum(bool(r["edges"]) for r in found),
+        "whitened": sum(bool(r["white"]) for r in found),
         "not_scans": sum(not r["scan"] for r in found),
         "size_bytes": Path(output_path).stat().st_size,
     }
@@ -672,14 +738,15 @@ def fix_scan_image(
     angle: Optional[float] = None,
     clean: str = "",
     edges: bool = False,
+    white: bool = False,
 ) -> tuple[Path, dict[str, Any]]:
     """The same for a picture file, at its full size. The returned path carries the fitting extension."""
-    check_scan_options(straighten, angle, clean, edges)
+    check_scan_options(straighten, angle, clean, edges, white)
     source = Path(input_path)
     if source.suffix.lower() not in IMAGE_EXTS:
         raise PDFEngineError(f"不支援的圖片格式：{source.name}")
     frames: list[Image.Image] = []
-    summary: dict[str, Any] = {"angle": 0.0, "specks": 0, "edges": 0}
+    summary: dict[str, Any] = {"angle": 0.0, "specks": 0, "edges": 0, "white": 0}
     try:
         with Image.open(source) as image:
             multi = image.format == "TIFF" and getattr(image, "n_frames", 1) > 1
@@ -701,6 +768,10 @@ def fix_scan_image(
                     cleaned, sides = _without_edges(frame, dpi)
                     frame = cleaned or frame
                     summary["edges"] += sides
+                if white:
+                    bleached = _whitened(frame, dpi)
+                    frame = bleached or frame
+                    summary["white"] += bleached is not None
                 if clean:
                     cleaned, count = _paint_out(frame, dpi, clean)
                     frame = cleaned or frame

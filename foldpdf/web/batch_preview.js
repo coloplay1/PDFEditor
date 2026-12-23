@@ -171,8 +171,8 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     const query = {}, ops = getEnabledOperations();
     if (ops.includes("scan")) {
       const o = collectOperationOptions("scan");
-      if (o.straighten || o.clean || o.edges) {
-        Object.assign(query, { scan: 1, straighten: o.straighten ? 1 : 0, clean: o.clean, edges: o.edges ? 1 : 0 });
+      if (o.straighten || o.clean || o.edges || o.white) {
+        Object.assign(query, { scan: 1, straighten: o.straighten ? 1 : 0, clean: o.clean, edges: o.edges ? 1 : 0, white: o.white ? 1 : 0 });
       }
     }
     if (ops.includes("mono")) {

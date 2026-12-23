@@ -387,10 +387,11 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     syncMonoFields();
   }
 
-  function fillScan({ straighten = true, clean = "normal", edges = false }) {
+  function fillScan({ straighten = true, clean = "normal", edges = false, white = false }) {
     $("batch-scan-straighten").checked = Boolean(straighten);
     $("batch-scan-clean").checked = Boolean(clean);
     $("batch-scan-edges").checked = Boolean(edges);
+    $("batch-scan-white").checked = Boolean(white);
     $("batch-scan-level").value = ["light", "normal", "strong"].includes(clean) ? clean : "normal";
   }
 
@@ -474,7 +475,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       return first ? { text: clipText(first, 10), incomplete: false } : { text: "尚未填寫", incomplete: true };
     }
     if (op === "scan") {
-      const parts = [opts.straighten && "轉正", opts.edges && "去黑邊", opts.clean && "去黑點"].filter(Boolean);
+      const parts = [opts.straighten && "轉正", opts.edges && "去黑邊", opts.white && "變白", opts.clean && "去黑點"].filter(Boolean);
       return parts.length ? { text: parts.join(" · "), incomplete: false } : { text: "尚未勾選", incomplete: true };
     }
     if (op === "mono") {
@@ -752,6 +753,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         straighten: $("batch-scan-straighten").checked,
         clean: $("batch-scan-clean").checked ? $("batch-scan-level").value : "",
         edges: $("batch-scan-edges").checked,
+        white: $("batch-scan-white").checked,
       };
     }
     if (op === "mono") {
