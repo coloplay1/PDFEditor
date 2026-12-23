@@ -8,6 +8,14 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   let key, timer, truncated, serial = 0, hits = [], current = -1, busy = false;
   const percent = n => n * 100 + "%";
 
+  // Letters differ in width. Where the PDF does not tell, as for recognised or edited text, a font does.
+  const ruler = document.createElement("canvas").getContext("2d");
+  function span(text, start, end, { bold, italic } = {}) {
+    ruler.font = (italic ? "italic " : "") + (bold ? "bold " : "") + '100px "Noto Sans TC", "Microsoft JhengHei", "Segoe UI", Arial, sans-serif';
+    const total = ruler.measureText(text).width || 1;
+    return [start, end].map(i => ruler.measureText(text.slice(0, i)).width / total);
+  }
+
   function textLayerEnabled() {
     return state.advanced?.readerTextLayer !== false;
   }
@@ -114,15 +122,40 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     }
   }
 
+  // An edited line on the screen shows exactly where its letters are, with its own font, size and alignment.
+  function placeOnEdit(wrap, mark, hit, drafts) {
+    const id = drafts.get(hit.line?.key);
+    const line = id && wrap.querySelector(`.source-edit[data-id="${CSS.escape(id)}"] .line-preview`);
+    const text = line?.firstChild;
+    if (!text || text.data !== hit.line.before) return;
+    const range = document.createRange(), page = wrap.getBoundingClientRect();
+    range.setStart(text, hit.start);
+    range.setEnd(text, hit.end);
+    const box = range.getBoundingClientRect();
+    if (!box.width || !page.width) return;
+    const inner = page.width * wrap.clientWidth / (wrap.offsetWidth || 1);
+    mark.style.left = percent((box.left - page.left - wrap.clientLeft) / inner);
+    mark.style.width = percent(box.width / inner);
+  }
+
   function paint(wrap) {
     wrap.querySelectorAll(".find-hit").forEach(el => el.remove());
+    const marks = [];
+    const drafts = new Map(replacing() ? Editor.editedLines().map(d => [d.sourceBlockKey, d.id]) : []);
     for (const i of byPage.get(wrap.dataset.uid) || []) {
       const hit = hits[i], mark = document.createElement("div");
       mark.className = "find-hit" + (hit.line ? " replace-hit" : "") + (i === current ? " current" : "");
       Object.assign(mark.style, { left: percent(hit.nx), top: percent(hit.ny),
         width: percent(hit.nw), height: percent(hit.nh) });
+      if (drafts.has(hit.line?.key)) marks.push([mark, hit]);
       wrap.append(mark);
     }
+    if (!marks.length) return;
+    // A long replacement is squeezed into its line one frame later, and again once its font has loaded.
+    const place = () => marks.forEach(([mark, hit]) => mark.isConnected && placeOnEdit(wrap, mark, hit, drafts));
+    place();
+    requestAnimationFrame(() => requestAnimationFrame(place));
+    document.fonts.ready.then(() => requestAnimationFrame(place));
   }
 
   function status(message) {
@@ -184,9 +217,11 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     state.doc.pages.forEach((page, page_index) => {
       for (const b of scans.get(page.uid)?.blocks || []) {
         const text = b.text.toLowerCase();
+        // Lower case can have another length in a few languages.
+        const shown = text.length === b.text.length ? b.text : text;
         for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) {
-          hits.push({ page_index, nx: b.nx + i * b.nw / text.length, ny: b.ny,
-            nw: b.nw * needle.length / text.length, nh: b.nh });
+          const [from, to] = span(shown, i, i + needle.length, b);
+          hits.push({ page_index, nx: b.nx + from * b.nw, ny: b.ny, nw: (to - from) * b.nw, nh: b.nh });
         }
       }
     });
@@ -213,10 +248,16 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   }
 
   function positionHit(hit) {
-    const { block, before } = hit.line;
-    const width = block.line_width || block.nw;
-    hit.nx = block.nx + hit.start * width / before.length;
-    hit.nw = (hit.end - hit.start) * width / before.length;
+    const { block, before, edges } = hit.line;
+    if (edges?.length === before.length) {
+      hit.nx = edges[hit.start][0];
+      hit.nw = edges[hit.end - 1][1] - hit.nx;
+    } else {
+      const width = block.line_width || block.nw;
+      const [from, to] = span(before, hit.start, hit.end, block);
+      hit.nx = block.nx + from * width;
+      hit.nw = (to - from) * width;
+    }
     hit.ny = block.ny;
     hit.nh = block.line_height || block.nh;
     return hit;
@@ -224,9 +265,9 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
 
   function editableHits(blocks, query) {
     const lines = new Map();
-    function add(block, page_index) {
+    function add({ edges, ...block }, page_index) {
       const uid = state.doc.pages[page_index].uid, key = uid + "::" + block.id;
-      lines.set(key, { key, uid, block, page_index, before: block.text });
+      lines.set(key, { key, uid, block, edges, page_index, before: block.text });
     }
     for (const block of blocks) add(block, block.page_index);
     state.doc.pages.forEach((page, i) => {
@@ -300,6 +341,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     }
     const [done] = hits.splice(current, 1);
     done.line.before = changes.get(done.line.key).after;
+    done.line.edges = null;  // They belonged to the old text.
     const delta = text.length - (done.end - done.start);
     for (const hit of hits) {
       if (hit.line !== done.line) continue;

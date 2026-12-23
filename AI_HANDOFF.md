@@ -77,7 +77,9 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **由下往上卡頓的原因**：pywebview 在主視窗的 `body` 監聽 `drop`，會把事件中的每個元素連同整個頁面轉成文字傳給 Python。以 pywebview 6.2.1 的程式碼在 Linux 的 Chrome 實測，約 11–15 MB、停住 1.2–1.7 秒；下方是 iframe，沒有這個監聽。現在 `body` 的最後一個 `drop` 處理只放行等待路徑的檔案，並清空事件中的元素。新增拖放功能時不要讓事件繞過這裡。
 - **新增測試**：`test_moved_pages_leave_the_source_and_one_undo_restores_both`、`test_pages_are_copied_or_moved_between_split_documents`、`test_dropped_pages_do_not_reach_the_desktop_bridge`、`test_tool_panel_keeps_its_height_for_the_lower_document`。
 - **分割空位的檔名**：`.split-empty-tabs .btn` 改為區塊並靠左，原本置中的 flex 按鈕會把長檔名兩端切掉。測試為 `test_long_names_in_an_empty_split_start_at_the_left`。
-- **驗證**：完整測試 213 項，Linux 與 Windows 建置各執行一次。
+- **取代的標記位置**：原本以「整行寬度 ÷ 字數」估算，字寬不同就會偏。`search_pdf_text(editable_lines=True)` 現在附上每個字的左右邊界 `edges`（以 UTF-16 計數）；OCR 與已編輯的行以字型量測，畫面上的已編輯行直接取實際文字的位置（`placeOnEdit()`）。測試為 `test_replace_marks_cover_the_whole_word`。
+- **測試穩定性**：`test_dragged_pages_keep_unsaved_edits_of_both_documents` 偶爾會點到先載入的第 2 頁，已改為指定第 1 頁。
+- **驗證**：完整測試 214 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.0.8 雙頁閱讀與使用手冊
 

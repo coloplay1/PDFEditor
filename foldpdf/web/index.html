@@ -532,15 +532,19 @@
           </div>
           <div id="find-bar" class="hidden" role="search">
             <input id="find-query" class="tool-search-input" type="search" maxlength="256" placeholder="搜尋文件" aria-label="搜尋文件" autocomplete="off" spellcheck="false" />
+            <div class="find-actions">
             <span id="find-count" role="status"></span>
             <button id="find-prev" class="btn btn-ghost btn-icon" title="上一筆 (Shift+Enter)" aria-label="上一筆"><svg class="ico" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
             <button id="find-next" class="btn btn-ghost btn-icon" title="下一筆 (Enter)" aria-label="下一筆"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
             <button id="find-replace" class="btn btn-secondary btn-xs" aria-expanded="false" aria-controls="replace-panel" title="搜尋與取代 (Ctrl+H)">取代</button>
             <button id="find-close" class="btn btn-ghost btn-icon" title="關閉搜尋 (Esc)" aria-label="關閉搜尋">✕</button>
+            </div>
             <div id="replace-panel" class="hidden">
               <input id="replace-value" class="tool-search-input" type="text" maxlength="512" placeholder="取代為（留空可清除）" aria-label="取代為" autocomplete="off" />
+              <div class="find-actions">
               <button id="replace-one" class="btn btn-primary btn-xs" disabled>取代這筆</button>
               <button id="replace-all" class="btn btn-secondary btn-xs" disabled>全部取代</button>
+              </div>
               <div id="replace-preview"></div>
               <small>僅取代可編輯的水平文字行。原文仍可能被搜尋或複製，機密資料請用「永久塗黑」。</small>
             </div>

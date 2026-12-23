@@ -3009,12 +3009,13 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 
 /* Document search and selectable PDF text. Editing tools sit above both. */
 #find-bar {
-  flex: none; display: flex; align-items: center; justify-content: flex-end;
-  gap: 6px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--border);
+  flex: none; display: grid; grid-template-columns: minmax(90px, 280px) auto; justify-content: end; align-items: center;
+  gap: 6px 8px; padding: 6px 12px; border-bottom: 1px solid var(--border);
 }
-#find-query { flex: 0 1 240px; min-width: 90px; width: 40%; }
-#find-count { font-variant-numeric: tabular-nums; font-size: 12px; }
-#find-hint { text-align: right; flex-basis: 100%; }
+/* Both rows share two columns: what to type, then what to do with it */
+.find-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
+#find-count { min-width: 48px; margin-right: auto; font-variant-numeric: tabular-nums; font-size: 12px; }
+#find-hint { grid-column: 1 / -1; }
 .reader-page-caption, .preview-canvas-wrap > img { user-select: none; -webkit-user-drag: none; }
 .reader-text {
   position: absolute; inset: 0; z-index: 2; transform-origin: top left;
@@ -3043,13 +3044,12 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 .find-hit.replace-hit { z-index: 6; }
 .ctx-menu-head span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #find-replace[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--brand-primary); }
-#replace-panel {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
-  gap: 6px; flex-basis: 100%; min-width: 0; font-size: 12px;
-}
-#replace-value { flex: 0 1 240px; width: 40%; min-width: 90px; }
-#replace-panel small, #replace-preview { flex-basis: 100%; text-align: right; }
-#replace-panel small { font-size: 12px; color: var(--muted); }
+#replace-panel { display: contents; }
+#replace-panel .find-actions .btn { flex: 1 0 auto; justify-content: center; }
+#replace-panel small, #replace-preview { grid-column: 1 / -1; font-size: 12px; line-height: 1.5; }
+/* As wide as the two rows above, never wider */
+#replace-panel small, #replace-preview, #find-hint { width: 0; min-width: 100%; }
+#replace-panel small { color: var(--muted); }
 #replace-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 3.2em; overflow: auto; }
 #replace-preview:empty { display: none; }
 #replace-preview mark { background: #ffe89a; color: #302100; padding: 0 2px; }

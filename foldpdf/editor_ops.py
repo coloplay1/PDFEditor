@@ -205,7 +205,7 @@ def _source_style(textpage, index):
     return style
 
 
-def _visual_lines(textpage, page, *, reader=False) -> list[dict[str, Any]]:
+def _visual_lines(textpage, page, *, reader=False, edges=False) -> list[dict[str, Any]]:
     """Join adjacent horizontal glyphs even when each has its own PDF text object."""
     pw, ph = page.get_size()
     left, bottom, right, top = page.get_bbox()
@@ -273,6 +273,15 @@ def _visual_lines(textpage, page, *, reader=False) -> list[dict[str, Any]]:
             segs.append([cur_txt, round(cur_l / pw, 6), round(max(0.0, cur_r - cur_l) / pw, 6)])
         return segs
 
+    def _letter_edges(glyphs: list[_Glyph]) -> list[list[float]]:
+        """Left and right of every letter, counted as JavaScript counts them (UTF-16)."""
+        spots: list[list[float]] = []
+        for i, g in enumerate(glyphs):
+            for ch in g.text:
+                a, b = (glyphs[i - 1].right, g.left) if ch == " " else (g.left, g.right)
+                spots += [[round(a / pw, 5), round(b / pw, 5)]] * (2 if ord(ch) > 0xFFFF else 1)
+        return spots
+
     def flush():
         if not run:
             return
@@ -284,7 +293,7 @@ def _visual_lines(textpage, page, *, reader=False) -> list[dict[str, Any]]:
         size = statistics.median(g.size for g in run)
         baseline = statistics.median(g.baseline for g in run)
         index = run[0].index
-        segs = _build_reader_segments(run, size) if reader else None
+        segs = _build_reader_segments(run, size) if reader else _letter_edges(run) if edges else None
         run.clear()
         if not text or x1 <= x0 or y1 <= y0 or re.fullmatch(r"[.．·…⋯ ]{3,}", text):
             return
@@ -344,6 +353,7 @@ def _visual_lines(textpage, page, *, reader=False) -> list[dict[str, Any]]:
     return [
         dict(text=text, nx=x / pw, ny=y / ph, nw=(r - x) / pw, nh=(b - y) / ph,
              font_size=round(size, 3), baseline=(base - y) / ph,
+             **({"edges": segs} if edges else {}),
              **({"segs": segs} if reader and segs else ({} if reader else _source_style(textpage, index))))
         for x, y, r, b, size, base, text, index, segs in sorted(lines, key=lambda row: (row[1], row[0]))
     ]
@@ -568,7 +578,7 @@ def search_pdf_text(
                             content = textpage.get_text_bounded().replace("\u200b", "").replace("\ufeff", "")
                             if compact_needle not in "".join(content.lower().split()):
                                 continue
-                            for i, block in enumerate(_visual_lines(textpage, page)):
+                            for i, block in enumerate(_visual_lines(textpage, page, edges=True)):
                                 if needle.lower() in block["text"].lower():
                                     matches.append(dict(block, id=f"tb_{p_idx}_{i}", page_index=p_idx))
                                     if limit is not None and len(matches) >= limit:

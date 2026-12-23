@@ -6534,7 +6534,8 @@ def test_dragged_pages_keep_unsaved_edits_of_both_documents(tmp_path):
             sessions = {s.doc_name: s for s in server.app_state.tabs.values()}
             page.click('#edit-rail [data-canvas-tool="text_edit"]')
             for frame, text in ((page, "LEFT-EDIT"), (right, "RIGHT-EDIT")):
-                frame.locator(".overlay-text-block").first.click()
+                # The pages load in any order. The first line on screen may belong to page 2.
+                frame.locator(".preview-canvas-wrap").first.locator(".overlay-text-block").first.click()
                 frame.locator(".inline-pdf-text").fill(text)
                 frame.locator(".inline-pdf-text").press("Enter")
                 expect(frame.locator(".source-edit").first).to_have_text(text)
@@ -6816,6 +6817,73 @@ def test_long_names_in_an_empty_split_start_at_the_left(tmp_path):
             assert cut and 0 < text - box < 20, (text, box, cut)
             if os.environ.get("FOLDPDF_SHOT"):
                 page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "names.png")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_replace_marks_cover_the_whole_word(tmp_path):
+    """Marks were placed as if all letters had the same width, so opening 取代 moved them off the word."""
+    from playwright.sync_api import expect, sync_playwright
+
+    c = Canvas(str(tmp_path / "a.pdf"))
+    c.setFont("Helvetica", 24)
+    c.drawString(60, 760, "Search target: ORANGE")
+    c.drawString(60, 720, "ill ORANGE will ORANGE MMM")
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(tmp_path / "a.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 860})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+
+            def marks():
+                return sorted([round(b["y"]), b["x"], b["width"]] for b in (m.bounding_box() for m in loc(".find-hit").all()))
+
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.keyboard.press("Control+f")
+            loc("#find-query").fill("ORANGE")
+            expect(loc(".find-hit")).to_have_count(3)
+            found = marks()
+            page.click("#find-replace")
+            expect(loc(".find-hit.replace-hit")).to_have_count(3)
+            for (_, x, width), (_, x2, width2) in zip(found, marks()):
+                assert abs(x - x2) <= 4 and abs(width - width2) <= 8, (found, marks())
+
+            # Both rows start at the same place, and nothing below them is wider.
+            boxes = [loc(s).bounding_box() for s in ("#find-query", "#replace-value", "#replace-preview", "#replace-panel small")]
+            assert max(b["x"] for b in boxes) - min(b["x"] for b in boxes) <= 1
+            assert abs(boxes[0]["width"] - boxes[1]["width"]) <= 1
+            right = [loc(s).bounding_box() for s in ("#find-close", "#replace-all")]
+            assert abs(right[0]["x"] + right[0]["width"] - right[1]["x"] - right[1]["width"]) <= 1
+
+            # After one replacement the other mark on that line follows the new text, also when it is squeezed.
+            for value in ("I", "A MUCH LONGER REPLACEMENT TEXT THAN BEFORE"):
+                loc("#replace-value").fill(value)
+                page.click("#find-next")
+                page.click("#replace-one")
+                expect(loc(".source-edit")).to_have_text(f"ill {value} will ORANGE MMM")
+                page.wait_for_timeout(500)
+                word = page.evaluate("""() => {
+                    const text = document.querySelector('.source-edit .line-preview').firstChild;
+                    const range = document.createRange(), at = text.data.indexOf('ORANGE');
+                    range.setStart(text, at);
+                    range.setEnd(text, at + 6);
+                    const box = range.getBoundingClientRect();
+                    return [box.left, box.width];
+                }""")
+                mark = marks()[1]
+                assert abs(mark[1] - word[0]) <= 2 and abs(mark[2] - word[1]) <= 2, (value, mark, word)
+                page.click("#btn-undo")
+                expect(loc(".source-edit")).to_have_count(0)
+                expect(loc(".find-hit")).to_have_count(3)
+            assert not errors, errors
             browser.close()
     finally:
         server.stop()
