@@ -2448,10 +2448,22 @@
     host.toast(`已${cut ? "剪下" : "複製"}「${objectName(item)}」，按 Ctrl+V 貼上。`);
   }
 
-  async function pasteObject() {
+  // From the menu of a page: what was copied last goes where the menu was opened. False when there is nothing.
+  async function pasteAt(picture, place) {
+    if (!picture && !clipboard().item) return false;
+    const index = ed.pageElements.get(place.uid)?.pageIndex;
+    if (index === undefined) return true;
+    const at = { ...place, pageIndex: index };
+    await (picture ? pastePicture(picture, at) : pasteObject(at));
+    return true;
+  }
+
+  const entryAt = (index) => [...ed.pageElements.values()].find((e) => e.pageIndex === index);
+
+  async function pasteObject(at = null) {
     const { item, width, height, pasted } = clipboard();
     if (!item || (host.settle && !await host.settle())) return;
-    const entry = getActivePageEntry();
+    const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry) return;
     const { pageInfo: page, pageIndex } = entry;
     if (ed.mode) setMode(null);  // What was pasted can be put in its place right away
@@ -2460,6 +2472,13 @@
     const copy = { ...item, id: uidShort(), page_index: pageIndex };
     if (item.points) copy.points = item.points.map(([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy]);
     else Object.assign(copy, { nw: Math.min(1, item.nw * sx), nh: Math.min(1, item.nh * sy) });
+    if (at) {
+      const now = objectBounds(copy);
+      Object.assign(copy, shiftedObject(copy, at.nx - now.nx - now.nw / 2, at.ny - now.ny - now.nh / 2));
+      checkpoint("貼上" + objectName(item), "第 " + (pageIndex + 1) + " 頁");
+      ed.drafts.push(copy);
+      return selectObject(copy.id);
+    }
     const key = activeTab + ":" + pageIndex, times = pasted[key] || 0, step = 14 * times;
     pasted[key] = times + 1;
     const before = objectBounds(copy);
@@ -2684,7 +2703,7 @@
     return true;
   }
 
-  async function pastePicture(file) {
+  async function pastePicture(file, at = null) {
     if (file.size > 30 * 1024 * 1024) return host.toast("這張圖片超過 30 MB，請先縮小再貼上。", "error");
     if (host.settle && !await host.settle()) return;
     let dataUrl, image;
@@ -2701,7 +2720,7 @@
     } catch (_) {
       return host.toast("無法讀取剪貼簿裡的圖片。", "error");
     }
-    const entry = getActivePageEntry();
+    const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry) return;
     const { layer, pageInfo: page, pageIndex } = entry;
     if (ed.mode) setMode(null);
@@ -2715,12 +2734,12 @@
     const paper = own && own.width === image.naturalWidth && own.height === image.naturalHeight && own.points / own.width;
     const size = paper && own.points <= page.width && paper * own.height <= page.height ? paper : fits ? shown : Math.min(page.width * 0.6 / image.naturalWidth, page.height * 0.6 / image.naturalHeight);
     const nw = Math.max(12, image.naturalWidth * size) / page.width, nh = Math.max(12, image.naturalHeight * size) / page.height;
-    // In the middle of what is in view
+    // Where the menu was opened, or in the middle of what is in view
     const middle = (from, to, low, high) => (Math.min(to, high) > Math.max(from, low) ? ((Math.max(from, low) + Math.min(to, high)) / 2 - from) / (to - from) : 0.5);
     const item = {
       id: uidShort(), type: "image", page_index: pageIndex, nw, nh, image_base64: dataUrl, opacity: 1, summaryLabel: "貼上的圖片",
-      nx: Math.max(0, Math.min(1 - nw, middle(box.left, box.right, view.left, view.right) - nw / 2)),
-      ny: Math.max(0, Math.min(1 - nh, middle(box.top, box.bottom, view.top, view.bottom) - nh / 2)),
+      nx: Math.max(0, Math.min(1 - nw, (at ? at.nx : middle(box.left, box.right, view.left, view.right)) - nw / 2)),
+      ny: Math.max(0, Math.min(1 - nh, (at ? at.ny : middle(box.top, box.bottom, view.top, view.bottom)) - nh / 2)),
     };
     while (ed.drafts.some((d) => d.page_index === pageIndex && Math.abs(d.nx - item.nx) < 0.002 && Math.abs(d.ny - item.ny) < 0.002)) {
       const next = shiftedObject(item, 14 / page.width, 14 / page.height);
@@ -3988,6 +4007,7 @@
     getCssFontFamily, editedLines, replaceLines, setHistoryLimit,
     objectAction,
     clipboardEvent,
+    pasteAt,
     activateTab, recoverySnapshot, exportTabDraft, importTabDraft, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,

@@ -1191,6 +1191,12 @@ def test_capture_takes_the_area_that_is_shown(tmp_path: Path, monkeypatch, rotat
         assert (0, 0, 0) in {c for _, c in with_edit.getcolors(1 << 20)} and (0, 0, 0) not in {c for _, c in without.getcolors(1 << 20)}
         assert session.revision == revision
 
+        # The menu asks the server for the picture on the clipboard. Elsewhere than on Windows the page reads it.
+        monkeypatch.setattr("foldpdf.server.clipboard_picture", lambda: None)
+        assert json.loads(_req(base + "/api/clipboard/picture", state.token, {})[1]) == {"empty": False}
+        monkeypatch.setattr("foldpdf.server.clipboard_picture", lambda: b"")
+        assert json.loads(_req(base + "/api/clipboard/picture", state.token, {})[1]) == {"empty": True}
+
         for bad in ({"nw": 0}, {"nx": .9}, {"revision": revision + 1}, {"uid": "gone"}, {"action": "other"}, {"nx": "0"}):
             with pytest.raises(urllib.error.HTTPError) as error:
                 capture((.2, .2, .3, .3), **bad)
@@ -1203,3 +1209,25 @@ def test_capture_takes_the_area_that_is_shown(tmp_path: Path, monkeypatch, rotat
         assert editor_ops.image_text(Image.new("RGB", (400, 400))) == "hello world\nitem\t12"
     finally:
         server.stop()
+
+
+def test_windows_clipboard_picture(tmp_path: Path, monkeypatch):
+    import io
+
+    from PIL import Image, ImageGrab
+
+    from foldpdf import server as module
+
+    monkeypatch.setattr(module.sys, "platform", "win32")
+    Image.new("RGB", (30, 20), "red").save(tmp_path / "copied.jpg")
+    for found, size in ((Image.new("RGBA", (40, 10)), (40, 10)), ([str(tmp_path / "copied.jpg")], (30, 20)), ([str(tmp_path / "a.txt")], None), (None, None)):
+        monkeypatch.setattr(ImageGrab, "grabclipboard", lambda found=found: found)
+        data = module.clipboard_picture()
+        assert (Image.open(io.BytesIO(data)).size if data else None) == size and data is not None
+
+    def busy():
+        raise OSError("clipboard in use")
+
+    monkeypatch.setattr(ImageGrab, "grabclipboard", busy)
+    with pytest.raises(module.PDFEngineError, match="剪貼簿"):
+        module.clipboard_picture()

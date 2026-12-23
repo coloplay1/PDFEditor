@@ -7974,6 +7974,29 @@ def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
             page.wait_for_timeout(300)
             assert len(items()) == count
 
+            # The menu of the page pastes where it was opened, whichever was copied last.
+            page.evaluate("document.activeElement.blur()")
+
+            def paste_from_menu(x, y):
+                page.mouse.click(*at(x, y), button="right")
+                loc("#pdf-context-menu .ctx-item", has_text="貼上截圖").click()
+
+            page.evaluate(picture, [80, 40])
+            paste_from_menu(300, 150)
+            expect(images).to_have_count(4)
+            put = items()[-1]
+            assert put["type"] == "image" and abs((put["nx"] + put["nw"] / 2) * 500 - 300) < 2 and abs((put["ny"] + put["nh"] / 2) * 700 - 150) < 2
+            key("Delete")
+            click(100, 350)
+            key("Control+c")
+            paste_from_menu(350, 250)
+            page.wait_for_timeout(300)
+            put = items()[-1]
+            assert put["type"] == "rect" and abs((put["nx"] + put["nw"] / 2) * 500 - 350) < 2 and abs((put["ny"] + put["nh"] / 2) * 700 - 250) < 2
+            key("Delete")
+            assert len(items()) == count
+            page.evaluate(picture, [80, 80])
+
             # In a split it goes to the side in use, also when the keys are pressed in the main window.
             page.evaluate("document.activeElement.blur()")
             loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})

@@ -5563,6 +5563,29 @@
     }
   }
 
+  // Ctrl+V gets the clipboard with its event. A menu has to ask for it.
+  async function pasteFromMenu(place) {
+    try {
+      const headers = { "Content-Type": "application/json", "X-FoldPDF-Token": BOOT.token };
+      const resp = await fetch("/api/clipboard/picture", { method: "POST", headers, body: "{}" });
+      let picture = null;
+      if (resp.headers.get("Content-Type")?.startsWith("image/")) picture = await resp.blob();
+      else {
+        const answer = await resp.json();
+        if (!resp.ok) throw new Error(answer.error);
+        if (!answer.empty) {
+          for (const item of await navigator.clipboard.read()) {
+            const type = item.types.find((t) => t.startsWith("image/"));
+            if (type) picture = await item.getType(type);
+          }
+        }
+      }
+      if (!await Editor.pasteAt(picture, place)) toast("剪貼簿裡沒有圖片或複製的物件。");
+    } catch (err) {
+      toast(err.name === "NotAllowedError" ? "無法讀取剪貼簿，請改按 Ctrl+V。" : err.message, "error");
+    }
+  }
+
   function openPageContextMenu(ev, pageUid) {
     if (!state.doc.has_document) return;
     ev.preventDefault();
@@ -5649,6 +5672,11 @@
           disabled: Boolean(page.is_blank),
           action: () => copyPageAllText(pageUid, page.page_number),
         },
+        ...(rect ? [{
+          ico: "▣",
+          label: "貼上截圖、圖片或物件",
+          action: () => pasteFromMenu({ uid: pageUid, nx: (ev.clientX - rect.left) / rect.width, ny: (ev.clientY - rect.top) / rect.height }),
+        }] : []),
         { sep: true },
       );
     }

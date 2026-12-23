@@ -155,6 +155,28 @@ def scan_key(page: dict[str, Any]) -> tuple[Any, ...]:
     return page["source_id"], page["page_index"], int(page["rotation"]) % 360
 
 
+def clipboard_picture() -> Optional[bytes]:
+    """The picture on the Windows clipboard as PNG, b"" when there is none, None where this cannot be read."""
+    if sys.platform != "win32":
+        return None
+    from PIL import Image, ImageGrab
+
+    try:
+        found = ImageGrab.grabclipboard()
+        if isinstance(found, list):
+            # A file copied in Explorer
+            name = next((f for f in found if str(f).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"))), None)
+            found = Image.open(name) if name else None
+        if found is None:
+            return b""
+        with found:
+            output = io.BytesIO()
+            found.convert("RGBA" if found.mode in ("RGBA", "LA", "PA") or "transparency" in found.info else "RGB").save(output, "PNG")
+        return output.getvalue()
+    except (OSError, ValueError) as exc:
+        raise PDFEngineError("無法讀取剪貼簿，請再試一次或改按 Ctrl+V。") from exc
+
+
 class FoldPDFAppState:
     """Shared thread-safe application state supporting multiple open PDF tabs."""
 
@@ -1064,7 +1086,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             with ExitStack() as self.request_resources:
                 result = self._dispatch_post(path, body)
-                if path in ("/api/doc/embedded_image", "/api/doc/page/capture") and isinstance(result, bytes):
+                if path in ("/api/doc/embedded_image", "/api/doc/page/capture", "/api/clipboard/picture") and isinstance(result, bytes):
                     self._send_bytes(result, "image/png")
                     return
                 if isinstance(result, dict) and "document" in result and "tabs" not in result:
@@ -1396,6 +1418,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if self.app_state.on_activate_window:
                 self.app_state.on_activate_window()
             return {"ok": True, "mode": "merge", "merge_queue": q_state}
+
+        if path == "/api/clipboard/picture":
+            # A menu has no paste event, and WebView2 would ask for permission first.
+            data = clipboard_picture()
+            return data if data else {"empty": data is not None}
 
         # --- Native dialog helpers (desktop mode) ---
         if path == "/api/dialogs/pick_open_pdf":

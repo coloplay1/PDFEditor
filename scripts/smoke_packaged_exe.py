@@ -209,6 +209,35 @@ def main() -> int:
         assert [block["text"] for block in json.load(resp)["blocks"]] == [expected]
     print("Packaged Traditional Chinese OCR verified.")
 
+    # Part of a page as a picture and as text
+    with urllib.request.urlopen(urllib.request.Request(f"{base}/api/state", headers={"X-FoldPDF-Token": token}), timeout=15) as resp:
+        revision = json.load(resp)["document"]["revision"]
+    area = {"uid": uid, "revision": revision, "nx": 0.04, "ny": 0.28, "nw": 0.52, "nh": 0.24, "density": 2}
+    for action in ("copy", "text"):
+        req = urllib.request.Request(f"{base}/api/doc/page/capture", data=json.dumps({**area, "action": action}).encode(),
+                                     headers={"Content-Type": "application/json", "X-FoldPDF-Token": token})
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            data = resp.read()
+        if action == "copy":
+            assert Image.open(io.BytesIO(data)).width > 600
+        else:
+            assert json.loads(data)["text"] == expected
+    print("Packaged page capture verified.")
+
+    if sys.platform == "win32":
+        # The menu pastes what another program put on the clipboard of Windows.
+        import subprocess
+        subprocess.run(["powershell", "-NoProfile", "-STA", "-Command",
+                        "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
+                        "$b = New-Object System.Drawing.Bitmap 123, 45; "
+                        "[System.Windows.Forms.Clipboard]::SetImage($b)"], check=True, timeout=60)
+        req = urllib.request.Request(f"{base}/api/clipboard/picture", data=b"{}",
+                                     headers={"Content-Type": "application/json", "X-FoldPDF-Token": token})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            assert resp.headers["Content-Type"] == "image/png", resp.read()
+            assert Image.open(io.BytesIO(resp.read())).size == (123, 45)
+        print("Packaged clipboard picture verified.")
+
     print(
         f"Packaged FoldPDF.exe smoke test passed: {len(builtins)} bundled OFL fonts, "
         f"{len(systems)} OS system fonts, {len(pngs)} concurrent PNG renders verified."
