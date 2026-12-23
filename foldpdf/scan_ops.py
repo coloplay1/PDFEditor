@@ -193,7 +193,7 @@ def _specks(gray: np.ndarray, dpi: float, level: str, whole: bool = True) -> tup
     # A centred dot or a bullet stands far from the letters, but in line with them. The dot of a large i is above one.
     thin = max(1, int(0.3 * mm)) | 1
     beside = cv2.dilate(letters, np.ones((thin, max(3, int(6.5 * mm)) | 1), np.uint8))[row, column] > 0
-    above = cv2.dilate(letters, np.ones((max(3, int(3 * mm)) | 1, thin), np.uint8))[row, column] > 0
+    above = cv2.dilate(letters, np.ones((max(3, int(3 * mm)) | 1, max(3, int(0.9 * mm)) | 1), np.uint8))[row, column] > 0
     in_line = beside | above
     point = reach < POINT * mm
     dirt = small & ~dense & np.where(point, (apart >= rule.near * mm) & ~(above & (apart < mm)), (apart >= rule.apart * mm) & ~in_line)
