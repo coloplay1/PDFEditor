@@ -5184,6 +5184,8 @@ body.is-split-pane.lower-tools dialog.modal-card { max-height: calc(100vh - var(
   font-size: 12px;
 }
 .split-empty-tabs .btn {
+  display: block;  /* A centred flex button would cut off both ends of a long name. */
+  text-align: left;
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -6786,3 +6786,36 @@ def test_dropped_pages_do_not_reach_the_desktop_bridge(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_long_names_in_an_empty_split_start_at_the_left(tmp_path):
+    """Long names were centred in their button, so both ends were cut off."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    try:
+        for name in ("範例_年度設備檢查與維護作業紀錄彙整表_第一版", "短"):
+            c = Canvas(str(tmp_path / f"{name}.pdf"))
+            c.drawString(50, 700, "sample")
+            c.save()
+            server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.goto(server.start())
+            page.click("#tab-home")
+            page.click("#btn-home-split") if page.locator("#btn-home-split").count() else page.click("#btn-split-view")
+            button = page.locator("#split-right-tabs button, #split-left-tabs button").filter(has_text="範例").first
+            expect(button).to_be_visible()
+            text, box, cut = button.evaluate("""(el) => {
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                return [range.getBoundingClientRect().left, el.getBoundingClientRect().left, el.scrollWidth > el.clientWidth];
+            }""")
+            assert cut and 0 < text - box < 20, (text, box, cut)
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "names.png")
+            browser.close()
+    finally:
+        server.stop()

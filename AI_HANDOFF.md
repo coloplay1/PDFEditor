@@ -76,7 +76,8 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **複製與移動**：選擇在分隔線上的 `#page-drag-mode`，存於 `localStorage` 的 `foldpdf.pageDrag`，`Shift`／`Ctrl` 可暫時切換（`dropMoves()`）。移動時 `copy_pages` 帶 `move`，先插入目標再從來源刪除，兩邊的歷史紀錄寫入同一個 `move` 標記。`/api/doc/undo`、`redo` 收到 `linked_tabs`（沒有未寫入編輯的分頁）時一起復原或重做；另一份文件之後又有變更時只處理目前這份，並以 `left_behind` 提示。從歷史紀錄清單直接跳步不會連動。
 - **由下往上卡頓的原因**：pywebview 在主視窗的 `body` 監聽 `drop`，會把事件中的每個元素連同整個頁面轉成文字傳給 Python。以 pywebview 6.2.1 的程式碼在 Linux 的 Chrome 實測，約 11–15 MB、停住 1.2–1.7 秒；下方是 iframe，沒有這個監聽。現在 `body` 的最後一個 `drop` 處理只放行等待路徑的檔案，並清空事件中的元素。新增拖放功能時不要讓事件繞過這裡。
 - **新增測試**：`test_moved_pages_leave_the_source_and_one_undo_restores_both`、`test_pages_are_copied_or_moved_between_split_documents`、`test_dropped_pages_do_not_reach_the_desktop_bridge`、`test_tool_panel_keeps_its_height_for_the_lower_document`。
-- **驗證**：完整測試 212 項通過（Linux）。
+- **分割空位的檔名**：`.split-empty-tabs .btn` 改為區塊並靠左，原本置中的 flex 按鈕會把長檔名兩端切掉。測試為 `test_long_names_in_an_empty_split_start_at_the_left`。
+- **驗證**：完整測試 213 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.0.8 雙頁閱讀與使用手冊
 
