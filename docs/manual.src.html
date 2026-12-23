@@ -441,7 +441,7 @@
     /* Shortcut Grid */
     .shortcut-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 12px;
       margin: 12px 0 16px;
     }
@@ -572,7 +572,7 @@
         page-break-inside: avoid;
       }
       .legend-list { grid-template-columns: repeat(2, 1fr); }
-      .shortcut-grid { grid-template-columns: repeat(3, 1fr); }
+      .shortcut-grid { grid-template-columns: repeat(2, 1fr); }
       /* Headings stay with what follows, and steps are not cut in two. */
       h3 { break-after: avoid; page-break-after: avoid; }
       .steps { display: block; }
@@ -711,7 +711,7 @@
         <ol class="steps">
           <li>在 Windows 檔案總管中，框選 2 個以上要合併的檔案（可混合 <code>.pdf</code>、<code>.jpg/.png</code>、<code>.docx/.xlsx/.pptx</code>）。</li>
           <li>按下滑鼠右鍵，點選<strong>「在 FoldPDF 中合併檔案…」</strong>；若一次選取<strong>超過 15 個檔案</strong>，請改選<strong>「傳送到 → FoldPDF 合併成 PDF」</strong>，或直接對整個資料夾按右鍵選擇<strong>「在 FoldPDF 中合併資料夾內檔案…」</strong>。</li>
-          <li>FoldPDF 會自動將視窗帶到最前景並彈出合併確認視窗，您可上下調整檔案順序或移除不需要的項目，確認後按「開始合併」，合併結果會直接在新分頁預覽並自動為每份來源檔案建立書籤。</li>
+          <li>FoldPDF 會自動將視窗帶到最前景並彈出合併確認視窗，您可上下調整檔案順序或移除不需要的項目，確認後按「開始合併」，合併結果會直接在新分頁預覽並自動為每份來源檔案建立書籤。下次合併會重新開始，不會列出上次的檔案。</li>
         </ol>
 
         <div class="callout callout-tip">
@@ -732,7 +732,7 @@
           <figcaption class="figure-caption">
             <div class="figure-title">圖 2-1：閱讀與整理工作區四大區塊</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>編輯工具列</strong>：選取、改字、文字框、螢光筆、筆刷、形狀、圖片與簽名；<strong>長按頂端握把（⋮⋮）可拖曳停靠至左、右、上、下四邊</strong>。</span></li>
+              <li><span class="num-dot">1</span><span><strong>編輯工具列</strong>：選取、改字、文字框、螢光筆、筆刷、形狀、圖片與簽名；<strong>長按頂端握把（⋮⋮）可拖曳停靠至左、右、上、下四邊</strong>。畫好的線條與圖形按住 <kbd>Ctrl</kbd> 拖曳可直接複製，也可用 <kbd>Ctrl+C</kbd>、<kbd>Ctrl+V</kbd> 貼到其他頁或另一份文件。</span></li>
               <li><span class="num-dot">2</span><span><strong>左側縮圖與書籤面板</strong>：勾選多頁批次旋轉／刪除／拖曳排序，或切換至「書籤」直接跳轉與編輯目錄。</span></li>
               <li><span class="num-dot">3</span><span><strong>縮放與檢視方式</strong>：用拉條縮放，或選擇適合頁寬／整頁。同一列還有跳頁、<strong>雙頁閱讀（含封面單頁）</strong>、<strong>兩份不同 PDF 左右並排同時編輯</strong>、左右旋轉、插入空白頁、開啟歷史時間軸與「組織頁面」。</span></li>
               <li><span class="num-dot">4</span><span><strong>右側工具列</strong>：所有進階工具集中於此；<strong>長按任一圖示可上下拖曳自訂排序</strong>，按頂端 ⇔ 可展開完整名稱與搜尋。從首頁或「工具」頁開啟工具時，面板上方的「處理文件」會標示並可選擇要處理的 PDF。「改字」與「組織頁面」選好文件後會直接開始。</span></li>
@@ -982,7 +982,7 @@
             <ul class="legend-list">
               <li><span class="num-dot">1</span><span><strong>校正傾斜</strong>：依文字行與表格線自動偵測每一頁的角度，表格線也會恢復垂直。偵測不理想時改選「自己調整」，對照頁面上的水平線轉動。</span></li>
               <li><span class="num-dot">2</span><span><strong>清除黑邊、紙張變白、去除黑點雜訊</strong>：黑邊會補上旁邊紙張的顏色。發黃、發灰的紙會變白，印章與簽名的顏色保留。黑點則依旁邊文字的大小與位置分辨標點，表格內的也會清除。「加強」清得較多，但可能誤刪很小的標點。</span></li>
-              <li><span class="num-dot">3</span><span><strong>預覽</strong>：勾選上面的項目後，看得到的每一頁都會顯示修正後的樣子，並說明目前這一頁歪了幾度、會清除多少黑點。取消勾選可對照原本的畫面。分割時左右兩邊各自保留預覽，直接儲存時會先套用修正，未儲存就關閉則會詢問。</span></li>
+              <li><span class="num-dot">3</span><span><strong>預覽</strong>：勾選上面的項目後，看得到的每一頁都會顯示修正後的樣子，並說明目前這一頁歪了幾度、會清除多少黑點。取消勾選可對照原本的畫面。切換分頁或收起工具都會保留，只有取消勾選才會還原。開始編輯、列印或使用其他工具前會先套用。直接儲存時會先套用修正，未儲存就關閉則會詢問。</span></li>
               <li><span class="num-dot">4</span><span><strong>套用與批次</strong>：可套用到整份、目前頁面或勾選的頁面，按 <kbd>Ctrl+Z</kbd> 復原。下方的「改用批次修正多份檔案」可一次處理多份 PDF 或圖片，批次處理的選項與這裡相同，也會顯示每一頁的偵測結果。</span></li>
             </ul>
           </figcaption>
@@ -1063,10 +1063,25 @@
             <div class="shortcut-row"><span>縮放頁面／字級</span><kbd>Ctrl+滾輪</kbd></div>
           </div>
           <div class="shortcut-box">
+            <h4>組織頁面</h4>
+            <div class="shortcut-row"><span>全選／取消選取</span><kbd>Ctrl+A / Esc</kbd></div>
+            <div class="shortcut-row"><span>移到其他頁</span><kbd>← → ↑ ↓</kbd></div>
+            <div class="shortcut-row"><span>選取連續多頁</span><kbd>Shift+方向鍵</kbd></div>
+            <div class="shortcut-row"><span>加選或取消一頁</span><kbd>空白鍵</kbd></div>
+            <div class="shortcut-row"><span>左轉／右轉</span><kbd>Ctrl+← / Ctrl+→</kbd></div>
+            <div class="shortcut-row"><span>往前／往後移一頁</span><kbd>Alt+← / Alt+→</kbd></div>
+            <div class="shortcut-row"><span>刪除選取的頁面</span><kbd>Delete</kbd></div>
+            <div class="shortcut-row"><span>檢視這一頁</span><kbd>Enter</kbd></div>
+          </div>
+          <div class="shortcut-box">
             <h4>編輯與說明</h4>
             <div class="shortcut-row"><span>復原</span><kbd>Ctrl+Z</kbd></div>
             <div class="shortcut-row"><span>重做</span><kbd>Ctrl+Y</kbd></div>
-            <div class="shortcut-row"><span>複製選取文字</span><kbd>Ctrl+C</kbd></div>
+            <div class="shortcut-row"><span>複製文字或物件</span><kbd>Ctrl+C</kbd></div>
+            <div class="shortcut-row"><span>剪下／貼上物件</span><kbd>Ctrl+X / Ctrl+V</kbd></div>
+            <div class="shortcut-row"><span>直接拉出一份物件</span><kbd>Ctrl+拖曳</kbd></div>
+            <div class="shortcut-row"><span>微調物件位置</span><kbd>← → ↑ ↓</kbd></div>
+            <div class="shortcut-row"><span>刪除物件</span><kbd>Delete</kbd></div>
             <div class="shortcut-row"><span>全選本頁段落</span><kbd>Ctrl+A</kbd></div>
             <div class="shortcut-row"><span>確認改字／完成框</span><kbd>Enter / Ctrl+Enter</kbd></div>
             <div class="shortcut-row"><span>取消目前工具</span><kbd>Esc</kbd></div>

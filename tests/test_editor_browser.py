@@ -3821,7 +3821,7 @@ def test_metadata_sanitizer_batch_unlock_presets_shortcuts_and_temp_stats(tmp_pa
             page.keyboard.press("F1")
             expect(loc("#about-dialog")).to_be_visible()
             expect(loc("#about-shortcuts-details")).to_be_visible()
-            expect(loc("#about-shortcuts-details .about-shortcut-group")).to_have_count(3)
+            expect(loc("#about-shortcuts-details .about-shortcut-group")).to_have_count(4)
             expect(loc("#about-shortcuts-details")).to_contain_text("Ctrl+D")
             page.click("#btn-open-manual")
             expect(loc("#manual-dialog")).to_be_visible()
@@ -7187,6 +7187,498 @@ def test_batch_preview_has_a_scroll_bar_for_all_pages(tmp_path):
             expect(loc("#batch-total")).to_have_text("/ 1")
             expect(sheet).to_be_visible()
             page.wait_for_function("(e => e.scrollHeight <= e.clientHeight)(document.getElementById('batch-scroll'))")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
+    """The second merge listed the files of the first, and a strip stayed empty below the status bar."""
+    from playwright.sync_api import expect, sync_playwright
+
+    paths = []
+    for name in ("left", "right", "a", "b", "c", "d"):
+        paths.append(tmp_path / f"{name}.pdf")
+        canvas = Canvas(str(paths[-1]), pagesize=(595, 842))
+        canvas.drawString(60, 700, name)
+        canvas.showPage()
+        canvas.save()
+    server = FoldPDFServer()
+    for path in paths[:2]:
+        server.app_state.open_in_new_tab(path)
+
+    def send(files):
+        for path in files:  # One call per file, like Explorer
+            queue = server.app_state.merge_queue.add_paths([path], from_external=True)
+            server.app_state.emit_event("merge", {"count": queue["count"], "incoming_seq": queue["incoming_seq"]})
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 760})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            expect(page.frame_locator("#split-pane-frame").locator(".reader-page-item img").first).to_be_visible()
+
+            names = lambda: loc("#merge-prep-list").inner_text()
+            send(paths[2:4])
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            assert "a.pdf" in names() and "b.pdf" in names()
+            page.click("#btn-prep-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            page.click("#btn-merge-modal-preview")
+
+            # The split waits behind the page with its size. Going to a page must not push the stage up.
+            expect(loc("#split-pane-host.is-parked")).to_have_count(1)
+            gap = "innerHeight - document.getElementById('edit-status').getBoundingClientRect().bottom"
+            assert loc("#center-stage").evaluate("e => e.scrollHeight - e.clientHeight") == 0
+            loc("#thumb-list > *").nth(1).click()
+            page.wait_for_timeout(700)
+            assert page.evaluate(gap) == 0
+            expect(loc("#merge-count-badge")).to_be_hidden()
+
+            # The next merge has its own files and its own tab.
+            tabs = len(server.app_state.tabs)
+            send(paths[4:])
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            expect(loc("#merge-prep-list")).to_contain_text("d.pdf")
+            assert "a.pdf" not in names() and "b.pdf" not in names()
+            page.click("#btn-prep-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            assert len(server.app_state.tabs) == tabs + 1
+
+            # Changing the order replaces this result, and what arrives meanwhile joins the list.
+            page.click("#btn-merge-modal-reorder")
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            send(paths[2:3])
+            expect(loc("#merge-prep-list")).to_contain_text("a.pdf")
+            assert "c.pdf" in names() and "d.pdf" in names()
+            page.click("#btn-prep-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            assert len(server.app_state.tabs) == tabs + 1
+
+            # A result that was edited since is a document of its own.
+            page.click("#btn-merge-modal-preview")
+            page.click("#btn-rotate-right")
+            expect(loc("#btn-undo")).to_be_enabled()
+            page.click("#btn-merge-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            assert len(server.app_state.tabs) == tabs + 2
+            # Going on is the main choice, at the end of the row and on Enter. Printing is in the toolbar.
+            assert loc("#merge-confirm-modal button").all_inner_texts() == ["取消此次合併", "調整順序重合併", "另存合併 PDF", "繼續編輯"]
+            expect(loc("#merge-confirm-modal .btn-primary")).to_have_text("繼續編輯")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.wait_for_timeout(2500)
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "done.png", clip={"x": 420, "y": 230, "width": 660, "height": 330})
+            page.keyboard.press("Enter")
+            expect(loc("#merge-confirm-modal")).to_be_hidden()
+
+            # A list that was set aside says so when files are added to it, and can be left out.
+            send(paths[2:3])
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            expect(loc("#merge-kept-note")).to_be_hidden()
+            page.click("#btn-prep-later")
+            expect(loc("#merge-prep-modal")).to_be_hidden()
+            send(paths[4:])
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            expect(loc("#merge-kept-text")).to_contain_text("其中 1 個是上次")
+            expect(loc("#merge-prep-list .merge-row", has_text="a.pdf")).to_contain_text("上次保留")
+            expect(loc("#merge-prep-list .merge-row", has_text="c.pdf")).not_to_contain_text("上次保留")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "kept.png")
+            page.click("#btn-merge-drop-kept")
+            expect(loc("#merge-prep-list .merge-row")).to_have_count(2)
+            expect(loc("#merge-kept-note")).to_be_hidden()
+            assert "a.pdf" not in names()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+@pytest.mark.parametrize("shown", ["result", "other"])
+def test_a_new_merge_never_replaces_a_document_in_a_split(tmp_path, shown):
+    """Merging the same files again wrote the result over the document on the left of the split."""
+    from playwright.sync_api import expect, sync_playwright
+
+    paths = []
+    for name in ("left", "right", "a", "b"):
+        paths.append(tmp_path / f"{name}.pdf")
+        canvas = Canvas(str(paths[-1]), pagesize=(595, 842))
+        canvas.drawString(60, 700, name)
+        canvas.showPage()
+        canvas.save()
+    server = FoldPDFServer()
+    for path in paths[:2]:
+        server.app_state.open_in_new_tab(path)
+
+    def merge(page):
+        for path in paths[2:]:
+            queue = server.app_state.merge_queue.add_paths([path], from_external=True)
+            server.app_state.emit_event("merge", {"count": queue["count"], "incoming_seq": queue["incoming_seq"]})
+        expect(page.locator("#merge-prep-modal")).to_be_visible()
+        page.wait_for_timeout(300)
+        page.click("#btn-prep-run")
+        expect(page.locator("#merge-confirm-modal")).to_be_visible()
+        page.click("#btn-merge-modal-preview")
+        page.wait_for_timeout(500)
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 760})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            merge(page)
+            first = server.app_state.active_tab_id
+            if shown == "other":
+                loc(".doc-tab", has_text="left.pdf").first.click()
+                expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+                page.wait_for_timeout(500)
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            expect(page.frame_locator("#split-pane-frame").locator(".reader-page-item img").first).to_be_visible()
+            page.wait_for_timeout(500)
+
+            before = {tab: (item.doc_name, item.revision) for tab, item in server.app_state.tabs.items()}
+            merge(page)
+            now = {tab: (item.doc_name, item.revision) for tab, item in server.app_state.tabs.items()}
+            assert len(now) == len(before) + 1 and {tab: now.get(tab) for tab in before} == before
+            assert server.app_state.active_tab_id not in before and first in now
+            # The two documents are still a pair, and the new one is beside them.
+            expect(loc(".doc-tab-split-group")).to_have_count(1)
+            expect(loc("#split-pane-frame")).not_to_be_visible()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_opening_several_files_at_once_loads_every_page_from_its_own_tab(tmp_path):
+    """The window still showed one document while the next was active already, so its pages were "not found"."""
+    from playwright.sync_api import expect, sync_playwright
+
+    paths = []
+    for index in range(6):
+        paths.append(tmp_path / f"file{index}.pdf")
+        canvas = Canvas(str(paths[-1]), pagesize=(595, 842))
+        for number in range(5):
+            canvas.drawString(60, 700, f"File {index} page {number}")
+            for line in range(200):
+                canvas.line(50, 50 + line * 3, 500, 60 + line * 3)
+            canvas.showPage()
+        canvas.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(paths[0])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1400, "height": 800})
+            failed = []
+            page.on("response", lambda r: failed.append(r.url) if r.status >= 400 and "/api/doc/page/" in r.url else None)
+            page.goto(server.start())
+            expect(page.locator("#splash-overlay")).to_be_hidden()
+            expect(page.locator(".reader-page-item img").first).to_be_visible()
+
+            # The next file is open, and the window has not heard of it yet.
+            server.app_state.open_external_file(str(paths[1]))
+            page.locator("#input-page-jump").fill("5")
+            page.locator("#input-page-jump").press("Enter")
+            page.wait_for_timeout(1200)
+            assert not failed, failed
+            expect(page.locator(".doc-tab.active")).to_contain_text("file0.pdf")
+
+            for path in paths[1:]:
+                state = server.app_state.open_external_file(str(path))
+                server.app_state.emit_event("open", {"path": str(path), "already_open": bool(state.get("already_open"))})
+                page.wait_for_timeout(230)
+            expect(page.locator("#doc-tabs-strip .doc-tab-title")).to_have_count(6)
+            expect(page.locator(".doc-tab.active")).to_contain_text("file5.pdf")
+            page.wait_for_timeout(1500)
+            assert not failed, failed
+            expect(page.locator(".toast.error")).to_have_count(0)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_organize_view_works_from_the_keyboard(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name, count in (("left", 12), ("right", 4)):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(300, 400))
+        for number in range(count):
+            canvas.drawString(60, 300, f"{name} {number + 1}")
+            canvas.showPage()
+        canvas.save()
+        server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+    docs = {item.doc_name: item for item in server.app_state.tabs.values()}
+    left, other = docs["left.pdf"], docs["right.pdf"]
+    order = lambda doc: [page["page_index"] + 1 for page in doc.pages]
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 800})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            page.click("#btn-toggle-organize")
+            cards = loc("#organize-grid .org-card")
+            expect(cards).to_have_count(12)
+
+            def picked(where=loc):
+                return where("#organize-grid .org-card").evaluate_all(
+                    "cards => cards.flatMap((c, i) => c.classList.contains('selected') ? [i + 1] : [])")
+
+            # Selecting: everything, nothing, one page, and a run of pages by key and by mouse.
+            key("Control+a")
+            assert picked() == list(range(1, 13))
+            key("Delete")  # A document keeps at least one page, as with the button.
+            page.wait_for_timeout(300)
+            assert len(left.pages) == 12
+            key("Escape")
+            assert picked() == []
+            key("ArrowRight")
+            assert picked() == [1]
+            key("ArrowRight")
+            assert picked() == [2]
+            key("Shift+ArrowRight")
+            key("Shift+ArrowRight")
+            assert picked() == [2, 3, 4]
+            key("Shift+ArrowLeft")
+            assert picked() == [2, 3]
+            key("Home")
+            columns = cards.evaluate_all("c => c.filter(x => x.offsetTop === c[0].offsetTop).length")
+            key("ArrowDown")
+            assert picked() == [columns + 1]
+            key("ArrowUp")
+            key("Space")
+            assert picked() == []
+            key("Space")
+            assert picked() == [1]
+            cards.nth(1).locator(".org-thumb").click()
+            cards.nth(4).locator(".org-thumb").click(modifiers=["Shift"])
+            assert picked() == [2, 3, 4, 5]
+            # The keys still work with a check box in focus.
+            cards.nth(6).locator(".org-check").click()
+            assert picked() == [2, 3, 4, 5, 7]
+            key("Control+a")
+            assert len(picked()) == 12
+
+            # Moving, turning and deleting, each of which can be undone.
+            cards.nth(1).locator(".org-thumb").click()
+            key("Shift+ArrowRight")
+            key("Alt+ArrowLeft")
+            key("Alt+ArrowLeft")  # Already first
+            page.wait_for_timeout(700)
+            assert order(left)[:4] == [2, 3, 1, 4] and picked() == [1, 2]
+            key("Alt+ArrowRight")
+            key("Alt+ArrowRight")
+            page.wait_for_timeout(900)
+            assert order(left)[:5] == [1, 4, 2, 3, 5] and picked() == [3, 4]
+            key("Control+ArrowRight")
+            page.wait_for_timeout(500)
+            assert [p["rotation"] for p in left.pages[:5]] == [0, 0, 90, 90, 0]
+            key("Control+ArrowLeft")
+            page.wait_for_timeout(500)
+            assert not any(p["rotation"] for p in left.pages)
+            key("Delete")
+            expect(cards).to_have_count(10)
+            assert order(left)[:3] == [1, 4, 5]
+            key("Control+z")
+            expect(cards).to_have_count(12)
+
+            # Typing in a field is not a command.
+            cards.nth(0).locator(".org-thumb").click()
+            loc("#input-page-jump").focus()
+            key("Delete")
+            page.wait_for_timeout(300)
+            assert len(left.pages) == 12
+
+            # In a split the keys belong to the side in use.
+            page.click("#org-done")
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            page.click("#btn-toggle-organize")
+            expect(right.locator("#organize-grid .org-card")).to_have_count(4)
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            key("Control+a")
+            page.wait_for_timeout(200)
+            assert picked(right.locator) == [1, 2, 3, 4] and len(picked()) < 12
+            right.locator("#organize-grid .org-thumb").nth(0).click()
+            key("Alt+ArrowRight")
+            page.wait_for_timeout(700)
+            assert order(other) == [2, 1, 3, 4]
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            key("Alt+ArrowRight")
+            page.wait_for_timeout(700)
+            assert order(other) == [2, 3, 1, 4]
+            page.click("#btn-toggle-organize")
+            loc(".doc-tab-split-group.active .split-half-left").click()
+
+            # Enter opens the page, and the shortcuts are listed in the help.
+            page.click("#btn-toggle-organize")
+            cards.nth(2).locator(".org-thumb").click()
+            key("Enter")
+            expect(loc("#stage-reader")).to_be_visible()
+            expect(loc("#input-page-jump")).to_have_value("3")
+            key("F1")
+            expect(loc("#about-shortcuts-details")).to_contain_text("往前／往後移一頁")
+            if os.environ.get("FOLDPDF_SHOT"):
+                loc("#about-shortcuts-details").scroll_into_view_if_needed()
+                page.wait_for_timeout(300)
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "keys.png")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_drawn_objects_are_copied_moved_and_deleted_like_in_a_drawing_program(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name, size in (("left", (500, 700)), ("right", (1000, 1400))):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=size)
+        for number in range(2):
+            canvas.drawString(60, 60, f"{name} {number + 1}")
+            canvas.showPage()
+        canvas.save()
+        server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 900})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            items = lambda: page.evaluate("FoldPDFEditor.annotationPayload()")
+            layer = loc(".page-overlay-layer").first
+
+            def at(x, y):  # The page moves down while a drawing tool shows its settings
+                box = layer.bounding_box()
+                return box["x"] + x * box["width"], box["y"] + y * box["width"]
+
+            def drag(start, end, ctrl=False):
+                page.mouse.move(*at(*start))
+                if ctrl:
+                    page.keyboard.down("Control")
+                page.mouse.down()
+                page.mouse.move(*at((start[0] + end[0]) / 2, (start[1] + end[1]) / 2))
+                page.mouse.move(*at(*end))
+                page.mouse.up()
+                if ctrl:
+                    page.keyboard.up("Control")
+
+            left_of = lambda item: min(p[0] for p in item["points"]) if item.get("points") else item["nx"]
+            tool = lambda name: loc(f'#edit-rail [data-canvas-tool="{name}"]').click()
+
+            # With the tool still in hand: Ctrl pulls a copy out of the line, otherwise a new line is drawn.
+            tool("line")
+            drag((0.1, 0.1), (0.4, 0.1))
+            assert len(items()) == 1
+            drag((0.25, 0.1), (0.25, 0.2), ctrl=True)
+            first, second = items()
+            ys = sorted(item["points"][0][1] for item in (first, second))
+            assert abs(ys[1] - ys[0] - 0.1 * 500 / 700) < 0.01
+            assert all(abs(item["points"][1][0] - item["points"][0][0] - 0.3) < 0.01 for item in (first, second))
+            assert first["color"] == second["color"] and first["stroke_width"] == second["stroke_width"]
+            drag((0.6, 0.1), (0.9, 0.1))
+            assert len(items()) == 3
+            key("Control+z")
+            key("Control+z")
+            assert len(items()) == 1
+            key("Control+y")
+            assert len(items()) == 2
+
+            # Right after drawing, copy and paste. The copy lies beside its original and can be moved at once.
+            tool("highlight")
+            drag((0.1, 0.4), (0.3, 0.45))
+            key("Control+c")
+            expect(loc(".toast", has_text="已複製「螢光筆」").first).to_be_visible()
+            key("Control+v")
+            key("Control+v")
+            marks = [item for item in items() if item["type"] == "highlight"]
+            assert len(marks) == 3 and marks[0]["nx"] < marks[1]["nx"] < marks[2]["nx"]
+            assert page.evaluate("FoldPDFEditor.getMode()") == ""
+            expect(loc(".shape-frame")).to_have_count(1)
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "objects.png")
+            before = marks[2]["nx"]
+            for _ in range(3):
+                key("ArrowRight")
+            assert abs([i for i in items() if i["type"] == "highlight"][2]["nx"] - before - 3 / 500) < 1e-6
+            key("Control+z")
+            assert abs([i for i in items() if i["type"] == "highlight"][2]["nx"] - before) < 1e-6
+
+            # In selection mode a click takes a thin line, a drag moves it, and Ctrl pulls out a copy.
+            count = len(items())
+            drag((0.2, 0.1), (0.3, 0.13))
+            assert len(items()) == count
+            assert any(abs(left_of(item) - 0.2) < 0.01 for item in items() if item["type"] == "ink")
+            drag((0.25, 0.13), (0.25, 0.3), ctrl=True)
+            assert len(items()) == count + 1
+            key("Delete")
+            assert len(items()) == count
+            page.mouse.click(*at(0.7, 0.7))
+            expect(loc(".shape-frame")).to_have_count(0)
+            key("Delete")
+            assert len(items()) == count
+
+            # Cut, and paste on the next page.
+            page.mouse.click(*at(0.3, 0.13))
+            expect(loc(".shape-frame")).to_have_count(1)
+            key("Control+x")
+            assert len(items()) == count - 1
+            loc("#input-page-jump").fill("2")
+            loc("#input-page-jump").press("Enter")
+            page.wait_for_timeout(900)
+            page.evaluate("document.activeElement.blur()")
+            key("Control+v")
+            assert [item["page_index"] for item in items()].count(1) == 1
+
+            # In a split it goes to the other document, at the same size on paper.
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            page.wait_for_timeout(500)
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            key("Control+v")
+            page.wait_for_timeout(400)
+            pasted = page.frame(url=re.compile("split=1")).evaluate("FoldPDFEditor.annotationPayload()")
+            assert len(pasted) == 1 and pasted[0]["type"] == "ink"
+            assert abs(pasted[0]["points"][1][0] - pasted[0]["points"][0][0] - 0.15) < 0.01
+            key("Delete")
+            page.wait_for_timeout(200)
+            assert not page.frame(url=re.compile("split=1")).evaluate("FoldPDFEditor.annotationPayload()")
+            assert len(items()) == count
             assert not errors, errors
             browser.close()
     finally:

@@ -610,14 +610,14 @@
                 <button type="button" class="btn-icon" id="org-zoom-in" title="放大縮圖" aria-label="放大縮圖">＋</button>
                 <button type="button" class="org-zoom-val" id="org-zoom-val" title="點此重設為 100%">100%</button>
               </div>
-              <button class="btn btn-secondary" id="org-select-all">全選</button>
-              <button class="btn btn-secondary" id="org-clear-select">取消選取</button>
-              <button class="btn btn-secondary" id="org-rot-l">↺ 左轉</button>
-              <button class="btn btn-secondary" id="org-rot-r">↻ 右轉</button>
+              <button class="btn btn-secondary" id="org-select-all" title="選取全部頁面（Ctrl+A）">全選</button>
+              <button class="btn btn-secondary" id="org-clear-select" title="取消選取（Esc）">取消選取</button>
+              <button class="btn btn-secondary" id="org-rot-l" title="左轉選取的頁面（Ctrl+←）">↺ 左轉</button>
+              <button class="btn btn-secondary" id="org-rot-r" title="右轉選取的頁面（Ctrl+→）">↻ 右轉</button>
               <button class="btn btn-secondary" id="org-insert-blank">＋ 空白頁</button>
               <button class="btn btn-secondary" id="org-insert-file">＋ 插入檔案</button>
               <button class="btn btn-secondary" id="org-extract">擷取至新分頁</button>
-              <button class="btn btn-secondary btn-danger-text" id="org-delete">刪除選取</button>
+              <button class="btn btn-secondary btn-danger-text" id="org-delete" title="刪除選取的頁面（Delete）">刪除選取</button>
               <button class="btn btn-primary" id="org-done">返回閱讀預覽</button>
             </div>
           </div>
@@ -1148,11 +1148,11 @@
                 <p class="muted drawer-help">依文字行與表格線判斷角度，不降低畫質。拍照造成的梯形與紙張彎曲無法校正。</p>
                 <div id="batch-scan-angle-box">
                   <div class="form-field">
-                    <label for="batch-scan-angle-mode">角度</label>
-                    <select id="batch-scan-angle-mode">
-                      <option value="auto" selected>自動偵測每一頁</option>
-                      <option value="manual">自己調整</option>
-                    </select>
+                    <div class="segment-label" id="batch-scan-angle-mode-label">角度</div>
+                    <div class="segmented" id="batch-scan-angle-mode" role="radiogroup" aria-labelledby="batch-scan-angle-mode-label">
+                      <label><input type="radio" name="batch-scan-angle-mode" value="auto" checked /><span>自動偵測</span></label>
+                      <label><input type="radio" name="batch-scan-angle-mode" value="manual" /><span>自己調整</span></label>
+                    </div>
                   </div>
                   <div id="batch-scan-manual" class="hidden">
                     <div class="scan-angle-row">
@@ -1176,12 +1176,13 @@
                 <label class="check-row"><input type="checkbox" id="batch-scan-clean" /> <strong>去除黑點雜訊</strong></label>
                 <p class="muted drawer-help">依旁邊文字的大小與位置分辨標點與黑點。</p>
                 <div class="form-field" id="batch-scan-level-box">
-                  <label for="batch-scan-level">強度</label>
-                  <select id="batch-scan-level">
-                      <option value="light">輕微（只清離文字較遠的點）</option>
-                      <option value="normal" selected>標準（保留標點與小數點）</option>
-                      <option value="strong">加強（可能誤刪小標點，請先看預覽）</option>
-                  </select>
+                  <div class="segment-label" id="batch-scan-level-label">強度</div>
+                  <div class="segmented" id="batch-scan-level" role="radiogroup" aria-labelledby="batch-scan-level-label">
+                    <label><input type="radio" name="batch-scan-level" value="light" data-hint="只清離文字較遠的點" /><span>輕微</span></label>
+                    <label><input type="radio" name="batch-scan-level" value="normal" data-hint="保留標點與小數點" checked /><span>標準</span></label>
+                    <label><input type="radio" name="batch-scan-level" value="strong" data-hint="可能誤刪小標點，請先看預覽" /><span>加強</span></label>
+                  </div>
+                  <div class="segment-hint" id="batch-scan-level-hint">保留標點與小數點</div>
                 </div>
               </div>
                     </div>
@@ -1758,11 +1759,11 @@
                 <p class="muted drawer-help">依文字行與表格線判斷角度，不降低畫質。拍照造成的梯形與紙張彎曲無法校正。</p>
                 <div id="scan-angle-box">
                   <div class="form-field">
-                    <label for="scan-angle-mode">角度</label>
-                    <select id="scan-angle-mode">
-                      <option value="auto" selected>自動偵測每一頁</option>
-                      <option value="manual">自己調整</option>
-                    </select>
+                    <div class="segment-label" id="scan-angle-mode-label">角度</div>
+                    <div class="segmented" id="scan-angle-mode" role="radiogroup" aria-labelledby="scan-angle-mode-label">
+                      <label><input type="radio" name="scan-angle-mode" value="auto" checked /><span>自動偵測</span></label>
+                      <label><input type="radio" name="scan-angle-mode" value="manual" /><span>自己調整</span></label>
+                    </div>
                   </div>
                   <div id="scan-manual" class="hidden">
                     <div class="scan-angle-row">
@@ -1786,12 +1787,13 @@
                 <label class="check-row"><input type="checkbox" id="scan-clean" /> <strong>去除黑點雜訊</strong></label>
                 <p class="muted drawer-help">依旁邊文字的大小與位置分辨標點與黑點。</p>
                 <div class="form-field" id="scan-level-box">
-                  <label for="scan-level">強度</label>
-                  <select id="scan-level">
-                      <option value="light">輕微（只清離文字較遠的點）</option>
-                      <option value="normal" selected>標準（保留標點與小數點）</option>
-                      <option value="strong">加強（可能誤刪小標點，請先看預覽）</option>
-                  </select>
+                  <div class="segment-label" id="scan-level-label">強度</div>
+                  <div class="segmented" id="scan-level" role="radiogroup" aria-labelledby="scan-level-label">
+                    <label><input type="radio" name="scan-level" value="light" data-hint="只清離文字較遠的點" /><span>輕微</span></label>
+                    <label><input type="radio" name="scan-level" value="normal" data-hint="保留標點與小數點" checked /><span>標準</span></label>
+                    <label><input type="radio" name="scan-level" value="strong" data-hint="可能誤刪小標點，請先看預覽" /><span>加強</span></label>
+                  </div>
+                  <div class="segment-hint" id="scan-level-hint">保留標點與小數點</div>
                 </div>
               </div>
               <div class="form-field">
@@ -2408,10 +2410,26 @@
           <div class="about-shortcut-row"><span>重開分頁</span><kbd>Ctrl+Shift+T</kbd></div>
         </div>
         <div class="about-shortcut-group">
+          <h4>組織頁面</h4>
+          <div class="about-shortcut-row"><span>全選頁面</span><kbd>Ctrl+A</kbd></div>
+          <div class="about-shortcut-row"><span>取消選取</span><kbd>Esc</kbd></div>
+          <div class="about-shortcut-row"><span>移到其他頁</span><kbd>← → ↑ ↓</kbd></div>
+          <div class="about-shortcut-row"><span>選取連續多頁</span><kbd>Shift+方向鍵</kbd></div>
+          <div class="about-shortcut-row"><span>加選或取消一頁</span><kbd>空白鍵</kbd></div>
+          <div class="about-shortcut-row"><span>左轉／右轉</span><kbd>Ctrl+← →</kbd></div>
+          <div class="about-shortcut-row"><span>往前／往後移一頁</span><kbd>Alt+← →</kbd></div>
+          <div class="about-shortcut-row"><span>刪除選取的頁面</span><kbd>Delete</kbd></div>
+          <div class="about-shortcut-row"><span>檢視這一頁</span><kbd>Enter</kbd></div>
+        </div>
+        <div class="about-shortcut-group">
           <h4>編輯與工具</h4>
           <div class="about-shortcut-row"><span>復原</span><kbd>Ctrl+Z</kbd></div>
           <div class="about-shortcut-row"><span>重做</span><kbd>Ctrl+Y</kbd></div>
-          <div class="about-shortcut-row"><span>複製文字</span><kbd>Ctrl+C</kbd></div>
+          <div class="about-shortcut-row"><span>複製文字或物件</span><kbd>Ctrl+C</kbd></div>
+          <div class="about-shortcut-row"><span>剪下／貼上物件</span><kbd>Ctrl+X / V</kbd></div>
+          <div class="about-shortcut-row"><span>直接拉出一份物件</span><kbd>Ctrl+拖曳</kbd></div>
+          <div class="about-shortcut-row"><span>微調物件位置</span><kbd>← → ↑ ↓</kbd></div>
+          <div class="about-shortcut-row"><span>刪除物件</span><kbd>Delete</kbd></div>
           <div class="about-shortcut-row"><span>全選段落</span><kbd>Ctrl+A</kbd></div>
           <div class="about-shortcut-row"><span>縮放頁面／字級</span><kbd>Ctrl+滾輪</kbd></div>
           <div class="about-shortcut-row"><span>說明與更新</span><kbd>F1</kbd></div>
@@ -2649,6 +2667,11 @@
         <button class="btn btn-ghost btn-xs" id="btn-prep-reverse" title="反轉目前合併順序">反轉順序</button>
       </div>
 
+      <div class="merge-kept-note hidden" id="merge-kept-note" role="status">
+        <span id="merge-kept-text"></span>
+        <button class="btn btn-secondary btn-xs" id="btn-merge-drop-kept">移除上次保留的檔案</button>
+      </div>
+
       <div class="merge-prep-list" id="merge-prep-list">
         <div class="empty-hint">合併清單目前為空</div>
       </div>
@@ -2673,7 +2696,7 @@
       <div class="modal-actions modal-actions-split">
         <button class="btn btn-secondary btn-danger-text" id="btn-prep-cancel">取消合併</button>
         <div class="btn-row">
-          <button class="btn btn-ghost" id="btn-prep-later">先保留清單</button>
+          <button class="btn btn-ghost" id="btn-prep-later" title="先不合併。下次右鍵合併的檔案會加在這份清單後面。">先保留清單</button>
           <button class="btn btn-primary" id="btn-prep-run">確認合併並預覽</button>
         </div>
       </div>
@@ -2696,9 +2719,8 @@
         <button class="btn btn-secondary btn-danger-text" id="btn-merge-modal-cancel">取消此次合併</button>
         <div class="btn-row">
           <button class="btn btn-secondary" id="btn-merge-modal-reorder">調整順序重合併</button>
-          <button class="btn btn-secondary" id="btn-merge-modal-preview">繼續預覽與編輯</button>
-          <button class="btn btn-secondary" id="btn-merge-modal-print">直接列印</button>
-          <button class="btn btn-primary" id="btn-merge-modal-save">另存合併 PDF</button>
+          <button class="btn btn-secondary" id="btn-merge-modal-save">另存合併 PDF</button>
+          <button class="btn btn-primary" id="btn-merge-modal-preview">繼續編輯</button>
         </div>
       </div>
     </div>

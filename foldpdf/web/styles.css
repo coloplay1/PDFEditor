@@ -1611,6 +1611,18 @@ html, body {
   margin-bottom: 10px;
 }
 
+.merge-kept-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.merge-kept-note .btn { flex-shrink: 0; }
 .merge-prep-list {
   max-height: 250px;
   overflow-y: auto;
@@ -2048,6 +2060,13 @@ html, body {
   display: block;
   pointer-events: none;
 }
+
+/* Lines and shapes: what takes the click, and the frame around the chosen one */
+.shape-hit { cursor: move; }
+.shape-frame { position: absolute; box-sizing: content-box; margin: -5px; padding: 5px; border: 1.5px dashed var(--brand-primary); pointer-events: none; }
+.shape-frame.can-move { pointer-events: auto; cursor: move; }
+.shape-frame .draft-del-btn { opacity: 1; }
+.page-overlay-layer.copying, .copying :is(.shape-hit, .shape-frame, .overlay-draft-item) { cursor: copy; }
 
 .draft-del-btn {
   position: absolute;
@@ -4195,6 +4214,16 @@ body:has(#stage-batch.active) .right-pane.drawer-open:not(.collapsed) { max-widt
 .scan-angle-row input { flex: 1; min-width: 0; }
 #drawer-scan .check-row { margin-bottom: 8px; }
 .scan-angle-row input { accent-color: var(--brand-primary); }
+/* A choice of two or three, all in sight. The system's own menu does not follow the app's look. */
+.segment-label { margin-bottom: 5px; font-size: 12px; font-weight: 600; }
+.segmented { display: flex; gap: 3px; padding: 3px; border-radius: 8px; background: var(--surface-subtle); border: 1px solid var(--border); }
+.segmented label { position: relative; flex: 1 1 0; margin: 0; cursor: pointer; }
+.segmented input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
+.segmented span { display: block; padding: 5px 6px; border-radius: 6px; text-align: center; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.segmented label:hover span { color: var(--text); }
+.segmented input:checked + span { background: var(--surface); color: var(--accent-text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.segmented input:focus-visible + span { outline: 2px solid var(--brand-primary); outline-offset: 1px; }
+.segment-hint { margin-top: 5px; font-size: 12px; color: var(--muted); }
 .scan-part { padding: 9px 10px; margin-bottom: 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .scan-part .check-row { margin-bottom: 0; }
 .scan-part .form-field { margin: 8px 0 4px; }
@@ -4518,7 +4547,7 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
 
 .about-shortcuts-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin: 8px 0 12px;
 }
@@ -5115,9 +5144,12 @@ body.is-split-pane.lower-tools dialog.modal-card { max-height: calc(100vh - var(
 /* The page panel of the document that is not in use */
 #left-pane.panel-idle { display: none; }
 
-/* Loaded but out of sight while another tab is shown */
+/* Loaded but out of sight while another tab is shown. It keeps its size, so it must not take part in the
+   layout: where less height was left, it made the stage scroll and left an empty strip below the status bar. */
 .reader-split-body > .split-pane-host.is-parked {
-  position: absolute;
+  position: fixed;
+  top: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

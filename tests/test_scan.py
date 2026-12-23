@@ -311,6 +311,15 @@ def test_paper_turns_white_and_ink_keeps_its_color(kind):
     assert gray.mode == "L" and np.asarray(gray)[60:130, 100:1600].mean() >= 252
 
 
+def test_nearly_white_paper_turns_white_too():
+    """It counted as white already, and looked gray beside the pages that were turned white."""
+    paper = (np.asarray(scan(0, paper=250).convert("RGB")) * [0.996, 0.996, 0.988]).astype(np.uint8)
+    assert paper[60:130, 100:1600].reshape(-1, 3).mean(axis=0).min() < 248
+    result = np.asarray(_whitened(Image.fromarray(paper), 200))
+    assert result[60:130, 100:1600].reshape(-1, 3).mean(axis=0).min() >= 252
+    assert np.percentile(result[180:850, 170:900], 1) < 60
+
+
 def test_photos_and_white_paper_are_left_alone(tmp_path):
     colors = np.random.default_rng(3).random((30, 40, 3)) * 255
     photo = Image.fromarray(colors.astype(np.uint8)).resize((1600, 1200), Image.Resampling.BICUBIC)
@@ -429,8 +438,8 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
             before = len(measured)
             loc("#scan-clean").check()
             expect(status).to_have_text("第 3 頁：沒有傾斜，沒有黑點")
-            loc("#scan-level").select_option("strong")
-            loc("#scan-level").select_option("normal")
+            loc("#scan-level").get_by_text("加強").click()
+            loc("#scan-level").get_by_text("標準").click()
             page.click("#btn-prev-page")
             expect(status).to_contain_text("第 2 頁：歪了 1.4°，清除")
             assert before == 3 and len(measured) == 3
@@ -443,13 +452,13 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
             loc("#scan-edges").check()
             expect(status).to_contain_text("第 2 頁：歪了 1.4°，沒有黑邊，清除")
             loc("#scan-white").check()
-            expect(status).to_contain_text("沒有黑邊，紙張不需要變白，清除")
+            expect(status).to_contain_text("沒有黑邊，紙張變白，清除")
             loc("#scan-edges").uncheck()
             loc("#scan-white").uncheck()
 
             # An angle of one's own is for this page, with lines to compare.
             loc("#scan-clean").uncheck()
-            loc("#scan-angle-mode").select_option("manual")
+            loc("#scan-angle-mode").get_by_text("自己調整").click()
             expect(loc("#scan-scope")).to_have_value("current")
             page.click("#btn-scan-angle-more")
             expect(loc("#scan-angle-value")).to_have_text("順時針 0.1°")
@@ -544,19 +553,27 @@ def test_batch_step_works_like_the_tool_for_one_document(tmp_path):
             loc(".batch-file-select", has_text="photo.png").click()
             box("edges").check()
             box("white").check()
-            expect(status).to_contain_text("第 1 頁：歪了 2.0°，清除黑邊，紙張不需要變白，清除")
+            expect(status).to_contain_text("第 1 頁：歪了 2.0°，清除黑邊，紙張變白，清除")
             expect(summary).to_have_text("轉正 · 去黑邊 · 變白 · 去黑點")
             if os.environ.get("FOLDPDF_SHOT"):
                 page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "same.png")
 
             # An angle of one's own, with lines to compare.
-            box("angle-mode").select_option("manual")
+            box("angle-mode").get_by_text("自己調整").click()
             page.click("#btn-batch-scan-angle-more")
             expect(box("angle-value")).to_have_text("順時針 0.1°")
             expect(loc("#batch-sheet.with-lines")).to_be_visible()
-            box("angle-mode").select_option("auto")
+            box("angle-mode").get_by_text("自動偵測").click()
             expect(loc("#batch-sheet.with-lines")).to_have_count(0)
+            # All choices are in sight, as in the tool, without the system's own menu.
+            expect(loc('[id^="batch-scan"] select, #drawer-scan .sub-card select')).to_have_count(0)
+            box("level").get_by_text("加強").click()
+            expect(box("level-hint")).to_contain_text("可能誤刪小標點")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.wait_for_timeout(400)
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "seg.png")
             page.click('[data-batch-reset="scan"]')
+            expect(box("level-hint")).to_contain_text("保留標點")
             for name in ("straighten", "edges", "white", "clean"):
                 expect(box(name)).not_to_be_checked()
 
@@ -642,11 +659,12 @@ def test_each_split_side_keeps_its_scan_preview(tmp_path):
             assert loc("#reader-pages-stack .preview-canvas-wrap img").first.get_attribute("src") == shown
             expect(loc(".scan-preview")).to_have_count(0)
 
-            # Closing the tool, or taking another one, ends the previews on both sides.
+            # Closing the tool does not take back what is on screen.
             focus("left")
             expect(right.locator(".scan-preview")).to_be_visible()
             loc("#btn-drawer-back").click()
-            expect(right.locator(".scan-preview")).to_have_count(0)
+            page.wait_for_timeout(600)
+            expect(right.locator(".scan-preview")).to_be_visible()
             expect(loc(".scan-preview")).to_have_count(0)
             assert not errors, errors
             browser.close()
@@ -735,14 +753,188 @@ def test_a_scan_preview_counts_as_unsaved(tmp_path):
                 page.click("#btn-close-tab-save-and-close")
             expect(tab("right.pdf")).to_have_count(0)
 
-            # Without the tool there is no correction on screen and nothing to ask about.
+            # Only taking the choice back does, also after the tool was closed.
             page.click('#tool-rail-list [data-open-drawer="scan"]')
             loc("#scan-clean").check()
             expect(dot("left.pdf")).to_be_visible()
             loc("#btn-drawer-back").click()
-            expect(dot("left.pdf")).to_be_hidden()
+            expect(loc(".toast", has_text="會保留在畫面上")).to_be_visible()
+            expect(loc(".scan-preview")).to_be_visible()
+            expect(dot("left.pdf")).to_be_visible()
             page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-clean").uncheck()
+            expect(loc(".scan-preview")).to_have_count(0)
+            expect(dot("left.pdf")).to_be_hidden()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_scan_choices_stay_with_a_split_while_another_tab_is_shown(tmp_path):
+    """Going from the split to a single tab closed the panel, and both pages were back to how they were."""
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    server = FoldPDFServer()
+    for name, tilt in (("left.pdf", 2.1), ("right.pdf", -1.4), ("single.pdf", 1.0)):
+        scan(tilt, 0, SPOTS).save(tmp_path / name, resolution=200)
+        server.app_state.open_in_new_tab(tmp_path / name)
+    left = next(s for s in server.app_state.tabs.values() if s.doc_name == "left.pdf")
+    tilt = lambda doc: measure_page(doc.sources[doc.pages[0]["source_id"]], doc.pages[0]["page_index"]).angle
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 900})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            tab = lambda name: loc("#doc-tabs-strip [data-tab-id]", has=page.get_by_text(name, exact=True))
+            dot = lambda name: tab(name).locator(".dirty-dot")
+            tab("left.pdf").click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            tab("right.pdf").drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            tab("left.pdf").click()
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            expect(loc(".scan-preview")).to_be_visible()
+            tab("right.pdf").click()
+            right.locator("#scan-clean").check()
+            expect(right.locator(".scan-preview")).to_be_visible()
+
+            # Another tab, on which nothing was chosen, and back.
+            tab("single.pdf").click()
+            expect(loc(".doc-tab.active", has_text="single.pdf")).to_be_visible()
+            page.wait_for_timeout(600)
+            expect(loc(".scan-preview")).to_have_count(0)
+            for name, marked in (("left.pdf", True), ("right.pdf", True), ("single.pdf", False)):
+                expect(dot(name)).to_be_visible() if marked else expect(dot(name)).to_be_hidden()
+            tab("left.pdf").click()
+            expect(loc(".scan-preview")).to_be_visible()
+            expect(right.locator(".scan-preview")).to_be_visible()
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            expect(loc("#scan-straighten")).to_be_checked()
             expect(loc("#scan-clean")).not_to_be_checked()
+
+            # Going round the tabs again and again changes nothing, for a single document either.
+            tab("single.pdf").click()
+            expect(loc(".doc-tab.active", has_text="single.pdf")).to_be_visible()
+            if loc("#scan-straighten").is_hidden():
+                page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            expect(loc(".scan-preview")).to_be_visible()
+            for _ in range(4):
+                for name in ("right.pdf", "single.pdf", "left.pdf", "right.pdf", "single.pdf"):
+                    tab(name).click()
+                    page.wait_for_timeout(60)
+            expect(loc(".scan-preview")).to_be_visible()
+            for name in ("left.pdf", "right.pdf", "single.pdf"):
+                expect(dot(name)).to_be_visible()
+
+            # The right document is closed from elsewhere: it asks, and saving includes what was seen.
+            tab("single.pdf").click()
+            expect(loc(".doc-tab.active", has_text="single.pdf")).to_be_visible()
+            tab("right.pdf").locator(".tab-close").click()
+            expect(loc("#close-tab-dirty-warn")).to_contain_text("掃描檔修正尚未儲存")
+            with page.expect_download() as saved:
+                page.click("#btn-close-tab-save-and-close")
+            saved.value.save_as(tmp_path / "saved.pdf")
+            expect(tab("right.pdf")).to_have_count(0)
+            seen = fix_scan_pdf(tmp_path / "saved.pdf", tmp_path / "again.pdf", straighten=False, clean="normal")
+            first = fix_scan_pdf(tmp_path / "right.pdf", tmp_path / "first.pdf", straighten=False, clean="normal")
+            assert first["specks"] >= 3 and not seen["specks"]
+
+            # Another tool, turning a page and starting an edit do not take it back either.
+            tab("left.pdf").click()
+            expect(loc(".scan-preview")).to_be_visible()
+            if loc("#btn-drawer-back").is_visible():
+                loc("#btn-drawer-back").click()
+            page.click('#tool-rail-list [data-open-drawer="watermark"]')
+            page.wait_for_timeout(500)
+            expect(loc(".scan-preview")).to_be_visible()
+            assert abs(measure_page(tmp_path / "left.pdf").angle) > 1.5
+            page.click("#btn-rotate-right")
+            expect(loc(".scan-preview")).to_have_count(0)
+            page.wait_for_timeout(800)
+            assert left.pages[0]["rotation"] == 90 and left.dirty and abs(tilt(left)) < 0.15
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_editing_one_split_side_does_not_take_back_the_scan_correction_of_the_other(tmp_path):
+    """Starting an edit put the scan tool away, and the other page was back to how it was."""
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    server = FoldPDFServer()
+    for name, tilt in (("left.pdf", 2.1), ("right.pdf", -1.4)):
+        scan(tilt, 0, SPOTS).save(tmp_path / name, resolution=200)
+        server.app_state.open_in_new_tab(tmp_path / name)
+    names = {s.doc_name: s for s in server.app_state.tabs.values()}
+    left, other = names["left.pdf"], names["right.pdf"]
+    tilt_of = lambda doc: abs(measure_page(doc.sources[doc.pages[0]["source_id"]], doc.pages[0]["page_index"]).angle)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 900})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            focus = lambda side: loc(f".doc-tab-split-group.active .split-half-{side}").click()
+            focus("left")
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            expect(loc(".scan-preview")).to_be_visible()
+
+            # Editing on the right: the left page stays corrected, now in the document as well.
+            focus("right")
+            loc('#edit-rail [data-canvas-tool="rect"]').click()
+            expect(loc(".scan-preview")).to_have_count(0)
+            page.wait_for_timeout(800)
+            assert tilt_of(left) < 0.15 and tilt_of(other) > 1 and left.dirty and not other.dirty
+            assert loc("#reader-pages-stack img").first.get_attribute("src").split("/page/")[1].startswith(left.pages[0]["uid"])
+            for _ in range(4):
+                focus("left")
+                focus("right")
+            page.wait_for_timeout(500)
+            assert tilt_of(left) < 0.15
+            expect(loc(".doc-tab-split-group.active .split-half-left .dirty-dot")).to_be_visible()
+
+            # The correction is one step that can be undone.
+            loc('#edit-rail [data-canvas-tool="rect"]').click()
+            focus("left")
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(800)
+            assert tilt_of(left) > 1.5
+
+            # The small pages of the organize view show the document, so it is brought up to date first.
+            if loc("#scan-straighten").is_hidden():
+                page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            expect(loc(".scan-preview")).to_be_visible()
+            page.click("#btn-toggle-organize")
+            page.wait_for_timeout(1500)
+            expect(loc("#stage-organize")).to_be_visible()
+            assert tilt_of(left) < 0.15
             assert not errors, errors
             browser.close()
     finally:

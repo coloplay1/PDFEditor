@@ -16,6 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -119,8 +120,12 @@ def send_to_running_instance(
     *,
     runtime_dir: Optional[Path] = None,
     timeout: float = 2.0,
+    request_id: str = "",
 ) -> bool:
-    """Try forwarding paths ('open', 'merge', or 'activate') to an already-running FoldPDF instance."""
+    """Try forwarding paths ('open', 'merge', or 'activate') to an already-running FoldPDF instance.
+
+    With a request_id the same hand-over can be sent again: the instance acts on it once.
+    """
     info = read_instance_info(runtime_dir)
     if not info:
         return False
@@ -131,7 +136,7 @@ def send_to_running_instance(
     resolved_paths = [str(Path(p).resolve()) for p in paths if p]
     effective_mode = mode if resolved_paths else "activate"
     url = f"http://127.0.0.1:{info['port']}/api/ipc/enqueue"
-    body = json.dumps({"mode": effective_mode, "paths": resolved_paths}).encode("utf-8")
+    body = json.dumps({"mode": effective_mode, "paths": resolved_paths, "request_id": request_id}).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=body,
@@ -162,13 +167,16 @@ def try_forward_with_retry(
     `stop_if_no_lock` should be False so it waits patiently through Windows cold start
     until the primary process writes `instance.json` and accepts connections.
     """
-    if send_to_running_instance(mode, paths, runtime_dir=runtime_dir, timeout=1.0):
+    # Several large files opened together can take longer than one wait. Without the id every retry
+    # opened the file again, even after its tab was closed.
+    request_id = uuid.uuid4().hex
+    if send_to_running_instance(mode, paths, runtime_dir=runtime_dir, timeout=5.0, request_id=request_id):
         return True
 
     lock_path = get_lock_file(runtime_dir)
     deadline = time.time() + max(0.0, float(wait_seconds))
     while time.time() < deadline:
-        if send_to_running_instance(mode, paths, runtime_dir=runtime_dir, timeout=1.0):
+        if send_to_running_instance(mode, paths, runtime_dir=runtime_dir, timeout=5.0, request_id=request_id):
             return True
         if stop_if_no_lock and not lock_path.exists():
             break

@@ -194,6 +194,7 @@
     scrollSyncRaf: null,
     suppressScrollSyncUntil: 0,
     docFromMerge: false,
+    mergeResult: { tab: "", revision: -1 },
     pendingInsertIndex: null,
     mergeSortReverse: false,
     wmImageBase64: "",
@@ -311,7 +312,8 @@
 
   async function apiGet(path) {
     const headers = { "X-FoldPDF-Token": BOOT.token };
-    if (IS_SPLIT_PANE && splitPinnedTabId) headers["X-FoldPDF-Tab"] = splitPinnedTabId;
+    const tab = IS_SPLIT_PANE ? splitPinnedTabId : path.startsWith("/api/doc/page/") && state.activeTabId;
+    if (tab) headers["X-FoldPDF-Tab"] = tab;
     const resp = await fetch(path, { headers });
     const data = await resp.json();
     if (!resp.ok) {
@@ -369,6 +371,7 @@
         if (closedTabs.length > 10) closedTabs.shift();
       }
       tabSources.delete(id);
+      scanChoices.delete(id);
       tabPages.delete(id);
       tabViews.delete(id);
       tabSpreads.delete(id);
@@ -392,7 +395,7 @@
 
   // The same tab now holds another document. Nothing remembered for the blank sheet may leak into it.
   function forgetReplacedBlank() {
-    for (const cache of [tabPages, tabViews, tabSources, tabSpreads]) cache.delete(state.activeTabId);
+    for (const cache of [tabPages, tabViews, tabSources, tabSpreads, scanChoices]) cache.delete(state.activeTabId);
     clearTimeout(positionTimer);
     pendingPosition = null;
     lastPositionKey = "";
@@ -409,6 +412,17 @@
       (path.startsWith("/api/tools/") && !["/api/tools/annotate", "/api/tools/redact", "/api/tools/redact_search"].includes(path));
     if (needsDocument && state.activeTabId) {
       payload = { expected_tab_id: state.activeTabId, ...payload };
+    }
+    // The same goes for a scan correction that is on screen and not in the document yet.
+    if (needsDocument && path !== "/api/tools/scan_fix" && scanFix?.unapplied()) {
+      const shown = state.doc.pages, tab = state.activeTabId;
+      if (!await scanFix.run() || state.activeTabId !== tab) throw new Error("掃描檔修正尚未套用，已停止操作。");
+      const ids = new Map(shown.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
+      payload = { ...payload };
+      if (payload.uid) payload.uid = ids.get(payload.uid);
+      for (const key of ["uids", "ordered_uids"]) {
+        if (payload[key]) payload[key] = payload[key].map((uid) => ids.get(uid));
+      }
     }
     if (path === "/api/tools/ocr") {
       if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
@@ -1580,6 +1594,7 @@
     } else if (viewName === "reader" && !state.doc.has_document && !state.splitOpen) {
       viewName = "home";
     }
+    if (viewName === "organize" && scanFix?.unapplied()) scanFix.run();  // The small pages show the document itself
     if (viewName === "home") workspace.recent();
     if (viewName === "organize" || viewName === "compare" || viewName === "batch") {
       Editor?.finishInline();
@@ -1682,7 +1697,9 @@
 
   // --- Document Rendering, Zoom & Organize Grid ---
   function pageRenderUrl(uid, scale, rotation) {
-    const tabParam = IS_SPLIT_PANE && splitPinnedTabId ? `&tab=${encodeURIComponent(splitPinnedTabId)}` : "";
+    // Files opened from Explorer change the active tab before this window knows, so say whose page it is.
+    const tab = IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId;
+    const tabParam = tab ? `&tab=${encodeURIComponent(tab)}` : "";
     return `/api/doc/page/${encodeURIComponent(uid)}/render?scale=${scale}&rot=${rotation}&token=${encodeURIComponent(BOOT.token)}${tabParam}`;
   }
 
@@ -2091,11 +2108,78 @@
     $("organize-grid").children[i]?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }
 
-  function selectCard(uid, additive = false) {
+  let rangeAnchor = null;  // Where a selection with Shift starts
+  function selectRange(uid) {
+    const at = (id) => state.doc.pages.findIndex((page) => page.uid === id);
+    if (at(rangeAnchor) < 0) rangeAnchor = state.currentUid;
+    const [from, to] = [at(rangeAnchor), at(uid)].sort((a, b) => a - b);
+    state.selectedUids.clear();
+    for (const page of state.doc.pages.slice(Math.max(0, from), to + 1)) state.selectedUids.add(page.uid);
+    syncGridSelection(uid);
+  }
+
+  // Keys of the organize view. The buttons do the work, so what they do not allow is not possible here either.
+  function organizeAction(ev) {
+    if (state.centerView !== "organize" || ev.isComposing) return null;
+    const el = ev.target;
+    if (el.isContentEditable || ["TEXTAREA", "SELECT"].includes(el.tagName) || (el.tagName === "INPUT" && el.type !== "checkbox") ||
+        el.closest?.("#right-pane, [role=menu], [role=separator], .zoom-control, #doc-tabs-strip")) return null;
+    const ctrl = ev.ctrlKey || ev.metaKey, arrow = /^Arrow/.test(ev.key), plain = !ctrl && !ev.altKey;
+    const press = (id) => () => { if (!ev.repeat) $(id).click(); };
+    if (ctrl && !ev.altKey && !ev.shiftKey) {
+      if (ev.key.toLowerCase() === "a") return press("org-select-all");
+      if (ev.key === "ArrowLeft") return press("org-rot-l");
+      if (ev.key === "ArrowRight") return press("org-rot-r");
+    }
+    if (ev.altKey && !ctrl && !ev.shiftKey && ["ArrowLeft", "ArrowRight"].includes(ev.key)) return () => shiftSelected(ev.key === "ArrowLeft" ? -1 : 1);
+    if (!plain) return null;
+    if (ev.key === "Delete" && !ev.shiftKey) return press("org-delete");
+    if (ev.key === "Escape" && state.selectedUids.size && state.activeDrawer !== "settings") return press("org-clear-select");
+    if (arrow || ev.key === "Home" || ev.key === "End") return () => walkCards(ev.key, ev.shiftKey);
+    const uid = el === document.body ? state.currentUid : el.closest?.(".org-card")?.dataset.uid;
+    if (uid && !ev.shiftKey && !el.closest?.(".org-view-btn")) {
+      if (ev.key === "Enter") return () => { if (!ev.repeat) scrollToPageUid(uid, { smooth: false }); };
+      if (ev.key === " " && el.tagName !== "INPUT") return () => { if (!ev.repeat) selectCard(uid, true, true); };
+    }
+    return null;
+  }
+
+  function walkCards(key, extend) {
+    const pages = state.doc.pages, cards = [...$("organize-grid").children];
+    const now = pages.findIndex((page) => page.uid === state.currentUid);
+    const columns = Math.max(1, cards.filter((card) => card.offsetTop === cards[0].offsetTop).length);
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[key];
+    let next = key === "Home" ? 0 : key === "End" ? pages.length - 1 : now + step;
+    if (now < 0 || (!state.selectedUids.size && step)) next = Math.max(0, now);  // The first press shows where one is
+    if (!pages[next]) return;
+    if (extend) selectRange(pages[next].uid);
+    else selectCard(pages[next].uid);
+    focusCard(pages[next].uid);
+    cards[next].querySelector(".org-thumb").focus({ preventScroll: true });
+  }
+
+  // One place earlier or later. Pages apart from each other come together, as when they are dragged.
+  let shifting = Promise.resolve();
+  function shiftSelected(step) {
+    const tab = state.activeTabId;
+    shifting = shifting.then(async () => {
+      if (tab !== state.activeTabId) return;
+      const spots = state.doc.pages.flatMap((page, i) => (state.selectedUids.has(page.uid) ? [i] : []));
+      if (!spots.length) return;
+      const index = step < 0 ? spots[0] - 1 : spots.at(-1) + 2;
+      if (index < 0 || index > state.doc.pages.length) return;
+      await reorderPagesByDrop([...state.selectedUids], index);
+      focusCard(state.doc.pages[step < 0 ? index : index - 1]?.uid);
+    });
+  }
+
+  // stay keeps the page as the current one when it is taken out of the selection
+  function selectCard(uid, additive = false, stay = false) {
+    rangeAnchor = uid;
     if (!additive) state.selectedUids.clear();
     if (additive && state.selectedUids.has(uid)) state.selectedUids.delete(uid);
     else state.selectedUids.add(uid);
-    syncGridSelection(state.selectedUids.has(uid) ? uid : lastSelection());
+    syncGridSelection(stay || state.selectedUids.has(uid) ? uid : lastSelection());
   }
 
   function orgRenderScale(pct) {
@@ -2158,7 +2242,7 @@
       const checked = state.selectedUids.has(page.uid) ? "checked" : "";
       card.dataset.uid = page.uid;
       card.innerHTML = `
-        <button class="org-thumb" type="button" title="點選此頁，雙擊直接檢視，Ctrl 加選，拖曳排序，或拖到另一份文件">
+        <button class="org-thumb" type="button" title="點選此頁，雙擊直接檢視，Ctrl 加選，Shift 選取一段，拖曳排序，或拖到另一份文件">
           <img draggable="false" loading="lazy" src="${pageRenderUrl(page.uid, thumbScale, page.rotation)}" alt="第 ${page.page_number} 頁" />
         </button>
         <div class="org-foot">
@@ -2174,7 +2258,8 @@
       });
       card.addEventListener("click", (ev) => {
         if (ev.target.closest("label, .org-view-btn")) return;
-        selectCard(page.uid, ev.ctrlKey || ev.metaKey);
+        if (ev.shiftKey) selectRange(page.uid);
+        else selectCard(page.uid, ev.ctrlKey || ev.metaKey);
       });
       card.querySelector(".org-thumb").addEventListener("dblclick", () => {
         scrollToPageUid(page.uid, { smooth: false });
@@ -2647,6 +2732,8 @@
       try {
         const resp = await fetch(url);
         const txt = await resp.text();
+        // Another document came up meanwhile. Its own pages are loading, so there is nothing to report.
+        if (!img.isConnected || !state.doc.pages.some((p) => url.includes(`/page/${encodeURIComponent(p.uid)}/`))) return;
         toast(`頁面預覽載入失敗 (${resp.status})：${txt.slice(0, 140)}`, "error");
       } catch {
         toast("頁面預覽載入失敗，請檢查本機日誌。", "error");
@@ -2877,8 +2964,7 @@
 
   async function saveCurrentDocument(saveAs = false) {
     if (saving || !state.doc.has_document) return false;
-    // What is on screen is what gets saved.
-    if (scanFix?.unapplied() && !await scanFix.run()) return false;
+    if (!await settleScan()) return false;
     saving = true;
     const tabId = state.activeTabId;
     try {
@@ -2942,15 +3028,18 @@
   }
 
   // Corrections that are on screen and not in the document yet.
-  const hasUnapplied = (tabId) => (hasRightDocument() && tabId === state.splitTabId
-    ? Boolean(state.splitChildState?.unapplied) : Boolean(scanFix?.unapplied(tabId)));
+  const scanChoices = new Map();
+  const hasUnapplied = (tabId) => Boolean(scanChoices.get(tabId)?.changes);
 
   function hasSplitChanges(tabId) {
     return Boolean(state.splitOpen && tabId === state.splitTabId && (state.splitChildState?.dirty || state.splitChildState?.pending));
   }
 
+  // What is on screen is what gets saved, printed and exported.
+  const settleScan = async () => !scanFix?.unapplied() || Boolean(await scanFix.run());
+
   async function printCurrentDocument() {
-    if (!state.doc.has_document) return;
+    if (!state.doc.has_document || !await settleScan()) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
     await files.printDirect();
@@ -3083,6 +3172,9 @@
   }
 
   // --- Merge Queue UI & Interactive Merge Ordering Modal ---
+  // A list that was set aside, with files added to it since
+  const hasKeptAndNew = (items) => items.some((item) => item.kept) && items.some((item) => !item.kept);
+
   function renderMergeItemsInto(containerEl, items, { showGrip = false } = {}) {
     if (!containerEl) return;
     containerEl.innerHTML = "";
@@ -3092,6 +3184,7 @@
     }
 
     let dragId = null;
+    const mixed = hasKeptAndNew(items);
     items.forEach((item, index) => {
       const row = document.createElement("div");
       row.className = "merge-row";
@@ -3103,7 +3196,7 @@
         <span class="kind-tag">${kindLabel}</span>
         <div class="merge-info">
           <div class="merge-name" title="${escapeHtml(item.name)}">${index + 1}. ${escapeHtml(item.name)}</div>
-          <div class="merge-sub">${pageLabel} • ${formatBytes(item.size_bytes)}</div>
+          <div class="merge-sub">${mixed && item.kept ? "上次保留 • " : ""}${pageLabel} • ${formatBytes(item.size_bytes)}</div>
         </div>
         <button class="btn btn-xs btn-up" ${index === 0 ? "disabled" : ""} title="上移">↑</button>
         <button class="btn btn-xs btn-down" ${index === items.length - 1 ? "disabled" : ""} title="下移">↓</button>
@@ -3139,15 +3232,23 @@
   }
 
   function applyMergeQueue(qState) {
+    if ((qState.batch || 0) !== (state.mergeQueue.batch || 0)) {
+      // Another merge from Explorer. The document from the last one stays as it is, in its own tab.
+      state.docFromMerge = false;
+      resetMergeFilename();
+      closeMergeConfirmModal();
+    }
     state.mergeQueue = qState;
+    // Files that were merged already are not waiting for anything.
+    const waiting = qState.merged ? 0 : qState.count;
     const badge = $("merge-count-badge");
     badge.textContent = String(qState.count);
-    badge.classList.toggle("hidden", qState.count === 0);
+    badge.classList.toggle("hidden", waiting === 0);
 
     const callout = $("home-queue-callout");
     if (callout) {
-      callout.classList.toggle("hidden", qState.count === 0);
-      if (qState.count > 0) {
+      callout.classList.toggle("hidden", waiting === 0);
+      if (waiting > 0) {
         $("home-queue-title").textContent = `合併清單已有 ${qState.count} 個待合併檔案`;
         $("home-queue-desc").textContent = "可調整合併順序、增刪檔案，或按右側按鈕開始合併並預覽。";
       }
@@ -3155,6 +3256,9 @@
 
     renderMergeItemsInto($("merge-list"), qState.items, { showGrip: false });
     renderMergeItemsInto($("merge-prep-list"), qState.items, { showGrip: true });
+
+    $("merge-kept-note").classList.toggle("hidden", !hasKeptAndNew(qState.items));
+    $("merge-kept-text").textContent = `其中 ${qState.items.filter((item) => item.kept).length} 個是上次保留的檔案，會一起合併。`;
 
     const prepSub = $("merge-prep-subtitle");
     if (prepSub) {
@@ -3221,6 +3325,14 @@
     if (modal) modal.classList.add("hidden");
   }
 
+  async function keepMergeList() {
+    try {
+      applyMergeQueue((await apiPost("/api/merge/keep")).merge_queue);
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
   function syncPrepSettingsToDrawer() {
     if ($("prep-merge-filename")) {
       $("merge-filename").value = $("prep-merge-filename").value.trim();
@@ -3246,7 +3358,7 @@
     $("merge-confirm-subtitle").textContent = `已合併 ${okCount} 個檔案，共 ${totalPages} 頁（${formatBytes(res.size_bytes)}）`;
     $("merge-confirm-summary").innerHTML = `
       <div><strong>檔案名稱：</strong>${escapeHtml(outName)}</div>
-      <div><strong>預覽狀態：</strong>已載入左側縮圖與中央連續捲動預覽；若順序不對可點「調整順序重合併」，或直接另存與列印。</div>
+      <div>尚未存檔。可以先檢查頁面，再從上方工具列儲存或列印。</div>
       ${errItems.length ? `<div style="color:var(--danger);margin-top:4px;">已略過 ${errItems.length} 個異常檔案</div>` : ""}
     `;
     const listEl = $("merge-confirm-items");
@@ -3270,6 +3382,7 @@
       listEl.appendChild(div);
     });
     modal.classList.remove("hidden");
+    $("btn-merge-modal-preview").focus();  // Enter goes on with the document
   }
 
   function closeMergeConfirmModal() {
@@ -3277,13 +3390,17 @@
     if (modal) modal.classList.add("hidden");
   }
 
+  const showsMergeResult = () => Boolean(state.docFromMerge && state.doc.has_document && state.activeTabId === state.mergeResult.tab);
+
   async function runMergePreview({ isAuto = false } = {}) {
     if (!state.mergeQueue.count) return;
     if (state.autoMergeInFlight) return;
     state.autoMergeInFlight = true;
     const seqAtStart = state.mergeQueue.incoming_seq || 0;
     const itemsSnapshot = [...state.mergeQueue.items];
-    const openNewTab = Boolean(state.doc.has_document && !state.docFromMerge);
+    // Merging again replaces the result it is a new version of, never another document or later edits.
+    const openNewTab = Boolean(state.doc.has_document && !(showsMergeResult() && state.doc.dirty &&
+      state.doc.revision === state.mergeResult.revision && !Editor?.pending().total));
     setLoading(true, `正在合併 ${state.mergeQueue.count} 個檔案並載入預覽…`);
     let mergedRes = null;
     try {
@@ -3297,11 +3414,13 @@
       });
       mergedRes = res;
       state.lastAutoMergedSeq = Math.max(state.lastAutoMergedSeq, seqAtStart);
+      if (res.merge_queue) applyMergeQueue(res.merge_queue);
       state.docFromMerge = true;
       state.selectedUids.clear();
       state.currentUid = null;
       if (res.document) {
         applyDocState(res.document, { animateOpen: true, switchToReader: true });
+        state.mergeResult = { tab: state.activeTabId, revision: state.doc.revision };
         if (!state.leftOpen) {
           setLeftOpen(true);
         }
@@ -4216,7 +4335,6 @@
     window.parent?.__foldpdfSplitHost?.onChildUpdate?.(splitPinnedTabId, {
       dirty: Boolean(state.doc.dirty),
       pending: pending || Number(unapplied),
-      unapplied,
       tabs: state.tabs,
       hasDoc: Boolean(state.doc.has_document),
       blank: Boolean(state.doc.untitled && !state.doc.dirty && !pending && state.doc.page_count === 1),
@@ -4458,7 +4576,8 @@
 
   // Toolbar and tab clicks leave the keyboard in this window. Send reading and editing keys to the right document.
   function forwardKeyToRightPane(ev) {
-    if (!isRightPaneActive() || ev.isComposing || ev.altKey) return;
+    const organizing = Boolean(organizeAction(ev));
+    if (!isRightPaneActive() || ev.isComposing || (ev.altKey && !organizing)) return;
     if (document.querySelector("dialog[open], .modal-backdrop:not(.hidden), .file-popup:not([hidden])")) return;
     if (!$("loading-overlay").classList.contains("hidden")) return;
     const el = ev.target;
@@ -4470,7 +4589,8 @@
     const edit = ctrl && (["z", "y"].includes(key) || (key === "a" && !ev.shiftKey));
     const move = !ctrl && !ev.shiftKey && ["ArrowLeft", "ArrowRight", "PageUp", "PageDown"].includes(ev.key) &&
       !el.closest?.("#right-pane, [role=menu], .zoom-control");
-    if (!find && (typing || !(edit || move))) return;
+    const object = !typing && el.type !== "range" && getSplitChild()?.wantsObjectKey?.(copyKeyEvent(ev));
+    if (!find && (typing || !(edit || move || organizing || object))) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
     const child = state.splitTabId && $("split-pane-frame").contentWindow;
@@ -4941,6 +5061,7 @@
     window.__foldpdfSyncSplitDrafts = pullSplitDraftToParent;
     window.__foldpdfSplitHost = {
       toolInUse,
+      scanChoices,
       toolsAreMoving: () => movingTools,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
@@ -5984,6 +6105,7 @@
       });
     });
     $("btn-drawer-back").addEventListener("click", () => {
+      if (state.activeDrawer === "scan" && scanFix?.unapplied()) toast("掃描檔修正會保留在畫面上，儲存時一併套用。要取消請回到這個工具取消勾選。");
       if (state.activeDrawer === "settings") toggleSettings();
       else openRightDrawer(null);
     });
@@ -6935,7 +7057,7 @@
       $("merge-result-box").classList.add("hidden");
       closeMergeConfirmModal();
 
-      if (state.docFromMerge && state.doc.has_document) {
+      if (showsMergeResult()) {
         const desc = $("merge-clear-confirm-desc");
         if (desc) {
           desc.textContent = `右側合併清單已清空。目前畫面仍有合併後的預覽檔案「${state.doc.doc_name || "合併結果.pdf"}」，請問要繼續瀏覽、儲存或關閉此預覽檔？`;
@@ -7679,7 +7801,11 @@
       syncPrepSettingsToDrawer();
       closeMergePrepModal();
       openRightDrawer("merge");
-      toast("已保留合併清單於右側工具列，稍後隨時可合併。");
+      keepMergeList();
+      toast("已保留合併清單於右側工具列。下次右鍵合併的檔案會加在後面。");
+    });
+    $("btn-merge-drop-kept").addEventListener("click", async () => {
+      applyMergeQueue((await apiPost("/api/merge/drop_kept")).merge_queue);
     });
     $("btn-prep-run").addEventListener("click", () => {
       syncPrepSettingsToDrawer();
@@ -7690,6 +7816,7 @@
       if (ev.target.id === "merge-prep-modal") {
         syncPrepSettingsToDrawer();
         closeMergePrepModal();
+        keepMergeList();
       }
     });
 
@@ -7700,7 +7827,7 @@
       applyMergeQueue(qRes.merge_queue);
       resetMergeFilename();
       $("merge-result-box").classList.add("hidden");
-      if (state.docFromMerge && state.doc.has_document) {
+      if (showsMergeResult()) {
         if (Editor?.pending().total) {
           requestCloseDocTab(state.activeTabId);
           return;
@@ -7715,15 +7842,14 @@
       }
       toast("已取消此次合併。");
     });
-    $("btn-merge-modal-reorder").addEventListener("click", () => {
+    $("btn-merge-modal-reorder").addEventListener("click", async () => {
       closeMergeConfirmModal();
+      // The list is in use again, so files sent from Explorer meanwhile are added to it.
+      const res = await apiPost("/api/merge/reorder", { ordered_ids: state.mergeQueue.items.map((x) => x.id) });
+      applyMergeQueue(res.merge_queue);
       openMergePrepModal();
     });
     $("btn-merge-modal-preview").addEventListener("click", closeMergeConfirmModal);
-    $("btn-merge-modal-print").addEventListener("click", () => {
-      closeMergeConfirmModal();
-      printCurrentDocument();
-    });
     $("btn-merge-modal-save").addEventListener("click", () => {
       closeMergeConfirmModal();
       saveCurrentDocument();
@@ -7811,6 +7937,14 @@
         return;
       }
       if (reader.handleKey(ev) || files.handleKey(ev)) return;
+      // An open menu closes first.
+      const action = $("pdf-context-menu").classList.contains("hidden") &&
+        (organizeAction(ev) || (!isRightPaneActive() && Editor?.objectAction(ev)));
+      if (action) {
+        ev.preventDefault();
+        action();
+        return;
+      }
       if (ev.key === "F1") {
         ev.preventDefault();
         $("btn-help").click();
@@ -7873,6 +8007,9 @@
       getCurrentUid: () => state.currentUid,
       hasSplitDocument: () => Boolean(!IS_SPLIT_PANE && state.splitOpen && state.splitTabId),
       // Both panes share one active tool, including a prepared stamp, signature or picture.
+      // What is written or drawn has to land where the page shows it.
+      settle: () => settleScan(),
+      modeStarting: () => { if (scanFix?.unapplied()) scanFix.run(); },
       onModeChanged: (mode, placement) => {
         if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildMode?.(splitPinnedTabId, mode || "", placement);
         else if (hasRightDocument()) getSplitChild()?.setMode?.(mode || "", placement);
@@ -7888,6 +8025,7 @@
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
       applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
+      choices: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanChoices || scanChoices : scanChoices,
       onUnapplied: () => { syncEditControls(); if (!IS_SPLIT_PANE) renderDocTabs(); },
       tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId),
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
@@ -7906,7 +8044,7 @@
   const files = window.createFileMenu({
     state, BOOT, Editor, apiGet, apiPost, toast, workspace, applyDocState, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
-    printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions,
+    printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
     reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands,
   });
   applyRightPaneWidth();
@@ -7954,6 +8092,7 @@
         Editor?.mirrorMode?.(mode || "", placement);
       },
       syncScanPreview: () => scanFix?.sync(),
+      wantsObjectKey: (key) => Boolean(Editor?.objectAction({ ...key, target: document.body })),
       showTools(name, width, render) {
         document.body.classList.toggle("has-pane-tools", Boolean(name));
         showDrawer(name, { render });

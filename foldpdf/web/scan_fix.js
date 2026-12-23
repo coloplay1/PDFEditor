@@ -14,10 +14,25 @@ window.describeScan = function (found, o) {
   return parts.join("，") || "依設定的角度轉動";
 };
 
+// A row of buttons with one value, read and set like a menu.
+for (const group of document.querySelectorAll(".segmented")) {
+  const inputs = [...group.querySelectorAll("input")], hint = document.getElementById(`${group.id}-hint`);
+  const chosen = () => inputs.find((input) => input.checked);
+  const explain = () => { if (hint) hint.textContent = chosen()?.dataset.hint || ""; };
+  Object.defineProperty(group, "value", {
+    get: () => chosen()?.value || "",
+    set(value) {
+      for (const input of inputs) input.checked = input.value === value;
+      explain();
+    },
+  });
+  group.addEventListener("change", explain);
+}
+
 window.scanAngleText = (value) => (value ? `${value > 0 ? "順時針" : "逆時針"} ${Math.abs(value).toFixed(1)}°` : "0.0°");
 
 window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
-  applyDocState, showPreviewBanner, Editor, openBatch, toolInUse, toolsAreMoving, tabId, onUnapplied }) {
+  applyDocState, showPreviewBanner, Editor, openBatch, toolInUse, toolsAreMoving, tabId, choices, onUnapplied }) {
   const $ = (id) => document.getElementById(id);
   const section = $("drawer-scan");
   const scroller = $("reader-scroll");
@@ -61,16 +76,23 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     $("btn-run-scan").disabled = nothing(options());
   }
 
-  // What is chosen belongs to one document, and lasts until the tool is closed.
-  const choices = new Map();  // By tab: the form, and whether the page on screen differs from the document
+  // What is chosen belongs to one document and stays with it, also while another one is shown.
+  // choices holds it by tab for both windows of a split: the form, and whether the page on screen differs from the document.
   let formFor = "";
   const fields = ["scan-straighten", "scan-angle-mode", "scan-angle", "scan-clean", "scan-level", "scan-edges", "scan-white"].map($);
   const readForm = () => fields.map((el) => (el.type === "checkbox" ? el.checked : el.value));
   const untouched = readForm();
   const fillForm = (values) => fields.forEach((el, i) => { el[el.type === "checkbox" ? "checked" : "value"] = values[i]; });
   // In a split the panel follows the side in use. The other side keeps its preview.
-  const active = () => toolInUse() === "scan" && state.centerView === "reader" && state.doc.has_document;
-  const unapplied = (id = tabId()) => toolInUse() === "scan" && Boolean(choices.get(id)?.changes);
+  const unapplied = (id = tabId()) => Boolean(choices.get(id)?.changes);
+  const active = () => (toolInUse() === "scan" || unapplied()) && state.centerView === "reader" && state.doc.has_document;
+
+  function loadForm() {
+    if (formFor === tabId() && choices.has(formFor)) return;
+    formFor = tabId();
+    fillForm(choices.get(formFor)?.form || untouched);
+  }
+
 
   function remember(o) {
     const form = readForm(), before = choices.get(tabId());
@@ -105,18 +127,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
   // Called whenever the panel, its options, the pages on screen or their size may have changed.
   function sync() {
     if (toolsAreMoving()) return;
-    if (toolInUse() !== "scan") {
-      if (choices.size) {
-        const ids = [...choices].filter(([, choice]) => choice.changes);
-        choices.clear();
-        formFor = "";
-        fillForm(untouched);
-        if (ids.length) onUnapplied();
-      }
-    } else if (active() && formFor !== tabId()) {
-      formFor = tabId();
-      fillForm(choices.get(formFor)?.form || untouched);
-    }
+    if (active()) loadForm();
     if (state.activeDrawer === "scan") {
       syncForm();
       $("scan-status").textContent = hint;
@@ -174,7 +185,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     if (!cover) {
       cover = document.createElement("div");
       cover.className = "scan-preview";
-      cover.innerHTML = '<img alt="修正後的樣子"><span>修正後預覽（尚未套用）</span>';
+      cover.innerHTML = '<img alt="修正後的樣子"><span>修正後的樣子（儲存時套用）</span>';
       wrap.append(cover);
     }
     cover.dataset.key = key;
@@ -182,8 +193,15 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     cover.classList.toggle("with-lines", manual() && options().straighten);
   }
 
-  async function run() {
+  let running = null;  // Saving and the start of an edit may both ask for it
+  function run() {
+    running ||= correct().finally(() => { running = null; });
+    return running;
+  }
+
+  async function correct() {
     if (!state.doc.has_document) return toast("請先開啟 PDF。");
+    loadForm();
     const pages = chosenPages(), o = options();
     if (!pages.length) return toast("請先勾選要修正的頁面。");
     if (manual() && o.straighten && !o.angle && !o.clean && !o.edges && !o.white) return toast("請先拉動角度，或改用自動偵測。");
@@ -210,9 +228,9 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
       const level = $("scan-level").value;
       fillForm(untouched);
       $("scan-level").value = level;
-      choices.delete(tabId());
+      choices.set(tabId(), { form: readForm(), changes: false });
       clear();
-      applyDocState(res.document, { switchToReader: true });
+      applyDocState(res.document, { switchToReader: state.centerView !== "organize" });
       showPreviewBanner(`已${parts.join("、")}，可按 Ctrl+Z 復原。`, "save", "掃描檔已修正");
       return true;
     } catch (err) {
@@ -225,9 +243,12 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
 
   section.addEventListener("input", (ev) => {
     // From the tools page: the first choice also brings up the document it is for.
-    if (!active() && $("drawer-target-select").value) formFor = $("drawer-target-select").value;
+    if (!active() && $("drawer-target-select").value) {
+      formFor = $("drawer-target-select").value;
+      choices.set(formFor, { form: readForm(), changes: false });
+    }
     if (!active() && !$("drawer-target").classList.contains("hidden") && $("drawer-target-select").value) $("btn-drawer-target").click();
-    if (ev.target === $("scan-angle-mode") && manual()) $("scan-scope").value = "current";  // Every page is tilted differently.
+    if (ev.target.name === "scan-angle-mode" && manual()) $("scan-scope").value = "current";  // Every page is tilted differently.
     if (ev.target.id !== "scan-scope" && ev.target.id !== "scan-show") $("scan-show").checked = true;
     sync();
   });

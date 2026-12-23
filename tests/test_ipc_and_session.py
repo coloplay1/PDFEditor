@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -341,3 +342,78 @@ def test_unlocked_tab_matches_only_unchanged_source(tmp_path, monkeypatch):
         assert app.open_external_file(str(first)) is None
     finally:
         app.close()
+
+
+def test_files_from_explorer_start_a_new_list_after_a_merge(tmp_path):
+    files = [_make_pdf(tmp_path / f"{name}.pdf") for name in "abcd"]
+    queue = MergeQueue(staging_dir=tmp_path / "queue")
+    names = lambda: [item["name"] for item in queue.items]
+    # Explorer starts the program once per file, so a list arrives in parts.
+    queue.add_paths(files[:1], from_external=True)
+    queue.add_paths(files[1:2], from_external=True)
+    with queue.borrow_files() as entries:
+        state = queue.mark_merged(entries)
+    assert state["merged"] and names() == ["a.pdf", "b.pdf"]  # Kept, to change the order
+    queue.add_paths(files[2:3], from_external=True)
+    state = queue.add_paths(files[3:], from_external=True)
+    assert names() == ["c.pdf", "d.pdf"] and state["batch"] == 1 and not state["merged"]
+
+    # The same files can be merged again, and a list in use is added to.
+    queue.mark_merged(queue.get_file_entries())
+    queue.add_paths(files[2:3], from_external=True)
+    assert names() == ["c.pdf"]
+    queue.mark_merged(queue.get_file_entries())
+    queue.reorder([queue.items[0]["id"]])
+    queue.add_paths(files[:1], from_external=True)
+    assert names() == ["c.pdf", "a.pdf"]
+
+    # What was set aside is told apart from what is chosen next, unless it is chosen again.
+    queue.keep()
+    queue.add_paths(files[1:2], from_external=True)
+    queue.add_paths(files[:1], from_external=True)
+    assert [(item["name"], item["kept"]) for item in queue.items] == [("c.pdf", True), ("a.pdf", False), ("b.pdf", False)]
+    queue.drop_kept()
+    assert names() == ["a.pdf", "b.pdf"]
+    queue.remove(queue.items[1]["id"])
+
+    # Files that came in during a merge were not part of it.
+    entries = queue.get_file_entries()
+    queue.add_paths(files[1:2], from_external=True)
+    assert not queue.mark_merged(entries)["merged"]
+    queue.close()
+
+
+def test_a_slow_opening_is_not_repeated_after_the_tab_was_closed(tmp_path, monkeypatch):
+    """The second process gave up waiting and sent the file again, which brought a closed tab back."""
+    from foldpdf import ipc
+    from foldpdf.ipc import try_forward_with_retry
+
+    source, runtime_dir = _make_pdf(tmp_path / "slow.pdf"), tmp_path / "runtime"
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    calls, opened, send = [], state.open_external_file, ipc.send_to_running_instance
+
+    def slow(path):
+        calls.append(path)
+        result = opened(path)
+        state.open_in_new_tab(_make_pdf(tmp_path / "other.pdf"))
+        state.close_tab(next(tab for tab, item in state.tabs.items() if item.doc_name == "slow.pdf"))
+        time.sleep(0.8)
+        return result
+
+    monkeypatch.setattr(state, "open_external_file", slow)
+    monkeypatch.setattr(ipc, "send_to_running_instance", lambda *a, **k: send(*a, **{**k, "timeout": 0.3}))
+    try:
+        server.start()
+        write_instance_info(server.port, state.token, runtime_dir=runtime_dir)
+        assert try_forward_with_retry("open", [str(source)], runtime_dir=runtime_dir, wait_seconds=5.0)
+        time.sleep(1.0)
+        assert len(calls) == 1
+        assert [item.doc_name for item in state.tabs.values()] == ["other.pdf"]
+        # Opening the file again on purpose is a new hand-over.
+        monkeypatch.setattr(state, "open_external_file", opened)
+        assert try_forward_with_retry("open", [str(source)], runtime_dir=runtime_dir, wait_seconds=5.0)
+        assert "slow.pdf" in [item.doc_name for item in state.tabs.values()]
+    finally:
+        clear_instance_info(runtime_dir=runtime_dir)
+        server.stop()

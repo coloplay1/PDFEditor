@@ -948,6 +948,8 @@ class MergeQueue:
         self._merges = 0
         self.incoming_seq: int = 0
         self.last_incoming_mode: str = ""
+        self.merged = False  # This list was merged as it is, and stays only so the order can be changed
+        self.batch = 0  # Goes up when files from Explorer start a new list
 
     def close(self) -> None:
         with self._lock:
@@ -980,6 +982,7 @@ class MergeQueue:
             "mtime": mtime,
             "pages": pages,
             "encrypted": encrypted,
+            "kept": False,  # Set aside for later, so not part of what is chosen next
         }
 
     def add_paths(
@@ -998,10 +1001,19 @@ class MergeQueue:
 
         added_items: list[dict[str, Any]] = []
         with self._lock:
+            # Explorer hands over the files one by one, so only the first of them starts a new list.
+            if from_external and expanded and self.merged:
+                self.clear()
+                self.batch += 1
+            elif expanded:
+                self.merged = False
             existing_paths = {it["path"] for it in self.items}
             for p in expanded:
                 resolved = str(p.resolve())
                 if from_external and resolved in existing_paths:
+                    for item in self.items:
+                        if item["path"] == resolved:
+                            item["kept"] = False  # Chosen again this time
                     continue
                 item = self._build_item(p)
                 self.items.append(item)
@@ -1030,6 +1042,7 @@ class MergeQueue:
         with self._lock:
             self._uploads.add(staged)
             self.items.append(item)
+            self.merged = False
             return self.get_state()
 
     def _release_uploads(self) -> None:
@@ -1057,8 +1070,27 @@ class MergeQueue:
                 self._merges -= 1
                 self._release_uploads()
 
+    def mark_merged(self, entries: Sequence[tuple[str, str]]) -> dict[str, Any]:
+        with self._lock:
+            if self.items and list(entries) == self.get_file_entries():
+                self.merged = True
+            return self.get_state()
+
+    def keep(self) -> dict[str, Any]:
+        with self._lock:
+            for item in self.items:
+                item["kept"] = True
+            return self.get_state()
+
+    def drop_kept(self) -> dict[str, Any]:
+        with self._lock:
+            self.items = [item for item in self.items if not item["kept"]]
+            self._release_uploads()
+            return self.get_state()
+
     def reorder(self, ordered_ids: Sequence[str]) -> dict[str, Any]:
         with self._lock:
+            self.merged = False
             by_id = {it["id"]: it for it in self.items}
             new_list = [by_id[i] for i in ordered_ids if i in by_id]
             if len(new_list) == len(self.items):
@@ -1084,6 +1116,7 @@ class MergeQueue:
     def clear(self) -> dict[str, Any]:
         with self._lock:
             self.items.clear()
+            self.merged = False
             self._release_uploads()
             return self.get_state()
 
@@ -1100,6 +1133,8 @@ class MergeQueue:
             return {
                 "count": len(self.items),
                 "incoming_seq": self.incoming_seq,
+                "merged": self.merged,
+                "batch": self.batch,
                 "last_incoming_mode": self.last_incoming_mode,
                 "items": copy.deepcopy(self.items),
             }
