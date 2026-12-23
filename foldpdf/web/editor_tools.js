@@ -301,7 +301,8 @@
       (forward ? undo : redo).push(entry);
       Object.assign(ed, restore);
     }
-    ed.selectedId = null;
+    // A line or shape stays selected, so after an undo it can be tried again.
+    if (!ed.drafts.some((d) => d.id === ed.selectedId && DRAWING_MODES.includes(d.type))) ed.selectedId = null;
     selectionRequest++;
     syncSelectionStyle();
     updateFloatingBar();
@@ -1960,7 +1961,9 @@
         del.textContent = "✕";
         del.addEventListener("mousedown", (ev) => ev.stopPropagation());
         del.addEventListener("click", () => removeDraftById(chosen.id));
+        if (b.ny * layer.clientHeight < 32) Object.assign(del.style, { top: "auto", bottom: "-26px" });
         frame.appendChild(del);
+        addGrips(frame, chosen, uid);
       }
       layer.appendChild(frame);
     }
@@ -2254,6 +2257,121 @@
     window.addEventListener("mouseup", onUp);
   }
 
+  // --- Resizing: the ends of a line or an arrow, the corners and sides of everything else ---
+  const isArrow = (item) => item.points?.length === 5 && item.summaryLabel === MODE_META.arrow.pill;
+  const isLine = (item) => item.points?.length === 2;
+
+  function addGrips(frame, item, uid) {
+    const { layer } = ed.pageElements.get(uid), b = objectBounds(item);
+    const add = (name, x, y, cursor, change) => {
+      const grip = document.createElement("div");
+      grip.className = "shape-grip";
+      grip.dataset.grip = name;
+      grip.title = name === "start" || name === "end" ? "拖曳調整長度與方向，按住 Shift 對齊水平、垂直或 45 度" : "拖曳調整大小，按住 Shift 維持比例";
+      Object.assign(grip.style, { left: x, top: y, cursor });
+      grip.addEventListener("mousedown", (ev) => dragGrip(ev, item, uid, change));
+      frame.appendChild(grip);
+    };
+    if (isLine(item) || isArrow(item)) {
+      // The frame lies 5 px outside the line.
+      const along = (v, from, size) => `calc(5px + ${size ? (v - from) / size : 0} * (100% - 10px))`;
+      ["start", "end"].forEach((name, i) => {
+        const [x, y] = item.points[i];
+        add(name, along(x, b.nx, b.nw), along(y, b.ny, b.nh), "crosshair", (origin, x, y, shift, page) => withEnd(origin, i, x, y, shift, page));
+      });
+      return;
+    }
+    const wide = b.nw * layer.clientWidth >= 26, tall = b.nh * layer.clientHeight >= 26;
+    const corners = wide && tall ? ["nw", "ne", "sw", "se"] : !wide && !tall ? ["se"] : [];
+    const sides = wide || tall ? ["n", "e", "s", "w"] : [];
+    const cursors = { nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" };
+    for (const name of [...sides, ...corners]) {
+      const at = (low, high) => (name.includes(low) ? "0%" : name.includes(high) ? "100%" : "50%");
+      add(name, at("w", "e"), at("n", "s"), cursors[name] + "-resize", (origin, x, y, shift, page) => withSize(origin, name, x, y, shift, page));
+    }
+  }
+
+  function dragGrip(ev, item, uid, change) {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const { layer, pageInfo } = ed.pageElements.get(uid);
+    const box = layer.getBoundingClientRect(), origin = { ...item };
+    // The pointer need not hit the middle of the grip.
+    const grip = ev.currentTarget.getBoundingClientRect();
+    const ends = isLine(item) || isArrow(item);
+    const offX = ends ? ev.clientX - grip.left - grip.width / 2 : ev.clientX;
+    const offY = ends ? ev.clientY - grip.top - grip.height / 2 : ev.clientY;
+    let moved = false;
+    const onMove = (mv) => {
+      if (!moved && Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) < 2) return;
+      // For an end the place on the page, for a corner or side how far it went
+      const x = (mv.clientX - offX - (ends ? box.left : 0)) / box.width, y = (mv.clientY - offY - (ends ? box.top : 0)) / box.height;
+      const next = change(origin, x, y, mv.shiftKey, pageInfo);
+      if (!next) return;
+      if (!moved) {
+        checkpoint("調整物件大小");
+        moved = true;
+        updateFloatingBar();
+        document.body.style.cursor = getComputedStyle(ev.target).cursor;
+      }
+      Object.assign(item, next);
+      renderOverlayForPage(uid);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = "";
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  const onPage = (v) => Math.max(0, Math.min(1, v));
+
+  function withEnd(origin, index, x, y, shift, page) {
+    const fixed = origin.points[1 - index], underline = origin.summaryLabel === MODE_META.underline.pill;
+    let end = [onPage(x), underline ? fixed[1] : onPage(y)];
+    if (shift && !underline) {
+      let dx = (end[0] - fixed[0]) * page.width, dy = (end[1] - fixed[1]) * page.height;
+      const turn = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), cos = Math.cos(turn), sin = Math.sin(turn);
+      let length = Math.hypot(dx, dy);
+      // Shortened where it would leave the page, so the direction stays true
+      const room = (step, from, size) => (Math.abs(step) < 1e-9 ? Infinity : (step > 0 ? (1 - from) * size : from * size) / Math.abs(step));
+      length = Math.min(length, room(cos, fixed[0], page.width), room(sin, fixed[1], page.height));
+      dx = length * cos;
+      dy = length * sin;
+      end = [fixed[0] + dx / page.width, fixed[1] + dy / page.height];
+    }
+    if (Math.hypot((end[0] - fixed[0]) * page.width, (end[1] - fixed[1]) * page.height) < 3) return null;
+    const [start, stop] = index ? [fixed, end] : [end, fixed];
+    return { points: isArrow(origin) ? arrowPoints(start, stop, origin.stroke_width, page) : [start, stop] };
+  }
+
+  function withSize(origin, name, dx, dy, shift, page) {
+    const b = objectBounds(origin), least = 4;
+    const axis = (low, high, from, size, move, full) => {
+      const way = name.includes(high) ? 1 : name.includes(low) ? -1 : 0;
+      if (!way || size * full < 0.5) return { way: 0, anchor: from + size / 2, factor: 1, room: Infinity };
+      const anchor = way > 0 ? from : from + size;
+      return { way, anchor, factor: Math.max(least / (size * full), (size + way * move) / size), room: (way > 0 ? 1 - anchor : anchor) / size };
+    };
+    const h = axis("w", "e", b.nx, b.nw, dx, page.width), v = axis("n", "s", b.ny, b.nh, dy, page.height);
+    if (!h.way && !v.way) return null;
+    if (shift) {
+      // The side that went further decides. From a side the other direction grows around the middle.
+      const wanted = !h.way ? v.factor : !v.way ? h.factor : Math.abs(h.factor - 1) > Math.abs(v.factor - 1) ? h.factor : v.factor;
+      const middle = (a, from, size) => (a.way || !size ? a.room : 2 * Math.min(a.anchor, 1 - a.anchor) / size);
+      h.factor = v.factor = Math.min(wanted, middle(h, b.nx, b.nw), middle(v, b.ny, b.nh));
+    } else {
+      h.factor = Math.min(h.factor, h.room);
+      v.factor = Math.min(v.factor, v.room);
+    }
+    const px = (x) => h.anchor + (x - h.anchor) * h.factor, py = (y) => v.anchor + (y - v.anchor) * v.factor;
+    if (origin.points) return { points: origin.points.map(([x, y]) => [onPage(px(x)), onPage(py(y))]) };
+    return { nx: px(b.nx), ny: py(b.ny), nw: b.nw * h.factor, nh: b.nh * v.factor };
+  }
+
   const DRAWING_MODES = ["highlight", "underline", "rect", "ink", "line", "arrow", "ellipse"];
 
   // With a drawing tool in hand Ctrl reaches the objects below it, so a line just drawn can be pulled out again.
@@ -2369,7 +2487,14 @@
     const redaction = ed.redactions.find((d) => d.id === ed.selectedId);
     if (ev.key === "Delete" && !ev.shiftKey) return item ? once(() => removeDraftById(item.id)) : redaction ? once(() => removeRedactionById(redaction.id)) : null;
     if (!item) return null;
-    if (ev.key === "Escape") return () => selectObject(null);
+    // With a tool in hand Esc puts it down, and what was just drawn can be moved and resized.
+    if (ev.key === "Escape") {
+      return () => {
+        const drawing = Boolean(ed.mode);
+        if (drawing) setMode(null);
+        selectObject(drawing ? item.id : null);
+      };
+    }
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
     if (!way || el.type === "range") return null;
     const step = ev.shiftKey ? 10 : 1;
@@ -2412,6 +2537,14 @@
     return update;
   }
 
+  function arrowPoints(start, end, strokeWidth, { width, height }) {
+    const dx = (end[0] - start[0]) * width, dy = (end[1] - start[1]) * height;
+    const angle = Math.atan2(dy, dx);
+    const len = Math.min(Math.hypot(dx, dy) * 0.5, Math.max(9, 4 * strokeWidth));
+    const wing = (a) => [end[0] - len * Math.cos(a) / width, end[1] - len * Math.sin(a) / height];
+    return [start, end, wing(angle + 0.48), end, wing(angle - 0.48)];
+  }
+
   function bindBrush(layer, uid) {
     layer.addEventListener("pointerdown", (ev) => {
       if (!ev.isPrimary || ev.button !== 0 || !["underline", "ink", "line", "arrow"].includes(ed.mode)) return;
@@ -2441,12 +2574,7 @@
           if (straight || e.shiftKey) end[1] = start[1];
           item.points = [start, end];
           if (mode === "arrow") {
-            const {width, height} = entry.pageInfo;
-            const dx = (end[0] - start[0]) * width, dy = (end[1] - start[1]) * height;
-            const angle = Math.atan2(dy, dx);
-            const len = Math.min(Math.hypot(dx, dy) * 0.5, Math.max(9, 4 * item.stroke_width));
-            const wing = a => [end[0] - len * Math.cos(a) / width, end[1] - len * Math.sin(a) / height];
-            item.points.push(wing(angle + 0.48), end, wing(angle - 0.48));
+            item.points = arrowPoints(start, end, item.stroke_width, entry.pageInfo);
           }
         } else if (straight || e.shiftKey) {
           item.points = [start, [end[0], start[1]]];

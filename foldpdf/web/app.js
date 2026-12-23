@@ -6113,11 +6113,6 @@
 
     const about = $("about-dialog");
     const email = $("about-email");
-    // Show the live settings card in the dialog, then return it on close.
-    // This also handles /api/info completing while Help is open.
-    const environment = $("environment-card");
-    const environmentHome = environment.parentElement;
-    about.addEventListener("close", () => environmentHome.appendChild(environment));
     $("about-version").textContent = "v" + BOOT.version;
     const check = $("check-update"), get = $("get-update"), cancel = $("cancel-update");
     const status = $("update-status"), title = $("update-title"), notes = $("update-notes");
@@ -6197,7 +6192,6 @@
       about.querySelectorAll("details").forEach(section => {
         section.open = section.id === "about-shortcuts-details";
       });
-      $("about-environment").appendChild(environment);
       about.showModal();
       about.scrollTop = 0;
     });

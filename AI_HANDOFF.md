@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-23（台灣）。前一版為 [v1.1.0](releases/RELEASE-1.1.0.md)，本次版本為 **[v1.1.1](releases/RELEASE-1.1.1.md)**（使用者已於 2026-12-23 同意發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-23（台灣）。前一版為 [v1.1.1](releases/RELEASE-1.1.1.md)，本次版本為 **[v1.1.2](releases/RELEASE-1.1.2.md)**（測試中，尚未取得發布同意）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.1) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.0 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.0) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.2) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.1 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.1) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -44,11 +44,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.8) 已由 [PR #40](https://github.com/coloplay1/PDFEditor/pull/40) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51096989724)。使用者選擇「分割空著一側時，開啟檔案一律成為獨立分頁」，取代 v1.0.7 自動補空位的做法。
 - [v1.0.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.9) 已由 [PR #41](https://github.com/coloplay1/PDFEditor/pull/41) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51220675291)與回下載驗證。
 - [v1.1.0](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.0) 已由 [PR #42](https://github.com/coloplay1/PDFEditor/pull/42) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51259415641)與回下載驗證。
-- 本輪準備 **[v1.1.1](releases/RELEASE-1.1.1.md)**：使用者使用 v1.1.0 後回報六個問題：掃描檔修正在切換分頁或編輯另一側後恢復原狀、合併後底部多出空白、合併清單留有上次的檔案、合併蓋掉分割裡的文件、多開時關閉的分頁又出現、多開時跳出「頁面預覽載入失敗」。均已修正。使用者於 2026-12-23 同意完成後直接發布，發布前未回報這一版的實機測試結果。其中「關閉的分頁又出現」是依程式推得的原因（重複轉交），使用者的實際操作步驟未確認。
+- [v1.1.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.1) 已由 [PR #43](https://github.com/coloplay1/PDFEditor/pull/43) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51295817327)與回下載驗證。使用者回報的「關閉的分頁又出現」是否為同一原因，尚未確認。
+- 本輪準備 **[v1.1.2](releases/RELEASE-1.1.2.md)**：線條與圖形調整大小、自訂工具列入口、環境與授權只留在說明，均為使用者提出，等待測試。
 
 ## 接下來怎麼做
 
-1. 發布後在 Windows 實機驗收 `v1.1.1`：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
+1. 在 Windows 實機驗收 `v1.1.2`：畫直線、箭頭與矩形後按 `Esc` 調整大小，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 4. 暫不處理：分割的「組織頁面」中，從檔案總管拖入檔案會開成獨立分頁並離開分割，與分割閱讀「拖到哪一邊就換哪一邊」不一致。使用者於 2026-12-23 決定先不改，也不新增「取代目前文件」的進階選項。
@@ -68,6 +69,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
+## v1.1.2 物件調整大小
+
+- **調整大小**：`addGrips()` 在選取外框加上控制點，直線、箭頭與底線為兩個端點（`withEnd()`），其他為四角與四邊（`withSize()`）。箭頭由 `arrowPoints()` 重新產生，箭頭大小不隨長度變形。`Shift` 讓端點對齊 45 度、讓圖形維持比例。外框太小時只顯示放得下的控制點。拿著畫筆工具時不顯示控制點，避免接著畫的線被攔截，按 `Esc` 會放下工具並保留選取。線條與圖形在復原後仍保持選取。
+- **自訂工具列**：原本只在設定裡，使用者不知道已有此功能。右側工具列底部加入 `btn-customize-rail`，開啟同一個視窗。
+- **環境與授權**：原本在設定與說明之間搬移同一張卡片，現在固定放在說明。
+- **驗證**：新增 `test_drawn_lines_and_shapes_can_be_resized`，完整測試 272 項，Linux 與 Windows 建置各執行一次。
+
 ## v1.1.1 檔案總管合併與多開修正
 
 - **蓋掉文件**：`state.docFromMerge` 只記得「合併過」，不管目前是哪一份，所以下一次合併會用 `session.open_path()` 取代顯示中的分頁。與檔名相同無關，自動命名的結果看起來像同名。現在 `state.mergeResult` 記住結果的分頁與 revision，`showsMergeResult()` 成立且結果未編輯、未儲存時才取代，其餘一律開新分頁。
@@ -77,7 +85,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **找不到頁面**：外部開檔會先切換伺服器的使用中分頁，視窗約 0.45 秒後才知道，期間要求的頁面會到錯的分頁找。`pageRenderUrl()` 與 `apiGet("/api/doc/page/…")` 現在一律註明分頁。
 - **掃描檔修正不再自行還原**：使用者多次回報切換分頁或編輯另一側後恢復原狀。原因是工具面板一收起就清除勾選。現在勾選依分頁存在主視窗的 `scanChoices`（分割的兩個視窗共用），`active()` 在有未套用的修正時也成立，與面板是否開啟無關。`settleScan()`／`scanFix.run()` 會在儲存、列印、匯出、進入組織頁面、開始編輯（`modeStarting`）及 `needsDocument` 的請求前先套用，避免編輯位置與畫面不符。v1.1.0 段落中「關閉工具會清除勾選」已不適用。測試為 `test_scan_choices_stay_with_a_split_while_another_tab_is_shown`、`test_editing_one_split_side_does_not_take_back_the_scan_correction_of_the_other`。尚未處理：在閱讀模式從左側縮圖把頁面拖到其他文件時，複製的是套用前的頁面。
 - **淺灰紙張**：使用者回報同一份文件有的頁面變白、有的仍偏灰。`_whitened()` 的略過門檻由 246 改為 250。變白程度固定，不提供調整。測試為 `test_nearly_white_paper_turns_white_too`。
-- **複製畫好的物件**：使用者要求像小畫家一樣以快捷鍵與 `Ctrl` 拖曳複製。原本線條與圖形畫完無法選取，現在選取模式下由 `.shape-hit` 接收點選、`.shape-frame` 顯示外框，`dragObject()` 移動，`leaveCopy()` 在 `Ctrl` 拖曳時留下一份。拿著畫筆工具時由 `objectUnderCtrl()` 以幾何距離判斷。`objectAction(ev)` 處理按鍵，`clipboard()` 存在主視窗供分割兩側共用，未使用系統剪貼簿。筆畫的 `points` 與復原紀錄共用，移動時必須換成新陣列。線條與圖形尚不能調整大小。測試為 `test_drawn_objects_are_copied_moved_and_deleted_like_in_a_drawing_program`。
+- **複製畫好的物件**：使用者要求像小畫家一樣以快捷鍵與 `Ctrl` 拖曳複製。原本線條與圖形畫完無法選取，現在選取模式下由 `.shape-hit` 接收點選、`.shape-frame` 顯示外框，`dragObject()` 移動，`leaveCopy()` 在 `Ctrl` 拖曳時留下一份。拿著畫筆工具時由 `objectUnderCtrl()` 以幾何距離判斷。`objectAction(ev)` 處理按鍵，`clipboard()` 存在主視窗供分割兩側共用，未使用系統剪貼簿。筆畫的 `points` 與復原紀錄共用，移動時必須換成新陣列。調整大小於 v1.1.2 加入。測試為 `test_drawn_objects_are_copied_moved_and_deleted_like_in_a_drawing_program`。
 - **組織頁面快捷鍵**：使用者要求。`organizeAction(ev)` 判斷按鍵並回傳動作，全選、旋轉、刪除直接觸發既有按鈕，因此按鈕停用時按鍵也無效。`selectRange()` 處理 Shift，`shiftSelected()` 以 `reorderPagesByDrop()` 移動並依序執行。分割時由 `forwardKeyToRightPane()` 轉給使用中的一側。測試為 `test_organize_view_works_from_the_keyboard`。
 - **切換按鈕**：掃描檔修正的角度與強度由系統選單改為 `.segmented`（單選按鈕），`scan_fix.js` 在群組元素上定義 `value`，讀寫方式與選單相同。其他工具的系統選單尚未調整。
 - **合併完成視窗**：依使用者建議移除「直接列印」，主要按鈕改為「繼續編輯」並與「另存合併 PDF」交換位置，開啟時焦點在主要按鈕。

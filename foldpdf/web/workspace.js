@@ -651,7 +651,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     $("tools-save").disabled = config.order.every(k => config.hidden.has(k));
   }
 
-  $("customize-tools").onclick = () => {
+  $("btn-customize-rail").onclick = $("customize-tools").onclick = () => {
     config = { order: ordered(prefs.order), hidden: new Set(prefs.hidden), stars: new Set(prefs.favorites) };
     renderTools();
     $("tools-dialog").showModal();

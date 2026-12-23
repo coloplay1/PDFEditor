@@ -1135,6 +1135,24 @@ html, body {
 }
 
 .rail-item:hover { background: var(--surface-subtle); }
+.rail-customize {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 6px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.rail-customize .ico { width: 17px; height: 17px; }
+.rail-customize:hover { background: var(--surface-subtle); color: var(--text); }
+.right-pane.compact-rail:not(.drawer-open) .rail-customize span { display: none; }
 .rail-item.active {
   background: var(--accent-soft);
   color: var(--accent-text);
@@ -2065,7 +2083,18 @@ html, body {
 .shape-hit { cursor: move; }
 .shape-frame { position: absolute; box-sizing: content-box; margin: -5px; padding: 5px; border: 1.5px dashed var(--brand-primary); pointer-events: none; }
 .shape-frame.can-move { pointer-events: auto; cursor: move; }
-.shape-frame .draft-del-btn { opacity: 1; }
+.shape-frame .draft-del-btn { opacity: 1; top: -26px; right: -26px; }
+.shape-grip {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+  border: 1.5px solid var(--brand-primary);
+  border-radius: 3px;
+  background: #fff;
+}
+.shape-grip::after { content: ""; position: absolute; inset: -5px; }
 .page-overlay-layer.copying, .copying :is(.shape-hit, .shape-frame, .overlay-draft-item) { cursor: copy; }
 
 .draft-del-btn {
