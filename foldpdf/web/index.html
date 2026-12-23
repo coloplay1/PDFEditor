@@ -2649,6 +2649,11 @@
         <button class="btn btn-ghost btn-xs" id="btn-prep-reverse" title="反轉目前合併順序">反轉順序</button>
       </div>
 
+      <div class="merge-kept-note hidden" id="merge-kept-note" role="status">
+        <span id="merge-kept-text"></span>
+        <button class="btn btn-secondary btn-xs" id="btn-merge-drop-kept">移除上次保留的檔案</button>
+      </div>
+
       <div class="merge-prep-list" id="merge-prep-list">
         <div class="empty-hint">合併清單目前為空</div>
       </div>
@@ -2673,7 +2678,7 @@
       <div class="modal-actions modal-actions-split">
         <button class="btn btn-secondary btn-danger-text" id="btn-prep-cancel">取消合併</button>
         <div class="btn-row">
-          <button class="btn btn-ghost" id="btn-prep-later">先保留清單</button>
+          <button class="btn btn-ghost" id="btn-prep-later" title="先不合併。下次右鍵合併的檔案會加在這份清單後面。">先保留清單</button>
           <button class="btn btn-primary" id="btn-prep-run">確認合併並預覽</button>
         </div>
       </div>

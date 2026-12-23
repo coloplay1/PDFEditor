@@ -367,6 +367,15 @@ def test_files_from_explorer_start_a_new_list_after_a_merge(tmp_path):
     queue.add_paths(files[:1], from_external=True)
     assert names() == ["c.pdf", "a.pdf"]
 
+    # What was set aside is told apart from what is chosen next, unless it is chosen again.
+    queue.keep()
+    queue.add_paths(files[1:2], from_external=True)
+    queue.add_paths(files[:1], from_external=True)
+    assert [(item["name"], item["kept"]) for item in queue.items] == [("c.pdf", True), ("a.pdf", False), ("b.pdf", False)]
+    queue.drop_kept()
+    assert names() == ["a.pdf", "b.pdf"]
+    queue.remove(queue.items[1]["id"])
+
     # Files that came in during a merge were not part of it.
     entries = queue.get_file_entries()
     queue.add_paths(files[1:2], from_external=True)

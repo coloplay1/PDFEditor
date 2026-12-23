@@ -1611,6 +1611,18 @@ html, body {
   margin-bottom: 10px;
 }
 
+.merge-kept-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.merge-kept-note .btn { flex-shrink: 0; }
 .merge-prep-list {
   max-height: 250px;
   overflow-y: auto;

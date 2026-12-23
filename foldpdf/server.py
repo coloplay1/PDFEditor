@@ -2083,6 +2083,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/merge/remove":
             return {"merge_queue": queue.remove(str(body.get("id", "")))}
 
+        if path == "/api/merge/keep":
+            return {"merge_queue": queue.keep()}
+
+        if path == "/api/merge/drop_kept":
+            return {"merge_queue": queue.drop_kept()}
+
         if path == "/api/merge/clear":
             return {"merge_queue": queue.clear()}
 

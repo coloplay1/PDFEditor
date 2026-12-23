@@ -3089,6 +3089,9 @@
   }
 
   // --- Merge Queue UI & Interactive Merge Ordering Modal ---
+  // A list that was set aside, with files added to it since
+  const hasKeptAndNew = (items) => items.some((item) => item.kept) && items.some((item) => !item.kept);
+
   function renderMergeItemsInto(containerEl, items, { showGrip = false } = {}) {
     if (!containerEl) return;
     containerEl.innerHTML = "";
@@ -3098,6 +3101,7 @@
     }
 
     let dragId = null;
+    const mixed = hasKeptAndNew(items);
     items.forEach((item, index) => {
       const row = document.createElement("div");
       row.className = "merge-row";
@@ -3109,7 +3113,7 @@
         <span class="kind-tag">${kindLabel}</span>
         <div class="merge-info">
           <div class="merge-name" title="${escapeHtml(item.name)}">${index + 1}. ${escapeHtml(item.name)}</div>
-          <div class="merge-sub">${pageLabel} • ${formatBytes(item.size_bytes)}</div>
+          <div class="merge-sub">${mixed && item.kept ? "上次保留 • " : ""}${pageLabel} • ${formatBytes(item.size_bytes)}</div>
         </div>
         <button class="btn btn-xs btn-up" ${index === 0 ? "disabled" : ""} title="上移">↑</button>
         <button class="btn btn-xs btn-down" ${index === items.length - 1 ? "disabled" : ""} title="下移">↓</button>
@@ -3169,6 +3173,9 @@
 
     renderMergeItemsInto($("merge-list"), qState.items, { showGrip: false });
     renderMergeItemsInto($("merge-prep-list"), qState.items, { showGrip: true });
+
+    $("merge-kept-note").classList.toggle("hidden", !hasKeptAndNew(qState.items));
+    $("merge-kept-text").textContent = `其中 ${qState.items.filter((item) => item.kept).length} 個是上次保留的檔案，會一起合併。`;
 
     const prepSub = $("merge-prep-subtitle");
     if (prepSub) {
@@ -3233,6 +3240,14 @@
   function closeMergePrepModal() {
     const modal = $("merge-prep-modal");
     if (modal) modal.classList.add("hidden");
+  }
+
+  async function keepMergeList() {
+    try {
+      applyMergeQueue((await apiPost("/api/merge/keep")).merge_queue);
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   function syncPrepSettingsToDrawer() {
@@ -7699,7 +7714,11 @@
       syncPrepSettingsToDrawer();
       closeMergePrepModal();
       openRightDrawer("merge");
-      toast("已保留合併清單於右側工具列，稍後隨時可合併。");
+      keepMergeList();
+      toast("已保留合併清單於右側工具列。下次右鍵合併的檔案會加在後面。");
+    });
+    $("btn-merge-drop-kept").addEventListener("click", async () => {
+      applyMergeQueue((await apiPost("/api/merge/drop_kept")).merge_queue);
     });
     $("btn-prep-run").addEventListener("click", () => {
       syncPrepSettingsToDrawer();
@@ -7710,6 +7729,7 @@
       if (ev.target.id === "merge-prep-modal") {
         syncPrepSettingsToDrawer();
         closeMergePrepModal();
+        keepMergeList();
       }
     });
 

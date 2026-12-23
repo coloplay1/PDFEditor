@@ -7273,6 +7273,25 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             page.click("#btn-merge-run")
             expect(loc("#merge-confirm-modal")).to_be_visible()
             assert len(server.app_state.tabs) == tabs + 2
+            page.click("#btn-merge-modal-preview")
+
+            # A list that was set aside says so when files are added to it, and can be left out.
+            send(paths[2:3])
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            expect(loc("#merge-kept-note")).to_be_hidden()
+            page.click("#btn-prep-later")
+            expect(loc("#merge-prep-modal")).to_be_hidden()
+            send(paths[4:])
+            expect(loc("#merge-prep-modal")).to_be_visible()
+            expect(loc("#merge-kept-text")).to_contain_text("其中 1 個是上次")
+            expect(loc("#merge-prep-list .merge-row", has_text="a.pdf")).to_contain_text("上次保留")
+            expect(loc("#merge-prep-list .merge-row", has_text="c.pdf")).not_to_contain_text("上次保留")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "kept.png")
+            page.click("#btn-merge-drop-kept")
+            expect(loc("#merge-prep-list .merge-row")).to_have_count(2)
+            expect(loc("#merge-kept-note")).to_be_hidden()
+            assert "a.pdf" not in names()
             assert not errors, errors
             browser.close()
     finally:
