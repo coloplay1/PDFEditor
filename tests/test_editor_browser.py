@@ -8042,3 +8042,149 @@ def test_a_pasted_screenshot_is_as_large_as_on_the_screen(tmp_path, scale):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_part_of_a_page_is_captured_as_picture_and_as_text(tmp_path):
+    import base64
+    import io
+
+    from PIL import Image
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name in ("left", "right"):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(500, 700))
+        canvas.setFont("Helvetica-Bold", 24)
+        canvas.drawString(110, 560, f"Capture {name} 2026")
+        canvas.setFillColorRGB(.1, .6, .2)
+        canvas.rect(100, 400, 100, 60, stroke=0, fill=1)
+        canvas.showPage()
+        canvas.save()
+        server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            context = browser.new_context(viewport={"width": 1400, "height": 1000}, accept_downloads=True)
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            tool, bar, frame = loc('#edit-rail [data-canvas-tool="capture"]'), loc("#capture-bar"), loc(".capture-frame")
+
+            def at(x, y, layer):
+                box = layer.bounding_box()
+                return box["x"] + x / 500 * box["width"], box["y"] + y / 700 * box["height"]
+
+            def drag(start, end, layer=None):
+                layer = layer or loc(".page-overlay-layer").first
+                page.mouse.move(*at(*start, layer))
+                page.mouse.down()
+                page.mouse.move(*at(*end, layer), steps=3)
+                page.mouse.up()
+
+            def copied():
+                data = page.evaluate("""async () => {
+                    const [item] = await navigator.clipboard.read();
+                    const blob = await item.getType("image/png");
+                    return new Promise(done => { const r = new FileReader(); r.onload = () => done(r.result.split(",")[1]); r.readAsDataURL(blob); }); }""")
+                return Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
+
+            near = lambda pixel, color: all(abs(a - b) < 14 for a, b in zip(pixel, color))
+            green = (26, 153, 51)
+
+            # The frame can be drawn over anything, moved, and pulled larger.
+            loc('#edit-rail [data-canvas-tool="rect"]').click()
+            drag((120, 250), (180, 290))
+            tool.click()
+            expect(tool).to_have_attribute("aria-pressed", "true")
+            drag((130, 255), (180, 280))
+            expect(bar).to_be_visible()
+            under, box = bar.bounding_box(), frame.bounding_box()
+            assert under["y"] >= box["y"] + box["height"]
+            drag((150, 265), (120, 250))
+            grip = loc('.capture-grip[data-grip="se"]').bounding_box()
+            page.mouse.move(grip["x"] + 7, grip["y"] + 7)
+            page.mouse.down()
+            page.mouse.move(*at(200, 300, loc(".page-overlay-layer").first))
+            page.mouse.up()
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "capture.png")
+            assert page.evaluate("FoldPDFEditor.annotationPayload().length") == 1
+
+            # The picture has the area alone, without frame or shade, and with what was drawn and not saved.
+            key("Enter")
+            expect(loc(".toast", has_text="已複製截圖").first).to_be_visible()
+            expect(bar).to_be_hidden()
+            expect(frame).to_have_count(0)
+            shot = copied()
+            assert abs(shot.width / shot.height - 100 / 60) < 0.03 and shot.width >= 100 * 200 / 72 - 3
+            assert near(shot.getpixel((shot.width - 4, shot.height // 2)), green)
+            assert near(shot.getpixel((shot.width // 2, 6)), green)
+            assert near(shot.getpixel((round(shot.width * .2), shot.height // 2)), (0, 105, 95))
+
+            # Pasted back it has its own size, although it has more pixels than the screen.
+            key("Control+v")
+            image = loc(".overlay-draft-item img")
+            expect(image).to_have_count(1)
+            assert abs(page.evaluate("FoldPDFEditor.annotationPayload().at(-1).nw") * 500 - 100) < 2
+            key("Delete")
+
+            # Esc and a click without a drag leave nothing behind.
+            tool.click()
+            drag((100, 100), (200, 200))
+            key("Escape")
+            expect(bar).to_be_hidden()
+            expect(frame).to_have_count(0)
+            expect(tool).to_have_attribute("aria-pressed", "false")
+            tool.click()
+            drag((100, 100), (100, 100))
+            expect(frame).to_have_count(0)
+
+            # The buttons stay in view for a frame down to the lower edge.
+            drag((50, 100), (450, 420))
+            view, shown = loc("#reader-scroll").bounding_box(), bar.bounding_box()
+            assert view["y"] < shown["y"] and shown["y"] + shown["height"] < view["y"] + view["height"]
+            with page.expect_download() as saved:
+                bar.get_by_role("button", name="存成圖片").click()
+            assert saved.value.suggested_filename == "left_第1頁_截圖.png"
+            saved.value.save_as(tmp_path / "saved.png")
+            with Image.open(tmp_path / "saved.png") as picture:
+                assert abs(picture.width / picture.height - 400 / 320) < 0.02
+
+            tool.click()
+            drag((100, 100), (440, 160))
+            bar.get_by_role("button", name="辨識文字").click()
+            expect(loc("#capture-text-dialog")).to_be_visible(timeout=60000)
+            assert re.fullmatch(r"Capture.*left.*2026", loc("#capture-text").input_value())
+            loc("#capture-text-copy").click()
+            assert "2026" in page.evaluate("navigator.clipboard.readText()")
+
+            # The other side of a split has it as well, from the same button.
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            page.wait_for_timeout(500)
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            tool.click()
+            drag((100, 240), (200, 300), right.locator(".page-overlay-layer").first)
+            expect(right.locator("#capture-bar")).to_be_visible()
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "capture2.png")
+            key("Control+c")
+            expect(right.locator(".capture-frame")).to_have_count(0)
+            page.wait_for_timeout(300)
+            shot = page.frames[-1].evaluate("""async () => { window.focus();
+                const [item] = await navigator.clipboard.read(); const map = await createImageBitmap(await item.getType("image/png"));
+                return map.width / map.height; }""")
+            assert abs(shot - 100 / 60) < 0.03
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

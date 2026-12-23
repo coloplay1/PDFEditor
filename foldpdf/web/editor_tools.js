@@ -20,6 +20,7 @@
     image: { pill: "插入圖片", hint: "點擊 PDF 頁面任意位置放上圖片，放置後可拖曳與調整大小" },
     text_edit: { pill: "編輯文字", hint: "單擊文字直接編輯 · Ctrl 點選或拖曳框選多行" },
     text_cover: { pill: "區域遮蓋", hint: "拖曳範圍後輸入替代文字，整個範圍會被底色覆蓋。Esc 取消" },
+    capture: { pill: "截圖", hint: "拖曳框出範圍，再選擇複製、存成圖片或辨識文字。Esc 取消" },
     redact: { pill: "敏感資料塗黑", hint: "拖曳框選要永久塗黑的敏感區域，或於右側輸入關鍵字自動標記" },
   };
 
@@ -211,6 +212,7 @@
     if (tab === activeTab) return;
     if (painter) setPainter(null);
     finishInline();
+    dropCapture();
     restoreToolStyle();
     previewFont = colorGesture = null;
     if (activeTab && open.has(activeTab)) {
@@ -992,6 +994,7 @@
     }
     selectionRequest++;
     finishInline();
+    dropCapture();
     ed.selectedId = null;
     ed.mode = mode || null;
     if (ed.mode !== "text_edit") {
@@ -1827,12 +1830,13 @@
     if (!entry || !entry.layer) return;
     const { layer, pageIndex, pageInfo } = entry;
 
-    const isDrawMode = ["highlight", "underline", "rect", "ink", "redact", "text_edit", "text_cover", "textbox", "line", "arrow", "ellipse", "eraser"].includes(ed.mode);
+    const isDrawMode = ["highlight", "underline", "rect", "ink", "redact", "text_edit", "text_cover", "textbox", "line", "arrow", "ellipse", "eraser", "capture"].includes(ed.mode);
     const isClickMode = ["note", "stamp", "signature", "image"].includes(ed.mode);
     layer.classList.toggle("interactive", isDrawMode);
     layer.classList.toggle("editing-lines", ed.mode === "text_edit");
     layer.classList.toggle("brushing", ["line", "arrow", "ink", "underline", "eraser", "rect", "ellipse", "highlight"].includes(ed.mode));
     layer.classList.toggle("erasing", ed.mode === "eraser");
+    layer.classList.toggle("capturing", ed.mode === "capture");
     layer.classList.toggle("interactive-click", isClickMode);
 
     layer.innerHTML = "";
@@ -1975,6 +1979,8 @@
       }
       layer.appendChild(frame);
     }
+
+    if (ed.mode === "capture" && capture?.pageIndex === pageIndex) showCapture(layer);
 
     // 4. Draggable / Resizable box items (textbox, note, stamp, signature, image, text_edit)
     const boxKinds = new Set(["textbox", "note", "stamp", "signature", "image", "text_edit"]);
@@ -2467,6 +2473,129 @@
     selectObject(copy.id);
   }
 
+  // --- Capture of a part of the page ---
+  let capture = null;  // { pageIndex, nx, ny, nw, nh }
+  let captureView = null;
+
+  function dropCapture() {
+    capture = null;
+    captureView?.watch.disconnect();
+    captureView = null;
+    $("capture-bar").hidden = true;
+  }
+
+  function showCapture(layer) {
+    const shade = document.createElement("div"), frame = document.createElement("div");
+    shade.className = "capture-shade";
+    frame.className = "capture-frame";
+    shade.appendChild(document.createElement("i"));
+    frame.addEventListener("mousedown", (ev) => dragCapture(ev, layer, "move"));
+    for (const name of ["n", "e", "s", "w", "nw", "ne", "sw", "se"]) {
+      const grip = document.createElement("div");
+      grip.className = "capture-grip";
+      grip.dataset.grip = name;
+      grip.addEventListener("mousedown", (ev) => dragCapture(ev, layer, name));
+      frame.appendChild(grip);
+    }
+    layer.append(shade, frame);
+    captureView?.watch.disconnect();
+    // Zooming changes where the page is without drawing it again.
+    const watch = new ResizeObserver(placeCapture);
+    captureView = { layer, frame, hole: shade.firstChild, watch };
+    watch.observe(layer);
+    placeCapture();
+  }
+
+  // The buttons lie under the frame, or where there is room when it reaches down to the edge.
+  function placeCapture() {
+    if (!capture || !captureView) return;
+    const { layer, frame, hole } = captureView, bar = $("capture-bar");
+    for (const el of [frame, hole]) {
+      Object.assign(el.style, { left: `${capture.nx * 100}%`, top: `${capture.ny * 100}%`, width: `${capture.nw * 100}%`, height: `${capture.nh * 100}%` });
+    }
+    const view = $("reader-scroll").getBoundingClientRect(), base = bar.offsetParent?.getBoundingClientRect() || $("reader-main-col").getBoundingClientRect();
+    const box = layer.getBoundingClientRect(), left = box.left + capture.nx * box.width, top = box.top + capture.ny * box.height;
+    const right = left + capture.nw * box.width, bottom = top + capture.nh * box.height;
+    bar.hidden = Boolean(capture.drawing) || !layer.isConnected || bottom < view.top || top > view.bottom || right < view.left || left > view.right;
+    if (bar.hidden) return;
+    const { offsetWidth: w, offsetHeight: h } = bar;
+    const y = bottom + 8 + h <= view.bottom - 4 ? bottom + 8 : top - 8 - h >= view.top + 4 ? top - 8 - h : Math.min(bottom, view.bottom) - h - 12;
+    const x = Math.max(view.left + 4, Math.min(right - w, view.right - w - 20));
+    Object.assign(bar.style, { left: `${x - base.left}px`, top: `${y - base.top}px` });
+  }
+
+  function dragCapture(ev, layer, name) {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    window.focus();
+    if (document.activeElement?.matches?.("input, select, button")) document.activeElement.blur();  // Enter is for the frame now
+    const box = layer.getBoundingClientRect(), from = { ...capture }, area = capture;
+    const onMove = (mv) => {
+      if (capture !== area) return;
+      const dx = (mv.clientX - ev.clientX) / box.width, dy = (mv.clientY - ev.clientY) / box.height;
+      if (name === "move") {
+        area.nx = Math.max(0, Math.min(1 - from.nw, from.nx + dx));
+        area.ny = Math.max(0, Math.min(1 - from.nh, from.ny + dy));
+      } else {
+        // A side can be pulled over to the other side.
+        const xs = [from.nx + (name.includes("w") ? dx : 0), from.nx + from.nw + (name.includes("e") ? dx : 0)].map(onPage).sort((a, b) => a - b);
+        const ys = [from.ny + (name.includes("n") ? dy : 0), from.ny + from.nh + (name.includes("s") ? dy : 0)].map(onPage).sort((a, b) => a - b);
+        Object.assign(area, { nx: xs[0], nw: xs[1] - xs[0], ny: ys[0], nh: ys[1] - ys[0] });
+      }
+      placeCapture();
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (capture !== area) return;
+      area.drawing = false;
+      if (area.nw * box.width < 6 || area.nh * box.height < 6) {
+        dropCapture();
+        refreshAllPageOverlays();
+      } else placeCapture();
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  async function takeCapture(action) {
+    const area = capture, entry = area && [...ed.pageElements.values()].find((e) => e.pageIndex === area.pageIndex);
+    if (!entry || area.busy) return;
+    area.busy = true;
+    window.focus();  // In a split, only the side with the focus may write to the clipboard
+    const { nx, ny, nw, nh, pageIndex } = area, { width } = entry.pageInfo;
+    // At least as sharp as on the screen
+    const density = entry.layer.getBoundingClientRect().width * (window.devicePixelRatio || 1) / width;
+    const done = await host.captureArea(action, pageIndex, { nx, ny, nw, nh, density });
+    area.busy = false;
+    if (!done) return;
+    if (action === "copy") clipboard().capture = { ...done, points: nw * width };
+    if (capture === area) setMode(null);
+  }
+
+  function bindCapture() {
+    $("reader-scroll").addEventListener("scroll", placeCapture, { passive: true });
+    window.addEventListener("resize", placeCapture);
+    $("capture-bar").addEventListener("click", (ev) => {
+      const action = ev.target.closest("button")?.dataset.capture;
+      if (action === "cancel") setMode(null);
+      else if (action) takeCapture(action);
+    });
+    $("capture-text-close").addEventListener("click", () => $("capture-text-dialog").close());
+    $("capture-text-copy").addEventListener("click", async () => {
+      const field = $("capture-text");
+      try {
+        await navigator.clipboard.writeText(field.value);
+      } catch {
+        field.select();
+        document.execCommand("copy");
+      }
+      $("capture-text-dialog").close();
+      host.toast("已複製辨識到的文字。", "success");
+    });
+  }
+
   // --- Color, width, opacity and pattern of the selected line or shape ---
   let styleShown = null, restyling = "", toolStyle = null;
   // The next drawing keeps the settings of the tools, whatever object was looked at in between.
@@ -2534,6 +2663,10 @@
   function clipboardEvent(type, data, el) {
     if (!data || !objectsReady(el)) return false;
     if (type !== "paste") {
+      if (type === "copy" && ed.mode === "capture" && capture) {
+        takeCapture("copy");
+        return true;
+      }
       const item = selectedObject();
       if (!item || !(window.getSelection()?.isCollapsed ?? true)) return false;
       copyObject(item, type === "cut");
@@ -2577,7 +2710,10 @@
     // What does not fit on the page that way, such as a photo, takes as much of it as is still easy to handle.
     const shown = page.width / box.width / (window.devicePixelRatio || 1);
     const fits = image.naturalWidth * shown <= page.width && image.naturalHeight * shown <= page.height;
-    const size = fits ? shown : Math.min(page.width * 0.6 / image.naturalWidth, page.height * 0.6 / image.naturalHeight);
+    // What was captured here comes back in its own size. It has more pixels than the screen shows.
+    const own = clipboard().capture;
+    const paper = own && own.width === image.naturalWidth && own.height === image.naturalHeight && own.points / own.width;
+    const size = paper && own.points <= page.width && paper * own.height <= page.height ? paper : fits ? shown : Math.min(page.width * 0.6 / image.naturalWidth, page.height * 0.6 / image.naturalHeight);
     const nw = Math.max(12, image.naturalWidth * size) / page.width, nh = Math.max(12, image.naturalHeight * size) / page.height;
     // In the middle of what is in view
     const middle = (from, to, low, high) => (Math.min(to, high) > Math.max(from, low) ? ((Math.max(from, low) + Math.min(to, high)) / 2 - from) / (to - from) : 0.5);
@@ -2618,6 +2754,10 @@
   // Copying and pasting come as events of the clipboard, see clipboardEvent.
   function objectAction(ev, el = ev.target) {
     if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || !objectsReady(el)) return null;
+    if (ed.mode === "capture") {
+      if (ev.key === "Escape") return () => setMode(null);
+      if (ev.key === "Enter" && capture && el.tagName !== "BUTTON") return () => { if (!ev.repeat) takeCapture("copy"); };
+    }
     const item = selectedObject();
     const once = (action) => () => { if (!ev.repeat) action(); };
     const redaction = ed.redactions.find((d) => d.id === ed.selectedId);
@@ -2759,6 +2899,17 @@
 
       const startNx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
       const startNy = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+
+      if (ed.mode === "capture") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const old = capture && [...ed.pageElements.values()].find((e) => e.pageIndex === capture.pageIndex)?.pageInfo.uid;
+        capture = { pageIndex, nx: startNx, ny: startNy, nw: 0, nh: 0, drawing: true };
+        if (old && old !== uid) renderOverlayForPage(old);
+        renderOverlayForPage(uid);
+        dragCapture(ev, layer, "se");
+        return;
+      }
 
       if (ed.mode === "stamp" || ed.mode === "signature" || ed.mode === "image") {
         let dataUrl = ed.pendingImageDataUrl, aspect = ed.pendingImageAspect, label = ed.pendingImageLabel;
@@ -3720,6 +3871,7 @@
 
     $("btn-canvas-commit").addEventListener("click", commitRedactions);
     bindObjectStyle();
+    bindCapture();
     $("btn-canvas-exit").addEventListener("click", () => setMode(ed.mode === "text_cover" ? "text_edit" : null));
 
     $("btn-te-modal-cancel").addEventListener("click", closeTextModal);

@@ -5468,6 +5468,52 @@
     }
   }
 
+  // Part of a page as a picture or as text, for the tool in the left rail. True when it is done.
+  async function captureArea(action, pageIndex, area) {
+    if (!await settleScan()) return false;
+    const annotations = Editor.annotationPayload();
+    if (Editor.pending().redactions) {
+      toast("請先完成永久塗黑，再截圖。", "error");
+      return false;
+    }
+    const request = { ...area, action, annotations, uid: state.doc.pages[pageIndex]?.uid, revision: state.doc.revision };
+    const path = "/api/doc/page/capture";
+    setLoading(true, action === "text" ? "正在辨識框選範圍的文字（首次使用需載入模型）…" : "正在產生截圖…");
+    try {
+      if (action === "copy") {
+        if (!navigator.clipboard?.write || !window.ClipboardItem) throw new Error("此環境無法複製圖片，請改用「存成圖片」。");
+        const headers = { "Content-Type": "application/json", "X-FoldPDF-Token": BOOT.token };
+        if (IS_SPLIT_PANE && splitPinnedTabId) headers["X-FoldPDF-Tab"] = splitPinnedTabId;
+        const resp = await fetch(path, { method: "POST", headers, body: JSON.stringify(request) });
+        if (!resp.ok) throw new Error((await resp.json()).error);
+        const blob = await resp.blob();
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        const { width, height } = await createImageBitmap(blob);
+        toast("已複製截圖，可用 Ctrl+V 貼到其他程式或這份文件。", "success");
+        return { width, height };
+      }
+      const res = await apiPost(path, { ...request, use_dialog: BOOT.hasNativeDialogs });
+      if (action === "text") {
+        if (!res.text) {
+          toast("框選範圍沒有辨識到文字。", "error");
+          return false;
+        }
+        $("capture-text").value = res.text;
+        $("capture-text-dialog").showModal();
+        return true;
+      }
+      if (res.cancelled) return false;
+      if (!res.saved_path) triggerDownload(res.download_url, res.filename);
+      toast("已將截圖存成 " + (res.saved_path || res.filename), "success");
+      return true;
+    } catch (err) {
+      toast(err.name === "NotAllowedError" ? "無法寫入剪貼簿，請改用「存成圖片」。" : err.message, "error");
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function closePageContextMenu() {
     const menu = $("pdf-context-menu");
     if (menu) menu.classList.add("hidden");
@@ -8003,6 +8049,7 @@
       // Both panes share one active tool, including a prepared stamp, signature or picture.
       // What is written or drawn has to land where the page shows it.
       settle: () => settleScan(),
+      captureArea,
       // Keys pressed here can be meant for the document on the right.
       sideClipboard: (type, data, el) => (isRightPaneActive() && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA"
         ? Boolean(getSplitChild()?.clipboardEvent?.(type, data)) : undefined),

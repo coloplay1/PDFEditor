@@ -1142,3 +1142,64 @@ def test_refused_request_is_answered_in_full():
         assert b" 401 " in answer.split(b"\r\n")[0] and "無效的存取憑證".encode() in answer
     finally:
         server.stop()
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_capture_takes_the_area_that_is_shown(tmp_path: Path, monkeypatch, rotation):
+    """Also on a turned page, with unsaved edits, and at the edges of the page."""
+    import io
+
+    from PIL import Image
+
+    from foldpdf import editor_ops
+
+    source = tmp_path / "page.pdf"
+    canvas = rl_canvas.Canvas(str(source), pagesize=(400, 600))
+    for color, x, y in (((1, 0, 0), 0, 300), ((0, 1, 0), 200, 300), ((0, 0, 1), 0, 0), ((1, 1, 0), 200, 0)):
+        canvas.setFillColorRGB(*color)
+        canvas.rect(x, y, 200, 300, stroke=0, fill=1)
+    canvas.showPage()
+    canvas.save()
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+    try:
+        state.open_in_new_tab(source)
+        session = state.session
+        if rotation:
+            session.rotate_pages([session.pages[0]["uid"]], rotation)
+        doc = session.get_state()
+        uid, revision = doc["pages"][0]["uid"], session.revision
+        shown = Image.open(io.BytesIO(session.render_page(uid, 2))).convert("RGB")
+
+        def capture(area, **more):
+            payload = {"action": "copy", "uid": uid, "revision": revision, "density": 2, **dict(zip(("nx", "ny", "nw", "nh"), area)), **more}
+            request = urllib.request.Request(base + "/api/doc/page/capture", method="POST", data=json.dumps(payload).encode(),
+                                             headers={"Content-Type": "application/json", "X-FoldPDF-Token": state.token})
+            with urllib.request.urlopen(request) as answer:
+                return Image.open(io.BytesIO(answer.read())).convert("RGB")
+
+        for area in ((0, 0, .5, .5), (.5, 0, .5, .5), (0, .5, .5, .5), (.5, .5, .5, .5), (.4, .1, .3, .2), (0, 0, 1, 1)):
+            picture = capture(area)
+            assert abs(picture.width / picture.height - area[2] * shown.width / (area[3] * shown.height)) < 0.02
+            for u, v in ((.03, .03), (.97, .03), (.03, .97), (.97, .97), (.6, .6)):
+                at = (int((area[0] + u * area[2]) * shown.width), int((area[1] + v * area[3]) * shown.height))
+                assert picture.getpixel((int(u * picture.width), int(v * picture.height))) == shown.getpixel(at), (area, u, v)
+
+        edit = {"type": "rect", "page_index": 0, "nx": .1, "ny": .1, "nw": .2, "nh": .2, "color": "#000000", "stroke_width": 8, "opacity": 1}
+        with_edit, without = capture((.05, .05, .3, .3), annotations=[edit]), capture((.05, .05, .3, .3), annotations=[{**edit, "page_index": 4}])
+        assert (0, 0, 0) in {c for _, c in with_edit.getcolors(1 << 20)} and (0, 0, 0) not in {c for _, c in without.getcolors(1 << 20)}
+        assert session.revision == revision
+
+        for bad in ({"nw": 0}, {"nx": .9}, {"revision": revision + 1}, {"uid": "gone"}, {"action": "other"}, {"nx": "0"}):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                capture((.2, .2, .3, .3), **bad)
+            assert error.value.code == 400
+
+        # Side by side stays on one line, columns are kept apart, and the order is from top to bottom.
+        monkeypatch.setattr(editor_ops, "ocr_text_blocks", lambda image, height: [
+            {"nx": .6, "ny": .5, "nw": .1, "nh": .1, "text": "12"}, {"nx": .1, "ny": .51, "nw": .1, "nh": .1, "text": "item"},
+            {"nx": .25, "ny": .1, "nw": .1, "nh": .1, "text": "world"}, {"nx": .1, "ny": .1, "nw": .12, "nh": .1, "text": "hello"}])
+        assert editor_ops.image_text(Image.new("RGB", (400, 400))) == "hello world\nitem\t12"
+    finally:
+        server.stop()
