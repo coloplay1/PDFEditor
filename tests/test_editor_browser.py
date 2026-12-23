@@ -7053,14 +7053,19 @@ def test_wheel_turns_pages_in_the_batch_preview(tmp_path):
                 page.mouse.wheel(0, -100)
             page.keyboard.up("Control")
             expect(loc("#batch-fit")).to_have_text("195%")
-            top = lambda: page.evaluate("document.getElementById('batch-viewport').scrollTop")
+            # The browser scrolls a moment after the wheel has turned.
+            top = lambda test: page.wait_for_function("(test) => eval(document.getElementById('batch-viewport').scrollTop + test)", arg=test)
             wheel(200, 2)
-            assert top() > 100
+            top(' > 100')
             wheel(5000, 2)
+            page.wait_for_function("""() => {
+                const v = document.getElementById('batch-viewport');
+                return v.scrollHeight - v.clientHeight - v.scrollTop <= 1;
+            }""")
             wheel(100, 3)
-            assert top() == 0
+            top(' === 0')
             wheel(-100, 2)
-            assert top() > 100
+            top(' > 100')
             page.click("#batch-fit")
             page.mouse.move(view["x"] + view["width"] / 2, view["y"] + view["height"] / 2)
             for n in (3, 4, 5, 5):
