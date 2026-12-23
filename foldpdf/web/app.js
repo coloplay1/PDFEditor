@@ -312,7 +312,8 @@
 
   async function apiGet(path) {
     const headers = { "X-FoldPDF-Token": BOOT.token };
-    if (IS_SPLIT_PANE && splitPinnedTabId) headers["X-FoldPDF-Tab"] = splitPinnedTabId;
+    const tab = IS_SPLIT_PANE ? splitPinnedTabId : path.startsWith("/api/doc/page/") && state.activeTabId;
+    if (tab) headers["X-FoldPDF-Tab"] = tab;
     const resp = await fetch(path, { headers });
     const data = await resp.json();
     if (!resp.ok) {
@@ -1683,7 +1684,9 @@
 
   // --- Document Rendering, Zoom & Organize Grid ---
   function pageRenderUrl(uid, scale, rotation) {
-    const tabParam = IS_SPLIT_PANE && splitPinnedTabId ? `&tab=${encodeURIComponent(splitPinnedTabId)}` : "";
+    // Files opened from Explorer change the active tab before this window knows, so say whose page it is.
+    const tab = IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId;
+    const tabParam = tab ? `&tab=${encodeURIComponent(tab)}` : "";
     return `/api/doc/page/${encodeURIComponent(uid)}/render?scale=${scale}&rot=${rotation}&token=${encodeURIComponent(BOOT.token)}${tabParam}`;
   }
 
@@ -2648,6 +2651,8 @@
       try {
         const resp = await fetch(url);
         const txt = await resp.text();
+        // Another document came up meanwhile. Its own pages are loading, so there is nothing to report.
+        if (!img.isConnected || !state.doc.pages.some((p) => url.includes(`/page/${encodeURIComponent(p.uid)}/`))) return;
         toast(`頁面預覽載入失敗 (${resp.status})：${txt.slice(0, 140)}`, "error");
       } catch {
         toast("頁面預覽載入失敗，請檢查本機日誌。", "error");

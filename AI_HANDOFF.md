@@ -44,7 +44,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.8) 已由 [PR #40](https://github.com/coloplay1/PDFEditor/pull/40) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51096989724)。使用者選擇「分割空著一側時，開啟檔案一律成為獨立分頁」，取代 v1.0.7 自動補空位的做法。
 - [v1.0.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.9) 已由 [PR #41](https://github.com/coloplay1/PDFEditor/pull/41) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51220675291)與回下載驗證。
 - [v1.1.0](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.0) 已由 [PR #42](https://github.com/coloplay1/PDFEditor/pull/42) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51259415641)與回下載驗證。
-- 本輪準備 **[v1.1.1](releases/RELEASE-1.1.1.md)**：使用者使用 v1.1.0 後回報檔案總管合併的三個問題（底部多出空白、清單留有上次的檔案、蓋掉分割裡的文件），均已重現並修正，等待使用者測試。
+- 本輪準備 **[v1.1.1](releases/RELEASE-1.1.1.md)**：使用者使用 v1.1.0 後回報五個問題：合併後底部多出空白、合併清單留有上次的檔案、合併蓋掉分割裡的文件、多開時關閉的分頁又出現、多開時跳出「頁面預覽載入失敗」。均已修正，等待使用者測試。其中「關閉的分頁又出現」是依程式推得的原因（重複轉交），使用者的實際操作步驟未確認。
 
 ## 接下來怎麼做
 
@@ -68,13 +68,15 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
-## v1.1.1 檔案總管合併修正
+## v1.1.1 檔案總管合併與多開修正
 
 - **蓋掉文件**：`state.docFromMerge` 只記得「合併過」，不管目前是哪一份，所以下一次合併會用 `session.open_path()` 取代顯示中的分頁。與檔名相同無關，自動命名的結果看起來像同名。現在 `state.mergeResult` 記住結果的分頁與 revision，`showsMergeResult()` 成立且結果未編輯、未儲存時才取代，其餘一律開新分頁。
 - **合併清單**：檔案總管每個檔案各啟動一次程式，清單會分批送達，因此不能在合併後立刻清空（「調整順序重合併」還要用）。`MergeQueue.mark_merged()` 標記已合併，之後第一個 `from_external` 檔案才清空並讓 `batch` 加一。重新排序、從面板加入檔案，或按「調整順序重合併」會取消標記，之後送來的檔案會加進同一份清單。
 - **底部空白**：停在背景的右側分割（`.split-pane-host.is-parked`）保留原本高度，上方出現提示列時會超出中央區域 36 px，`scrollIntoView()` 便把整塊往上推。改為 `position: fixed`，不參與版面。
-- **測試**：`test_files_from_explorer_start_a_new_list_after_a_merge`、`test_merging_from_explorer_twice_with_a_split_open`、`test_a_new_merge_never_replaces_a_document_in_a_split`，後兩者在 v1.1.0 的程式上會失敗。
-- **驗證**：完整測試 264 項，Linux 與 Windows 建置各執行一次。
+- **重複開啟**：多開時檔案總管每個檔案各啟動一次程式並轉交給主視窗。原本只等 1 秒，逾時便在 20 秒內持續重送，主視窗每次都再開一次。現在 `try_forward_with_retry()` 每次轉交帶 `request_id`，`FoldPDFAppState.first_time()` 只處理一次，等待時間改為 5 秒。
+- **找不到頁面**：外部開檔會先切換伺服器的使用中分頁，視窗約 0.45 秒後才知道，期間要求的頁面會到錯的分頁找。`pageRenderUrl()` 與 `apiGet("/api/doc/page/…")` 現在一律註明分頁。
+- **測試**：`test_a_slow_opening_is_not_repeated_after_the_tab_was_closed`、`test_opening_several_files_at_once_loads_every_page_from_its_own_tab`、`test_files_from_explorer_start_a_new_list_after_a_merge`、`test_merging_from_explorer_twice_with_a_split_open`、`test_a_new_merge_never_replaces_a_document_in_a_split`，均確認在修正前會失敗。
+- **驗證**：完整測試 266 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.1.0 多組分割與掃描檔修正
 

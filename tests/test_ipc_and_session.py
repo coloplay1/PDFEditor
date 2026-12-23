@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -371,3 +372,39 @@ def test_files_from_explorer_start_a_new_list_after_a_merge(tmp_path):
     queue.add_paths(files[1:2], from_external=True)
     assert not queue.mark_merged(entries)["merged"]
     queue.close()
+
+
+def test_a_slow_opening_is_not_repeated_after_the_tab_was_closed(tmp_path, monkeypatch):
+    """The second process gave up waiting and sent the file again, which brought a closed tab back."""
+    from foldpdf import ipc
+    from foldpdf.ipc import try_forward_with_retry
+
+    source, runtime_dir = _make_pdf(tmp_path / "slow.pdf"), tmp_path / "runtime"
+    state = FoldPDFAppState()
+    server = FoldPDFServer(port=0, app_state=state)
+    calls, opened, send = [], state.open_external_file, ipc.send_to_running_instance
+
+    def slow(path):
+        calls.append(path)
+        result = opened(path)
+        state.open_in_new_tab(_make_pdf(tmp_path / "other.pdf"))
+        state.close_tab(next(tab for tab, item in state.tabs.items() if item.doc_name == "slow.pdf"))
+        time.sleep(0.8)
+        return result
+
+    monkeypatch.setattr(state, "open_external_file", slow)
+    monkeypatch.setattr(ipc, "send_to_running_instance", lambda *a, **k: send(*a, **{**k, "timeout": 0.3}))
+    try:
+        server.start()
+        write_instance_info(server.port, state.token, runtime_dir=runtime_dir)
+        assert try_forward_with_retry("open", [str(source)], runtime_dir=runtime_dir, wait_seconds=5.0)
+        time.sleep(1.0)
+        assert len(calls) == 1
+        assert [item.doc_name for item in state.tabs.values()] == ["other.pdf"]
+        # Opening the file again on purpose is a new hand-over.
+        monkeypatch.setattr(state, "open_external_file", opened)
+        assert try_forward_with_retry("open", [str(source)], runtime_dir=runtime_dir, wait_seconds=5.0)
+        assert "slow.pdf" in [item.doc_name for item in state.tabs.values()]
+    finally:
+        clear_instance_info(runtime_dir=runtime_dir)
+        server.stop()

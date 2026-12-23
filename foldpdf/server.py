@@ -192,6 +192,8 @@ class FoldPDFAppState:
         self.pending_unlocks: dict[str, None] = {}
         self.blank_tab = ""
         self.event_seq: int = 0
+        self._handovers: dict[str, None] = {}
+        self._handovers_lock = threading.Lock()
         self.last_event: dict[str, Any] = {}
         self.last_heartbeat: float = 0.0
         self.shutdown_event = threading.Event()
@@ -578,6 +580,17 @@ class FoldPDFAppState:
                 # Several tools reopen the result as a document before replying.
                 request.enter_context(self.use_download(dl_id))
         return dl_id
+
+    def first_time(self, request_id: Any) -> bool:
+        """False when another process sends the same hand-over again because the answer took too long."""
+        if not request_id:
+            return True
+        with self._handovers_lock:  # Not the app lock, which is held while a file is being opened
+            known = request_id in self._handovers
+            self._handovers[request_id] = None
+            while len(self._handovers) > 500:
+                self._handovers.pop(next(iter(self._handovers)))
+            return not known
 
     def emit_event(self, kind: str, payload: Optional[dict[str, Any]] = None) -> None:
         with self._lock:
@@ -1354,6 +1367,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/ipc/enqueue":
             mode = body.get("mode", "merge")
             paths = [p for p in (body.get("paths") or []) if p]
+            if not self.app_state.first_time(body.get("request_id")):
+                return {"ok": True, "mode": mode, "repeated": True}
             if mode == "activate" or not paths:
                 if self.app_state.on_activate_window:
                     self.app_state.on_activate_window()

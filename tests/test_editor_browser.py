@@ -7338,3 +7338,52 @@ def test_a_new_merge_never_replaces_a_document_in_a_split(tmp_path, shown):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_opening_several_files_at_once_loads_every_page_from_its_own_tab(tmp_path):
+    """The window still showed one document while the next was active already, so its pages were "not found"."""
+    from playwright.sync_api import expect, sync_playwright
+
+    paths = []
+    for index in range(6):
+        paths.append(tmp_path / f"file{index}.pdf")
+        canvas = Canvas(str(paths[-1]), pagesize=(595, 842))
+        for number in range(5):
+            canvas.drawString(60, 700, f"File {index} page {number}")
+            for line in range(200):
+                canvas.line(50, 50 + line * 3, 500, 60 + line * 3)
+            canvas.showPage()
+        canvas.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(paths[0])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1400, "height": 800})
+            failed = []
+            page.on("response", lambda r: failed.append(r.url) if r.status >= 400 and "/api/doc/page/" in r.url else None)
+            page.goto(server.start())
+            expect(page.locator("#splash-overlay")).to_be_hidden()
+            expect(page.locator(".reader-page-item img").first).to_be_visible()
+
+            # The next file is open, and the window has not heard of it yet.
+            server.app_state.open_external_file(str(paths[1]))
+            page.locator("#input-page-jump").fill("5")
+            page.locator("#input-page-jump").press("Enter")
+            page.wait_for_timeout(1200)
+            assert not failed, failed
+            expect(page.locator(".doc-tab.active")).to_contain_text("file0.pdf")
+
+            for path in paths[1:]:
+                state = server.app_state.open_external_file(str(path))
+                server.app_state.emit_event("open", {"path": str(path), "already_open": bool(state.get("already_open"))})
+                page.wait_for_timeout(230)
+            expect(page.locator("#doc-tabs-strip .doc-tab-title")).to_have_count(6)
+            expect(page.locator(".doc-tab.active")).to_contain_text("file5.pdf")
+            page.wait_for_timeout(1500)
+            assert not failed, failed
+            expect(page.locator(".toast.error")).to_have_count(0)
+            browser.close()
+    finally:
+        server.stop()
