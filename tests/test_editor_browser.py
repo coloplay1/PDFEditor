@@ -7074,3 +7074,120 @@ def test_wheel_turns_pages_in_the_batch_preview(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_batch_preview_has_a_scroll_bar_for_all_pages(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    for name, count in (("long", 40), ("single", 1)):
+        c = Canvas(str(tmp_path / f"{name}.pdf"))
+        for i in range(count):
+            c.drawString(60, 700, f"page {i + 1}")
+            c.showPage()
+        c.save()
+    server = FoldPDFServer()
+    server.app_state.batch_manager.add_paths([tmp_path / "long.pdf", tmp_path / "single.pdf"])
+    try:
+        with sync_playwright() as pw:
+            # Headless Chrome hides scroll bars unless told otherwise.
+            browser = pw.chromium.launch(channel="chrome", ignore_default_args=["--hide-scrollbars"])
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            errors, drawn = [], []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("request", lambda r: drawn.append(r.url) if "/api/batch/preview" in r.url and "thumb" not in r.url else None)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            number, sheet = loc("#batch-page"), loc("#batch-sheet")
+            row = lambda name: loc(".batch-file-select", has_text=name)
+            row("long.pdf").click()
+            expect(loc("#batch-total")).to_have_text("/ 40")
+            expect(sheet).to_be_visible()
+            bar = loc("#batch-scroll").bounding_box()
+            assert bar["width"] >= 8
+            share = lambda low, high: page.wait_for_function("""([low, high]) => {
+                const b = document.getElementById('batch-scroll'), at = b.scrollTop / (b.scrollHeight - b.clientHeight);
+                return at >= low && at <= high;
+            }""", arg=[low, high])
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "bar.png")
+
+            # The bar follows buttons and the page number.
+            page.click("#batch-next")
+            share(0.02, 0.03)
+            number.fill("40")
+            number.press("Enter")
+            share(0.999, 1)
+
+            # Dragging it to the middle and back up shows those pages, without drawing every one on the way.
+            expect(sheet).to_be_visible()
+            page.wait_for_timeout(500)
+            drawn.clear()
+            x, end = bar["x"] + bar["width"] / 2, bar["y"] + bar["height"]
+            page.mouse.move(x, end - 22)
+            page.mouse.down()
+            page.mouse.move(x, bar["y"] + bar["height"] / 2, steps=12)
+            page.wait_for_function("Math.abs(document.getElementById('batch-page').value - 20) <= 2")
+            page.mouse.move(x, bar["y"] + 2, steps=12)
+            expect(number).to_have_value("1")
+            page.mouse.up()
+            expect(sheet).to_be_visible()
+            assert len(drawn) < 15, len(drawn)
+            page.wait_for_timeout(700)
+            share(0, 0.001)
+
+            # An enlarged page has one bar as well, and it moves within the page.
+            page.click("#batch-plus")
+            page.click("#batch-plus")
+            loc("#batch-scroll").evaluate("e => { e.scrollTop += 120; }")
+            page.wait_for_function("document.getElementById('batch-viewport').scrollTop > 100")
+            expect(number).to_have_value("1")
+            assert loc("#batch-viewport").evaluate("e => e.offsetWidth - e.clientWidth") <= 1
+
+            # Keys: sideways and down within the page, on to the next one at its lower edge, and back.
+            place = lambda axis: loc("#batch-viewport").evaluate(f"e => e.scroll{axis}")
+            for _ in range(4):
+                page.click("#batch-plus")
+            loc("#batch-viewport").evaluate("e => { e.scrollTop = e.scrollLeft = 0; }")
+            page.keyboard.press("ArrowRight")
+            page.keyboard.press("ArrowRight")
+            assert place("Left") == 160
+            page.keyboard.press("ArrowLeft")
+            assert place("Left") == 80
+            page.keyboard.press("ArrowDown")
+            assert place("Top") == 80
+            expect(number).to_have_value("1")
+            loc("#batch-viewport").evaluate("e => { e.scrollTop = e.scrollHeight; }")
+            page.keyboard.press("ArrowDown")
+            expect(number).to_have_value("2")
+            expect(sheet).to_be_visible()
+            assert place("Top") == 0
+            page.keyboard.press("ArrowUp")
+            expect(number).to_have_value("1")
+            page.wait_for_function("document.getElementById('batch-viewport').scrollTop > 100")
+            page.click("#batch-fit")
+            for key, expected in (("PageDown", 2), ("ArrowDown", 3), ("ArrowUp", 2), ("End", 40), ("PageUp", 39), ("Home", 1), ("ArrowUp", 1)):
+                page.keyboard.press(key)
+                expect(number).to_have_value(str(expected))
+                expect(sheet).to_be_visible()
+            # Also right after a step was ticked. In a field the same keys belong to the field.
+            loc('input[data-batch-pipe="mono"]').check()
+            page.keyboard.press("PageDown")
+            expect(number).to_have_value("2")
+            page.keyboard.press("Home")
+            loc("#batch-suffix").click()
+            page.keyboard.press("ArrowDown")
+            page.keyboard.press("End")
+            expect(number).to_have_value("1")
+
+            # A single page needs none.
+            row("single.pdf").click()
+            expect(loc("#batch-total")).to_have_text("/ 1")
+            expect(sheet).to_be_visible()
+            page.wait_for_function("(e => e.scrollHeight <= e.clientHeight)(document.getElementById('batch-scroll'))")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

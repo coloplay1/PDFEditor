@@ -735,12 +735,15 @@
                     <button class="btn btn-ghost" id="batch-plus" title="放大" aria-label="放大">＋</button>
                   </div>
                 </div>
+                <div class="batch-view">
                 <div id="batch-viewport">
                   <div id="batch-sheet" class="hidden">
                     <img id="batch-page-image" draggable="false" alt="PDF 頁面" />
                     <div id="batch-layers"></div>
                   </div>
                   <div id="batch-message" role="status">載入預覽中…</div>
+                </div>
+                <div id="batch-scroll" tabindex="-1" aria-hidden="true" title="上下拖曳可快速翻頁"><div></div></div>
                 </div>
                 <div class="batch-caption"><strong id="batch-current"></strong><span id="batch-hint" class="muted"></span></div>
               </section>

@@ -29,7 +29,43 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     hint.textContent = "";
   }
 
+  // The bar shows the document as if its pages stood below each other. Dragging it turns to the page at that place.
+  const bar = $("batch-scroll");
+  let barAt = 0, barMoved = 0, dragTimer = 0, tall = 1, wantedTop = null;
+
+  function syncBar() {
+    const seen = viewport.clientHeight;
+    // While a page loads, the next one is expected to be as tall as the last.
+    if (size) tall = Math.max(1, viewport.scrollHeight / Math.max(1, seen));
+    const one = seen * tall, count = item?.page_count || 0;
+    bar.firstElementChild.style.height = Math.round(count ? one * count : 0) + "px";
+    if (performance.now() - barMoved < 400) return;  // It is being dragged and must not jump back.
+    barAt = Math.round((page - 1) * one + (size ? viewport.scrollTop : 0));
+    bar.scrollTop = barAt;
+  }
+
+  bar.addEventListener("scroll", () => {
+    if (!item?.page_count || Math.abs(bar.scrollTop - barAt) < 2) return;
+    barAt = bar.scrollTop;
+    barMoved = performance.now();
+    const seen = viewport.clientHeight, one = seen * tall, inner = one - seen;
+    let target = Math.min(item.page_count, Math.floor(barAt / one) + 1), top = barAt - (target - 1) * one;
+    // Between two pages the nearer one is shown.
+    if (top - inner > seen / 2 && target < item.page_count) [target, top] = [target + 1, 0];
+    top = Math.min(top, inner);
+    if (target === page && size) {
+      viewport.scrollTop = top;
+      return;
+    }
+    wantedTop = top;
+    if (target !== page) go(target, false, 90);
+    clearTimeout(dragTimer);
+    dragTimer = setTimeout(syncBar, 450);
+  }, { passive: true });
+  viewport.addEventListener("scroll", syncBar, { passive: true });
+
   function controls() {
+    syncBar();
     $("batch-page").value = page;
     $("batch-total").textContent = "/ " + (item?.page_count || "—");
     $("batch-prev").disabled = page <= 1;
@@ -158,6 +194,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       hints.push((ops.length === 1 ? "原稿 · " : "加密 · ") + (allow.length ? "允許" + allow.join("、") : "限制列印、複製及修改"));
     }
     hint.textContent = hints.filter(Boolean).join(" ｜ ");
+    syncBar();
   }
 
   function schedule() {
@@ -218,7 +255,9 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       sheet.classList.remove("hidden");
       controls();
       paint();
-      viewport.scrollTo(0, fromBelow ? viewport.scrollHeight : 0);
+      viewport.scrollTo(0, wantedTop ?? (fromBelow ? viewport.scrollHeight : 0));
+      wantedTop = null;
+      syncBar();
     } catch (err) {
       if (controller === request) message.textContent = err.message || "無法載入預覽";
     } finally {
@@ -265,14 +304,21 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     else { controls(); schedule(); }
   }
 
-  function go(n, fromBelow = false) {
+  function go(n, fromBelow = false, wait = 0) {
     if (!item?.page_count) return;
     n = Math.max(1, Math.min(item.page_count, Math.trunc(n) || page));
     $("batch-page").value = n;
     if (n === page) return;
     page = n;
     pages.set(item.id, n);
-    load(fromBelow);
+    if (!wait) {
+      wantedTop = null;
+      return load(fromBelow);
+    }
+    // Pages that are only passed while dragging are not drawn. Their numbers count along.
+    controls();
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => load(), wait);
   }
 
   function magnify(factor) {
@@ -308,6 +354,28 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     turned = now;
     go(page + (down ? 1 : -1), !down);
   }, { passive: false });
+  // Arrow keys move within an enlarged page and turn to the next one at its edge. Other keys always turn pages.
+  document.addEventListener("keydown", ev => {
+    if (state.centerView !== "batch" || !item?.page_count || ev.defaultPrevented || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+    if (ev.target.closest?.("input:not([type=checkbox]), select, textarea, [contenteditable], dialog, [role=menu]") || document.querySelector("dialog[open]")) return;
+    const step = { ArrowUp: -1, ArrowDown: 1, PageUp: -1, PageDown: 1 }[ev.key];
+    const side = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+    if (side) {
+      if (viewport.scrollWidth <= viewport.clientWidth) return;
+      viewport.scrollLeft += side * 80;
+    } else if (ev.key === "Home" || ev.key === "End") go(ev.key === "Home" ? 1 : item.page_count);
+    else if (step) {
+      const room = step > 0 ? viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop : viewport.scrollTop;
+      if (ev.key.startsWith("Arrow") && size && room > 1) {
+        viewport.scrollTop += step * 80;
+        turned = performance.now();
+      } else if (!ev.repeat || performance.now() - turned > 160) {
+        turned = performance.now();
+        go(page + step, step < 0 && ev.key === "ArrowUp");
+      }
+    } else return;
+    ev.preventDefault();
+  });
   $("batch-prev").onclick = () => go(page - 1);
   $("batch-next").onclick = () => go(page + 1);
   $("batch-page").onchange = ev => go(Number(ev.target.value));

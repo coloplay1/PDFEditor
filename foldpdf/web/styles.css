@@ -4258,6 +4258,14 @@ body:has(#stage-batch.active) .right-pane.drawer-open:not(.collapsed) { max-widt
 #batch-viewport {
   display: flex; flex: 1; min-height: 0; overflow: auto; background: var(--canvas); padding: 16px; overscroll-behavior: contain;
 }
+/* One bar for the whole document. It also covers what an enlarged page would need a bar of its own for. */
+.batch-view { display: flex; flex: 1; min-height: 0; }
+.batch-view > #batch-viewport { min-width: 0; }
+#batch-viewport::-webkit-scrollbar { width: 0; height: 14px; }
+#batch-viewport::-webkit-scrollbar-thumb { background: #8c8c8c; border: 3px solid transparent; border-radius: 7px; background-clip: padding-box; }
+#batch-viewport::-webkit-scrollbar-thumb:hover { background-color: #6b6b6b; }
+#batch-scroll { flex: none; overflow-x: hidden; overflow-y: auto; background: var(--canvas); overscroll-behavior: contain; }
+#batch-scroll > div { width: 1px; }
 #batch-sheet { background: white; position: relative; flex: none; margin: auto; box-shadow: var(--shadow-sheet); overflow: hidden; }
 #batch-page-image, #batch-layers { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; }
 #batch-layers { pointer-events: none; }

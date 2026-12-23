@@ -215,10 +215,10 @@ def _specks(gray: np.ndarray, dpi: float, level: str, whole: bool = True) -> tup
     dirt = small & ~dense & np.where(tiny, (apart > 0.12 * mm) & (~above | (level == "strong")), ~beside & ~above)
     dirt |= lone
     dirt &= ~_in_a_row(x, y, reach, small | lone, mm)
-    # A single pale dot is only what JPEG leaves around letters. Nobody sees it.
+    # One or two pale dots are only what JPEG leaves around letters. Nobody sees it.
     visible = np.zeros(total, bool)
     visible[np.unique(labels[_ink(gray, 70)])] = True
-    dirt &= visible | (stats[:, cv2.CC_STAT_AREA] > 1)
+    dirt &= visible | (stats[:, cv2.CC_STAT_AREA] > 2)
     count = int(dirt.sum())
     return (dirt[labels] if count else np.zeros(gray.shape, bool)), count
 
