@@ -7273,7 +7273,14 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             page.click("#btn-merge-run")
             expect(loc("#merge-confirm-modal")).to_be_visible()
             assert len(server.app_state.tabs) == tabs + 2
-            page.click("#btn-merge-modal-preview")
+            # Going on is the main choice, at the end of the row and on Enter. Printing is in the toolbar.
+            assert loc("#merge-confirm-modal button").all_inner_texts() == ["取消此次合併", "調整順序重合併", "另存合併 PDF", "繼續編輯"]
+            expect(loc("#merge-confirm-modal .btn-primary")).to_have_text("繼續編輯")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.wait_for_timeout(2500)
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "done.png", clip={"x": 420, "y": 230, "width": 660, "height": 330})
+            page.keyboard.press("Enter")
+            expect(loc("#merge-confirm-modal")).to_be_hidden()
 
             # A list that was set aside says so when files are added to it, and can be left out.
             send(paths[2:3])

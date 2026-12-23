@@ -3275,7 +3275,7 @@
     $("merge-confirm-subtitle").textContent = `已合併 ${okCount} 個檔案，共 ${totalPages} 頁（${formatBytes(res.size_bytes)}）`;
     $("merge-confirm-summary").innerHTML = `
       <div><strong>檔案名稱：</strong>${escapeHtml(outName)}</div>
-      <div><strong>預覽狀態：</strong>已載入左側縮圖與中央連續捲動預覽；若順序不對可點「調整順序重合併」，或直接另存與列印。</div>
+      <div>尚未存檔。可以先檢查頁面，再從上方工具列儲存或列印。</div>
       ${errItems.length ? `<div style="color:var(--danger);margin-top:4px;">已略過 ${errItems.length} 個異常檔案</div>` : ""}
     `;
     const listEl = $("merge-confirm-items");
@@ -3299,6 +3299,7 @@
       listEl.appendChild(div);
     });
     modal.classList.remove("hidden");
+    $("btn-merge-modal-preview").focus();  // Enter goes on with the document
   }
 
   function closeMergeConfirmModal() {
@@ -7763,10 +7764,6 @@
       openMergePrepModal();
     });
     $("btn-merge-modal-preview").addEventListener("click", closeMergeConfirmModal);
-    $("btn-merge-modal-print").addEventListener("click", () => {
-      closeMergeConfirmModal();
-      printCurrentDocument();
-    });
     $("btn-merge-modal-save").addEventListener("click", () => {
       closeMergeConfirmModal();
       saveCurrentDocument();
