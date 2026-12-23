@@ -571,7 +571,7 @@ class DocumentSession:
             self._commit_history(label, detail)
             return self.get_state()
 
-    def delete_pages(self, uids: Sequence[str]) -> dict[str, Any]:
+    def delete_pages(self, uids: Sequence[str], *, label: str = "刪除頁面", detail: str = "") -> dict[str, Any]:
         with self._lock:
             target = set(uids)
             if not target:
@@ -586,12 +586,12 @@ class DocumentSession:
             self.pages = remaining
             self._sync_bookmarks_to_pages()
             self.dirty = True
-            detail = (
+            detail = detail or (
                 f"第 {page_nums[0]} 頁 · 剩餘 {len(remaining)} 頁"
                 if len(page_nums) == 1
                 else f"刪除 {len(page_nums)} 頁 · 剩餘 {len(remaining)} 頁"
             )
-            self._commit_history("刪除頁面", detail)
+            self._commit_history(label, detail)
             return self.get_state()
 
     def edit_bookmarks(
@@ -757,6 +757,23 @@ class DocumentSession:
                 self._bookmarks_modified = bool(entry.get("bookmarks_modified", False))
             self.dirty = self._layout() != self._clean_layout
             return self.get_state()
+
+    def mark_move(self, move_id: str) -> None:
+        """Pages moved between two documents leave a step in each. The mark says that they belong together."""
+        with self._lock:
+            self._history[self._history_index]["move"] = move_id
+
+    def has_move(self, move_id: str) -> bool:
+        with self._lock:
+            return any(entry.get("move") == move_id for entry in self._history)
+
+    def pending_move(self, redo: bool = False) -> str:
+        """The mark of the step that undo (or redo) would take next."""
+        with self._lock:
+            index = self._history_index + (1 if redo else 0)
+            if index <= 0 or index >= len(self._history):
+                return ""
+            return self._history[index].get("move", "")
 
     def undo(self) -> dict[str, Any]:
         with self._lock:

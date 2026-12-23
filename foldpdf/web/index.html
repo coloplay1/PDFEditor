@@ -430,7 +430,7 @@
         </section>
 
         <!-- Center View 3: Document Preview & Continuous Multi-Page Reader -->
-        <div class="split-org-divider" id="split-org-divider" role="separator" aria-orientation="horizontal" aria-label="調整上下兩份文件的高度" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" tabindex="0" title="上下拖曳調整高度，點兩下恢復各半"><button type="button" class="split-even" id="btn-org-even" title="恢復上下各半" aria-label="恢復上下各半" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg></button></div>
+        <div class="split-org-divider" id="split-org-divider" role="separator" aria-orientation="horizontal" aria-label="調整上下兩份文件的高度" aria-valuemin="20" aria-valuemax="80" aria-valuenow="50" tabindex="0" title="上下拖曳調整高度，點兩下恢復各半"><div class="page-drag-mode" id="page-drag-mode" role="group" aria-label="拖到另一份文件時"><span>拖到另一份文件時</span><button type="button" id="btn-drag-copy" aria-pressed="true" title="原文件保留頁面（拖曳時按住 Ctrl 可暫時改為複製）">複製</button><button type="button" id="btn-drag-move" aria-pressed="false" title="原文件移除頁面（拖曳時按住 Shift 可暫時改為移動）">移動</button></div><button type="button" class="split-even" id="btn-org-even" title="恢復上下各半" aria-label="恢復上下各半" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg></button></div>
         <section class="stage-view" id="stage-reader">
           <div class="reader-split-body" id="reader-split-body">
             <div class="reader-main-col" id="reader-main-col">
@@ -532,15 +532,19 @@
           </div>
           <div id="find-bar" class="hidden" role="search">
             <input id="find-query" class="tool-search-input" type="search" maxlength="256" placeholder="搜尋文件" aria-label="搜尋文件" autocomplete="off" spellcheck="false" />
+            <div class="find-actions">
             <span id="find-count" role="status"></span>
             <button id="find-prev" class="btn btn-ghost btn-icon" title="上一筆 (Shift+Enter)" aria-label="上一筆"><svg class="ico" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
             <button id="find-next" class="btn btn-ghost btn-icon" title="下一筆 (Enter)" aria-label="下一筆"><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
             <button id="find-replace" class="btn btn-secondary btn-xs" aria-expanded="false" aria-controls="replace-panel" title="搜尋與取代 (Ctrl+H)">取代</button>
             <button id="find-close" class="btn btn-ghost btn-icon" title="關閉搜尋 (Esc)" aria-label="關閉搜尋">✕</button>
+            </div>
             <div id="replace-panel" class="hidden">
               <input id="replace-value" class="tool-search-input" type="text" maxlength="512" placeholder="取代為（留空可清除）" aria-label="取代為" autocomplete="off" />
+              <div class="find-actions">
               <button id="replace-one" class="btn btn-primary btn-xs" disabled>取代這筆</button>
               <button id="replace-all" class="btn btn-secondary btn-xs" disabled>全部取代</button>
+              </div>
               <div id="replace-preview"></div>
               <small>僅取代可編輯的水平文字行。原文仍可能被搜尋或複製，機密資料請用「永久塗黑」。</small>
             </div>
@@ -2287,7 +2291,7 @@
         <li>Ctrl+F 搜尋文件，Enter 下一筆，Shift+Enter 上一筆，Esc 關閉。選「選取」拖曳文字後按 Ctrl+C 複製。</li>
         <li>Ctrl+H 開啟搜尋取代，輸入替代文字後核對預覽，再按「取代這筆」或「全部取代」。Ctrl+Z 可復原。</li>
         <li>Ctrl+Tab 切換下一個分頁，Ctrl+Shift+Tab 切換上一個。對分頁按右鍵可關閉其他分頁。</li>
-        <li>從縮圖或「組織頁面」把選取的頁面拖到另一個文件分頁，可依原頁序複製到該文件末端。</li>
+        <li>從縮圖或「組織頁面」把選取的頁面拖到另一個文件分頁，可依原頁序複製到該文件末端。分割檢視時，也能在「組織頁面」直接拖到另一份文件的指定位置。</li>
         <li>按上方的分割按鈕可並排編輯兩份 PDF。先點要操作的一側，工具列、快捷鍵與「檔案」選單就會處理那一側的文件。</li>
         <li>「轉灰階／黑白」可保持文字清晰。淡色文字或細線消失時，把「文字濃度」改為「濃」，或改用灰階。</li>
         <li>批次處理可拖入整個資料夾。完成後按「存到資料夾…」，會保留子資料夾，不必解壓縮。</li>
