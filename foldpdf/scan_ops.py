@@ -448,7 +448,8 @@ def _whitened(picture: Image.Image, dpi: float) -> Optional[Image.Image]:
     light = np.dstack([cv2.dilate(small[..., i], np.ones((size, size), np.uint8)) for i in range(small.shape[2])])
     steps = light / paper
     like = (steps.min(axis=2) > 0.6) & (np.ptp(steps, axis=2) < 0.12)
-    if paper.min() >= 246 and float((steps.min(axis=2)[like] < 0.96).mean()) < 0.05:
+    # A light gray looks white alone, and gray beside a page that was turned white.
+    if paper.min() >= 250 and float((steps.min(axis=2)[like] < 0.96).mean()) < 0.05:
         return None  # White already, without shadows
 
     def around(mask: np.ndarray, reach: float) -> np.ndarray:

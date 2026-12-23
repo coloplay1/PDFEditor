@@ -76,12 +76,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **重複開啟**：多開時檔案總管每個檔案各啟動一次程式並轉交給主視窗。原本只等 1 秒，逾時便在 20 秒內持續重送，主視窗每次都再開一次。現在 `try_forward_with_retry()` 每次轉交帶 `request_id`，`FoldPDFAppState.first_time()` 只處理一次，等待時間改為 5 秒。
 - **找不到頁面**：外部開檔會先切換伺服器的使用中分頁，視窗約 0.45 秒後才知道，期間要求的頁面會到錯的分頁找。`pageRenderUrl()` 與 `apiGet("/api/doc/page/…")` 現在一律註明分頁。
 - **掃描檔修正不再自行還原**：使用者多次回報切換分頁或編輯另一側後恢復原狀。原因是工具面板一收起就清除勾選。現在勾選依分頁存在主視窗的 `scanChoices`（分割的兩個視窗共用），`active()` 在有未套用的修正時也成立，與面板是否開啟無關。`settleScan()`／`scanFix.run()` 會在儲存、列印、匯出、進入組織頁面、開始編輯（`modeStarting`）及 `needsDocument` 的請求前先套用，避免編輯位置與畫面不符。v1.1.0 段落中「關閉工具會清除勾選」已不適用。測試為 `test_scan_choices_stay_with_a_split_while_another_tab_is_shown`、`test_editing_one_split_side_does_not_take_back_the_scan_correction_of_the_other`。尚未處理：在閱讀模式從左側縮圖把頁面拖到其他文件時，複製的是套用前的頁面。
+- **淺灰紙張**：使用者回報同一份文件有的頁面變白、有的仍偏灰。`_whitened()` 的略過門檻由 246 改為 250。變白程度固定，不提供調整。測試為 `test_nearly_white_paper_turns_white_too`。
 - **複製畫好的物件**：使用者要求像小畫家一樣以快捷鍵與 `Ctrl` 拖曳複製。原本線條與圖形畫完無法選取，現在選取模式下由 `.shape-hit` 接收點選、`.shape-frame` 顯示外框，`dragObject()` 移動，`leaveCopy()` 在 `Ctrl` 拖曳時留下一份。拿著畫筆工具時由 `objectUnderCtrl()` 以幾何距離判斷。`objectAction(ev)` 處理按鍵，`clipboard()` 存在主視窗供分割兩側共用，未使用系統剪貼簿。筆畫的 `points` 與復原紀錄共用，移動時必須換成新陣列。線條與圖形尚不能調整大小。測試為 `test_drawn_objects_are_copied_moved_and_deleted_like_in_a_drawing_program`。
 - **組織頁面快捷鍵**：使用者要求。`organizeAction(ev)` 判斷按鍵並回傳動作，全選、旋轉、刪除直接觸發既有按鈕，因此按鈕停用時按鍵也無效。`selectRange()` 處理 Shift，`shiftSelected()` 以 `reorderPagesByDrop()` 移動並依序執行。分割時由 `forwardKeyToRightPane()` 轉給使用中的一側。測試為 `test_organize_view_works_from_the_keyboard`。
 - **切換按鈕**：掃描檔修正的角度與強度由系統選單改為 `.segmented`（單選按鈕），`scan_fix.js` 在群組元素上定義 `value`，讀寫方式與選單相同。其他工具的系統選單尚未調整。
 - **合併完成視窗**：依使用者建議移除「直接列印」，主要按鈕改為「繼續編輯」並與「另存合併 PDF」交換位置，開啟時焦點在主要按鈕。
 - **測試**：`test_a_slow_opening_is_not_repeated_after_the_tab_was_closed`、`test_opening_several_files_at_once_loads_every_page_from_its_own_tab`、`test_files_from_explorer_start_a_new_list_after_a_merge`、`test_merging_from_explorer_twice_with_a_split_open`、`test_a_new_merge_never_replaces_a_document_in_a_split`，均確認在修正前會失敗。
-- **驗證**：完整測試 270 項，Linux 與 Windows 建置各執行一次。
+- **驗證**：完整測試 271 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.1.0 多組分割與掃描檔修正
 

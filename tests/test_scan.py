@@ -311,6 +311,15 @@ def test_paper_turns_white_and_ink_keeps_its_color(kind):
     assert gray.mode == "L" and np.asarray(gray)[60:130, 100:1600].mean() >= 252
 
 
+def test_nearly_white_paper_turns_white_too():
+    """It counted as white already, and looked gray beside the pages that were turned white."""
+    paper = (np.asarray(scan(0, paper=250).convert("RGB")) * [0.996, 0.996, 0.988]).astype(np.uint8)
+    assert paper[60:130, 100:1600].reshape(-1, 3).mean(axis=0).min() < 248
+    result = np.asarray(_whitened(Image.fromarray(paper), 200))
+    assert result[60:130, 100:1600].reshape(-1, 3).mean(axis=0).min() >= 252
+    assert np.percentile(result[180:850, 170:900], 1) < 60
+
+
 def test_photos_and_white_paper_are_left_alone(tmp_path):
     colors = np.random.default_rng(3).random((30, 40, 3)) * 255
     photo = Image.fromarray(colors.astype(np.uint8)).resize((1600, 1200), Image.Resampling.BICUBIC)
@@ -443,7 +452,7 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
             loc("#scan-edges").check()
             expect(status).to_contain_text("第 2 頁：歪了 1.4°，沒有黑邊，清除")
             loc("#scan-white").check()
-            expect(status).to_contain_text("沒有黑邊，紙張不需要變白，清除")
+            expect(status).to_contain_text("沒有黑邊，紙張變白，清除")
             loc("#scan-edges").uncheck()
             loc("#scan-white").uncheck()
 
@@ -544,7 +553,7 @@ def test_batch_step_works_like_the_tool_for_one_document(tmp_path):
             loc(".batch-file-select", has_text="photo.png").click()
             box("edges").check()
             box("white").check()
-            expect(status).to_contain_text("第 1 頁：歪了 2.0°，清除黑邊，紙張不需要變白，清除")
+            expect(status).to_contain_text("第 1 頁：歪了 2.0°，清除黑邊，紙張變白，清除")
             expect(summary).to_have_text("轉正 · 去黑邊 · 變白 · 去黑點")
             if os.environ.get("FOLDPDF_SHOT"):
                 page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "same.png")
