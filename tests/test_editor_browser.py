@@ -7553,3 +7553,133 @@ def test_organize_view_works_from_the_keyboard(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_drawn_objects_are_copied_moved_and_deleted_like_in_a_drawing_program(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name, size in (("left", (500, 700)), ("right", (1000, 1400))):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=size)
+        for number in range(2):
+            canvas.drawString(60, 60, f"{name} {number + 1}")
+            canvas.showPage()
+        canvas.save()
+        server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 900})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            page.wait_for_timeout(500)
+            items = lambda: page.evaluate("FoldPDFEditor.annotationPayload()")
+            layer = loc(".page-overlay-layer").first
+
+            def at(x, y):  # The page moves down while a drawing tool shows its settings
+                box = layer.bounding_box()
+                return box["x"] + x * box["width"], box["y"] + y * box["width"]
+
+            def drag(start, end, ctrl=False):
+                page.mouse.move(*at(*start))
+                if ctrl:
+                    page.keyboard.down("Control")
+                page.mouse.down()
+                page.mouse.move(*at((start[0] + end[0]) / 2, (start[1] + end[1]) / 2))
+                page.mouse.move(*at(*end))
+                page.mouse.up()
+                if ctrl:
+                    page.keyboard.up("Control")
+
+            left_of = lambda item: min(p[0] for p in item["points"]) if item.get("points") else item["nx"]
+            tool = lambda name: loc(f'#edit-rail [data-canvas-tool="{name}"]').click()
+
+            # With the tool still in hand: Ctrl pulls a copy out of the line, otherwise a new line is drawn.
+            tool("line")
+            drag((0.1, 0.1), (0.4, 0.1))
+            assert len(items()) == 1
+            drag((0.25, 0.1), (0.25, 0.2), ctrl=True)
+            first, second = items()
+            ys = sorted(item["points"][0][1] for item in (first, second))
+            assert abs(ys[1] - ys[0] - 0.1 * 500 / 700) < 0.01
+            assert all(abs(item["points"][1][0] - item["points"][0][0] - 0.3) < 0.01 for item in (first, second))
+            assert first["color"] == second["color"] and first["stroke_width"] == second["stroke_width"]
+            drag((0.6, 0.1), (0.9, 0.1))
+            assert len(items()) == 3
+            key("Control+z")
+            key("Control+z")
+            assert len(items()) == 1
+            key("Control+y")
+            assert len(items()) == 2
+
+            # Right after drawing, copy and paste. The copy lies beside its original and can be moved at once.
+            tool("highlight")
+            drag((0.1, 0.4), (0.3, 0.45))
+            key("Control+c")
+            expect(loc(".toast", has_text="已複製「螢光筆」").first).to_be_visible()
+            key("Control+v")
+            key("Control+v")
+            marks = [item for item in items() if item["type"] == "highlight"]
+            assert len(marks) == 3 and marks[0]["nx"] < marks[1]["nx"] < marks[2]["nx"]
+            assert page.evaluate("FoldPDFEditor.getMode()") == ""
+            expect(loc(".shape-frame")).to_have_count(1)
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "objects.png")
+            before = marks[2]["nx"]
+            for _ in range(3):
+                key("ArrowRight")
+            assert abs([i for i in items() if i["type"] == "highlight"][2]["nx"] - before - 3 / 500) < 1e-6
+            key("Control+z")
+            assert abs([i for i in items() if i["type"] == "highlight"][2]["nx"] - before) < 1e-6
+
+            # In selection mode a click takes a thin line, a drag moves it, and Ctrl pulls out a copy.
+            count = len(items())
+            drag((0.2, 0.1), (0.3, 0.13))
+            assert len(items()) == count
+            assert any(abs(left_of(item) - 0.2) < 0.01 for item in items() if item["type"] == "ink")
+            drag((0.25, 0.13), (0.25, 0.3), ctrl=True)
+            assert len(items()) == count + 1
+            key("Delete")
+            assert len(items()) == count
+            page.mouse.click(*at(0.7, 0.7))
+            expect(loc(".shape-frame")).to_have_count(0)
+            key("Delete")
+            assert len(items()) == count
+
+            # Cut, and paste on the next page.
+            page.mouse.click(*at(0.3, 0.13))
+            expect(loc(".shape-frame")).to_have_count(1)
+            key("Control+x")
+            assert len(items()) == count - 1
+            loc("#input-page-jump").fill("2")
+            loc("#input-page-jump").press("Enter")
+            page.wait_for_timeout(900)
+            page.evaluate("document.activeElement.blur()")
+            key("Control+v")
+            assert [item["page_index"] for item in items()].count(1) == 1
+
+            # In a split it goes to the other document, at the same size on paper.
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            page.wait_for_timeout(500)
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            key("Control+v")
+            page.wait_for_timeout(400)
+            pasted = page.frame(url=re.compile("split=1")).evaluate("FoldPDFEditor.annotationPayload()")
+            assert len(pasted) == 1 and pasted[0]["type"] == "ink"
+            assert abs(pasted[0]["points"][1][0] - pasted[0]["points"][0][0] - 0.15) < 0.01
+            key("Delete")
+            page.wait_for_timeout(200)
+            assert not page.frame(url=re.compile("split=1")).evaluate("FoldPDFEditor.annotationPayload()")
+            assert len(items()) == count
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

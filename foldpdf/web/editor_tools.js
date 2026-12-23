@@ -1924,13 +1924,46 @@
       } else if (d.type === "ink" && d.points && d.points.length >= 2) {
         strokeElement(svg, d, pageInfo);
       } else return;
+      const shape = svg.lastElementChild;
+      if (!ed.mode) {
+        // Thin lines are hard to hit, so what takes the click is wider than what is drawn.
+        const hit = shape.cloneNode();
+        const scale = (layer.clientWidth || pageInfo.width) / pageInfo.width;
+        hit.setAttribute("class", "shape-hit");
+        hit.setAttribute("stroke", "transparent");
+        hit.setAttribute("stroke-width", Math.max(d.stroke_width || 1, 12 / scale));
+        hit.removeAttribute("stroke-dasharray");
+        if (d.type === "highlight") hit.setAttribute("fill", "transparent");
+        hit.style.pointerEvents = d.type === "highlight" ? "all" : "stroke";
+        hit.addEventListener("mousedown", (ev) => dragObject(ev, d, uid));
+        svg.appendChild(hit);
+      }
       if (ed.mode === "eraser") {
-        const shape = svg.lastElementChild;
         shape.style.pointerEvents = d.type === "highlight" ? "fill" : "stroke";
         shape.addEventListener("click", () => removeDraftById(d.id));
       }
     });
     layer.appendChild(svg);
+    const chosen = pageDrafts.find((d) => d.id === ed.selectedId && ["highlight", "rect", "ellipse", "ink"].includes(d.type));
+    // Not after every stroke of the pen, where a frame would only be in the way.
+    if (chosen && !["ink", "eraser"].includes(ed.mode)) {
+      const frame = document.createElement("div"), b = objectBounds(chosen);
+      frame.className = "shape-frame";
+      Object.assign(frame.style, { left: `${b.nx * 100}%`, top: `${b.ny * 100}%`, width: `${b.nw * 100}%`, height: `${b.nh * 100}%` });
+      if (!ed.mode) {
+        frame.classList.add("can-move");
+        frame.addEventListener("mousedown", (ev) => dragObject(ev, chosen, uid));
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "draft-del-btn";
+        del.title = "刪除此項目（Delete）";
+        del.textContent = "✕";
+        del.addEventListener("mousedown", (ev) => ev.stopPropagation());
+        del.addEventListener("click", () => removeDraftById(chosen.id));
+        frame.appendChild(del);
+      }
+      layer.appendChild(frame);
+    }
 
     // 4. Draggable / Resizable box items (textbox, note, stamp, signature, image, text_edit)
     const boxKinds = new Set(["textbox", "note", "stamp", "signature", "image", "text_edit"]);
@@ -2093,7 +2126,8 @@
         const dx = (mv.clientX - startX) / Math.max(1, rect.width);
         const dy = (mv.clientY - startY) / Math.max(1, rect.height);
         if (!moved && (dx || dy)) {
-          checkpoint("移動物件");
+          if ((ev.ctrlKey || ev.metaKey) && !isRedact) layer.insertBefore(createDraggableBoxElement(leaveCopy(item), false, scaleFactor, layer, uid), el);
+          else checkpoint("移動物件");
           moved = true;
           updateFloatingBar();
         }
@@ -2153,6 +2187,193 @@
     }
 
     return el;
+  }
+
+  // --- Objects on the page: select, move, copy and paste, as in a drawing program ---
+  // Both windows of a split share what was copied, so it can go from one document to the other.
+  function clipboard() {
+    const owner = window.parent?.__foldpdfSplitHost ? window.parent : window;
+    return (owner.__foldpdfObjectClip ||= { item: null });
+  }
+
+  const objectName = (item) => item.summaryLabel || TYPE_LABELS[item.type] || "物件";
+  const selectedObject = () => ed.drafts.find((d) => d.id === ed.selectedId && !d.sourceBlockKey);
+
+  function objectBounds(item) {
+    if (!item.points) return { nx: item.nx, ny: item.ny, nw: item.nw, nh: item.nh };
+    const xs = item.points.map((p) => p[0]), ys = item.points.map((p) => p[1]);
+    const nx = Math.min(...xs), ny = Math.min(...ys);
+    return { nx, ny, nw: Math.max(...xs) - nx, nh: Math.max(...ys) - ny };
+  }
+
+  // Moved by a share of the page and kept on it. Points are replaced, since the undo steps share them.
+  function shiftedObject(item, dx, dy) {
+    const b = objectBounds(item);
+    const x = Math.max(-b.nx, Math.min(Math.max(0, 1 - b.nx - b.nw), dx));
+    const y = Math.max(-b.ny, Math.min(Math.max(0, 1 - b.ny - b.nh), dy));
+    return item.points ? { points: item.points.map(([px, py]) => [px + x, py + y]) } : { nx: item.nx + x, ny: item.ny + y };
+  }
+
+  function selectObject(id) {
+    ed.selectedId = id;
+    ed.selectedBlocks.clear();
+    if (id) {
+      window.getSelection()?.removeAllRanges();  // Ctrl+C is for the object now
+      if (document.activeElement?.matches?.("input, select, button")) document.activeElement.blur();
+    }
+    syncSelectionStyle();
+    updateFloatingBar();
+    refreshAllPageOverlays();
+  }
+
+  function dragObject(ev, item, uid) {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (ed.selectedId !== item.id) selectObject(item.id);
+    const box = ed.pageElements.get(uid).layer.getBoundingClientRect();
+    const origin = { ...item };
+    let moved = false;
+    const onMove = (mv) => {
+      const dx = mv.clientX - ev.clientX, dy = mv.clientY - ev.clientY;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      if (!moved) {
+        if (ev.ctrlKey || ev.metaKey) leaveCopy(item);
+        else checkpoint("移動物件");
+        moved = true;
+        updateFloatingBar();
+      }
+      Object.assign(item, shiftedObject(origin, dx / Math.max(1, box.width), dy / Math.max(1, box.height)));
+      renderOverlayForPage(uid);
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  const DRAWING_MODES = ["highlight", "underline", "rect", "ink", "line", "arrow", "ellipse"];
+
+  // With a drawing tool in hand Ctrl reaches the objects below it, so a line just drawn can be pulled out again.
+  function objectUnderCtrl(ev, uid) {
+    if (!(ev.ctrlKey || ev.metaKey) || !DRAWING_MODES.includes(ed.mode)) return null;
+    const { layer, pageIndex, pageInfo: page } = ed.pageElements.get(uid) || {};
+    if (!layer) return null;
+    const box = layer.getBoundingClientRect(), scale = box.width / page.width;
+    const x = (ev.clientX - box.left) / scale, y = (ev.clientY - box.top) / scale, near = 8 / scale;
+    const distance = ([ax, ay], [bx, by]) => {
+      const dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
+      const t = length ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0;
+      return Math.hypot(x - ax - t * dx, y - ay - t * dy);
+    };
+    const hit = (item) => {
+      if (item.points && item.id !== ed.selectedId) {
+        const points = item.points.map(([px, py]) => [px * page.width, py * page.height]);
+        return points.some((p, i) => i && distance(points[i - 1], p) <= Math.max(near, item.stroke_width / 2));
+      }
+      const b = objectBounds(item);
+      return x >= b.nx * page.width - near && x <= (b.nx + b.nw) * page.width + near &&
+        y >= b.ny * page.height - near && y <= (b.ny + b.nh) * page.height + near;
+    };
+    const here = ed.drafts.filter((d) => d.page_index === pageIndex && DRAWING_MODES.includes(d.type));
+    return here.find((d) => d.id === ed.selectedId && hit(d)) || here.reverse().find(hit) || null;
+  }
+
+  function bindObjectCopy(layer, uid) {
+    // The brush starts on pointerdown, the frames on mousedown.
+    layer.addEventListener("pointerdown", (ev) => { if (ev.button === 0 && objectUnderCtrl(ev, uid)) ev.stopImmediatePropagation(); }, true);
+    layer.addEventListener("mousedown", (ev) => {
+      const item = objectUnderCtrl(ev, uid);
+      if (item) dragObject(ev, item, uid);
+    }, true);
+    layer.addEventListener("pointermove", (ev) => {
+      layer.classList.toggle("copying", (ev.ctrlKey || ev.metaKey) && (ed.mode ? Boolean(objectUnderCtrl(ev, uid)) : true));
+    });
+  }
+
+  // Dragging with Ctrl takes a copy along: one stays where the object was.
+  function leaveCopy(item) {
+    checkpoint("複製" + objectName(item), "第 " + (item.page_index + 1) + " 頁");
+    const copy = { ...item, id: uidShort() };
+    ed.drafts.splice(ed.drafts.indexOf(item), 0, copy);
+    return copy;
+  }
+
+  function copyObject(item, cut = false) {
+    const uid = host.getCurrentUid(), entry = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index);
+    const { width, height } = (entry || ed.pageElements.get(uid)).pageInfo;
+    const { id, page_index, ...rest } = item;
+    // By page, how often it was pasted there. A copy goes beside its original, not on top of it.
+    const pasted = cut ? {} : { [activeTab + ":" + page_index]: 1 };
+    Object.assign(clipboard(), { item: rest, width, height, pasted });
+    if (cut) {
+      checkpoint("剪下" + objectName(item), "第 " + (page_index + 1) + " 頁");
+      ed.drafts = ed.drafts.filter((d) => d !== item);
+      selectObject(null);
+    }
+    host.toast(`已${cut ? "剪下" : "複製"}「${objectName(item)}」，按 Ctrl+V 貼上。`);
+  }
+
+  async function pasteObject() {
+    const { item, width, height, pasted } = clipboard();
+    if (!item || (host.settle && !await host.settle())) return;
+    const entry = getActivePageEntry();
+    if (!entry) return;
+    const { pageInfo: page, pageIndex } = entry;
+    if (ed.mode) setMode(null);  // What was pasted can be put in its place right away
+    // The same size on paper, whatever the size of the other page
+    const sx = width / page.width, sy = height / page.height, b = objectBounds(item);
+    const copy = { ...item, id: uidShort(), page_index: pageIndex };
+    if (item.points) copy.points = item.points.map(([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy]);
+    else Object.assign(copy, { nw: Math.min(1, item.nw * sx), nh: Math.min(1, item.nh * sy) });
+    const key = activeTab + ":" + pageIndex, times = pasted[key] || 0, step = 14 * times;
+    pasted[key] = times + 1;
+    const before = objectBounds(copy);
+    Object.assign(copy, shiftedObject(copy, step / page.width, step / page.height));
+    const after = objectBounds(copy);
+    if (times && Math.abs(after.nx - before.nx) < 0.004 && Math.abs(after.ny - before.ny) < 0.004) {
+      Object.assign(copy, shiftedObject(copy, -step / page.width, -step / page.height));  // In the corner there is only the way back
+    }
+    checkpoint("貼上" + objectName(item), "第 " + (pageIndex + 1) + " 頁");
+    ed.drafts.push(copy);
+    selectObject(copy.id);
+  }
+
+  let nudged = { id: "", at: 0 };
+  function nudgeObject(item, x, y) {
+    const entry = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index);
+    if (!entry) return;
+    // Several presses in a row are one step to undo.
+    if (nudged.id !== item.id || Date.now() - nudged.at > 900) checkpoint("移動物件");
+    nudged = { id: item.id, at: Date.now() };
+    Object.assign(item, shiftedObject(item, x / entry.pageInfo.width, y / entry.pageInfo.height));
+    updateFloatingBar();
+    renderOverlayForPage(entry.pageInfo.uid);
+  }
+
+  // The keys for the selected object. Null when the key is for something else.
+  function objectAction(ev, el = ev.target) {
+    if (ev.isComposing || ev.altKey || inlineEdit || inlineBoxEdit || !hasDoc() || !$("stage-reader").classList.contains("active")) return null;
+    if (el.isContentEditable || ["TEXTAREA", "SELECT"].includes(el.tagName) || el.closest?.("dialog, [role=menu]") ||
+        (el.tagName === "INPUT" && !["color", "range", "checkbox", "radio"].includes(el.type))) return null;
+    const key = ev.key.toLowerCase(), item = selectedObject();
+    const once = (action) => () => { if (!ev.repeat) action(); };
+    if (ev.ctrlKey || ev.metaKey) {
+      if (ev.shiftKey) return null;
+      if (key === "v") return clipboard().item ? once(pasteObject) : null;
+      if (!item || !(window.getSelection()?.isCollapsed ?? true)) return null;
+      return key === "c" ? once(() => copyObject(item)) : key === "x" ? once(() => copyObject(item, true)) : null;
+    }
+    const redaction = ed.redactions.find((d) => d.id === ed.selectedId);
+    if (ev.key === "Delete" && !ev.shiftKey) return item ? once(() => removeDraftById(item.id)) : redaction ? once(() => removeRedactionById(redaction.id)) : null;
+    if (!item) return null;
+    if (ev.key === "Escape") return () => selectObject(null);
+    const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+    if (!way || el.type === "range") return null;
+    const step = ev.shiftKey ? 10 : 1;
+    return () => nudgeObject(item, way[0] * step, way[1] * step);
   }
 
   function rectsOverlap(a, b) {
@@ -2247,6 +2468,7 @@
           if (mode === "ink" || item.points[1].some((v, i) => v !== start[i])) {
             checkpoint(item.summaryLabel, "第 " + (entry.pageIndex + 1) + " 頁");
             ed.drafts.push(item);
+            ed.selectedId = item.id;  // So that Ctrl+C right after drawing copies it
           }
           updateFloatingBar();
         }
@@ -2261,6 +2483,7 @@
   }
 
   function bindLayerPointerEvents(layer, uid) {
+    bindObjectCopy(layer, uid);
     bindBrush(layer, uid);
     layer.addEventListener("mousedown", (ev) => {
       if (ev.button !== 0 || !ed.mode) return;
@@ -2531,8 +2754,9 @@
             });
           } else {
             checkpoint(TYPE_LABELS[ed.mode], "第 " + (pageIndex + 1) + " 頁");
+            ed.selectedId = uidShort();
             ed.drafts.push({
-              id: uidShort(),
+              id: ed.selectedId,
               type: ed.mode,
               page_index: pageIndex,
               nx,
@@ -3006,6 +3230,11 @@
             setTimeout(() => { suppressNextTextboxDraw = false; }, 0);
           }
         }
+      } else if (!inlineBoxEdit && !ed.mode && selectedObject() && selectedObject().type !== "textbox" &&
+          ev.target.closest("#reader-scroll") && !ev.target.closest(".overlay-draft-item, .shape-frame, .shape-hit")) {
+        ed.selectedId = null;
+        document.querySelectorAll(".overlay-draft-item.selected").forEach(node => node.classList.remove("selected"));
+        document.querySelectorAll(".shape-frame").forEach(node => node.remove());
       } else if (!inlineBoxEdit && ed.selectedId && !ev.target.closest(".overlay-draft-item, #word-format-bar, #font-preview-menu")) {
         const sel = ed.drafts.find(d => d.id === ed.selectedId);
         if (sel?.type === "textbox" && ev.target.closest(".reader-page-card, .page-overlay-layer, #reader-scroll")) {
@@ -3339,6 +3568,7 @@
       loadFontCatalog(false);
     },
     getCssFontFamily, editedLines, replaceLines, setHistoryLimit,
+    objectAction,
     activateTab, recoverySnapshot, exportTabDraft, importTabDraft, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,

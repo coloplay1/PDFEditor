@@ -2061,6 +2061,13 @@ html, body {
   pointer-events: none;
 }
 
+/* Lines and shapes: what takes the click, and the frame around the chosen one */
+.shape-hit { cursor: move; }
+.shape-frame { position: absolute; box-sizing: content-box; margin: -5px; padding: 5px; border: 1.5px dashed var(--brand-primary); pointer-events: none; }
+.shape-frame.can-move { pointer-events: auto; cursor: move; }
+.shape-frame .draft-del-btn { opacity: 1; }
+.page-overlay-layer.copying, .copying :is(.shape-hit, .shape-frame, .overlay-draft-item) { cursor: copy; }
+
 .draft-del-btn {
   position: absolute;
   top: -10px;

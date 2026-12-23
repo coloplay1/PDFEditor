@@ -4589,7 +4589,8 @@
     const edit = ctrl && (["z", "y"].includes(key) || (key === "a" && !ev.shiftKey));
     const move = !ctrl && !ev.shiftKey && ["ArrowLeft", "ArrowRight", "PageUp", "PageDown"].includes(ev.key) &&
       !el.closest?.("#right-pane, [role=menu], .zoom-control");
-    if (!find && (typing || !(edit || move || organizing))) return;
+    const object = !typing && el.type !== "range" && getSplitChild()?.wantsObjectKey?.(copyKeyEvent(ev));
+    if (!find && (typing || !(edit || move || organizing || object))) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
     const child = state.splitTabId && $("split-pane-frame").contentWindow;
@@ -7937,7 +7938,8 @@
       }
       if (reader.handleKey(ev) || files.handleKey(ev)) return;
       // An open menu closes first.
-      const action = $("pdf-context-menu").classList.contains("hidden") && organizeAction(ev);
+      const action = $("pdf-context-menu").classList.contains("hidden") &&
+        (organizeAction(ev) || (!isRightPaneActive() && Editor?.objectAction(ev)));
       if (action) {
         ev.preventDefault();
         action();
@@ -8006,6 +8008,7 @@
       hasSplitDocument: () => Boolean(!IS_SPLIT_PANE && state.splitOpen && state.splitTabId),
       // Both panes share one active tool, including a prepared stamp, signature or picture.
       // What is written or drawn has to land where the page shows it.
+      settle: () => settleScan(),
       modeStarting: () => { if (scanFix?.unapplied()) scanFix.run(); },
       onModeChanged: (mode, placement) => {
         if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildMode?.(splitPinnedTabId, mode || "", placement);
@@ -8089,6 +8092,7 @@
         Editor?.mirrorMode?.(mode || "", placement);
       },
       syncScanPreview: () => scanFix?.sync(),
+      wantsObjectKey: (key) => Boolean(Editor?.objectAction({ ...key, target: document.body })),
       showTools(name, width, render) {
         document.body.classList.toggle("has-pane-tools", Boolean(name));
         showDrawer(name, { render });
