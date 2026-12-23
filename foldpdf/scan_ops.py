@@ -83,10 +83,10 @@ def _ink(gray: np.ndarray, contrast: int = 45) -> np.ndarray:
     return cv2.subtract(paper, gray) > contrast
 
 
-def _direction(along: np.ndarray, across: np.ndarray) -> tuple[float, float]:
-    """The slope at which the points fall into the sharpest rows, and how clearly they do."""
+def _direction(along: np.ndarray, across: np.ndarray) -> tuple[float, float, int]:
+    """The slope at which the points fall into the sharpest rows, how clearly they do, and how many rows are long."""
     if along.size < 400:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0
     # Whole pixels line up perfectly at 0 degrees, which would hide a small tilt. Spread them over their square.
     spread = np.random.default_rng(1)
     along = along + spread.random(along.size) - 0.5
@@ -96,14 +96,16 @@ def _direction(along: np.ndarray, across: np.ndarray) -> tuple[float, float]:
         along, across = along[pick], across[pick]
     thin = max(1, along.size // 60000)
 
-    def score(degrees: float, blur: float = 1.0, every: int = 1) -> float:
+    def rows_at(degrees: float, blur: float = 1.0, every: int = 1) -> np.ndarray:
         rows = (across[::every] - along[::every] * math.tan(math.radians(degrees))) / blur + MEASURE_SIDE
         low = np.floor(rows)
         part = rows - low
         low = low.astype(np.int64)
         size = MEASURE_SIDE * 3
-        filled = np.bincount(low, 1 - part, minlength=size) + np.bincount(low + 1, part, minlength=size)
-        return float((np.diff(filled) ** 2).sum())
+        return np.bincount(low, 1 - part, minlength=size) + np.bincount(low + 1, part, minlength=size)
+
+    def score(*args: Any) -> float:
+        return float((np.diff(rows_at(*args)) ** 2).sum())
 
     # Wide steps look at blurred rows, or the narrow peak could fall between two of them.
     best = 0.0
@@ -114,8 +116,11 @@ def _direction(along: np.ndarray, across: np.ndarray) -> tuple[float, float]:
     fine = max(values)
     base = np.median([score(a) for a in (best - 3, best - 2.2, best + 2.2, best + 3)])
     if abs(best) > AUTO_RANGE - 0.3:
-        return 0.0, 0.0
-    return best, float(fine / max(base, 1.0))
+        return 0.0, 0.0, 0
+    strong = rows_at(best)
+    at = np.flatnonzero(strong + np.roll(strong, 1) > 0.5 * max(strong.max(), 1))
+    long_rows = int((np.diff(at) > MEASURE_SIDE // 60).sum()) + 1
+    return best, float(fine / max(base, 1.0)), long_rows
 
 
 def measure_tilt(gray: Image.Image) -> Tilt:
@@ -128,22 +133,28 @@ def measure_tilt(gray: Image.Image) -> Tilt:
     data = np.asarray(gray.convert("L"))
     ink = _ink(data)
     edge = max(8, min(data.shape) // 60)
-    # The shadow at the rim of the glass runs along the page, not along the text.
-    ink[:edge] = ink[-edge:] = False
-    ink[:, :edge] = ink[:, -edge:] = False
+    # The black edge around the paper runs along the glass, not along the text.
+    _total, labels = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
+    rim = np.zeros(ink.shape, bool)
+    rim[:edge] = rim[-edge:] = rim[:, :edge] = rim[:, -edge:] = True
+    at_rim = np.zeros(_total, bool)
+    at_rim[np.unique(labels[rim])] = True
+    at_rim[0] = False
+    ink &= ~at_rim[labels] & ~rim
     # Pictures and solid bars say little and have ragged edges.
     solid = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN, np.ones((25, 25), np.uint8))
     ink &= ~cv2.dilate(solid, np.ones((31, 31), np.uint8)).astype(bool)
 
     height, width = data.shape
     y, x = np.nonzero(ink[:-1] & ~ink[1:])  # Lower edges: baselines and horizontal rules
-    flat, flat_sure = _direction(x - width / 2, y.astype(float))
+    flat, flat_sure, _rows = _direction(x - width / 2, y.astype(float))
     y, x = np.nonzero(ink[:, :-1] & ~ink[:, 1:])  # Right edges: vertical rules, or lines of turned text
-    upright, upright_sure = _direction(y - height / 2, x.astype(float))
+    upright, upright_sure, rules = _direction(y - height / 2, x.astype(float))
     upright = -upright  # Turning a page clockwise moves the lower end of a vertical rule to the left.
     if flat_sure < 1.5 and upright_sure < 1.5:
         return Tilt()
-    if min(flat_sure, upright_sure) >= 2.2 and abs(upright - flat) <= MAX_LEAN:
+    # One long line, such as a fold, does not make a table.
+    if min(flat_sure, upright_sure) >= 2.2 and rules >= 3 and abs(upright - flat) <= MAX_LEAN:
         return Tilt(round(flat, 2), round(upright - flat, 2))
     return Tilt(round(flat if flat_sure >= upright_sure else upright, 2))
 

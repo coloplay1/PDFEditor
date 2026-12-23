@@ -80,6 +80,18 @@ def test_tilt_is_measured_from_text_and_rules(angle, lean):
         assert abs(measure_tilt(scan(angle, table=False)).angle - angle) <= 0.1
 
 
+def test_black_edges_and_folds_do_not_count():
+    """The black rim that a scanner leaves is straight, while the page on the glass is not."""
+    for table in (True, False):
+        image = scan(1.6, table=table)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 34, 2339), fill=20)
+        draw.rectangle((0, 0, 1654, 12), fill=20)
+        draw.line((827, 0, 827, 2339), fill=120, width=3)
+        tilt = measure_tilt(image)
+        assert abs(tilt.angle - 1.6) <= 0.1 and abs(tilt.lean) <= 0.12, (table, tilt)
+
+
 def test_pages_without_lines_are_not_turned():
     noise = np.random.default_rng(3).random((40, 30)) * 255
     photo = Image.fromarray(noise.astype(np.uint8)).resize((1200, 1600), Image.Resampling.BICUBIC)

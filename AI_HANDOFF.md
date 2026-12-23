@@ -74,7 +74,9 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **去除黑點**：`_specks()` 以大小、與文字的距離、是否成排、是否密集判斷，只改有黑點的圖片。標點的保護在 `test_punctuation_survives`，調整門檻時以它為準。
 - **介面**：單一文件為 `scan_fix.js`（`/api/doc/page/<uid>/scan_preview` 與 `/api/tools/scan_fix`），批次步驟為 `scan`，排在解除密碼之後。`PICTURE_OPERATIONS` 內的步驟可直接處理圖片並保留圖片格式。
 - **限制**：不處理梯形與彎曲。以上數據都來自合成頁面，尚未用真實掃描檔驗證。
+- **黑邊與摺痕**：掃描器留下的黑邊是直的，會誤導直線的角度，所以先移除碰到頁邊的筆畫，並要求至少三條直線才校正表格的垂直。
 - **測試**：`tests/test_scan.py`、`test_several_splits_stay_side_by_side_in_the_tab_bar`。
+- **驗證**：完整測試 238 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.0.9 跨文件拖曳頁面
 

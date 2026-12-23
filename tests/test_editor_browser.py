@@ -329,7 +329,7 @@ def test_default_tool_rail_and_search():
             search = loc("#tool-search-input")
             expect(loc("#splash-overlay")).to_be_hidden()
             expect(pane).to_have_css("width", "54px")
-            expect(cards).to_have_count(17)
+            expect(cards).to_have_count(18)
             expect(search).to_be_hidden()
             assert cards.evaluate_all("items => items.every(b => b.title && b.getAttribute('aria-label') === b.title)")
             if os.environ.get("FOLDPDF_UI_SHOTS"):
@@ -339,7 +339,7 @@ def test_default_tool_rail_and_search():
             expect(cards).to_have_count(1)
             page.click("#btn-right-compact")
             expect(search).to_be_hidden()
-            expect(cards).to_have_count(17)
+            expect(cards).to_have_count(18)
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             expect(loc("#drawer-merge")).to_be_visible()
             page.click("#btn-drawer-back")
@@ -504,7 +504,7 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.goto(second.start())
             loc = page.locator
             expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
-            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(16)
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(17)
             expect(loc("#recent-list")).to_contain_text("test.pdf")
             page.click('#recover-list [aria-label="復原草稿"]')
             expect(loc("#status-save")).to_have_text("尚未儲存")
@@ -2764,7 +2764,7 @@ def test_tools_hub_long_press_reorder_and_persistence(tmp_path, monkeypatch):
 
             page.click("#tab-tools")
             expect(loc("#stage-tools")).to_be_visible()
-            expect(loc("#tools-hub-grid .quick-card")).to_have_count(18)
+            expect(loc("#tools-hub-grid .quick-card")).to_have_count(19)
             expect(loc("#btn-reset-tools-hub")).to_be_hidden()
 
             first_card = loc("#tools-hub-grid .quick-card").first
@@ -6403,7 +6403,7 @@ def test_opened_picture_explains_the_pdf_and_offers_the_batch(tmp_path):
             note = loc("#batch-picture-note")
             expect(loc("#batch-file-tbody tr")).to_have_count(1)
             expect(loc("#batch-file-tbody")).to_contain_text("scan.png")
-            expect(note).to_have_text("1 張圖片轉換後仍是圖片。")
+            expect(note).to_have_text("1 張圖片處理後仍是圖片。")
             loc('input[data-batch-pipe="compress"]').check()
             expect(note).to_contain_text("1 張圖片會輸出成 PDF。")
             page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "6.png")
