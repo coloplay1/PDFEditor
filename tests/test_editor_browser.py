@@ -3821,7 +3821,7 @@ def test_metadata_sanitizer_batch_unlock_presets_shortcuts_and_temp_stats(tmp_pa
             page.keyboard.press("F1")
             expect(loc("#about-dialog")).to_be_visible()
             expect(loc("#about-shortcuts-details")).to_be_visible()
-            expect(loc("#about-shortcuts-details .about-shortcut-group")).to_have_count(3)
+            expect(loc("#about-shortcuts-details .about-shortcut-group")).to_have_count(4)
             expect(loc("#about-shortcuts-details")).to_contain_text("Ctrl+D")
             page.click("#btn-open-manual")
             expect(loc("#manual-dialog")).to_be_visible()
