@@ -105,6 +105,7 @@
     "header-footer": "頁碼與頁首頁尾",
     compress: "壓縮最佳化",
     mono: "轉灰階／黑白",
+    scan: "掃描檔修正",
     "to-images": "轉存為圖片",
     security: "保護與解密",
     settings: "設定與右鍵整合",
@@ -616,7 +617,7 @@
 
   // Tools that read or change one document. Merge, batch, compare and settings always belong to the main window.
   const DOCUMENT_TOOLS = new Set(["annotate", "history", "forms", "redact", "ocr", "split", "crop-resize", "watermark",
-    "header-footer", "compress", "mono", "to-images", "security"]);
+    "header-footer", "compress", "mono", "scan", "to-images", "security"]);
 
   // Tools without settings of their own. They work on the page itself, so they start as soon as it is on screen.
   const START_TOOLS = {
@@ -750,6 +751,8 @@
     } else if (drawerName === "batch") {
       batchCenter?.onOpened();
     }
+    if (drawerName === "scan") scanFix?.opened();
+    else scanFix?.sync();
     if (Editor && drawerName) {
       Editor.onDrawerOpened(drawerName);
     }
@@ -779,9 +782,13 @@
     $("btn-drawer-target").title = chosen ? "在畫面上顯示這份文件，再使用工具" : "";
   }
 
-  function openMonoBatch() {
+  function openBatchFor(operation) {
     openRightDrawer("batch");
-    batchCenter?.enable("mono");
+    batchCenter?.enable(operation);
+  }
+
+  function openMonoBatch() {
+    openBatchFor("mono");
   }
 
   function isCloseConfirmDisabled() {
@@ -2577,6 +2584,7 @@
     rememberPage(page);
     Editor?.updateTextHint();
 
+    scanFix?.sync();
     $("input-page-jump").value = String(page.page_number);
     $("status-page").textContent = "第 " + page.page_number + " / " + state.doc.page_count + " 頁";
     const mm = length => Math.round(length * 25.4 / 72);
@@ -2825,6 +2833,7 @@
       Anim.animateSheetUnfold(activeWrapEl);
     }
     renderWatermarkLivePreview();
+    scanFix?.sync();
   }
 
   function getTargetUids() {
@@ -4967,6 +4976,10 @@
       openMonoBatch() {
         setSplitFocus("left");
         openMonoBatch();
+      },
+      openBatchFor(operation) {
+        setSplitFocus("left");
+        openBatchFor(operation);
       },
       openMainDrawer(name) {
         setSplitFocus("left");
@@ -7844,6 +7857,10 @@
     });
   }
   const reader = window.createReaderTools({ state, Editor, apiGet, apiPost, toast, setCenterView, setActivePageIndicator });
+  const scanFix = window.createScanFix
+    ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
+      applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor })
+    : null;
   const batchCenter = window.createBatchCenter
     ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer })
     : null;

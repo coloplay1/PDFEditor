@@ -1,0 +1,285 @@
+"""Straightening scanned pages and removing specks. Every page here is drawn by the test."""
+
+from __future__ import annotations
+
+import io
+import math
+import os
+
+import numpy as np
+import pikepdf
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+from pikepdf import Dictionary, Name
+
+from foldpdf.editor_ops import extract_page_text_blocks
+from foldpdf.mono_ops import _image_stream, _Renderer
+from foldpdf.pdf_engine import PDFEngineError
+from foldpdf.scan_ops import _color_stream, _paint_out, _specks, fix_scan_image, fix_scan_pdf, measure_tilt
+
+FONT = "foldpdf/assets/fonts/NotoSansTC-Regular.ttf"
+W, H = 595, 842
+SPOTS = [(150, 1900), (700, 2050), (1250, 1950), (1450, 2200), (400, 2250)]
+
+
+def scan(angle=0.0, lean=0.0, spots=(), paper=248, table=True):
+    """A page at 200 dpi, turned clockwise, with vertical rules leaning a little more."""
+    font = ImageFont.truetype(FONT, 28)
+    image = Image.new("L", (1654, 2339), paper)
+    draw = ImageDraw.Draw(image)
+    for i in range(14):
+        draw.text((170, 180 + i * 48), f"第 {i} 項 檢查紀錄 3.14 No.{i} (i) 完成。 數量 1,234.5 ・ 備註", font=font, fill=30)
+    if table:
+        for r in range(15):
+            draw.line((170, 950 + r * 54, 1500, 950 + r * 54), fill=40, width=2)
+        for x in (170, 480, 900, 1200, 1500):
+            draw.line((x, 950, x, 950 + 14 * 54), fill=40, width=2)
+        for r in range(14):
+            draw.text((184, 958 + r * 54), f"項目 {r}.5", font=font, fill=30)
+    a, v = math.radians(angle), math.radians(angle + lean)
+    back = np.linalg.inv(np.array([[math.cos(a), -math.sin(v)], [math.sin(a), math.cos(v)]]))
+    middle = np.array([827, 1169.5])
+    move = middle - back @ middle
+    image = image.transform(image.size, Image.Transform.AFFINE, (*back[0], move[0], *back[1], move[1]),
+                            Image.Resampling.BICUBIC, fillcolor=paper)
+    draw = ImageDraw.Draw(image)
+    for x, y in spots:
+        draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=20)
+    return image
+
+
+def as_pdf(path, image, *, rotate=0, text=""):
+    pdf = pikepdf.new()
+    pdf.add_blank_page(page_size=(W, H))
+    page = pdf.pages[0]
+    stream = _image_stream(pdf, image, jpeg=True) if image.mode != "RGB" else _color_stream(pdf, image, True)
+    stream["/Type"], stream["/Subtype"] = Name.XObject, Name.Image
+    page.obj["/Resources"] = Dictionary(XObject=Dictionary(A=pdf.make_indirect(stream)), Font=Dictionary(
+        F=Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica)))
+    # No q around the picture, as many scanners write it.
+    page.obj["/Contents"] = pdf.make_stream(
+        f"BT /F 12 Tf 3 Tr 60 700 Td ({text}) Tj ET {W} 0 0 {H} 0 0 cm /A Do".encode())
+    page.obj["/Rotate"] = rotate
+    pdf.save(path)
+    return path
+
+
+def drawn(path, longest=1900):
+    renderer = _Renderer(path.read_bytes(), forms=False)
+    try:
+        return renderer.draw(0, longest=longest, gray=True)
+    finally:
+        renderer.close()
+
+
+@pytest.mark.parametrize("angle,lean", [(0, 0), (0.3, 0), (-1.7, 0), (4.2, 0), (-9.5, 0), (1.2, 1.0), (-2, -1.4)])
+def test_tilt_is_measured_from_text_and_rules(angle, lean):
+    tilt = measure_tilt(scan(angle, lean))
+    assert abs(tilt.angle - angle) <= 0.08 and abs(tilt.lean - lean) <= 0.12
+    if not lean:
+        assert abs(measure_tilt(scan(angle, table=False)).angle - angle) <= 0.1
+
+
+def test_pages_without_lines_are_not_turned():
+    noise = np.random.default_rng(3).random((40, 30)) * 255
+    photo = Image.fromarray(noise.astype(np.uint8)).resize((1200, 1600), Image.Resampling.BICUBIC)
+    for image in (photo, Image.new("L", (1200, 1600), 250)):
+        assert not measure_tilt(image).needed
+
+
+@pytest.mark.parametrize("kind", ["gray", "color", "fax", "stencil", "turned"])
+def test_a_scanned_pdf_is_straightened_without_redrawing(tmp_path, kind):
+    image = scan(1.8, 0.6, SPOTS, paper=236 if kind == "color" else 250)
+    if kind == "color":
+        image = Image.merge("RGB", (image, image, image.point(lambda v: max(0, v - 25))))
+    elif kind in ("fax", "stencil"):
+        image = image.point(lambda v: 255 if v > 140 else 0).convert("1")
+    source = as_pdf(tmp_path / "scan.pdf", image, rotate=90 if kind == "turned" else 0, text="FINDME")
+    if kind == "stencil":
+        with pikepdf.open(source, allow_overwriting_input=True) as pdf:
+            stream = pdf.pages[0].Resources.XObject.A
+            stream["/ImageMask"] = True
+            del stream["/ColorSpace"]
+            pdf.save(source)
+    before = drawn(source)
+    result = fix_scan_pdf(source, tmp_path / "out.pdf", clean="normal")
+    found = result["found"][0]
+    assert abs(found["angle"] - 1.8) <= 0.08 and abs(found["lean"] - 0.6) <= 0.12
+    assert len(SPOTS) <= found["specks"] <= len(SPOTS) + 1
+    after = drawn(tmp_path / "out.pdf")
+    left = measure_tilt(after)
+    assert abs(left.angle) <= 0.06 and abs(left.lean) <= 0.12
+    # The same amount of ink, so nothing was cut off, inverted or lost.
+    ink = [float((np.asarray(i) < 128).mean()) for i in (before, after)]
+    assert 0.9 < ink[1] / ink[0] < 1.05, ink
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        picture = pdf.pages[0].Resources.XObject.A
+        assert (picture.Width, picture.Height) == image.size
+    text = extract_page_text_blocks(tmp_path / "out.pdf", 0)["blocks"]
+    assert "".join(b["text"] for b in text) == "FINDME"
+
+
+def test_only_the_chosen_pages_change_and_an_angle_can_be_set(tmp_path):
+    one = as_pdf(tmp_path / "one.pdf", scan(1.5))
+    with pikepdf.new() as pdf, pikepdf.open(one) as page:
+        for _ in range(3):
+            pdf.pages.append(page.pages[0])
+        pdf.save(tmp_path / "three.pdf")
+    result = fix_scan_pdf(tmp_path / "three.pdf", tmp_path / "out.pdf", pages=[1], angle=-3)
+    assert [r["page"] for r in result["found"]] == [2] and result["straightened"] == 1
+    renderer = _Renderer((tmp_path / "out.pdf").read_bytes())
+    angles = [measure_tilt(renderer.draw(i, longest=1900, gray=True)).angle for i in range(3)]
+    renderer.close()
+    assert np.allclose(angles, [1.5, 4.5, 1.5], atol=0.12), angles  # PDFium rounds turned pictures a little
+    for bad in ({"angle": 40}, {"angle": float("nan")}, {"clean": "much"}, {"straighten": False}, {"pages": [7]}, {"pages": []}):
+        with pytest.raises(PDFEngineError):
+            fix_scan_pdf(tmp_path / "three.pdf", tmp_path / "bad.pdf", **bad)
+
+
+def test_ordinary_pages_keep_their_pictures_and_text(tmp_path):
+    """A page that is not a scan is never cleaned, and a straight one is left alone."""
+    from reportlab.pdfgen.canvas import Canvas
+
+    c = Canvas(str(tmp_path / "text.pdf"), pagesize=(W, H))
+    for i in range(20):
+        c.drawString(60, 760 - i * 24, f"Line {i} of an ordinary page. 3.14 . . . i j")
+    c.save()
+    result = fix_scan_pdf(tmp_path / "text.pdf", tmp_path / "out.pdf", clean="strong")
+    assert (result["straightened"], result["specks"], result["not_scans"]) == (0, 0, 1)
+
+
+@pytest.mark.parametrize("dpi", [150, 200, 300])
+def test_punctuation_survives(dpi):
+    k = dpi / 72
+    image = Image.new("L", (int(8 * dpi), int(9 * dpi)), 250)
+    draw = ImageDraw.Draw(image)
+    y = 0.4 * dpi
+    for size in (8, 10, 12, 16):
+        font = ImageFont.truetype(FONT, int(size * k))
+        for text in ("項目一 ・ 項目二 · 第三項", "Total ........................ 12.5", "3.14159 元、0.5；i j : ; ! ?",
+                     "完成。 a . b . c", "• bullet one", "é ä ö ü ñ ... … 0.05"):
+            draw.text((0.5 * dpi, y), text, font=font, fill=30)
+            y += size * 1.7 * k
+    for level in ("light", "normal"):
+        assert _specks(np.asarray(image), dpi, level)[1] == 0, level
+    # Dirt in the empty part goes, in a color picture without leaving a mark.
+    spots = [(int(6.5 * dpi), int(v * dpi)) for v in (1.1, 2.3, 4.2, 6.6)]
+    for x, y in spots:
+        r = 0.15 / 25.4 * dpi
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=25)
+    color = Image.merge("RGB", (image, image, image.point(lambda v: v * 0.9)))
+    cleaned, count = _paint_out(color, dpi, "normal")
+    assert count == len(spots)
+    for x, y in spots:
+        assert np.asarray(cleaned)[y - 3:y + 4, x - 3:x + 4].reshape(-1, 3).min(axis=0).tolist() >= [240, 240, 215]
+
+
+def test_printed_photo_dots_are_not_dirt():
+    """The dots of a printed photo are small and separate too, but packed together."""
+    dots = np.full((1200, 1200), 250, np.uint8)
+    for y in range(300, 900, 7):
+        for x in range(300, 900, 7):
+            dots[y:y + 2, x:x + 2] = 30
+    assert _specks(dots, 200, "strong")[1] == 0
+
+
+def test_pictures_stay_pictures(tmp_path):
+    scan(-2.4, 0, SPOTS).save(tmp_path / "a.jpg", quality=95, dpi=(200, 200))
+    made, found = fix_scan_image(tmp_path / "a.jpg", tmp_path / "made", clean="normal")
+    assert made.suffix == ".jpg" and abs(found["angle"] + 2.4) <= 0.08 and found["specks"] >= len(SPOTS)
+    with Image.open(made) as image:
+        assert image.size == (1654, 2339) and round(image.info["dpi"][0]) == 200
+        assert abs(measure_tilt(image).angle) <= 0.06
+
+
+def test_batch_repairs_scans_and_previews_them(tmp_path):
+    from foldpdf.batch_ops import BatchManager, normalize_batch_steps
+    from test_batch_ops import _wait_job
+
+    as_pdf(tmp_path / "scan.pdf", scan(1.8, 0, SPOTS))
+    scan(-2.0, 0, SPOTS).save(tmp_path / "photo.png")
+    steps = [{"operation": "mono", "options": {"mode": "bw"}}, {"operation": "scan", "options": {"clean": "normal"}}]
+    assert [op for op, _ in normalize_batch_steps(steps=steps)] == ["scan", "mono"]
+    with pytest.raises(PDFEngineError):
+        normalize_batch_steps("scan", {"straighten": False, "clean": ""})
+    manager = BatchManager(tmp_path / "work", tmp_path / "export", lambda *a: "id")
+    manager.add_paths([tmp_path / "scan.pdf", tmp_path / "photo.png"], images=True)
+    for item in manager.get_queue():
+        for mono in (None, {"mode": "gray"}):
+            shown = manager.preview(item["id"], 1, scan={"straighten": True, "clean": "normal"}, mono=mono)[0]
+            assert abs(measure_tilt(Image.open(io.BytesIO(shown))).angle) <= 0.1
+    out = tmp_path / "out"
+    out.mkdir()
+    job = _wait_job(manager, manager.start_job(operation="scan", options={"clean": "normal"}, output_dir=str(out))["job_id"])
+    assert job["succeeded"] == 2 and all("轉正 1 頁" in row["detail"] and "黑點" in row["detail"] for row in job["items"])
+    assert sorted(p.suffix for p in out.iterdir()) == [".pdf", ".png"]
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_scan_panel_previews_applies_and_undoes(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    pages = [scan(2.1, 0, SPOTS), scan(-1.4, 0, SPOTS), scan(0)]
+    pages[0].save(tmp_path / "scan.pdf", save_all=True, append_images=pages[1:], resolution=200)
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(tmp_path / "scan.pdf")
+    session = server.app_state.session
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 900})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            preview, status = loc(".scan-preview"), loc("#scan-status")
+            expect(status).to_contain_text("第 1 頁：歪了 2.1°，清除")
+            expect(status).to_be_visible()
+            expect(preview).to_have_count(1)
+            revision = session.revision
+
+            # It follows the page on screen, and switching it off shows the original.
+            page.click("#btn-next-page")
+            expect(status).to_contain_text("第 2 頁：歪了 1.4°")
+            expect(loc('.reader-page-item:nth-child(2) .scan-preview')).to_have_count(1)
+            expect(preview).to_have_count(1)
+            loc("#scan-show").uncheck()
+            expect(preview).to_have_count(0)
+
+            # An angle of one's own is for this page, with lines to compare.
+            loc("#scan-angle-mode").select_option("manual")
+            expect(loc("#scan-scope")).to_have_value("current")
+            page.click("#btn-scan-angle-more")
+            expect(loc("#scan-angle-value")).to_have_text("順時針 0.1°")
+            loc("#scan-angle").fill("1.4")
+            expect(loc(".scan-preview.with-lines")).to_have_count(1)
+            assert session.revision == revision and not session.dirty
+            page.click("#btn-run-scan")
+            expect(loc("#scan-result-box")).to_contain_text("轉正 1 頁")
+            expect(preview).to_have_count(0)
+            renderer = lambda i: measure_tilt(Image.open(io.BytesIO(session.render_page(session.pages[i]["uid"], 2.0)))).angle
+            assert abs(renderer(0) - 2.1) <= 0.1 and abs(renderer(1)) <= 0.1
+
+            # The rest at once. One undo brings it back.
+            loc("#scan-angle-mode").select_option("auto")
+            loc("#scan-scope").select_option("all")
+            page.click("#btn-run-scan")
+            expect(loc("#scan-result-box")).to_contain_text("轉正 1 頁")
+            expect(loc("#loading-overlay")).to_be_hidden()
+            assert abs(renderer(0)) <= 0.1 and abs(renderer(1)) <= 0.1
+            page.click("#btn-undo")
+            expect(loc("#btn-redo")).to_be_enabled()
+            assert abs(renderer(0) - 2.1) <= 0.1
+
+            # The batch opens with the same step ready.
+            page.click("#btn-scan-batch")
+            expect(loc('input[data-batch-pipe="scan"]')).to_be_checked()
+            expect(loc('[data-batch-summary="scan"]')).to_have_text("轉正 · 去黑點")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

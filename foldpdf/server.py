@@ -45,6 +45,7 @@ from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
 from .batch_ops import BATCH_OPERATIONS, BatchManager
 from .mono_ops import convert_pdf_to_mono
+from .scan_ops import fix_scan_pdf
 from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
     PAPER_SIZES_PT,
@@ -870,6 +871,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self._send_bytes(png, "image/png")
                 return
 
+            if path.startswith("/api/doc/page/") and path.endswith("/scan_preview"):
+                _, session = self._resolve_tab_and_session(query)
+                self._send_json(self._scan_preview(session, path.split("/")[-2], query))
+                return
+
             if path.startswith("/api/doc/page/") and path.endswith("/reader_text"):
                 uid = path.split("/")[-2]
                 _, session = self._resolve_tab_and_session(query)
@@ -965,6 +971,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     mono={"mode": query["mono"][0], "level": query.get("level", ["normal"])[0],
                           "dots": query.get("dots") == ["1"], "enhance": query.get("enhance") == ["1"]}
                     if query.get("mono") else None,
+                    scan={"straighten": query.get("straighten") == ["1"], "clean": query.get("clean", [""])[0]}
+                    if query.get("scan") else None,
                 )
                 try:
                     self._send_bytes(png, "image/png", extra_headers={
@@ -1063,6 +1071,26 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise OperationCancelled()  # Asked during the last page. The result has not been used yet.
         finally:
             running.pop(progress_id, None)
+
+    def _scan_preview(self, session: DocumentSession, uid: str, query: dict[str, list[str]]) -> dict[str, Any]:
+        """One page as the scan tool would leave it. The document itself does not change."""
+        with session._lock:
+            page = next((p for p in session.pages if p["uid"] == uid), None)
+            if not page:
+                raise PDFEngineError("頁面已變更。")
+            sources, passwords = session.sources.copy(), session.source_passwords.copy()
+            page = dict(page)
+        with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as folder:
+            single, done = Path(folder) / "page.pdf", Path(folder) / "done.pdf"
+            assemble_document(sources, [page], single, source_passwords=passwords)
+            try:
+                angle = float(query["angle"][0]) if "angle" in query else None
+            except ValueError as exc:
+                raise PDFEngineError("角度格式無效。") from exc
+            summary = fix_scan_pdf(single, done, straighten=query.get("straighten") == ["1"], angle=angle,
+                                   clean=query.get("clean", [""])[0])
+            png = render_page_png(done, 0, scale=min(3.0, 1900 / max(page["width"], page["height"], 1)))
+        return {"found": summary["found"][0], "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
 
     @staticmethod
     def _copy_output(temp_output: Path, dst: Path) -> None:
@@ -2420,6 +2448,29 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 history_detail=f"共 {summary['pages']} 頁",
             )
             return res
+
+        if path == "/api/tools/scan_fix":
+            pages = None
+            if body.get("uids") is not None:
+                wanted = set(body["uids"]) if isinstance(body["uids"], list) else set()
+                pages = [i for i, page in enumerate(session.pages) if page["uid"] in wanted]
+                if not pages or len(pages) != len(wanted):
+                    raise PDFEngineError("選取頁面已變更，請重新選擇。")
+            out_tmp = self.app_state.export_dir / f"scan_{uuid.uuid4().hex[:10]}.pdf"
+            with self._tracked(body) as progress:
+                summary = fix_scan_pdf(
+                    snap, out_tmp, straighten=bool(body.get("straighten", True)), angle=body.get("angle"),
+                    clean=str(body.get("clean") or ""), pages=pages, progress=progress)
+            if not summary["straightened"] and not summary["specks"]:
+                out_tmp.unlink(missing_ok=True)
+                return {"summary": summary}
+            done = [f"轉正 {summary['straightened']} 頁"] if summary["straightened"] else []
+            if summary["specks"]:
+                done.append(f"清除 {summary['specks']} 個黑點")
+            document = session.replace_with_pdf(
+                out_tmp, display_name=session.doc_name or "document.pdf",
+                history_label="掃描檔修正", history_detail="、".join(done))
+            return {"summary": summary, "document": document}
 
         if path == "/api/tools/protect":
             out_tmp = self.app_state.export_dir / f"enc_{uuid.uuid4().hex[:10]}.pdf"

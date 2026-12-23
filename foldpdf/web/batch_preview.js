@@ -141,6 +141,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (ops.includes("unlock")) hints.push(ops.length === 1 ? "解除密碼 · 處理完成後可查看成品" : "解除密碼");
     if (ops.includes("watermark")) hints.push(watermark(collectOperationOptions("watermark"), effDim));
     if (ops.includes("header_footer")) hints.push(headerFooter(collectOperationOptions("header_footer"), effDim));
+    if (ops.includes("scan")) hints.push("掃描檔修正");
     if (ops.includes("mono")) {
       layers.style.filter = "grayscale(1)";
       hints.push(collectOperationOptions("mono").mode === "gray" ? "灰階" : "黑白");
@@ -164,11 +165,19 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     frame = requestAnimationFrame(() => { frame = 0; paint(); });
   }
 
-  // The preview of this step is the converted page itself, not an imitation of it.
+  // The preview of these steps is the converted page itself, not an imitation of it.
   function monoQuery() {
-    if (mode !== "preview" || !getEnabledOperations().includes("mono")) return "";
-    const o = collectOperationOptions("mono");
-    return new URLSearchParams({ mono: o.mode, level: o.level, dots: o.dots ? 1 : 0, enhance: o.enhance ? 1 : 0 }).toString();
+    if (mode !== "preview") return "";
+    const query = {}, ops = getEnabledOperations();
+    if (ops.includes("scan")) {
+      const o = collectOperationOptions("scan");
+      if (o.straighten || o.clean) Object.assign(query, { scan: 1, straighten: o.straighten ? 1 : 0, clean: o.clean });
+    }
+    if (ops.includes("mono")) {
+      const o = collectOperationOptions("mono");
+      Object.assign(query, { mono: o.mode, level: o.level, dots: o.dots ? 1 : 0, enhance: o.enhance ? 1 : 0 });
+    }
+    return new URLSearchParams(query).toString();
   }
 
   let shownMono = "", reloadTimer = 0;

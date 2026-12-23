@@ -36,10 +36,11 @@ window.collectDroppedFiles = async function (transfer, { recursive = false } = {
 window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer }) {
   const $ = (id) => document.getElementById(id);
 
-  const PIPELINE_ORDER = ["unlock", "resize", "watermark", "header_footer", "mono", "compress", "protect", "to_images"];
+  const PIPELINE_ORDER = ["unlock", "scan", "resize", "watermark", "header_footer", "mono", "compress", "protect", "to_images"];
 
   const OP_SUFFIX = {
     unlock: "_解密",
+    scan: "_修正",
     watermark: "_浮水印",
     header_footer: "_頁碼",
     compress: "_壓縮",
@@ -53,6 +54,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
 
   const OP_SHORT = {
     unlock: "解除密碼",
+    scan: "掃描檔修正",
     resize: "統一尺寸",
     watermark: "浮水印",
     header_footer: "頁碼頁首尾",
@@ -385,6 +387,12 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     syncMonoFields();
   }
 
+  function fillScan({ straighten = true, clean = "normal" }) {
+    $("batch-scan-straighten").checked = Boolean(straighten);
+    $("batch-scan-clean").checked = Boolean(clean);
+    $("batch-scan-level").value = ["light", "normal", "strong"].includes(clean) ? clean : "normal";
+  }
+
   function syncMonoFields() {
     $("batch-mono-gray-options").classList.toggle("hidden", monoMode() !== "gray");
     $("batch-mono-bw-options").classList.toggle("hidden", monoMode() !== "bw");
@@ -404,6 +412,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       if ($("batch-hf-size")) $("batch-hf-size").value = "10";
       if ($("batch-hf-margin")) $("batch-hf-margin").value = "28";
       if ($("batch-hf-color")) $("batch-hf-color").value = "#202124";
+    } else if (op === "scan") {
+      fillScan({});
     } else if (op === "mono") {
       fillMono({});
     } else if (op === "compress") {
@@ -461,6 +471,10 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       const fields = [opts.header_left, opts.header_center, opts.header_right, opts.footer_left, opts.footer_center, opts.footer_right];
       const first = fields.find((f) => String(f || "").trim());
       return first ? { text: clipText(first, 10), incomplete: false } : { text: "尚未填寫", incomplete: true };
+    }
+    if (op === "scan") {
+      const parts = [opts.straighten && "轉正", opts.clean && "去黑點"].filter(Boolean);
+      return parts.length ? { text: parts.join(" · "), incomplete: false } : { text: "尚未勾選", incomplete: true };
     }
     if (op === "mono") {
       if (opts.mode === "gray") return { text: opts.enhance ? "灰階 · 加深文字" : "灰階", incomplete: false };
@@ -524,14 +538,14 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     syncQueueBadge();
   }
 
-  // Pictures stay pictures only when nothing but their colors changes.
+  // Pictures stay pictures while no step needs a page.
   function syncPictureNote(ops = getEnabledOperations()) {
     const note = $("batch-picture-note");
     const pictures = chosenItems().filter((item) => item.kind === "image").length;
     note.classList.toggle("hidden", !pictures || !ops.length);
-    note.textContent = ops.join() === "mono" ? `${pictures} 張圖片轉換後仍是圖片。`
+    note.textContent = ops.every((op) => op === "mono" || op === "scan") ? `${pictures} 張圖片處理後仍是圖片。`
       : ops.includes("to_images") ? `${pictures} 張圖片處理後會輸出成圖片。`
-        : `${pictures} 張圖片會輸出成 PDF。只勾選「轉灰階／黑白」時才會保留圖片格式。`;
+        : `${pictures} 張圖片會輸出成 PDF。只勾選「掃描檔修正」或「轉灰階／黑白」時才會保留圖片格式。`;
   }
 
   function enableOperationWithGuard(op) {
@@ -732,6 +746,12 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         color: $("batch-hf-color")?.value || "#202124",
       };
     }
+    if (op === "scan") {
+      return {
+        straighten: $("batch-scan-straighten").checked,
+        clean: $("batch-scan-clean").checked ? $("batch-scan-level").value : "",
+      };
+    }
     if (op === "mono") {
       return {
         mode: monoMode(),
@@ -866,6 +886,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         if ($("batch-hf-size") && opts.font_size !== undefined) $("batch-hf-size").value = String(opts.font_size);
         if ($("batch-hf-margin") && opts.margin_pt !== undefined) $("batch-hf-margin").value = String(opts.margin_pt);
         if ($("batch-hf-color") && opts.color) $("batch-hf-color").value = String(opts.color);
+      } else if (op === "scan") {
+        fillScan(opts);
       } else if (op === "mono") {
         fillMono(opts);
       } else if (op === "compress") {
@@ -1123,7 +1145,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       if (ev.target.closest(".batch-op-panel")) {
         syncMonoFields();
         syncAccordionUI();
-        if (ev.target.closest('[data-batch-op="mono"]')) preview.update();
+        if (ev.target.closest('[data-batch-op="mono"], [data-batch-op="scan"]')) preview.update();
       }
     });
     listEl?.addEventListener("input", (ev) => {

@@ -23,6 +23,7 @@ from typing import Any, Callable, Optional
 import pikepdf
 from PIL import Image
 
+from .scan_ops import check_scan_options, fix_scan_image, fix_scan_pdf
 from .mono_ops import (
     BW_LEVELS,
     MONO_MODES,
@@ -48,6 +49,7 @@ from .pdf_engine import (
 
 BATCH_OPERATIONS: dict[str, dict[str, str]] = {
     "unlock": {"label": "批次解除密碼", "default_suffix": "_解密"},
+    "scan": {"label": "批次掃描檔修正", "default_suffix": "_修正"},
     "watermark": {"label": "批次加浮水印", "default_suffix": "_浮水印"},
     "header_footer": {"label": "批次加頁碼／頁首頁尾", "default_suffix": "_頁碼"},
     "mono": {"label": "批次轉灰階／黑白", "default_suffix": "_灰階黑白"},
@@ -59,6 +61,7 @@ BATCH_OPERATIONS: dict[str, dict[str, str]] = {
 
 PIPELINE_ORDER: tuple[str, ...] = (
     "unlock",
+    "scan",
     "resize",
     "watermark",
     "header_footer",
@@ -68,8 +71,12 @@ PIPELINE_ORDER: tuple[str, ...] = (
     "to_images",
 )
 
+# These also work on a picture directly, which then stays a picture.
+PICTURE_OPERATIONS = {"scan", "mono"}
+
 PIPELINE_SHORT_LABELS: dict[str, str] = {
     "unlock": "解除密碼",
+    "scan": "掃描檔修正",
     "resize": "統一尺寸",
     "watermark": "浮水印",
     "header_footer": "頁碼頁首尾",
@@ -205,6 +212,8 @@ def validate_batch_request(operation: str, options: dict[str, Any]) -> None:
         )
         if not any(str(f or "").strip() for f in fields):
             raise PDFEngineError("請至少填寫一項頁首、頁尾或頁碼內容。")
+    elif operation == "scan":
+        check_scan_options(options.get("straighten", True), None, options.get("clean", ""))
     elif operation == "mono":
         if str(options.get("mode") or "gray") not in MONO_MODES or str(options.get("level") or "normal") not in BW_LEVELS:
             raise PDFEngineError("請選擇轉為灰階或黑白。")
@@ -258,6 +267,10 @@ def _mono_options(options: dict[str, Any]) -> dict[str, Any]:
         "dots": bool(options.get("dots", False)),
         "enhance": bool(options.get("enhance", False)),
     }
+
+
+def _scan_options(options: dict[str, Any]) -> dict[str, Any]:
+    return {"straighten": bool(options.get("straighten", True)), "clean": str(options.get("clean") or "")}
 
 
 def process_single_batch_file(
@@ -352,6 +365,30 @@ def process_single_batch_file(
             "input_bytes": input_bytes,
             "output_bytes": out_bytes,
             "detail": f"已加入頁碼／頁首頁尾（{res.get('pages', 0)} 頁）",
+        }
+
+    if operation == "scan":
+        scan = _scan_options(options)
+        if is_batch_image(src_path):
+            made, found = fix_scan_image(src_path, scratch_dir / f"scan_{uuid.uuid4().hex[:8]}", **scan)
+            out_path = _unique_output_path(dest_root, display_stem, suffix, made.suffix, source_path=src_path)
+            shutil.move(str(made), str(out_path))
+            turned, specks = int(bool(found["angle"])), found["specks"]
+        else:
+            out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
+            res = fix_scan_pdf(
+                src_path, out_path, **scan,
+                progress=progress and (lambda done, pages: progress(done, min(pages, int(done * pages) + 1), pages)))
+            turned, specks = res["straightened"], res["specks"]
+        parts = [f"轉正 {turned} 頁"] if turned else []
+        if specks:
+            parts.append(f"清除 {specks} 個黑點")
+        return {
+            "output_path": str(out_path),
+            "output_name": out_path.name,
+            "input_bytes": input_bytes,
+            "output_bytes": out_path.stat().st_size,
+            "detail": "已" + "、".join(parts) if parts else "沒有需要修正的地方",
         }
 
     if operation == "mono":
@@ -483,7 +520,7 @@ def process_batch_pipeline_file(
     progress: Optional[Callable[[float, int, int], None]] = None,
 ) -> dict[str, Any]:
     """Execute one or more batch operations sequentially on a single PDF or picture."""
-    if is_batch_image(src_path) and [op for op, _ in steps] != ["mono"]:
+    if is_batch_image(src_path) and not {op for op, _ in steps} <= PICTURE_OPERATIONS:
         # Every other operation works on pages, so the picture becomes a PDF first.
         work = Path(tempfile.mkdtemp(prefix="img_", dir=str(scratch_dir)))
         try:
@@ -599,8 +636,25 @@ class BatchManager:
                 shutil.copyfileobj(source, out)
             return io.BytesIO(image_to_pdf_bytes(copy, "fit", quality=90))
 
+    def _scan_preview(self, path: Path, page: int, folder: Path, scan: dict[str, Any], mono: Optional[dict[str, Any]]):
+        single, done = folder / "page.pdf", folder / "done.pdf"
+        if is_batch_image(path):
+            made, _found = fix_scan_image(path, folder / "scan", **_scan_options(scan))
+            with open(made, "rb") as picture:
+                done.write_bytes(self._picture_page(picture, made.name).getvalue())
+        else:
+            with pikepdf.open(path) as pdf, pikepdf.new() as one:
+                one.pages.append(pdf.pages[page - 1])
+                one.save(single)
+            fix_scan_pdf(single, done, **_scan_options(scan))
+            page = 1
+        if not mono:
+            return render_batch_preview(io.BytesIO(done.read_bytes()), page - 1)
+        validate_batch_request("mono", mono)
+        return render_batch_preview(preview_page_as_mono(done, page - 1, _mono_options(mono)), 0)
+
     def preview(self, item_id: str, page: int, *, thumbnail: bool = False, job_id: str = "",
-                mono: Optional[dict[str, Any]] = None):
+                mono: Optional[dict[str, Any]] = None, scan: Optional[dict[str, Any]] = None):
         """Resolve queue IDs locally. Do not accept arbitrary paths or activate reader tabs."""
         with self._lock:
             item = next((it for it in self._queue if it["id"] == item_id), None)
@@ -635,6 +689,10 @@ class BatchManager:
                     shutil.copyfileobj(src, tmp)
                     tmp.seek(0)
                     return render_batch_preview(tmp, page - 1)
+            if scan and not job_id:
+                validate_batch_request("scan", scan)
+                with tempfile.TemporaryDirectory(dir=str(self.work_dir)) as folder:
+                    return self._scan_preview(path, page, Path(folder), scan, mono)
             if mono and not job_id:
                 validate_batch_request("mono", mono)
                 if not is_batch_image(path):

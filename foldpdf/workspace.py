@@ -266,7 +266,7 @@ class Workspace:
 
     def batch_presets(self, data=None):
         """Persist up to 20 reusable batch processing presets without ever saving passwords."""
-        valid_ops = {"unlock", "resize", "watermark", "header_footer", "mono", "compress", "protect", "to_images"}
+        valid_ops = {"unlock", "scan", "resize", "watermark", "header_footer", "mono", "compress", "protect", "to_images"}
         secret_keys = {"password", "user_password", "owner_password"}
 
         def _sanitize_preset(raw):
@@ -278,7 +278,7 @@ class Workspace:
                 return None
             clean_steps = []
             seen = set()
-            for entry in steps_in[:8]:
+            for entry in steps_in[:9]:
                 if not isinstance(entry, dict):
                     continue
                 op = str(entry.get("operation") or "").strip()
