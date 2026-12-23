@@ -2095,6 +2095,27 @@ html, body {
   background: #fff;
 }
 .shape-grip::after { content: ""; position: absolute; inset: -5px; }
+.page-overlay-layer.capturing > :not(.capture-frame) { pointer-events: none !important; }
+.page-overlay-layer.capturing > :not(.capture-frame) * { pointer-events: none !important; }
+.capture-shade { position: absolute; inset: 0; overflow: hidden; z-index: 20; }
+.capture-shade i { position: absolute; box-shadow: 0 0 0 6000px rgba(15, 25, 35, .35); }
+.capture-frame { position: absolute; z-index: 21; box-sizing: border-box; outline: 1.5px solid var(--brand-primary); pointer-events: auto; cursor: move; }
+.capture-grip { position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%); }
+.capture-grip::before { content: ""; position: absolute; inset: 3px; background: #fff; border: 1.5px solid var(--brand-primary); border-radius: 2px; }
+.capture-grip[data-grip="n"], .capture-grip[data-grip="s"] { left: 50%; cursor: ns-resize; }
+.capture-grip[data-grip="e"], .capture-grip[data-grip="w"] { top: 50%; cursor: ew-resize; }
+.capture-grip[data-grip^="n"] { top: 0; }
+.capture-grip[data-grip^="s"] { top: 100%; }
+.capture-grip[data-grip$="w"] { left: 0; }
+.capture-grip[data-grip$="e"] { left: 100%; }
+.capture-grip[data-grip="nw"], .capture-grip[data-grip="se"] { cursor: nwse-resize; }
+.capture-grip[data-grip="ne"], .capture-grip[data-grip="sw"] { cursor: nesw-resize; }
+#capture-bar { position: absolute; z-index: 30; display: flex; gap: 4px; padding: 5px; white-space: nowrap; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 20px rgba(15, 40, 50, .22); }
+#capture-bar .btn { padding: 5px 11px; font-size: 13px; }
+#capture-bar .btn-primary { background: var(--brand-secondary); border-color: transparent; color: var(--brand-white); }
+#capture-bar .btn-primary:hover { background: var(--brand-secondary-hover); }
+#capture-bar[hidden] { display: none; }
+#capture-text { width: 100%; resize: vertical; }
 .page-overlay-layer.copying, .copying :is(.shape-hit, .shape-frame, .overlay-draft-item) { cursor: copy; }
 
 .draft-del-btn {

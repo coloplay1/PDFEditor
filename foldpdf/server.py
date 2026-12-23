@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import gc
+import io
 import json
 import logging
 import mimetypes
@@ -27,7 +28,9 @@ from . import APP_NAME, APP_TAGLINE, APP_VERSION
 from .editor_ops import (
     apply_annotations,
     apply_redactions,
+    capture_page_area,
     extract_embedded_image,
+    image_text,
     extract_page_text_blocks,
     fill_form_fields,
     inspect_form_fields,
@@ -150,6 +153,28 @@ def _save_theme(mode: str) -> None:
 
 def scan_key(page: dict[str, Any]) -> tuple[Any, ...]:
     return page["source_id"], page["page_index"], int(page["rotation"]) % 360
+
+
+def clipboard_picture() -> Optional[bytes]:
+    """The picture on the Windows clipboard as PNG, b"" when there is none, None where this cannot be read."""
+    if sys.platform != "win32":
+        return None
+    from PIL import Image, ImageGrab
+
+    try:
+        found = ImageGrab.grabclipboard()
+        if isinstance(found, list):
+            # A file copied in Explorer
+            name = next((f for f in found if str(f).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"))), None)
+            found = Image.open(name) if name else None
+        if found is None:
+            return b""
+        with found:
+            output = io.BytesIO()
+            found.convert("RGBA" if found.mode in ("RGBA", "LA", "PA") or "transparency" in found.info else "RGB").save(output, "PNG")
+        return output.getvalue()
+    except (OSError, ValueError) as exc:
+        raise PDFEngineError("無法讀取剪貼簿，請再試一次或改按 Ctrl+V。") from exc
 
 
 class FoldPDFAppState:
@@ -1061,7 +1086,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             with ExitStack() as self.request_resources:
                 result = self._dispatch_post(path, body)
-                if path == "/api/doc/embedded_image" and isinstance(result, bytes):
+                if path in ("/api/doc/embedded_image", "/api/doc/page/capture", "/api/clipboard/picture") and isinstance(result, bytes):
                     self._send_bytes(result, "image/png")
                     return
                 if isinstance(result, dict) and "document" in result and "tabs" not in result:
@@ -1393,6 +1418,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if self.app_state.on_activate_window:
                 self.app_state.on_activate_window()
             return {"ok": True, "mode": "merge", "merge_queue": q_state}
+
+        if path == "/api/clipboard/picture":
+            # A menu has no paste event, and WebView2 would ask for permission first.
+            data = clipboard_picture()
+            return data if data else {"empty": data is not None}
 
         # --- Native dialog helpers (desktop mode) ---
         if path == "/api/dialogs/pick_open_pdf":
@@ -2174,6 +2204,39 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 mime="image/png",
                 use_native_save_dialog=bool(body.get("use_dialog", False)),
             )
+
+        if path == "/api/doc/page/capture":
+            action = body.get("action")
+            if action not in ("copy", "save", "text"):
+                raise PDFEngineError("未知的截圖操作。")
+            if action == "text" and not self.app_state.is_ocr_enabled():
+                raise PDFEngineError("已在「檔案 → 進階」中停用離線 OCR 引擎，請先重新啟用後再使用。")
+            with session._lock:
+                number = next((i for i, p in enumerate(session.pages, 1) if p["uid"] == body.get("uid")), None)
+                if not number or session.revision != body.get("revision"):
+                    raise PDFEngineError("頁面已變更，請重新框選。")
+                base = Path(session.doc_name or "document").stem
+            # The page alone, with the edits that are on screen and not in the document yet
+            with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as folder:
+                page_pdf = Path(folder) / "page.pdf"
+                session.export_page_pdf(body["uid"], page_pdf)
+                edits = [{**a, "page_index": 0} for a in body.get("annotations") or [] if a.get("page_index") == number - 1]
+                if edits:
+                    edited = Path(folder) / "edited.pdf"
+                    apply_annotations(page_pdf, edited, edits)
+                    page_pdf = edited
+                image = capture_page_area(page_pdf, *(body.get(key) for key in ("nx", "ny", "nw", "nh")), body.get("density") or 0)
+            with image:
+                if action == "text":
+                    return {"text": image_text(image)}
+                data = io.BytesIO()
+                image.save(data, "PNG")
+            if action == "copy":
+                return data.getvalue()
+            output = self.app_state.export_dir / f"capture_{uuid.uuid4().hex}.png"
+            output.write_bytes(data.getvalue())
+            return self._save_or_download(output, f"{base}_第{number}頁_截圖.png", mime="image/png",
+                                          use_native_save_dialog=bool(body.get("use_dialog")))
 
         # --- Windows shell integration ---
         if path == "/api/shell/install_sendto":

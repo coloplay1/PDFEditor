@@ -222,6 +222,7 @@
         <button type="button" data-canvas-tool="eraser" title="橡皮擦"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14L14 3l7 7-10 10H9zM8 9l8 8M10 20h11"/></svg>橡皮擦</button>
         <span class="tool-divider"></span>
         <button type="button" id="btn-ann-insert-img" data-placement="image" title="插入圖片" aria-label="插入圖片"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 3 3 5-6 5 6"/></svg>圖片</button>
+        <button type="button" data-canvas-tool="capture" title="截圖：框選頁面的一塊，複製、存成圖片或辨識文字"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13.5" r="3.5"/></svg>截圖</button>
         <button type="button" id="quick-sign" data-placement="signature" title="簽名"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17Q15-4 12 6T7 16q0 3 8-4-2 8 6 1M3 21h18"/></svg>簽名</button>
       </nav>
       <!-- Left Collapsible Sidebar (Default Collapsed for Maximum Reading Area) -->
@@ -448,6 +449,12 @@
               </div>
               <button type="button" class="btn btn-ghost btn-icon split-pane-close" id="btn-split-left-close" title="關閉左側文件（保留分割）" aria-label="關閉左側文件，保留分割"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
             </div>
+          <div id="capture-bar" role="toolbar" aria-label="截圖" hidden>
+            <button type="button" class="btn btn-primary btn-xs" data-capture="copy" title="複製到剪貼簿（Enter 或 Ctrl+C）">✓ 複製</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-capture="save" title="另存 PNG 圖片">存成圖片</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-capture="text" title="離線辨識框選範圍的文字">辨識文字</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-capture="cancel" title="取消（Esc）" aria-label="取消截圖">✕</button>
+          </div>
           <div class="editor-floating-bar hidden" id="editor-floating-bar">
             <strong id="editor-mode-pill"></strong>
             <label class="wf-color-chip" id="draw-color" title="顏色">顏色<input type="color" id="ann-color" value="#FDE047" /></label>
@@ -2130,6 +2137,15 @@
       </div>
     </div>
   </dialog>
+  <dialog id="capture-text-dialog" class="modal-card" aria-labelledby="capture-text-title">
+    <h3 id="capture-text-title">辨識到的文字</h3>
+    <textarea id="capture-text" rows="10" aria-label="辨識到的文字"></textarea>
+    <p class="muted">離線辨識可能有誤，重要的數字與姓名請與原稿核對。</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" id="capture-text-close">關閉</button>
+      <button type="button" class="btn btn-primary" id="capture-text-copy">複製文字</button>
+    </div>
+  </dialog>
   <dialog id="app-confirm-dialog" class="modal-card app-confirm-modal" aria-labelledby="app-confirm-title">
     <h3 id="app-confirm-title">確認操作</h3>
     <p id="app-confirm-message" class="app-confirm-message"></p>
@@ -2431,6 +2447,7 @@
           <div class="about-shortcut-row"><span>重做</span><kbd>Ctrl+Y</kbd></div>
           <div class="about-shortcut-row"><span>複製文字或物件</span><kbd>Ctrl+C</kbd></div>
           <div class="about-shortcut-row"><span>剪下／貼上物件</span><kbd>Ctrl+X / V</kbd></div>
+          <div class="about-shortcut-row"><span>複製框好的截圖</span><kbd>Enter / Ctrl+C</kbd></div>
           <div class="about-shortcut-row"><span>貼上截圖或圖片</span><kbd>Ctrl+V</kbd></div>
           <div class="about-shortcut-row"><span>直接拉出一份物件</span><kbd>Ctrl+拖曳</kbd></div>
           <div class="about-shortcut-row"><span>畫完後調整物件</span><kbd>Esc</kbd></div>

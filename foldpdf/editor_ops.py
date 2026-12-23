@@ -26,7 +26,7 @@ from typing import Any, Callable, NamedTuple, Optional, Sequence
 import pikepdf
 import pypdf
 import pypdfium2 as pdfium
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 from reportlab.lib.colors import HexColor
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -416,6 +416,61 @@ def ocr_text_blocks(image, height):
                            nw=float(right-left)/image.width, nh=nh,
                            font_size=nh * height * .85, text=text.strip()))
     return blocks
+
+
+def capture_page_area(path, nx, ny, nw, nh, density):
+    """Render a part of the first page, given as shares of the page. Density is in pixels per point."""
+    area = (nx, ny, nw, nh)
+    if any(type(v) not in (float, int) or not 0 <= v <= 1 for v in area) or nx + nw > 1.0001 or ny + nh > 1.0001:
+        raise PDFEngineError("請重新框選截圖範圍。")
+    with _PDFIUM_LOCK:
+        doc = pdfium.PdfDocument(str(path))
+        try:
+            page = doc[0]
+            try:
+                width, height = page.get_size()
+                w, h = nw * width, nh * height
+                if w < 1 or h < 1:
+                    raise PDFEngineError("框選的範圍太小，請重新框選。")
+                # Sharp enough to enlarge, within what the clipboard and other programs still handle
+                scale = min(max(float(density), 200 / 72), 400 / 72, (24_000_000 / (w * h)) ** 0.5)
+                crop = (nx * width, max(0, (1 - ny - nh) * height), max(0, (1 - nx - nw) * width), ny * height)
+                # Whole pixels, so that rounding cannot take away the last one
+                bitmap = page.render(scale=scale, crop=tuple(int(c * scale) / scale for c in crop))
+                try:
+                    return bitmap.to_pil().convert("RGB")
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        finally:
+            doc.close()
+
+
+def image_text(image) -> str:
+    """Read the text in a picture. What stands side by side stays on one line."""
+    # Text at the very edge is found less well.
+    with ImageOps.expand(image, 24, fill=image.getpixel((0, 0))) as padded:
+        shape = padded.width / padded.height
+        blocks = ocr_text_blocks(padded, padded.height)
+    rows: list[list[dict]] = []
+    for block in sorted(blocks, key=lambda b: b["ny"] + b["nh"] / 2):
+        middle = block["ny"] + block["nh"] / 2
+        first = rows[-1][0] if rows else None
+        if first and first["ny"] < middle < first["ny"] + first["nh"]:
+            rows[-1].append(block)
+        else:
+            rows.append([block])
+    lines = []
+    for row in rows:
+        row.sort(key=lambda b: b["nx"])
+        line = row[0]["text"]
+        for before, block in zip(row, row[1:]):
+            # A wide gap is a column, which a tab keeps apart in a spreadsheet.
+            gap = (block["nx"] - before["nx"] - before["nw"]) * shape
+            line += ("\t" if gap > 1.5 * block["nh"] else " ") + block["text"]
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def extract_page_text_blocks(

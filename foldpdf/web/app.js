@@ -5468,6 +5468,52 @@
     }
   }
 
+  // Part of a page as a picture or as text, for the tool in the left rail. True when it is done.
+  async function captureArea(action, pageIndex, area) {
+    if (!await settleScan()) return false;
+    const annotations = Editor.annotationPayload();
+    if (Editor.pending().redactions) {
+      toast("請先完成永久塗黑，再截圖。", "error");
+      return false;
+    }
+    const request = { ...area, action, annotations, uid: state.doc.pages[pageIndex]?.uid, revision: state.doc.revision };
+    const path = "/api/doc/page/capture";
+    setLoading(true, action === "text" ? "正在辨識框選範圍的文字（首次使用需載入模型）…" : "正在產生截圖…");
+    try {
+      if (action === "copy") {
+        if (!navigator.clipboard?.write || !window.ClipboardItem) throw new Error("此環境無法複製圖片，請改用「存成圖片」。");
+        const headers = { "Content-Type": "application/json", "X-FoldPDF-Token": BOOT.token };
+        if (IS_SPLIT_PANE && splitPinnedTabId) headers["X-FoldPDF-Tab"] = splitPinnedTabId;
+        const resp = await fetch(path, { method: "POST", headers, body: JSON.stringify(request) });
+        if (!resp.ok) throw new Error((await resp.json()).error);
+        const blob = await resp.blob();
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        const { width, height } = await createImageBitmap(blob);
+        toast("已複製截圖，可用 Ctrl+V 貼到其他程式或這份文件。", "success");
+        return { width, height };
+      }
+      const res = await apiPost(path, { ...request, use_dialog: BOOT.hasNativeDialogs });
+      if (action === "text") {
+        if (!res.text) {
+          toast("框選範圍沒有辨識到文字。", "error");
+          return false;
+        }
+        $("capture-text").value = res.text;
+        $("capture-text-dialog").showModal();
+        return true;
+      }
+      if (res.cancelled) return false;
+      if (!res.saved_path) triggerDownload(res.download_url, res.filename);
+      toast("已將截圖存成 " + (res.saved_path || res.filename), "success");
+      return true;
+    } catch (err) {
+      toast(err.name === "NotAllowedError" ? "無法寫入剪貼簿，請改用「存成圖片」。" : err.message, "error");
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function closePageContextMenu() {
     const menu = $("pdf-context-menu");
     if (menu) menu.classList.add("hidden");
@@ -5514,6 +5560,29 @@
       await copyTextToClipboard(text, `第 ${pageNumber} 頁文字`);
     } catch (err) {
       toast(err.message || "讀取本頁文字失敗。", "error");
+    }
+  }
+
+  // Ctrl+V gets the clipboard with its event. A menu has to ask for it.
+  async function pasteFromMenu(place) {
+    try {
+      const headers = { "Content-Type": "application/json", "X-FoldPDF-Token": BOOT.token };
+      const resp = await fetch("/api/clipboard/picture", { method: "POST", headers, body: "{}" });
+      let picture = null;
+      if (resp.headers.get("Content-Type")?.startsWith("image/")) picture = await resp.blob();
+      else {
+        const answer = await resp.json();
+        if (!resp.ok) throw new Error(answer.error);
+        if (!answer.empty) {
+          for (const item of await navigator.clipboard.read()) {
+            const type = item.types.find((t) => t.startsWith("image/"));
+            if (type) picture = await item.getType(type);
+          }
+        }
+      }
+      if (!await Editor.pasteAt(picture, place)) toast("剪貼簿裡沒有圖片或複製的物件。");
+    } catch (err) {
+      toast(err.name === "NotAllowedError" ? "無法讀取剪貼簿，請改按 Ctrl+V。" : err.message, "error");
     }
   }
 
@@ -5603,6 +5672,11 @@
           disabled: Boolean(page.is_blank),
           action: () => copyPageAllText(pageUid, page.page_number),
         },
+        ...(rect ? [{
+          ico: "▣",
+          label: "貼上截圖、圖片或物件",
+          action: () => pasteFromMenu({ uid: pageUid, nx: (ev.clientX - rect.left) / rect.width, ny: (ev.clientY - rect.top) / rect.height }),
+        }] : []),
         { sep: true },
       );
     }
@@ -8003,6 +8077,7 @@
       // Both panes share one active tool, including a prepared stamp, signature or picture.
       // What is written or drawn has to land where the page shows it.
       settle: () => settleScan(),
+      captureArea,
       // Keys pressed here can be meant for the document on the right.
       sideClipboard: (type, data, el) => (isRightPaneActive() && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA"
         ? Boolean(getSplitChild()?.clipboardEvent?.(type, data)) : undefined),

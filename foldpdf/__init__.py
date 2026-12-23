@@ -1,5 +1,5 @@
 """FoldPDF - Offline Windows PDF Editor and Batch Merger."""
 
 APP_NAME = "FoldPDF"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 APP_TAGLINE = "離線 PDF 編輯與資料夾批次合併工具"

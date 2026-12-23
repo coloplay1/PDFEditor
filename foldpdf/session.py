@@ -858,6 +858,15 @@ class DocumentSession:
                 self.doc_name = Path(output_path).name
         return result
 
+    def export_page_pdf(self, uid: str, output_path: str | Path) -> None:
+        """Write one page of the document as it is now."""
+        with self._lock:
+            page = next((dict(p) for p in self.pages if p["uid"] == uid), None)
+            if page is None:
+                raise PDFEngineError("頁面已變更，請重新操作。")
+            sources, passwords = dict(self.sources), dict(self.source_passwords)
+        assemble_document(sources, [page], output_path, source_passwords=passwords)
+
     @staticmethod
     def file_stamp(path):
         try:
