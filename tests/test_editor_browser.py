@@ -8099,6 +8099,7 @@ def test_part_of_a_page_is_captured_as_picture_and_as_text(tmp_path):
             loc(".doc-tab", has_text="left.pdf").first.click()
             expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
             page.wait_for_timeout(500)
+            assert [name.strip() for name in loc("#edit-rail button").all_inner_texts()][-3:] == ["圖片", "截圖", "簽名"]
             tool, bar, frame = loc('#edit-rail [data-canvas-tool="capture"]'), loc("#capture-bar"), loc(".capture-frame")
 
             def at(x, y, layer):

@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-23（台灣）。前一版為 [v1.1.2](releases/RELEASE-1.1.2.md)，本次版本為 **[v1.1.3](releases/RELEASE-1.1.3.md)**（測試中，尚未取得發布同意）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-23（台灣）。前一版為 [v1.1.2](releases/RELEASE-1.1.2.md)，本次版本為 **[v1.1.3](releases/RELEASE-1.1.3.md)**（使用者已於 2026-12-23 同意發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.3) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.2 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.2) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -46,7 +46,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.0](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.0) 已由 [PR #42](https://github.com/coloplay1/PDFEditor/pull/42) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51259415641)與回下載驗證。
 - [v1.1.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.1) 已由 [PR #43](https://github.com/coloplay1/PDFEditor/pull/43) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51295817327)與回下載驗證。使用者回報的「關閉的分頁又出現」是否為同一原因，尚未確認。
 - [v1.1.2](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.2) 已由 [PR #44](https://github.com/coloplay1/PDFEditor/pull/44) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51352517473)與回下載驗證。使用者回報貼上的截圖會變大。
-- 本輪準備 **[v1.1.3](releases/RELEASE-1.1.3.md)**：左側工具列加入「截圖」（使用者提出，參考 LINE 的操作方式）、修正貼上截圖的大小，等待使用者測試。
+- 本輪準備 **[v1.1.3](releases/RELEASE-1.1.3.md)**：左側工具列加入「截圖」（使用者提出，參考 LINE 的操作方式）、頁面右鍵貼上、修正貼上截圖的大小。使用者於 2026-12-23 同意發布。
 
 ## 接下來怎麼做
 
