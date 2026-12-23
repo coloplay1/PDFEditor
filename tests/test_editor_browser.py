@@ -7941,7 +7941,9 @@ def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
             key("Control+v")
             expect(images).to_have_count(1)
             shot = items()[-1]
-            assert shot["type"] == "image" and abs(shot["nw"] * 500 - 150) < 1 and abs(shot["nh"] * 700 - 75) < 1
+            size = images.first.bounding_box()
+            assert shot["type"] == "image" and abs(size["width"] - 200) < 2.5 and abs(size["height"] - 100) < 2.5
+            area = shot["nw"] * shot["nh"] * 1000 * 1400
             assert 0.2 < shot["nx"] < 0.6 and 0.1 < shot["ny"] < 0.8
             key("Control+v")
             expect(images).to_have_count(2)
@@ -7992,8 +7994,51 @@ def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
             pixels = np.asarray(renderer.draw(0, longest=1400).convert("RGB")).astype(int)
             renderer.close()
             red = (abs(pixels - [192, 48, 48]).max(axis=2) < 12).sum()
-            assert red > 150 * 75 * 4 * 0.9
+            assert red > area * 0.9
             assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+@pytest.mark.parametrize("scale", [1, 1.25, 1.5])
+def test_a_pasted_screenshot_is_as_large_as_on_the_screen(tmp_path, scale):
+    import base64
+
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    canvas = Canvas(str(tmp_path / "page.pdf"), pagesize=(500, 700))
+    canvas.setFont("Helvetica-Bold", 30)
+    canvas.drawString(60, 600, "Screenshot")
+    canvas.showPage()
+    canvas.save()
+    server.app_state.open_in_new_tab(tmp_path / "page.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            context = browser.new_context(viewport={"width": 1400, "height": 900}, device_scale_factor=scale)
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page = context.new_page()
+            page.goto(server.start())
+            expect(page.locator("#splash-overlay")).to_be_hidden()
+            page.locator(".doc-tab", has_text="page.pdf").first.click()
+            layer = page.locator(".page-overlay-layer").first
+            images = page.locator(".overlay-draft-item img")
+            for count, zoom in enumerate(("fit-page", "fit-width"), 1):
+                page.locator("#zoom-select").select_option(zoom)
+                page.wait_for_timeout(600)
+                box = layer.bounding_box()
+                clip = {"x": round(box["x"] + 20), "y": round(box["y"] + 60), "width": 240, "height": 120}
+                shot = base64.b64encode(page.screenshot(clip=clip, scale="device")).decode()
+                page.evaluate("""async (data) => {
+                    const blob = await (await fetch("data:image/png;base64," + data)).blob();
+                    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); }""", shot)
+                page.keyboard.press("Control+v")
+                expect(images).to_have_count(count)
+                pasted = images.last.bounding_box()
+                assert abs(pasted["width"] - 240) < 2.5 and abs(pasted["height"] - 120) < 2.5, (zoom, pasted)
             browser.close()
     finally:
         server.stop()

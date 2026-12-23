@@ -2572,11 +2572,14 @@
     if (!entry) return;
     const { layer, pageInfo: page, pageIndex } = entry;
     if (ed.mode) setMode(null);
-    // As large as on a screen, or as much of the page as is still easy to handle
-    const size = Math.min(0.75, page.width * 0.6 / image.naturalWidth, page.height * 0.6 / image.naturalHeight);
+    const box = layer.getBoundingClientRect(), view = $("reader-scroll").getBoundingClientRect();
+    // As large as it was on the screen: one of its pixels is one of the screen, at the zoom in use and the scale of Windows.
+    // What does not fit on the page that way, such as a photo, takes as much of it as is still easy to handle.
+    const shown = page.width / box.width / (window.devicePixelRatio || 1);
+    const fits = image.naturalWidth * shown <= page.width && image.naturalHeight * shown <= page.height;
+    const size = fits ? shown : Math.min(page.width * 0.6 / image.naturalWidth, page.height * 0.6 / image.naturalHeight);
     const nw = Math.max(12, image.naturalWidth * size) / page.width, nh = Math.max(12, image.naturalHeight * size) / page.height;
     // In the middle of what is in view
-    const box = layer.getBoundingClientRect(), view = $("reader-scroll").getBoundingClientRect();
     const middle = (from, to, low, high) => (Math.min(to, high) > Math.max(from, low) ? ((Math.max(from, low) + Math.min(to, high)) / 2 - from) / (to - from) : 0.5);
     const item = {
       id: uidShort(), type: "image", page_index: pageIndex, nw, nh, image_base64: dataUrl, opacity: 1, summaryLabel: "貼上的圖片",

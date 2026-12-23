@@ -1,6 +1,6 @@
 [project]
 name = "foldpdf"
-version = "1.1.2"
+version = "1.1.3"
 description = "Offline Windows PDF Editor and Batch Folder Merger (Commercial-safe Open Source)"
 readme = "README.md"
 license = { file = "LICENSE" }
