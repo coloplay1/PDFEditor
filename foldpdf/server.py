@@ -1024,6 +1024,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
 
         if not self._check_token(query):
+            # Closing with unread data resets the connection, and Windows then drops the answer as well.
+            try:
+                self.connection.settimeout(2)
+                self.rfile.read(max(0, min(int(self.headers.get("Content-Length") or 0), 65536)))
+            except (OSError, ValueError):
+                pass
             self._send_json({"error": "無效的存取憑證"}, status=HTTPStatus.UNAUTHORIZED)
             return
 

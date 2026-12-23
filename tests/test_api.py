@@ -1120,3 +1120,25 @@ def test_stopping_a_tool_changes_nothing(tmp_path: Path, monkeypatch, tool, opti
         assert source.read_bytes() == original
     finally:
         server.stop()
+
+
+def test_refused_request_is_answered_in_full():
+    """Closing before the body was read reset the connection, and the answer could be lost with it."""
+    import socket
+    import time
+    from urllib.parse import urlparse
+
+    server = FoldPDFServer()
+    address = urlparse(server.start())
+    try:
+        body = b'{"mode": "dark"}' * 2500
+        with socket.create_connection((address.hostname, address.port), timeout=5) as client:
+            client.sendall(b"POST /api/doc/undo HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nX-FoldPDF-Token: wrong\r\n"
+                           b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            time.sleep(0.4)  # Let the server close first.
+            answer = b""
+            while part := client.recv(4096):
+                answer += part
+        assert b" 401 " in answer.split(b"\r\n")[0] and "無效的存取憑證".encode() in answer
+    finally:
+        server.stop()
