@@ -566,6 +566,10 @@ def test_batch_step_works_like_the_tool_for_one_document(tmp_path):
             page.click('#tools-hub-grid [data-open-drawer="scan"]')
             loc("#scan-straighten").check()
             loc("#scan-white").check()
+            # It read like a sentence that was cut off, without a frame and ending in "…".
+            expect(loc("#btn-scan-batch")).to_have_text("改用批次修正多份檔案")
+            assert loc("#btn-scan-batch").evaluate("b => getComputedStyle(b).borderTopColor") != "rgba(0, 0, 0, 0)"
+            assert loc("#scan-status").evaluate("b => getComputedStyle(b).wordBreak") == "keep-all"
             page.click("#btn-scan-batch")
             expect(summary).to_have_text("轉正 · 變白")
             expect(box("clean")).not_to_be_checked()

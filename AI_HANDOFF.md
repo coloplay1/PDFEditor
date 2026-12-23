@@ -43,7 +43,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.7](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.7) 已由 [PR #39](https://github.com/coloplay1/PDFEditor/pull/39) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51017533586)。
 - [v1.0.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.8) 已由 [PR #40](https://github.com/coloplay1/PDFEditor/pull/40) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51096989724)。使用者選擇「分割空著一側時，開啟檔案一律成為獨立分頁」，取代 v1.0.7 自動補空位的做法。
 - [v1.0.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.9) 已由 [PR #41](https://github.com/coloplay1/PDFEditor/pull/41) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51220675291)與回下載驗證。
-- 本輪準備 **[v1.1.0](releases/RELEASE-1.1.0.md)**：使用者同意「同時保留多組分割頁」的做法，並要求掃描檔校正傾斜與清除黑點，單一文件與批次都要能用。使用者第一次測試後回報：校正傾斜正常；黑點清得太少、清黑點時會重跑傾斜校正、只有第一頁有預覽、批次預覽不能用滾輪、捲動條與鍵盤翻頁、希望辨識黑邊與將紙張變白，並要求預設不勾選，都已處理。第二次測試後要求批次的「掃描檔修正」與右側工具相同（四項預設不勾、可自己調整角度、顯示偵測結果），並同意完成後直接發布。同日另回報分割時點另一側會讓預覽消失，已修正。這兩項改動在發布前未經使用者實機測試。
+- 本輪準備 **[v1.1.0](releases/RELEASE-1.1.0.md)**：使用者同意「同時保留多組分割頁」的做法，並要求掃描檔校正傾斜與清除黑點，單一文件與批次都要能用。使用者第一次測試後回報：校正傾斜正常；黑點清得太少、清黑點時會重跑傾斜校正、只有第一頁有預覽、批次預覽不能用滾輪、捲動條與鍵盤翻頁、希望辨識黑邊與將紙張變白，並要求預設不勾選，都已處理。第二次測試後要求批次的「掃描檔修正」與右側工具相同（四項預設不勾、可自己調整角度、顯示偵測結果），並同意完成後直接發布。同日另回報分割時點另一側會讓預覽消失，以及面板底部的批次按鈕看起來像沒寫完的句子，已修正（改為有外框的「改用批次修正多份檔案」，偵測結果只在詞組之間換行）。這些改動在發布前未經使用者實機測試。
 
 ## 接下來怎麼做
 
