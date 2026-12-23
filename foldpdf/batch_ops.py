@@ -213,7 +213,7 @@ def validate_batch_request(operation: str, options: dict[str, Any]) -> None:
         if not any(str(f or "").strip() for f in fields):
             raise PDFEngineError("請至少填寫一項頁首、頁尾或頁碼內容。")
     elif operation == "scan":
-        check_scan_options(options.get("straighten", True), None, options.get("clean", ""))
+        check_scan_options(options.get("straighten", True), None, options.get("clean", ""), options.get("edges", False))
     elif operation == "mono":
         if str(options.get("mode") or "gray") not in MONO_MODES or str(options.get("level") or "normal") not in BW_LEVELS:
             raise PDFEngineError("請選擇轉為灰階或黑白。")
@@ -270,7 +270,8 @@ def _mono_options(options: dict[str, Any]) -> dict[str, Any]:
 
 
 def _scan_options(options: dict[str, Any]) -> dict[str, Any]:
-    return {"straighten": bool(options.get("straighten", True)), "clean": str(options.get("clean") or "")}
+    return {"straighten": bool(options.get("straighten", True)), "clean": str(options.get("clean") or ""),
+            "edges": bool(options.get("edges", False))}
 
 
 def process_single_batch_file(
@@ -373,14 +374,16 @@ def process_single_batch_file(
             made, found = fix_scan_image(src_path, scratch_dir / f"scan_{uuid.uuid4().hex[:8]}", **scan)
             out_path = _unique_output_path(dest_root, display_stem, suffix, made.suffix, source_path=src_path)
             shutil.move(str(made), str(out_path))
-            turned, specks = int(bool(found["angle"])), found["specks"]
+            turned, specks, edged = int(bool(found["angle"])), found["specks"], int(bool(found["edges"]))
         else:
             out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
             res = fix_scan_pdf(
                 src_path, out_path, **scan,
                 progress=progress and (lambda done, pages: progress(done, min(pages, int(done * pages) + 1), pages)))
-            turned, specks = res["straightened"], res["specks"]
+            turned, specks, edged = res["straightened"], res["specks"], res["edged"]
         parts = [f"轉正 {turned} 頁"] if turned else []
+        if edged:
+            parts.append(f"清除 {edged} 頁黑邊")
         if specks:
             parts.append(f"清除 {specks} 個黑點")
         return {

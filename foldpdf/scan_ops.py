@@ -1,4 +1,4 @@
-"""Straighten scanned pages and remove the small black specks a scanner leaves behind.
+"""Straighten scanned pages and remove the black edges and small specks a scanner leaves behind.
 
 Straightening does not redraw a page. The lines of text and the rules of tables show how far it is turned,
 and the page content gets a matrix that turns it back, so pictures keep every pixel and text stays text.
@@ -60,14 +60,14 @@ class Tilt(NamedTuple):
         return abs(self.angle) >= MIN_ANGLE or abs(self.lean) >= 0.15
 
 
-def check_scan_options(straighten: Any, angle: Any, clean: Any) -> None:
+def check_scan_options(straighten: Any, angle: Any, clean: Any, edges: Any = False) -> None:
     if clean and clean not in CLEAN_LEVELS:
         raise PDFEngineError("不支援的雜訊清除強度。")
     if angle is not None and (isinstance(angle, bool) or not isinstance(angle, (int, float))
                               or not math.isfinite(angle) or abs(angle) > MAX_ANGLE):
         raise PDFEngineError(f"角度請填 -{MAX_ANGLE:g} 到 {MAX_ANGLE:g} 度。")
-    if not straighten and not clean:
-        raise PDFEngineError("請至少勾選一項：校正傾斜或去除黑點。")
+    if not straighten and not clean and not edges:
+        raise PDFEngineError("請至少勾選一項：校正傾斜、清除黑邊或去除黑點。")
 
 
 # --- How far a page is turned ----------------------------------------------
@@ -325,6 +325,93 @@ def _paint_out(picture: Image.Image, dpi: float, level: str, whole: bool = True)
     return Image.fromarray(data, picture.mode), count
 
 
+# --- Black edges ----------------------------------------------------------
+
+def _without_edges(picture: Image.Image, dpi: float, whole: bool = True) -> tuple[Optional[Image.Image], int]:
+    """The picture without the black bars of the scanner lid, or None when there are none. Also counts the sides."""
+    import cv2
+
+    mm = dpi / 25.4
+    data = np.asarray(picture.convert("L") if picture.mode == "1" else picture).copy()
+    layers = data[..., None] if data.ndim == 2 else data
+    brightest = layers.max(axis=2)
+    light = brightest[::4, ::4]
+    paper = float(np.median(light[light >= np.percentile(light, 40)]))
+    if paper < 120:
+        return None, 0  # A dark page has no black edge that could be told from it.
+    # Black or dark gray, never a colored band of the design.
+    dark = (brightest < 0.45 * paper) & (np.ptp(layers.astype(np.int16), axis=2) < 40)
+    dark = cv2.morphologyEx(dark.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)).astype(bool)
+    found = 0
+    result = layers.copy()
+    for side in range(4):
+        if not whole and side % 2:
+            continue  # Between the strips of a page a table rule would look the same.
+        # Turned so that the side in question is on the left. Views, so writing reaches the picture.
+        black, tone, target = (np.rot90(a, side) for a in (dark, brightest, result))
+        cut = _edge_depth(black, tone, paper, mm)
+        if cut is None:
+            continue
+        found += 1
+        columns = np.arange(int(cut.max()) + 1)
+        for start in range(0, cut.size, max(8, int(10 * mm))):
+            rows = slice(start, start + max(8, int(10 * mm)))
+            if not cut[rows].any():
+                continue
+            # The paper right beside the bar, which may be tinted or shaded.
+            inner = int(cut[rows].max())
+            strip = target[rows, inner:inner + max(8, int(5 * mm))].reshape(-1, layers.shape[2])
+            bright = strip.max(axis=1) if len(strip) else np.array([])
+            keep = strip[bright > 0.75 * paper] if len(strip) else strip
+            color = np.median(keep, axis=0) if len(keep) > 20 else np.full(layers.shape[2], paper)
+            area = target[rows, :columns.size]
+            area[columns[None, :area.shape[1]] < cut[rows][:, None]] = color.astype(np.uint8)
+    if not found:
+        return None, 0
+    image = Image.fromarray(result[..., 0] if data.ndim == 2 else result)
+    return (image.point(lambda v: 255 if v > 127 else 0).convert("1") if picture.mode == "1" else image), found
+
+
+def _edge_depth(black: np.ndarray, tone: np.ndarray, paper: float, mm: float) -> Optional[np.ndarray]:
+    """How far the bar on the left reaches into each row, or None when there is no bar."""
+    import cv2
+
+    rows, columns = black.shape
+    deepest = int(0.15 * columns)
+    offset = max(3, int(3 * mm))  # Some scanners leave a white line outside the bar.
+    if deepest <= offset:
+        return None
+    near = black[:, :deepest + 1]
+    has = near[:, :offset].any(axis=1)
+    first = np.where(has, near[:, :offset].argmax(axis=1), 0)
+    inside = near | (np.arange(deepest + 1)[None] < first[:, None])
+    end = np.where(inside.all(axis=1), deepest + 1, inside.argmin(axis=1))
+    if (end[has] > deepest).sum() > 0.2 * rows:
+        return None  # A dark picture that fills the side
+    depth = np.where(has & (end <= deepest), end, 0).astype(np.float32)
+    # Rules and letters that touch the bar are only narrow gaps in it or peaks on it.
+    gaps, peaks = (np.ones((max(3, int(size * mm)) | 1, 1), np.uint8) for size in (1.5, 3.5))
+    depth = cv2.morphologyEx(depth[:, None], cv2.MORPH_CLOSE, gaps)
+    depth = cv2.morphologyEx(depth, cv2.MORPH_OPEN, peaks)[:, 0].astype(int)
+    depth = np.minimum(depth, deepest)
+    cut = np.zeros(rows, int)
+    shade = cv2.blur(tone[:, :deepest + int(6 * mm)], (3, max(3, int(3 * mm)) | 1))
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], (depth > 0).astype(int), [0]))))
+    for start, stop in zip(edges[::2], edges[1::2]):
+        if stop - start < max(0.2 * rows, 25 * mm):
+            continue
+        thick = float(np.median(depth[start:stop] - first[start:stop]))
+        # The outer rule of a table can lie close to the edge. A bar touches it or is much thicker.
+        if np.median(first[start:stop]) > 2 and thick < 1.5 * mm:
+            continue
+        # The soft shadow beside the bar goes too.
+        steps = shade[start:stop] < paper - 16
+        steps[np.arange(steps.shape[1])[None] < depth[start:stop, None]] = True
+        limit = np.where(steps.all(axis=1), steps.shape[1], steps.argmin(axis=1))
+        cut[start:stop] = np.minimum(limit, depth[start:stop] + int(4 * mm)) + max(1, int(0.4 * mm))
+    return cut if cut.any() else None
+
+
 # --- PDF ------------------------------------------------------------------
 
 def _placed_images(page: pikepdf.Page) -> list[tuple[Any, float, float]]:
@@ -376,10 +463,10 @@ def _drawn(obj: Any) -> Image.Image:
             doc.close()
 
 
-def _clean_picture(pdf: pikepdf.Pdf, obj: Any, dpi: float, level: str, whole: bool) -> int:
-    """Remove the specks of one picture in place. Returns how many there were."""
+def _clean_picture(pdf: pikepdf.Pdf, obj: Any, dpi: float, level: str, whole: bool, edges: bool) -> tuple[int, int]:
+    """Remove the specks and black edges of one picture in place. Returns how many there were of each."""
     if isinstance(obj.get("/Mask"), pikepdf.Array):
-        return 0
+        return 0, 0
     stencil = bool(obj.get("/ImageMask", False))
     bits = 1 if stencil else int(obj.get("/BitsPerComponent", 8))
     picture = None
@@ -397,9 +484,14 @@ def _clean_picture(pdf: pikepdf.Pdf, obj: Any, dpi: float, level: str, whole: bo
             picture = picture.convert("L").point(lambda v: 255 if v > 127 else 0).convert("1")
         elif not (np.ptp(channels, axis=2) > 6).any():
             picture = picture.convert("L")
-    cleaned, count = _paint_out(picture, dpi, level, whole)
+    cleaned, count, sides = None, 0, 0
+    if edges:
+        cleaned, sides = _without_edges(picture, dpi, whole)
+    if level:
+        spotless, count = _paint_out(cleaned or picture, dpi, level, whole)
+        cleaned = spotless or cleaned
     if cleaned is None:
-        return 0
+        return 0, 0
     names = str(obj.get("/Filter"))
     lossy = "DCT" in names or "JPX" in names
     stream = _color_stream(pdf, cleaned, lossy) if cleaned.mode == "RGB" else _image_stream(pdf, cleaned, jpeg=lossy)
@@ -409,7 +501,7 @@ def _clean_picture(pdf: pikepdf.Pdf, obj: Any, dpi: float, level: str, whole: bo
     for key in ("/Decode", "/SMaskInData", "/Intent"):
         if key in obj:
             del obj[key]
-    return count
+    return count, sides
 
 
 def _color_stream(pdf: pikepdf.Pdf, image: Image.Image, lossy: bool) -> pikepdf.Stream:
@@ -494,6 +586,7 @@ def fix_scan_pdf(
     straighten: bool = True,
     angle: Optional[float] = None,
     clean: str = "",
+    edges: bool = False,
     pages: Optional[Sequence[int]] = None,
     tilts: Optional[dict[int, Tilt]] = None,
     password: Optional[str] = None,
@@ -502,7 +595,7 @@ def fix_scan_pdf(
     """Straighten and clean the chosen pages (0-based, all by default) and report what was found on each.
 
     `angle` replaces the measured tilt, and `tilts` holds what is already known by page index. `progress` receives the finished share and the number of pages."""
-    check_scan_options(straighten, angle, clean)
+    check_scan_options(straighten, angle, clean, edges)
     with _open_pikepdf(input_path, password) as pdf:
         wanted = range(len(pdf.pages)) if pages is None else sorted(set(pages))
         if not wanted or wanted[0] < 0 or wanted[-1] >= len(pdf.pages):
@@ -511,14 +604,14 @@ def fix_scan_pdf(
         pdf.save(plain)
         renderer = _Renderer(plain.getvalue(), forms=False)
         found: list[dict[str, Any]] = []
-        done: dict[tuple[int, int], int] = {}  # A picture used on several pages is cleaned once.
+        done: dict[tuple[int, int], tuple[int, int]] = {}  # A picture used on several pages is cleaned once.
         try:
             for number, index in enumerate(wanted):
                 if progress:
                     progress(number / len(wanted), len(wanted))
                 page = pdf.pages[index]
                 box = _visible_box(page)
-                result: dict[str, Any] = {"page": index + 1, "angle": 0.0, "lean": 0.0, "specks": 0, "scan": False}
+                result: dict[str, Any] = {"page": index + 1, "angle": 0.0, "lean": 0.0, "specks": 0, "edges": 0, "scan": False}
                 placed = []
                 try:
                     placed = _placed_images(page)
@@ -526,16 +619,17 @@ def fix_scan_pdf(
                     pass  # Content that cannot be read is still straightened as a whole.
                 size = (box[2] - box[0]) * (box[3] - box[1])
                 result["scan"] = sum(w * h for _obj, w, h in placed) >= 0.5 * size
-                if clean and result["scan"]:
+                if (clean or edges) and result["scan"]:
                     for obj, width, height in placed:
                         key = obj.objgen
                         if key not in done:
-                            done[key] = 0
+                            done[key] = 0, 0
                             if width * height >= 0.02 * size and width > 1:
                                 whole = width >= 0.8 * (box[2] - box[0]) and height >= 0.8 * (box[3] - box[1])
                                 turned = height >= 0.8 * (box[2] - box[0]) and width >= 0.8 * (box[3] - box[1])
-                                done[key] = _clean_picture(pdf, obj, int(obj.Width) / width * 72, clean, whole or turned)
-                        result["specks"] += done[key]
+                                done[key] = _clean_picture(pdf, obj, int(obj.Width) / width * 72, clean, whole or turned, edges)
+                        result["specks"] += done[key][0]
+                        result["edges"] += done[key][1]
                 if straighten:
                     result["done_before"] = angle is None and STRAIGHT in page.obj
                     if result["done_before"]:
@@ -564,6 +658,7 @@ def fix_scan_pdf(
         "straightened": sum(bool(r["angle"] or r["lean"]) for r in found),
         "cleaned": sum(bool(r["specks"]) for r in found),
         "specks": sum(r["specks"] for r in found),
+        "edged": sum(bool(r["edges"]) for r in found),
         "not_scans": sum(not r["scan"] for r in found),
         "size_bytes": Path(output_path).stat().st_size,
     }
@@ -576,14 +671,15 @@ def fix_scan_image(
     straighten: bool = True,
     angle: Optional[float] = None,
     clean: str = "",
+    edges: bool = False,
 ) -> tuple[Path, dict[str, Any]]:
     """The same for a picture file, at its full size. The returned path carries the fitting extension."""
-    check_scan_options(straighten, angle, clean)
+    check_scan_options(straighten, angle, clean, edges)
     source = Path(input_path)
     if source.suffix.lower() not in IMAGE_EXTS:
         raise PDFEngineError(f"不支援的圖片格式：{source.name}")
     frames: list[Image.Image] = []
-    summary: dict[str, Any] = {"angle": 0.0, "specks": 0}
+    summary: dict[str, Any] = {"angle": 0.0, "specks": 0, "edges": 0}
     try:
         with Image.open(source) as image:
             multi = image.format == "TIFF" and getattr(image, "n_frames", 1) > 1
@@ -599,9 +695,13 @@ def fix_scan_image(
                     frame = flat
                 elif frame.mode not in ("1", "L", "RGB"):
                     frame = frame.convert("L" if frame.mode.startswith("I") else "RGB")
+                # Files often claim 72 or 96 dpi. A page is about 29 cm long, which is a better guess.
+                dpi = float(info[1]) if info and float(info[1]) >= 120 else max(frame.size) / 11.7
+                if edges:
+                    cleaned, sides = _without_edges(frame, dpi)
+                    frame = cleaned or frame
+                    summary["edges"] += sides
                 if clean:
-                    # Files often claim 72 or 96 dpi. A page is about 29 cm long, which is a better guess.
-                    dpi = float(info[1]) if info and float(info[1]) >= 120 else max(frame.size) / 11.7
                     cleaned, count = _paint_out(frame, dpi, clean)
                     frame = cleaned or frame
                     summary["specks"] += count

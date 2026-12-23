@@ -66,6 +66,7 @@ def _make_sample_scan_pdf(path: Path) -> None:
     for _ in range(130):
         x, y = spots.randrange(60, 1590), spots.randrange(60, 2280)
         draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=30)
+    draw.rectangle((0, 0, 26, 2339), fill=22)
     image.save(path, resolution=200)
 
 
@@ -585,6 +586,7 @@ def capture_all() -> list[Path]:
                 page.click('#tool-rail-list [data-open-drawer="scan"]')
                 page.click("#btn-fit-page")
                 page.locator("#scan-straighten").check()
+                page.locator("#scan-edges").check()
                 page.locator("#scan-clean").check()
                 expect(page.locator("#scan-status")).to_contain_text("清除", timeout=20000)
                 expect(page.locator(".scan-preview").first).to_be_visible()
@@ -594,7 +596,7 @@ def capture_all() -> list[Path]:
                     ASSETS_OUT / "11-scan.jpg",
                     [
                         {"num": 1, "box": _box(page, "#drawer-scan .sub-card >> nth=0"), "pos": "left-center"},
-                        {"num": 2, "box": _box(page, "#drawer-scan .sub-card >> nth=1"), "pos": "left-center"},
+                        {"num": 2, "box": _box(page, "#drawer-scan .sub-card >> nth=2"), "pos": "left-center"},
                         {"num": 3, "box": _box(page, "#scan-status"), "pos": "left-center"},
                         {"num": 4, "box": _box(page, "#btn-run-scan"), "pos": "left-center"},
                     ],

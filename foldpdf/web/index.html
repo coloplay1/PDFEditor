@@ -420,7 +420,7 @@
               </button>
               <button class="quick-card" data-open-drawer="scan">
                 <span class="quick-card-head"><span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M7.5 10.5l9-1.5M7.5 14.5l9-1.5"/></svg></span><strong>掃描檔修正</strong></span>
-                <span class="quick-card-desc">自動轉正歪斜的掃描頁、讓表格線恢復方正，並清除黑點雜訊</span>
+                <span class="quick-card-desc">自動轉正歪斜的掃描頁、讓表格線恢復方正，並清除黑邊與黑點雜訊</span>
               </button>
               <button class="quick-card" data-open-drawer="to-images">
                 <span class="quick-card-head"><span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></span><strong>轉存為圖片</strong></span>
@@ -822,7 +822,7 @@
               <span class="rail-ico ri-slate"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></span>
               <span>轉灰階／黑白</span>
             </button>
-            <button class="rail-item" data-open-drawer="scan" data-keywords="掃描 校正 傾斜 歪斜 轉正 角度 表格 黑點 雜訊 雜點 污點 deskew scan">
+            <button class="rail-item" data-open-drawer="scan" data-keywords="掃描 校正 傾斜 歪斜 轉正 角度 表格 黑邊 黑線 陰影 黑點 雜訊 雜點 污點 deskew scan">
               <span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M7.5 10.5l9-1.5M7.5 14.5l9-1.5"/></svg></span>
               <span>掃描檔修正</span>
             </button>
@@ -1140,6 +1140,7 @@
                   </div>
                   <div class="batch-op-panel batch-step-body hidden" data-batch-op="scan">
                     <label class="check-row"><input type="checkbox" id="batch-scan-straighten" checked /> 校正傾斜（自動偵測每一頁）</label>
+                    <label class="check-row"><input type="checkbox" id="batch-scan-edges" /> 清除四周的黑邊</label>
                     <label class="check-row"><input type="checkbox" id="batch-scan-clean" checked /> 去除黑點雜訊</label>
                     <div class="form-field">
                       <label for="batch-scan-level">黑點清除強度</label>
@@ -1736,6 +1737,10 @@
                   </div>
                 </div>
                 <p class="muted drawer-help">依文字行與表格線判斷角度，不降低畫質。拍照造成的梯形與紙張彎曲無法校正。</p>
+              </div>
+              <div class="sub-card">
+                <label class="check-row"><input type="checkbox" id="scan-edges" /> <strong>清除黑邊</strong></label>
+                <p class="muted drawer-help">清除掃描時留在頁面四周的黑色邊條與陰影，補上旁邊紙張的顏色。</p>
               </div>
               <div class="sub-card">
                 <label class="check-row"><input type="checkbox" id="scan-clean" /> <strong>去除黑點雜訊</strong></label>

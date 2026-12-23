@@ -612,7 +612,7 @@
         <a class="toc-link" href="#ch5"><span class="toc-num">5</span>批次處理與進階神器</a>
         <a class="toc-sub" href="#ch5-batch">9 步驟批次串接與範本</a>
         <a class="toc-sub" href="#ch5-mono">轉灰階／黑白</a>
-        <a class="toc-sub" href="#ch5-scan">掃描檔修正：轉正、去黑點</a>
+        <a class="toc-sub" href="#ch5-scan">掃描檔修正：轉正、去黑邊黑點</a>
         <a class="toc-sub" href="#ch5-compare">並排比對、OCR 與 Word</a>
         <a class="toc-link" href="#ch6"><span class="toc-num">6</span>快捷鍵、維護與 FAQ</a>
         <a class="toc-sub" href="#ch6-maintenance">進階效能與暫存清理</a>
@@ -973,7 +973,7 @@
           黑白只有兩種顏色，很淡的線條會變成白色。請先復原，把「文字濃度」改為<strong>「濃（保留淡色文字與細線）」</strong>再轉換，或改用灰階。
         </div>
 
-        <h3 id="ch5-scan">5.3 掃描檔修正：轉正歪斜頁面、清除黑點雜訊</h3>
+        <h3 id="ch5-scan">5.3 掃描檔修正：轉正歪斜頁面、清除黑邊與黑點</h3>
 
         <figure class="figure-card">
           <img src="{{IMG:11-scan}}" alt="FoldPDF 掃描檔修正面板與修正後預覽" />
@@ -981,7 +981,7 @@
             <div class="figure-title">圖 5-4：右側「掃描檔修正」面板</div>
             <ul class="legend-list">
               <li><span class="num-dot">1</span><span><strong>校正傾斜</strong>：依文字行與表格線自動偵測每一頁的角度，表格線也會恢復垂直。偵測不理想時改選「自己調整」，對照頁面上的水平線轉動。</span></li>
-              <li><span class="num-dot">2</span><span><strong>去除黑點雜訊</strong>：依旁邊文字的大小與位置分辨標點與黑點，表格內的黑點也會清除。「加強」清得較多，但可能誤刪很小的標點。</span></li>
+              <li><span class="num-dot">2</span><span><strong>清除黑邊與黑點雜訊</strong>：黑邊是掃描時留在頁面四周的黑色邊條，會補上旁邊紙張的顏色。黑點則依旁邊文字的大小與位置分辨標點，表格內的也會清除。「加強」清得較多，但可能誤刪很小的標點。</span></li>
               <li><span class="num-dot">3</span><span><strong>預覽</strong>：勾選上面的項目後，看得到的每一頁都會顯示修正後的樣子，並說明目前這一頁歪了幾度、會清除多少黑點。取消勾選可對照原本的畫面。</span></li>
               <li><span class="num-dot">4</span><span><strong>套用與批次</strong>：可套用到整份、目前頁面或勾選的頁面，按 <kbd>Ctrl+Z</kbd> 復原。下方按鈕可一次修正多份 PDF 或圖片。</span></li>
             </ul>

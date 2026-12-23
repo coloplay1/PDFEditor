@@ -43,7 +43,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.0.7](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.7) 已由 [PR #39](https://github.com/coloplay1/PDFEditor/pull/39) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51017533586)。
 - [v1.0.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.8) 已由 [PR #40](https://github.com/coloplay1/PDFEditor/pull/40) 合併發布，三份下載檔案通過 [Windows 建置與回下載驗證](https://github.com/coloplay1/PDFEditor/actions/runs/51096989724)。使用者選擇「分割空著一側時，開啟檔案一律成為獨立分頁」，取代 v1.0.7 自動補空位的做法。
 - [v1.0.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.0.9) 已由 [PR #41](https://github.com/coloplay1/PDFEditor/pull/41) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51220675291)與回下載驗證。
-- 本輪準備 **[v1.1.0](releases/RELEASE-1.1.0.md)**：使用者同意「同時保留多組分割頁」的做法，並要求掃描檔校正傾斜與清除黑點，單一文件與批次都要能用。使用者第一次測試後回報：校正傾斜正常；黑點清得太少、清黑點時會重跑傾斜校正、只有第一頁有預覽、批次預覽不能用滾輪翻頁，並要求預設不勾選，都已處理。等待再次測試，尚未合併或發布。
+- 本輪準備 **[v1.1.0](releases/RELEASE-1.1.0.md)**：使用者同意「同時保留多組分割頁」的做法，並要求掃描檔校正傾斜與清除黑點，單一文件與批次都要能用。使用者第一次測試後回報：校正傾斜正常；黑點清得太少、清黑點時會重跑傾斜校正、只有第一頁有預覽、批次預覽不能用滾輪翻頁、希望辨識黑邊，並要求預設不勾選，都已處理。等待再次測試，尚未合併或發布。
 
 ## 接下來怎麼做
 
@@ -72,13 +72,14 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **多組分割**：`state.splitPairs` 保存分頁列上的每一組，`state.splitPair` 是畫面上（或最後一次顯示）的那組。`splitGroups()` 在每次重畫前整理：畫面上的那組依實際顯示更新，同一份文件從其他組移除，缺了文件的等待組會解散。切換走 `restoreSplitPair(side, pair)`，開新組走 `startSplit(tabId)`，解除走 `dissolvePair(pair)`。只有一個 iframe，因此只有最後顯示的那組保持載入。
 - **校正傾斜**（`scan_ops.py`）：`measure_tilt()` 取筆畫下緣與右緣，找出讓投影最集中的角度，分別得到橫向與縱向的歪斜。`_straighten_page()` 只在內容前加上 `cm` 矩陣，不重畫頁面，隱藏文字與註解位置一起轉動。PDFium 顯示旋轉後的圖片時角度最多差 0.1 度，以 Poppler 核對過矩陣本身正確。
 - **去除黑點**：`_specks()` 先估計黑點旁文字的高度，再看大小（句點約為字高的 1/7）、是否與文字同一行、是否在字母正上方、是否成排或密集。表格線不算文字。只改有黑點的圖片。以使用者的測試範本量測，「標準」清除約 82–89%，沒有誤刪標點；「加強」每頁會誤刪數個小點。標點的保護在 `test_punctuation_survives`，清除率在 `test_most_specks_go_even_between_letters_and_table_rules`，調整門檻時兩項都要看。
+- **清除黑邊**：`_without_edges()` 逐邊計算黑色從邊緣往內延伸多深，須連續達該邊的五分之一。離邊緣有距離的細線視為表格外框，有顏色的色帶與深色大圖不處理。補色取自緊鄰的紙張。分條存放的掃描圖只處理左右兩側。測試為 `test_black_scanner_edges_are_removed`。
 - **只轉一次**：自動轉正的頁面會留下 `/FoldPDFStraight` 標記，之後不再量測。預覽的角度與清除結果依頁面存在 `app_state.scan_results`，改變其中一項不會重算另一項。兩個選項預設不勾，套用後也會取消勾選（使用者要求）。
 - **介面**：單一文件為 `scan_fix.js`（`/api/doc/page/<uid>/scan_preview` 與 `/api/tools/scan_fix`），批次步驟為 `scan`，排在解除密碼之後。`PICTURE_OPERATIONS` 內的步驟可直接處理圖片並保留圖片格式。
 - **批次預覽滾輪**：`batch_preview.js` 的 `#batch-viewport` 處理 `wheel`，頁面還能捲動時不翻頁，往回翻會停在上一頁底部。測試為 `test_wheel_turns_pages_in_the_batch_preview`。
 - **限制**：不處理梯形與彎曲。以上數據都來自合成頁面，尚未用真實掃描檔驗證。
 - **黑邊與摺痕**：掃描器留下的黑邊是直的，會誤導直線的角度，所以先移除碰到頁邊的筆畫，並要求至少三條直線才校正表格的垂直。
 - **測試**：`tests/test_scan.py`、`test_several_splits_stay_side_by_side_in_the_tab_bar`。
-- **驗證**：完整測試 242 項，Linux 與 Windows 建置各執行一次。
+- **驗證**：完整測試 251 項，Linux 與 Windows 建置各執行一次。
 
 ## v1.0.9 跨文件拖曳頁面
 

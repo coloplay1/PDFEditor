@@ -17,8 +17,11 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
       // The slider turns the page; the tool asks how far it is tilted.
       angle: manual() ? -Number($("scan-angle").value) : null,
       clean: $("scan-clean").checked ? $("scan-level").value : "",
+      edges: $("scan-edges").checked,
     };
   }
+
+  const nothing = (o) => !o.straighten && !o.clean && !o.edges;
 
   function chosenPages() {
     const all = state.doc.pages;
@@ -39,7 +42,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     picked.textContent = count ? `勾選的 ${count} 頁` : "勾選的頁面（尚未勾選）";
     picked.disabled = !count;
     if (!count && $("scan-scope").value === "selected") $("scan-scope").value = "all";
-    $("btn-run-scan").disabled = !straighten && !clean;
+    $("btn-run-scan").disabled = nothing(options());
   }
 
   const active = () => state.activeDrawer === "scan" && state.rightOpen && state.centerView === "reader" && state.doc.has_document;
@@ -73,7 +76,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     if (!active()) return clear();
     const o = options(), status = $("scan-status");
     const page = state.doc.pages.find((p) => p.uid === state.currentUid);
-    if (!page || (!o.straighten && !o.clean)) {
+    if (!page || nothing(o)) {
       clear();
       status.textContent = hint;
       return;
@@ -100,7 +103,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     loading = true;
     let result;
     try {
-      const q = new URLSearchParams({ straighten: o.straighten ? 1 : 0, clean: o.clean });
+      const q = new URLSearchParams({ straighten: o.straighten ? 1 : 0, clean: o.clean, edges: o.edges ? 1 : 0 });
       if (o.angle !== null) q.set("angle", o.angle);
       result = await apiGet(`/api/doc/page/${encodeURIComponent(page.uid)}/scan_preview?${q}`);
     } catch (err) {
@@ -117,7 +120,9 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     if (o.straighten && !manual()) {
       parts.push(found.done_before ? "已經轉正過" : found.angle ? `歪了 ${degrees(found.angle)}` : found.lean ? "表格線不垂直" : "沒有傾斜");
     }
-    if (o.clean) parts.push(!found.scan ? "不是掃描頁，不清除黑點" : found.specks ? `清除 ${found.specks} 個黑點` : "沒有黑點");
+    if ((o.clean || o.edges) && !found.scan) parts.push("不是掃描頁，不清除黑邊與黑點");
+    else if (o.edges) parts.push(found.edges ? "清除黑邊" : "沒有黑邊");
+    if (o.clean && found.scan) parts.push( found.specks ? `清除 ${found.specks} 個黑點` : "沒有黑點");
     return `第 ${page.page_number} 頁：${parts.join("，") || "依設定的角度轉動"}`;
   }
 
@@ -141,7 +146,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     if (!state.doc.has_document) return toast("請先開啟 PDF。");
     const pages = chosenPages(), o = options();
     if (!pages.length) return toast("請先勾選要修正的頁面。");
-    if (manual() && !o.angle && !o.clean) return toast("請先拉動角度，或改用自動偵測。");
+    if (manual() && o.straighten && !o.angle && !o.clean && !o.edges) return toast("請先拉動角度，或改用自動偵測。");
     setLoading(true, `正在修正掃描頁（共 ${pages.length} 頁）…`);
     const progressId = crypto.randomUUID(), stop = followProgress(progressId);
     try {
@@ -150,6 +155,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
       const s = res.summary;
       const parts = [];
       if (s.straightened) parts.push(`轉正 ${s.straightened} 頁`);
+      if (s.edged) parts.push(`清除 ${s.edged} 頁黑邊`);
       if (s.specks) parts.push(`清除 ${s.specks} 個黑點`);
       const box = $("scan-result-box");
       box.classList.remove("hidden");
@@ -157,11 +163,11 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
         box.textContent = `檢查了 ${s.pages} 頁，沒有需要修正的地方，文件沒有變更。`;
         return toast("沒有需要修正的地方。");
       }
-      box.textContent = `已${parts.join("、")}。` + (o.clean && s.not_scans ? `${s.not_scans} 頁不是掃描頁，沒有清除黑點。` : "");
+      box.textContent = `已${parts.join("、")}。` + ((o.clean || o.edges) && s.not_scans ? `${s.not_scans} 頁不是掃描頁，沒有清除黑邊與黑點。` : "");
       // Done. What was chosen does not run a second time with the next choice.
       $("scan-angle").value = 0;
       $("scan-angle-mode").value = "auto";
-      $("scan-straighten").checked = $("scan-clean").checked = false;
+      $("scan-straighten").checked = $("scan-clean").checked = $("scan-edges").checked = false;
       clear();
       applyDocState(res.document, { switchToReader: true });
       showPreviewBanner(`已${parts.join("、")}，可按 Ctrl+Z 復原。`, "save", "掃描檔已修正");
@@ -189,8 +195,8 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
   }
   $("btn-run-scan").addEventListener("click", run);
   $("btn-scan-batch").addEventListener("click", () => {
-    const { straighten, clean } = options();
-    (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost.openBatchFor : openBatch)("scan", straighten || clean ? { straighten, clean } : null);
+    const { straighten, clean, edges } = options();
+    (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost.openBatchFor : openBatch)("scan", straighten || clean || edges ? { straighten, clean, edges } : null);
   });
   let scrolled = 0;
   scroller.addEventListener("scroll", () => {

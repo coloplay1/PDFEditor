@@ -15,7 +15,7 @@ from pikepdf import Dictionary, Name
 from foldpdf.editor_ops import extract_page_text_blocks
 from foldpdf.mono_ops import _image_stream, _Renderer
 from foldpdf.pdf_engine import PDFEngineError
-from foldpdf.scan_ops import _color_stream, _paint_out, _specks, fix_scan_image, fix_scan_pdf, measure_tilt
+from foldpdf.scan_ops import _color_stream, _paint_out, _specks, _without_edges, fix_scan_image, fix_scan_pdf, measure_tilt
 
 FONT = "foldpdf/assets/fonts/NotoSansTC-Regular.ttf"
 W, H = 595, 842
@@ -214,6 +214,67 @@ def test_a_page_is_straightened_once(tmp_path):
     assert abs(last["angle"] - 3) <= 0.12
 
 
+def with_edge(image, kind):
+    """The black that different scanners leave around a page, and dark things that belong to one."""
+    image = image.convert("RGB")
+    width, height = image.size
+    draw = ImageDraw.Draw(image)
+    if kind == "wedge":
+        draw.polygon([(0, 0), (90, 0), (20, height), (0, height)], fill=(18, 18, 20))
+        draw.polygon([(0, height), (width, height), (width, height - 40)], fill=(25, 25, 25))
+    elif kind == "gap":
+        draw.rectangle((12, 0, 60, height), fill=(20, 20, 20))
+    elif kind == "soft":
+        shade = np.clip((np.arange(width)[::-1] - 20) / 70, 0.05, 1)
+        image = Image.fromarray((np.asarray(image) * shade[None, :, None]).astype(np.uint8))
+    elif kind == "touch":
+        draw.rectangle((0, 0, 30, height), fill=(20, 20, 20))
+        draw.line((0, 1004, 400, 1004), fill=(40, 40, 40), width=3)
+    elif kind == "band":
+        draw.rectangle((0, 0, width, 120), fill=(20, 60, 140))
+    elif kind == "frame":
+        draw.rectangle((14, 14, width - 14, height - 14), outline=(30, 30, 30), width=3)
+    elif kind == "photo":
+        draw.rectangle((0, 0, width, height // 2), fill=(35, 35, 35))
+    return image
+
+
+@pytest.mark.parametrize("kind,sides", [("wedge", 2), ("gap", 1), ("soft", 1), ("touch", 1), ("band", 0), ("frame", 0),
+                                        ("photo", 0), ("none", 0)])
+def test_black_scanner_edges_are_removed(kind, sides):
+    page = scan(1.2, paper=236)
+    dirty = with_edge(page, kind)
+    cleaned, found = _without_edges(dirty, 200)
+    assert found == sides
+    if not sides:
+        assert cleaned is None
+        return
+    after = np.asarray(cleaned.convert("L"))
+    # The rim has the color of the paper, and everything inside stays as it was.
+    rim = np.concatenate([after[:, :8].ravel(), after[:, -8:].ravel(), after[:4].ravel(), after[-4:].ravel()])
+    assert rim.min() >= 215
+    inside = (slice(60, -60), slice(150, -150))
+    assert np.array_equal(after[inside], np.asarray(dirty.convert("L"))[inside])
+    single = dirty.convert("L").point(lambda v: 255 if v > 128 else 0).convert("1")
+    if kind != "soft":
+        assert _without_edges(single, 200)[1] == sides
+
+
+def test_edges_specks_and_tilt_work_together(tmp_path):
+    source = as_pdf(tmp_path / "scan.pdf", with_edge(scan(2.0, 0, SPOTS), "wedge"))
+    before = drawn(source)
+    result = fix_scan_pdf(source, tmp_path / "out.pdf", clean="normal", edges=True)
+    found = result["found"][0]
+    assert abs(found["angle"] - 2) <= 0.1 and found["edges"] == 2 and found["specks"] >= len(SPOTS) and result["edged"] == 1
+    assert float((np.asarray(before) < 60).mean()) > 0.03 > float((np.asarray(drawn(tmp_path / "out.pdf")) < 60).mean())
+    # On its own it neither turns the page nor looks for specks.
+    only = fix_scan_pdf(source, tmp_path / "only.pdf", straighten=False, edges=True)["found"][0]
+    assert (only["angle"], only["specks"], only["edges"]) == (0, 0, 2)
+    with_edge(scan(0), "gap").save(tmp_path / "a.png")
+    made, summary = fix_scan_image(tmp_path / "a.png", tmp_path / "b", straighten=False, edges=True)
+    assert summary["edges"] == 1 and np.asarray(Image.open(made).convert("L"))[:, :70].min() > 200
+
+
 def test_printed_photo_dots_are_not_dirt():
     """The dots of a printed photo are small and separate too, but packed together."""
     dots = np.full((1200, 1200), 250, np.uint8)
@@ -313,6 +374,12 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
             loc("#scan-show").uncheck()
             expect(preview).to_have_count(0)
             revision = session.revision
+
+            # Black edges are a choice of their own.
+            loc("#scan-show").check()
+            loc("#scan-edges").check()
+            expect(status).to_contain_text("第 2 頁：歪了 1.4°，沒有黑邊，清除")
+            loc("#scan-edges").uncheck()
 
             # An angle of one's own is for this page, with lines to compare.
             loc("#scan-clean").uncheck()

@@ -999,7 +999,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     mono={"mode": query["mono"][0], "level": query.get("level", ["normal"])[0],
                           "dots": query.get("dots") == ["1"], "enhance": query.get("enhance") == ["1"]}
                     if query.get("mono") else None,
-                    scan={"straighten": query.get("straighten") == ["1"], "clean": query.get("clean", [""])[0]}
+                    scan={"straighten": query.get("straighten") == ["1"], "clean": query.get("clean", [""])[0],
+                          "edges": query.get("edges") == ["1"]}
                     if query.get("scan") else None,
                 )
                 try:
@@ -1114,12 +1115,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise PDFEngineError("頁面已變更。")
             sources, passwords = session.sources.copy(), session.source_passwords.copy()
             page = dict(page)
-        straighten, clean = query.get("straighten") == ["1"], query.get("clean", [""])[0]
+        straighten, clean, edges = query.get("straighten") == ["1"], query.get("clean", [""])[0], query.get("edges") == ["1"]
         try:
             angle = float(query["angle"][0]) if "angle" in query else None
         except ValueError as exc:
             raise PDFEngineError("角度格式無效。") from exc
-        check_scan_options(straighten, angle, clean)
+        check_scan_options(straighten, angle, clean, edges)
         known, key = self.app_state.scan_results, scan_key(page)
         with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as folder:
             current, done = Path(folder) / "page.pdf", Path(folder) / "done.pdf"
@@ -1129,17 +1130,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             tilt = None
             if straighten and angle is None:
                 tilt = known.get(("tilt", key)) or known.keep(("tilt", key), measure_page(current))
-            if clean:
-                ready = known.get(("clean", clean, key))
+            if clean or edges:
+                ready = known.get(("clean", clean, edges, key))
                 if not ready:
                     cleaned = Path(folder) / "clean.pdf"
-                    summary = fix_scan_pdf(current, cleaned, straighten=False, clean=clean)
-                    ready = known.keep(("clean", clean, key), (cleaned.read_bytes(), summary["found"][0]))
+                    summary = fix_scan_pdf(current, cleaned, straighten=False, clean=clean, edges=edges)
+                    ready = known.keep(("clean", clean, edges, key), (cleaned.read_bytes(), summary["found"][0]))
                 current.write_bytes(ready[0])
                 found.update(ready[1])
             if straighten:
                 turned = fix_scan_pdf(current, done, angle=angle, tilts={0: tilt} if tilt else None)["found"][0]
-                found = {**turned, "specks": found.get("specks", 0)}
+                found = {**turned, "specks": found.get("specks", 0), "edges": found.get("edges", 0)}
                 current = done
             png = render_page_png(current, 0, scale=min(3.0, 1900 / max(page["width"], page["height"], 1)))
         return {"found": found, "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
@@ -2515,11 +2516,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             with self._tracked(body) as progress:
                 summary = fix_scan_pdf(
                     snap, out_tmp, straighten=bool(body.get("straighten", True)), angle=body.get("angle"),
-                    clean=str(body.get("clean") or ""), pages=pages, tilts=tilts, progress=progress)
-            if not summary["straightened"] and not summary["specks"]:
+                    clean=str(body.get("clean") or ""), edges=bool(body.get("edges", False)), pages=pages,
+                    tilts=tilts, progress=progress)
+            if not summary["straightened"] and not summary["specks"] and not summary["edged"]:
                 out_tmp.unlink(missing_ok=True)
                 return {"summary": summary}
             done = [f"轉正 {summary['straightened']} 頁"] if summary["straightened"] else []
+            if summary["edged"]:
+                done.append(f"清除 {summary['edged']} 頁黑邊")
             if summary["specks"]:
                 done.append(f"清除 {summary['specks']} 個黑點")
             document = session.replace_with_pdf(
