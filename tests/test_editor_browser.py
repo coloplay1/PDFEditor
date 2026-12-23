@@ -7001,3 +7001,71 @@ def test_several_splits_stay_side_by_side_in_the_tab_bar(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_wheel_turns_pages_in_the_batch_preview(tmp_path):
+    """Only the arrow buttons used to change the page."""
+    from playwright.sync_api import expect, sync_playwright
+
+    c = Canvas(str(tmp_path / "pages.pdf"))
+    for i in range(5):
+        c.drawString(60, 700, f"page {i + 1}")
+        c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.batch_manager.add_paths([tmp_path / "pages.pdf"])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            sheet, number = loc("#batch-sheet"), loc("#batch-page")
+            expect(sheet).to_be_visible()
+            view = loc("#batch-viewport").bounding_box()
+            page.mouse.move(view["x"] + view["width"] / 2, view["y"] + view["height"] / 2)
+
+            def wheel(dy, expected):
+                page.wait_for_timeout(280)
+                page.mouse.wheel(0, dy)
+                expect(number).to_have_value(str(expected))
+                expect(sheet).to_be_visible()
+
+            wheel(100, 2)
+            wheel(100, 3)
+            wheel(-100, 2)
+            wheel(-100, 1)
+            wheel(-100, 1)  # Nothing before the first page
+            for _ in range(4):  # The small steps of a touchpad count together.
+                page.mouse.wheel(0, 20)
+                page.wait_for_timeout(20)
+            expect(number).to_have_value("2")
+            expect(sheet).to_be_visible()
+
+            # An enlarged page is scrolled to its edge first, and going back arrives at the lower edge.
+            page.keyboard.down("Control")
+            for _ in range(3):
+                page.mouse.wheel(0, -100)
+            page.keyboard.up("Control")
+            expect(loc("#batch-fit")).to_have_text("195%")
+            top = lambda: page.evaluate("document.getElementById('batch-viewport').scrollTop")
+            wheel(200, 2)
+            assert top() > 100
+            wheel(5000, 2)
+            wheel(100, 3)
+            assert top() == 0
+            wheel(-100, 2)
+            assert top() > 100
+            page.click("#batch-fit")
+            page.mouse.move(view["x"] + view["width"] / 2, view["y"] + view["height"] / 2)
+            for n in (3, 4, 5, 5):
+                wheel(100, n)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

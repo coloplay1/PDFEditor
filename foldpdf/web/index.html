@@ -1144,7 +1144,7 @@
                     <div class="form-field">
                       <label for="batch-scan-level">黑點清除強度</label>
                       <select id="batch-scan-level">
-                      <option value="light">輕微（只清極小的點）</option>
+                      <option value="light">輕微（只清離文字較遠的點）</option>
                       <option value="normal" selected>標準（保留標點與小數點）</option>
                       <option value="strong">加強（可能誤刪小標點，請先看預覽）</option>
                       </select>
@@ -1717,7 +1717,7 @@
             <!-- Drawer: Straighten and clean scans -->
             <div class="drawer-section" id="drawer-scan">
               <div class="sub-card">
-                <label class="check-row"><input type="checkbox" id="scan-straighten" checked /> <strong>校正傾斜</strong></label>
+                <label class="check-row"><input type="checkbox" id="scan-straighten" /> <strong>校正傾斜</strong></label>
                 <div id="scan-angle-box">
                   <div class="form-field">
                     <label for="scan-angle-mode">角度</label>
@@ -1738,16 +1738,16 @@
                 <p class="muted drawer-help">依文字行與表格線判斷角度，不降低畫質。拍照造成的梯形與紙張彎曲無法校正。</p>
               </div>
               <div class="sub-card">
-                <label class="check-row"><input type="checkbox" id="scan-clean" checked /> <strong>去除黑點雜訊</strong></label>
+                <label class="check-row"><input type="checkbox" id="scan-clean" /> <strong>去除黑點雜訊</strong></label>
                 <div class="form-field" id="scan-level-box">
                   <label for="scan-level">強度</label>
                   <select id="scan-level">
-                      <option value="light">輕微（只清極小的點）</option>
+                      <option value="light">輕微（只清離文字較遠的點）</option>
                       <option value="normal" selected>標準（保留標點與小數點）</option>
                       <option value="strong">加強（可能誤刪小標點，請先看預覽）</option>
                   </select>
                 </div>
-                <p class="muted drawer-help">只清除孤立的小點，緊貼文字的點會保留。</p>
+                <p class="muted drawer-help">依旁邊文字的大小與位置分辨標點與黑點。</p>
               </div>
               <div class="form-field">
                 <label for="scan-scope">套用範圍</label>

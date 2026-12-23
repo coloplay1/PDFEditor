@@ -181,7 +181,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
   }
 
   let shownMono = "", reloadTimer = 0;
-  async function load() {
+  async function load(fromBelow = false) {
     clearTimeout(reloadTimer);
     shownMono = monoQuery();
     release();
@@ -216,7 +216,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
       sheet.classList.remove("hidden");
       controls();
       paint();
-      viewport.scrollTo(0, 0);
+      viewport.scrollTo(0, fromBelow ? viewport.scrollHeight : 0);
     } catch (err) {
       if (controller === request) message.textContent = err.message || "無法載入預覽";
     } finally {
@@ -263,14 +263,14 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     else { controls(); schedule(); }
   }
 
-  function go(n) {
+  function go(n, fromBelow = false) {
     if (!item?.page_count) return;
     n = Math.max(1, Math.min(item.page_count, Math.trunc(n) || page));
     $("batch-page").value = n;
     if (n === page) return;
     page = n;
     pages.set(item.id, n);
-    load();
+    load(fromBelow);
   }
 
   function magnify(factor) {
@@ -279,6 +279,33 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     paint();
   }
 
+  // The wheel moves within an enlarged page first. At its edge it turns to the next one, as in the reader.
+  let turned = 0, pushed = 0, lastWheel = 0;
+  viewport.addEventListener("wheel", ev => {
+    if (!item?.page_count || !ev.deltaY) return;
+    if (ev.ctrlKey) {
+      ev.preventDefault();
+      if (size) magnify(ev.deltaY < 0 ? 1.25 : 0.8);
+      return;
+    }
+    if (ev.shiftKey) return;
+    const down = ev.deltaY > 0, now = performance.now();
+    const room = down ? viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop : viewport.scrollTop;
+    if (size && room > 1) {
+      pushed = 0;
+      turned = now;  // Reaching the edge does not turn the page with the same push.
+      return;
+    }
+    ev.preventDefault();
+    if (now - lastWheel > 250 || (pushed > 0) !== down) pushed = 0;
+    lastWheel = now;
+    // One notch turns one page. A touchpad sends many small steps instead.
+    pushed += ev.deltaY * (ev.deltaMode === 1 ? 34 : ev.deltaMode === 2 ? 100 : 1);
+    if (Math.abs(pushed) < 60 || now - turned < 160) return;
+    pushed = 0;
+    turned = now;
+    go(page + (down ? 1 : -1), !down);
+  }, { passive: false });
   $("batch-prev").onclick = () => go(page - 1);
   $("batch-next").onclick = () => go(page + 1);
   $("batch-page").onchange = ev => go(Number(ev.target.value));
@@ -293,7 +320,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
     if (mode !== "preview") return setMode("preview");
     schedule();
     clearTimeout(reloadTimer);
-    if (item && monoQuery() !== shownMono) reloadTimer = setTimeout(load, 120);
+    if (item && monoQuery() !== shownMono) reloadTimer = setTimeout(() => load(), 120);
   };
   $("drawer-batch").addEventListener("input", ev => {
     if (ev.target.closest(".batch-op-panel")) update();

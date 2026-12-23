@@ -584,8 +584,10 @@ def capture_all() -> list[Path]:
                 expect(page.locator("#splash-overlay")).to_be_hidden(timeout=10000)
                 page.click('#tool-rail-list [data-open-drawer="scan"]')
                 page.click("#btn-fit-page")
-                expect(page.locator("#scan-status")).to_contain_text("歪了", timeout=20000)
-                expect(page.locator(".scan-preview")).to_be_visible()
+                page.locator("#scan-straighten").check()
+                page.locator("#scan-clean").check()
+                expect(page.locator("#scan-status")).to_contain_text("清除", timeout=20000)
+                expect(page.locator(".scan-preview").first).to_be_visible()
                 page.wait_for_timeout(1000)
                 saved.append(_shoot(
                     page,

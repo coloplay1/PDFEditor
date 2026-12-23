@@ -1404,7 +1404,8 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         toast(err.message, "error");
       }
     },
-    enable(op) {
+    enable(op, options = null) {
+      if (op === "scan" && options) fillScan(options);
       enableOperationWithGuard(op);
       bState.expandedOp = op;
       syncAccordionUI();

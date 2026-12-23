@@ -186,6 +186,34 @@ def test_punctuation_survives(dpi):
         assert np.asarray(cleaned)[y - 3:y + 4, x - 3:x + 4].reshape(-1, 3).min(axis=0).tolist() >= [240, 240, 215]
 
 
+def test_most_specks_go_even_between_letters_and_table_rules():
+    """Dirt is found inside a table too, while the page without it loses nothing."""
+    clean = scan(1.5)
+    assert _specks(np.asarray(clean), 200, "normal")[1] == 0
+    plain, spots = np.asarray(clean), np.random.default_rng(4)
+    dirty, places = clean.copy(), []
+    draw = ImageDraw.Draw(dirty)
+    while len(places) < 200:
+        x, y = int(spots.integers(180, 1480)), int(spots.integers(200, 1680))
+        if plain[y - 4:y + 5, x - 4:x + 5].min() > 200:
+            draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=int(spots.integers(15, 80)))
+            places.append((x, y))
+    marked, _count = _specks(np.asarray(dirty), 200, "normal")
+    found = sum(bool(marked[y - 1:y + 2, x - 1:x + 2].any()) for x, y in places)
+    assert found >= 170, found
+
+
+def test_a_page_is_straightened_once(tmp_path):
+    source = as_pdf(tmp_path / "scan.pdf", scan(1.8, 0, SPOTS))
+    first = fix_scan_pdf(source, tmp_path / "one.pdf")
+    again = fix_scan_pdf(tmp_path / "one.pdf", tmp_path / "two.pdf", clean="normal")["found"][0]
+    assert first["straightened"] == 1 and again["done_before"] and again["angle"] == 0 and again["specks"] >= len(SPOTS)
+    # An angle of one's own still counts, and the page may be measured again afterwards.
+    fix_scan_pdf(tmp_path / "two.pdf", tmp_path / "three.pdf", angle=-3)
+    last = fix_scan_pdf(tmp_path / "three.pdf", tmp_path / "four.pdf")["found"][0]
+    assert abs(last["angle"] - 3) <= 0.12
+
+
 def test_printed_photo_dots_are_not_dirt():
     """The dots of a printed photo are small and separate too, but packed together."""
     dots = np.full((1200, 1200), 250, np.uint8)
@@ -228,7 +256,7 @@ def test_batch_repairs_scans_and_previews_them(tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
-def test_scan_panel_previews_applies_and_undoes(tmp_path):
+def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
     from playwright.sync_api import expect, sync_playwright
 
     from foldpdf.server import FoldPDFServer
@@ -247,50 +275,88 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path):
             page.goto(server.start())
             loc = page.locator
             expect(loc("#splash-overlay")).to_be_hidden()
-            page.click('#tool-rail-list [data-open-drawer="scan"]')
-            preview, status = loc(".scan-preview"), loc("#scan-status")
-            expect(status).to_contain_text("第 1 頁：歪了 2.1°，清除")
-            expect(status).to_be_visible()
-            expect(preview).to_have_count(1)
-            revision = session.revision
+            preview, status, run = loc(".scan-preview"), loc("#scan-status"), loc("#btn-run-scan")
+            measured = []
+            import foldpdf.server as served
+            real = served.measure_page
+            monkeypatch.setattr(served, "measure_page", lambda *a: measured.append(1) or real(*a))
 
-            # It follows the page on screen, and switching it off shows the original.
+            # From the tools page nothing is chosen yet. The first choice brings up the document.
+            page.click("#tab-tools")
+            page.click('#tools-hub-grid [data-open-drawer="scan"]')
+            expect(loc("#scan-straighten")).not_to_be_checked()
+            expect(loc("#scan-clean")).not_to_be_checked()
+            expect(run).to_be_disabled()
+            loc("#scan-straighten").check()
+            expect(status).to_have_text("第 1 頁：歪了 2.1°")
+            expect(loc("#stage-reader")).to_be_visible()
+
+            # Every page that comes into view shows its result, and keeps it.
+            covered = loc(".reader-page-item:has(.scan-preview)")
+            page.click("#btn-fit-page")
+            loc(".reader-page-item").nth(1).scroll_into_view_if_needed()
             page.click("#btn-next-page")
-            expect(status).to_contain_text("第 2 頁：歪了 1.4°")
-            expect(loc('.reader-page-item:nth-child(2) .scan-preview')).to_have_count(1)
-            expect(preview).to_have_count(1)
+            expect(status).to_have_text("第 2 頁：歪了 1.4°")
+            page.click("#btn-next-page")
+            expect(status).to_have_text("第 3 頁：沒有傾斜")
+            expect(covered).to_have_count(3)
+
+            # Specks are another matter. The tilt of a page is measured once.
+            before = len(measured)
+            loc("#scan-clean").check()
+            expect(status).to_have_text("第 3 頁：沒有傾斜，沒有黑點")
+            loc("#scan-level").select_option("strong")
+            loc("#scan-level").select_option("normal")
+            page.click("#btn-prev-page")
+            expect(status).to_contain_text("第 2 頁：歪了 1.4°，清除")
+            assert before == 3 and len(measured) == 3
             loc("#scan-show").uncheck()
             expect(preview).to_have_count(0)
+            revision = session.revision
 
             # An angle of one's own is for this page, with lines to compare.
+            loc("#scan-clean").uncheck()
             loc("#scan-angle-mode").select_option("manual")
             expect(loc("#scan-scope")).to_have_value("current")
             page.click("#btn-scan-angle-more")
             expect(loc("#scan-angle-value")).to_have_text("順時針 0.1°")
             loc("#scan-angle").fill("1.4")
-            expect(loc(".scan-preview.with-lines")).to_have_count(1)
+            expect(loc(".reader-page-item:nth-child(2) .scan-preview.with-lines")).to_have_count(1)
             assert session.revision == revision and not session.dirty
-            page.click("#btn-run-scan")
+            run.click()
             expect(loc("#scan-result-box")).to_contain_text("轉正 1 頁")
             expect(preview).to_have_count(0)
             renderer = lambda i: measure_tilt(Image.open(io.BytesIO(session.render_page(session.pages[i]["uid"], 2.0)))).angle
             assert abs(renderer(0) - 2.1) <= 0.1 and abs(renderer(1)) <= 0.1
 
-            # The rest at once. One undo brings it back.
-            loc("#scan-angle-mode").select_option("auto")
+            # The rest at once. What was done is not chosen any more, and a straight page is not turned again.
             loc("#scan-scope").select_option("all")
-            page.click("#btn-run-scan")
+            loc("#scan-straighten").check()
+            run.click()
             expect(loc("#scan-result-box")).to_contain_text("轉正 1 頁")
             expect(loc("#loading-overlay")).to_be_hidden()
+            expect(loc("#scan-straighten")).not_to_be_checked()
             assert abs(renderer(0)) <= 0.1 and abs(renderer(1)) <= 0.1
-            page.click("#btn-undo")
-            expect(loc("#btn-redo")).to_be_enabled()
+            page.click("#btn-prev-page")
+            loc("#scan-clean").check()
+            loc("#scan-straighten").check()
+            expect(status).to_contain_text("第 1 頁：已經轉正過，清除")
+            run.click()
+            expect(loc("#scan-result-box")).to_contain_text("黑點")
+            expect(loc("#scan-result-box")).not_to_contain_text("轉正")
+            for _ in range(2):
+                history = session.get_state()["history_index"]
+                page.click("#btn-undo")
+                expect(loc("#btn-redo")).to_be_enabled()
+                page.wait_for_function("(i) => FoldPDFEditor && document.querySelectorAll('#loading-overlay:not(.hidden)').length === 0", arg=history)
+                page.wait_for_timeout(300)
             assert abs(renderer(0) - 2.1) <= 0.1
 
             # The batch opens with the same step ready.
+            loc("#scan-clean").check()
             page.click("#btn-scan-batch")
             expect(loc('input[data-batch-pipe="scan"]')).to_be_checked()
-            expect(loc('[data-batch-summary="scan"]')).to_have_text("轉正 · 去黑點")
+            expect(loc('[data-batch-summary="scan"]')).to_have_text("去黑點")
             assert not errors, errors
             browser.close()
     finally:

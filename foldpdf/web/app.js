@@ -782,9 +782,9 @@
     $("btn-drawer-target").title = chosen ? "在畫面上顯示這份文件，再使用工具" : "";
   }
 
-  function openBatchFor(operation) {
+  function openBatchFor(operation, options = null) {
     openRightDrawer("batch");
-    batchCenter?.enable(operation);
+    batchCenter?.enable(operation, options);
   }
 
   function openMonoBatch() {
@@ -4977,9 +4977,9 @@
         setSplitFocus("left");
         openMonoBatch();
       },
-      openBatchFor(operation) {
+      openBatchFor(operation, options) {
         setSplitFocus("left");
-        openBatchFor(operation);
+        openBatchFor(operation, options);
       },
       openMainDrawer(name) {
         setSplitFocus("left");

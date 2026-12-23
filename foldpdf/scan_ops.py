@@ -32,24 +32,23 @@ AUTO_RANGE = 12.0
 MIN_ANGLE = 0.08  # Less than this cannot be seen, so the page is left alone.
 MAX_LEAN = 3.0
 MEASURE_SIDE = 1900
+STRAIGHT = "/FoldPDFStraight"  # Left on a page that was measured and turned, so it is not turned a second time
 
 
 class _Clean(NamedTuple):
     size: float  # The largest speck, in millimetres
-    apart: float  # How far it has to be from anything larger
-    near: float  # The same for dots below POINT, which are too small for the punctuation of normal text
-    dust: float  # Smaller than any punctuation: also removed next to letters
-    lone: float  # Up to this size when nothing else is within LONELY
+    point: float  # Next to letters: smaller than this share of a full stop in that type size is dirt
+    reach: float  # How far from a letter, in letter heights, a dot of full size can still be punctuation
+    lone: float  # Up to this size when no letter is within LONELY millimetres
     dense: float  # More dots per square millimetre than this are a pattern, not dirt
 
 
 CLEAN_LEVELS = {
-    "light": _Clean(0.28, 1.3, 1.0, 0.0, 0.28, 0.5),
-    "normal": _Clean(0.48, 1.0, 0.5, 0.0, 0.9, 1.0),
-    "strong": _Clean(0.85, 0.7, 0.35, 0.22, 1.4, 2.5),
+    "light": _Clean(0.35, 0.0, 2.5, 0.35, 0.5),
+    "normal": _Clean(0.6, 0.62, 2.2, 0.9, 1.0),
+    "strong": _Clean(0.9, 0.85, 0.7, 1.4, 2.5),
 }
-POINT = 0.3
-LONELY = 4.0
+LONELY = 6.0
 
 
 class Tilt(NamedTuple):
@@ -171,26 +170,21 @@ def _specks(gray: np.ndarray, dpi: float, level: str, whole: bool = True) -> tup
     total, labels, stats, centers = cv2.connectedComponentsWithStats(ink, connectivity=8)
     if total < 2:
         return np.zeros(gray.shape, bool), 0
-    width, height, area = (stats[:, i].astype(float) for i in (cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT, cv2.CC_STAT_AREA))
-    reach = np.maximum(width, height)
+    width, height = (stats[:, i].astype(float) for i in (cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
+    reach, thin = np.maximum(width, height), np.minimum(width, height)
     # One dot of the scan is always allowed, or a coarse scan could not be cleaned at all.
     small = reach <= max(rule.size * mm, 1.0)
-    small[0] = False
+    # Table rules are no letters. A dot next to one is not punctuation.
+    lines = (reach > 15 * mm) | ((reach > 4 * mm) & (reach > 12 * thin) & (thin < 0.6 * mm))
+    small[0] = lines[0] = False
     x, y = centers[:, 0], centers[:, 1]
-    lone = _lonely(ink, labels, x, y, reach, rule, mm)
+    text = ink.copy()
+    text[(small | lines)[labels]] = 0
+    lone = _lonely(text, labels, x, y, reach, rule, mm)
     if not small.any() and not lone.any():
         return np.zeros(gray.shape, bool), 0
-
-    letters = ink.copy()
-    letters[small[labels]] = 0
-    if not whole:
-        # Some scanners cut a page into strips. The letter next to a dot may be in the next one.
-        letters[[0, -1]] = 1
-        letters[:, [0, -1]] = 1
-    distance = cv2.distanceTransform(1 - letters, cv2.DIST_L2, 3) if letters.any() else np.full(gray.shape, 1e6)
     row = np.clip(y.astype(int), 0, gray.shape[0] - 1)
     column = np.clip(x.astype(int), 0, gray.shape[1] - 1)
-    apart = distance[row, column] - reach / 2
 
     index = np.flatnonzero(small)
     # Dots packed together are a printed photo or a tint.
@@ -201,23 +195,64 @@ def _specks(gray: np.ndarray, dpi: float, level: str, whole: bool = True) -> tup
     dense = np.zeros(total, bool)
     dense[index] = crowd[(y[index] / cell).astype(int), (x[index] / cell).astype(int)] > rule.dense
 
-    # A centred dot or a bullet stands far from the letters, but in line with them. The dot of a large i is above one.
-    thin = max(1, int(0.3 * mm)) | 1
-    beside = cv2.dilate(letters, np.ones((thin, max(3, int(6.5 * mm)) | 1), np.uint8))[row, column] > 0
-    above = cv2.dilate(letters, np.ones((max(3, int(3 * mm)) | 1, max(3, int(0.9 * mm)) | 1), np.uint8))[row, column] > 0
-    in_line = beside | above
-    point = reach < POINT * mm
-    dirt = small & ~dense & np.where(point, (apart >= rule.near * mm) & ~(above & (apart < mm)), (apart >= rule.apart * mm) & ~in_line)
-    if rule.dust:
-        # Never wider than a tenth of a letter, and not a part of one that broke off.
-        dirt |= small & ~dense & (reach <= max(rule.dust * mm, 1.0)) & (apart >= 0.12 * mm) & ~in_line
+    # The type size around a dot: the tallest letter within a few millimetres.
+    tall = np.where(small | lines, 0, np.minimum(height, 12 * mm)).astype(np.float32)
+    tall[0] = 0
+    quarter = cv2.resize(tall[labels], None, fx=0.25, fy=0.25, interpolation=cv2.INTER_NEAREST) if min(gray.shape) > 64 else tall[labels]
+    step = gray.shape[0] / quarter.shape[0]
+    near = cv2.dilate(quarter, np.ones((max(1, int(4 * mm / step)) | 1, max(1, int(8 * mm / step)) | 1), np.uint8))
+    letter = near[np.minimum((row / step).astype(int), near.shape[0] - 1), np.minimum((column / step).astype(int), near.shape[1] - 1)]
+    letter = np.maximum(letter, 1.5 * mm)
+
+    beside, above, apart = _around(text, row, column, letter, reach, index, rule.reach)
+    if not whole:
+        # Some scanners cut a page into strips. The letter next to a dot may be in the next one.
+        rim = np.minimum.reduce([row, column, gray.shape[0] - row, gray.shape[1] - column]) < 1.2 * mm
+        beside |= rim
+    # A full stop is about a seventh as wide as the letters are high. The scan adds a soft rim to it.
+    stop = 0.15 * letter
+    tiny = (reach + thin) / 2 <= np.maximum(rule.point * stop, 1.0 if rule.point else 0.0)
+    dirt = small & ~dense & np.where(tiny, (apart > 0.12 * mm) & (~above | (level == "strong")), ~beside & ~above)
     dirt |= lone
     dirt &= ~_in_a_row(x, y, reach, small | lone, mm)
+    # A single pale dot is only what JPEG leaves around letters. Nobody sees it.
+    visible = np.zeros(total, bool)
+    visible[np.unique(labels[_ink(gray, 70)])] = True
+    dirt &= visible | (stats[:, cv2.CC_STAT_AREA] > 1)
     count = int(dirt.sum())
     return (dirt[labels] if count else np.zeros(gray.shape, bool)), count
 
 
-def _lonely(ink: np.ndarray, labels: np.ndarray, x: np.ndarray, y: np.ndarray, reach: np.ndarray, rule: _Clean,
+def _around(text: np.ndarray, row: np.ndarray, column: np.ndarray, letter: np.ndarray, reach: np.ndarray,
+            index: np.ndarray, far: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """For each dot: is a letter beside it on the same line, is one right below it, and how far is the nearest."""
+    import cv2
+
+    beside, above = np.zeros(row.size, bool), np.zeros(row.size, bool)
+    apart = np.full(row.size, 1e6)
+    if not text.any():
+        return beside, above, apart
+    distance = cv2.distanceTransform(1 - (text > 0).astype(np.uint8), cv2.DIST_L2, 3)
+    apart[index] = distance[row[index], column[index]] - reach[index] / 2
+    # Sums along rows and columns answer "is there any ink in this strip" at once.
+    solid = (text > 0).astype(np.uint8)
+    table = cv2.integral(solid)
+    rows, columns = text.shape
+
+    def ink_in(top: np.ndarray, bottom: np.ndarray, left: np.ndarray, right: np.ndarray) -> np.ndarray:
+        t, b = np.clip(top, 0, rows).astype(int), np.clip(bottom, 0, rows).astype(int)
+        l, r = np.clip(left, 0, columns).astype(int), np.clip(right, 0, columns).astype(int)
+        return table[b, r] - table[t, r] - table[b, l] + table[t, l] > 0
+
+    y, x, size, half = row[index], column[index], letter[index], reach[index] / 2
+    slack = np.maximum(half, 1) + 1
+    beside[index] = ink_in(y - slack, y + slack + 1, x - far * size, x + far * size)
+    # The dots of i and of accents stand over a letter with a small gap.
+    above[index] = ink_in(y, y + half + 0.45 * size + 2, x - 0.2 * size, x + 0.2 * size + 1)
+    return beside, above, apart
+
+
+def _lonely(text: np.ndarray, labels: np.ndarray, x: np.ndarray, y: np.ndarray, reach: np.ndarray, rule: _Clean,
             mm: float) -> np.ndarray:
     """Slightly larger spots in an empty part of the page. Nothing that belongs to the text is that far from it."""
     import cv2
@@ -227,10 +262,10 @@ def _lonely(ink: np.ndarray, labels: np.ndarray, x: np.ndarray, y: np.ndarray, r
     index = np.flatnonzero(spot)
     if not index.size:
         return spot
-    larger = ink.copy()
+    larger = text.copy()
     larger[(reach <= rule.lone * mm)[labels] & (labels > 0)] = 0
     larger[[0, -1]] = larger[:, [0, -1]] = 1
-    distance = cv2.distanceTransform(1 - larger, cv2.DIST_L2, 3)
+    distance = cv2.distanceTransform(1 - (larger > 0).astype(np.uint8), cv2.DIST_L2, 3)
     far = distance[y[index].astype(int), x[index].astype(int)] >= LONELY * mm
     # Very small print consists of nothing but such spots, close together.
     order = index[np.argsort(x[index])]
@@ -441,6 +476,17 @@ def _paper_color(picture: Image.Image) -> tuple[int, ...]:
     return tuple(int(v) for v in np.median(light, axis=0))
 
 
+def measure_page(path: str | Path, index: int = 0) -> Tilt:
+    with _open_pikepdf(path) as pdf:
+        if STRAIGHT in pdf.pages[index].obj:
+            return Tilt()
+    renderer = _Renderer(Path(path).read_bytes(), forms=False)
+    try:
+        return measure_tilt(renderer.draw(index, longest=MEASURE_SIDE, gray=True))
+    finally:
+        renderer.close()
+
+
 def fix_scan_pdf(
     input_path: str | Path,
     output_path: str | Path,
@@ -449,12 +495,13 @@ def fix_scan_pdf(
     angle: Optional[float] = None,
     clean: str = "",
     pages: Optional[Sequence[int]] = None,
+    tilts: Optional[dict[int, Tilt]] = None,
     password: Optional[str] = None,
     progress: Optional[Callable[[float, int], None]] = None,
 ) -> dict[str, Any]:
     """Straighten and clean the chosen pages (0-based, all by default) and report what was found on each.
 
-    `angle` replaces the measured tilt. `progress` receives the finished share and the number of pages."""
+    `angle` replaces the measured tilt, and `tilts` holds what is already known by page index. `progress` receives the finished share and the number of pages."""
     check_scan_options(straighten, angle, clean)
     with _open_pikepdf(input_path, password) as pdf:
         wanted = range(len(pdf.pages)) if pages is None else sorted(set(pages))
@@ -490,14 +537,21 @@ def fix_scan_pdf(
                                 done[key] = _clean_picture(pdf, obj, int(obj.Width) / width * 72, clean, whole or turned)
                         result["specks"] += done[key]
                 if straighten:
-                    if angle is None:
-                        tilt = measure_tilt(renderer.draw(index, longest=MEASURE_SIDE, gray=True))
+                    result["done_before"] = angle is None and STRAIGHT in page.obj
+                    if result["done_before"]:
+                        tilt = Tilt()  # Measuring again would only find what the screen rounds.
+                    elif angle is None:
+                        tilt = (tilts or {}).get(index) or measure_tilt(renderer.draw(index, longest=MEASURE_SIDE, gray=True))
                     else:
                         tilt = Tilt(float(angle))
                     if tilt.needed:
                         paper = _paper_color(renderer.draw(index, longest=600)) if result["scan"] else None
                         _straighten_page(pdf, page, tilt, box, paper)
                         result["angle"], result["lean"] = tilt.angle, tilt.lean
+                        if angle is None:
+                            page.obj[STRAIGHT] = True
+                        elif STRAIGHT in page.obj:
+                            del page.obj[STRAIGHT]
                 found.append(result)
         finally:
             renderer.close()

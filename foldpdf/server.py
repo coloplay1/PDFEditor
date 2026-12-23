@@ -45,7 +45,7 @@ from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
 from .batch_ops import BATCH_OPERATIONS, BatchManager
 from .mono_ops import convert_pdf_to_mono
-from .scan_ops import fix_scan_pdf
+from .scan_ops import check_scan_options, fix_scan_pdf, measure_page
 from .compare_ops import build_compare_report_html, compare_pdfs
 from .pdf_engine import (
     PAPER_SIZES_PT,
@@ -148,6 +148,33 @@ def _save_theme(mode: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
+class _Recent:
+    """The latest results of a slow step, oldest out first."""
+
+    def __init__(self, count: int, size: int):
+        self._items: OrderedDict[Any, Any] = OrderedDict()
+        self._lock = threading.Lock()
+        self._count, self._size = count, size
+
+    def get(self, key: Any) -> Any:
+        with self._lock:
+            if key in self._items:
+                self._items.move_to_end(key)
+            return self._items.get(key)
+
+    def keep(self, key: Any, value: Any) -> Any:
+        with self._lock:
+            self._items[key] = value
+            weight = lambda: sum(len(v[0]) for v in self._items.values() if isinstance(v[0], bytes))
+            while len(self._items) > self._count or (len(self._items) > 1 and weight() > self._size):
+                self._items.popitem(last=False)
+        return value
+
+
+def scan_key(page: dict[str, Any]) -> tuple[Any, ...]:
+    return page["source_id"], page["page_index"], int(page["rotation"]) % 360
+
+
 class FoldPDFAppState:
     """Shared thread-safe application state supporting multiple open PDF tabs."""
 
@@ -177,6 +204,7 @@ class FoldPDFAppState:
         self.word = word_export.ExportProgress()
         self.tool_progress: dict[str, tuple[float, int]] = {}  # request id -> (finished share, pages)
         self.tool_stops: deque[str] = deque(maxlen=32)  # requests the user wants to stop
+        self.scan_results = _Recent(400, 60 * 1024 * 1024)  # What the scan preview already found out about a page
         self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
         self._download_used: OrderedDict[str, float] = OrderedDict()
         self._download_users: Counter[str] = Counter()
@@ -1086,17 +1114,35 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise PDFEngineError("頁面已變更。")
             sources, passwords = session.sources.copy(), session.source_passwords.copy()
             page = dict(page)
+        straighten, clean = query.get("straighten") == ["1"], query.get("clean", [""])[0]
+        try:
+            angle = float(query["angle"][0]) if "angle" in query else None
+        except ValueError as exc:
+            raise PDFEngineError("角度格式無效。") from exc
+        check_scan_options(straighten, angle, clean)
+        known, key = self.app_state.scan_results, scan_key(page)
         with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as folder:
-            single, done = Path(folder) / "page.pdf", Path(folder) / "done.pdf"
-            assemble_document(sources, [page], single, source_passwords=passwords)
-            try:
-                angle = float(query["angle"][0]) if "angle" in query else None
-            except ValueError as exc:
-                raise PDFEngineError("角度格式無效。") from exc
-            summary = fix_scan_pdf(single, done, straighten=query.get("straighten") == ["1"], angle=angle,
-                                   clean=query.get("clean", [""])[0])
-            png = render_page_png(done, 0, scale=min(3.0, 1900 / max(page["width"], page["height"], 1)))
-        return {"found": summary["found"][0], "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
+            current, done = Path(folder) / "page.pdf", Path(folder) / "done.pdf"
+            assemble_document(sources, [page], current, source_passwords=passwords)
+            found: dict[str, Any] = {}
+            # Each half is worked out once per page, so changing one does not repeat the other.
+            tilt = None
+            if straighten and angle is None:
+                tilt = known.get(("tilt", key)) or known.keep(("tilt", key), measure_page(current))
+            if clean:
+                ready = known.get(("clean", clean, key))
+                if not ready:
+                    cleaned = Path(folder) / "clean.pdf"
+                    summary = fix_scan_pdf(current, cleaned, straighten=False, clean=clean)
+                    ready = known.keep(("clean", clean, key), (cleaned.read_bytes(), summary["found"][0]))
+                current.write_bytes(ready[0])
+                found.update(ready[1])
+            if straighten:
+                turned = fix_scan_pdf(current, done, angle=angle, tilts={0: tilt} if tilt else None)["found"][0]
+                found = {**turned, "specks": found.get("specks", 0)}
+                current = done
+            png = render_page_png(current, 0, scale=min(3.0, 1900 / max(page["width"], page["height"], 1)))
+        return {"found": found, "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
 
     @staticmethod
     def _copy_output(temp_output: Path, dst: Path) -> None:
@@ -2463,10 +2509,13 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 if not pages or len(pages) != len(wanted):
                     raise PDFEngineError("選取頁面已變更，請重新選擇。")
             out_tmp = self.app_state.export_dir / f"scan_{uuid.uuid4().hex[:10]}.pdf"
+            with session._lock:
+                measured = ((i, self.app_state.scan_results.get(("tilt", scan_key(page)))) for i, page in enumerate(session.pages))
+                tilts = {i: tilt for i, tilt in measured if tilt}
             with self._tracked(body) as progress:
                 summary = fix_scan_pdf(
                     snap, out_tmp, straighten=bool(body.get("straighten", True)), angle=body.get("angle"),
-                    clean=str(body.get("clean") or ""), pages=pages, progress=progress)
+                    clean=str(body.get("clean") or ""), pages=pages, tilts=tilts, progress=progress)
             if not summary["straightened"] and not summary["specks"]:
                 out_tmp.unlink(missing_ok=True)
                 return {"summary": summary}
