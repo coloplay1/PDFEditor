@@ -22,7 +22,7 @@
 | :--- | :--- | :--- |
 | **安裝版（推薦）** | 一般同仁使用：安裝精靈自動固定路徑、建立桌面捷徑，並**自動啟用檔案總管右鍵選單**（不需管理員權限） | **[下載 FoldPDF-Setup.exe](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Setup.exe)** |
 | **免安裝綠色版** | 習慣免安裝或 IT 備用：解壓縮後直接雙擊 `FoldPDF.exe` 即可開啟獨立桌面視窗 | **[下載 FoldPDF-win64-portable.zip](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-win64-portable.zip)** |
-| **完整使用手冊** | 6 大辦公情境教學、實機標號圖解、資安說明與快捷鍵總表（軟體內按 `F1` 亦可離線開啟） | **[線上閱讀手冊](https://coloplay1.github.io/PDFEditor/)** · **[下載 PDF 手冊](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Manual-zh-TW.pdf)** |
+| **完整使用手冊** | 功能索引、13 章操作步驟、標號圖解與快捷鍵總表（軟體內按 `F1` 亦可離線開啟） | **[線上閱讀手冊](https://coloplay1.github.io/PDFEditor/)** · **[下載 PDF 手冊](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Manual-zh-TW.pdf)** |
 
 * **[查看所有歷史版本與更新紀錄（Releases）](https://github.com/coloplay1/PDFEditor/releases)** · **[各版本下載次數統計](https://somsubhra.github.io/github-release-stats/?username=coloplay1&repository=PDFEditor)**
 
@@ -36,8 +36,11 @@
 
 ## v1.1.6 更新重點
 
-**[使用手冊改為詳細版](releases/RELEASE-1.1.6.md)**
+**[詳細版使用手冊、可彎曲的箭頭與穩定性修正](releases/RELEASE-1.1.6.md)**
 
+- 直線與箭頭可拖曳中間的節點彎曲，剛畫好的圖形可直接切換實線、虛線與顏色。
+- 「說明」改為選單，手冊、快捷鍵、更新與聯絡方式各自獨立。「取代」列改成一排。
+- 修正旋轉過的頁面、限制列印的 PDF、尾端缺損的 PDF 與大型圖面無法處理。
 - 加入功能索引、工作範例與 14 張新的標號畫面，依 13 個章節說明所有功能。
 - PDF 版有頁碼目錄與逐節書籤，網頁版可搜尋到段落。
 - 修正標記很短的關鍵字時，塗黑標記的文字蓋住旁邊內容。

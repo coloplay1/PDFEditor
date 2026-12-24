@@ -1063,6 +1063,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         except (PDFEngineError, MissingGlyphError) as exc:
             logging.warning("GET %s error: %s", path, exc)
             self._send_json({"error": str(exc)}, status=400)
+        except FileNotFoundError:
+            # The tab was closed, or the page replaced, while it was still being read.
+            logging.warning("GET %s: the document is gone", path)
+            self._send_json({"error": "頁面已變更。"}, status=409)
         except Exception as exc:
             logging.exception("GET %s internal error", path)
             self._send_json({"error": f"伺服器內部錯誤：{exc}"}, status=500)

@@ -267,8 +267,22 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
             loc = page.locator
             expect(loc("html")).to_have_attribute("data-theme", "dark")
             expect(loc("#select-theme-mode")).to_have_value("dark")
+            # The help button opens a menu, and each entry its own window.
+            menu, dialog, contact = loc("#help-menu"), loc("#about-dialog"), loc("#contact-dialog")
             page.click("#btn-help")
-            dialog = loc("#about-dialog")
+            expect(menu.locator("button")).to_have_count(7)
+            box = menu.bounding_box()
+            assert box["x"] + box["width"] <= 1285 and box["y"] + box["height"] <= 845
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "help.png")
+            page.keyboard.press("ArrowUp")
+            expect(loc("#help-contact")).to_be_focused()
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(loc("#btn-help")).to_be_focused()
+            page.click("#btn-help")
+            page.click("#help-about")
+            expect(menu).to_be_hidden()
             expect(dialog).to_be_visible()
             expect(dialog).to_contain_text("委託 AI 開發")
             expect(dialog).to_contain_text("Colo")
@@ -276,16 +290,24 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
             expect(card).to_be_visible()
             for text in ["環境與授權合規", APP_VERSION, "繁中字型", "離線 OCR", "MS Office", "LibreOffice", "SIL OFL"]:
                 expect(card).to_contain_text(text)
+            page.click("#about-close")
+            page.click("#btn-help")
+            page.click("#help-news")
+            expect(loc("#whats-new")).to_be_visible()
+            assert loc("#whats-new").get_attribute("data-version") == APP_VERSION
+            expect(loc("#whats-new")).to_contain_text("v" + APP_VERSION)
+            page.keyboard.press("Escape")
+            page.click("#btn-help")
+            page.click("#help-contact")
+            expect(contact).to_be_visible()
             assert loc("#compose-email").get_attribute("href").startswith("mailto:lookcolo@gmail.com?subject=FoldPDF")
             assert APP_VERSION in loc("#compose-email").get_attribute("href")
-            if os.environ.get("FOLDPDF_UI_SHOTS"):
-                page.screenshot(path="test-results/about-dark.png")
             page.context.grant_permissions(["clipboard-read", "clipboard-write"])
             page.click("#copy-email")
             expect(loc("#copy-feedback")).to_have_text("已複製信箱")
             assert page.evaluate("navigator.clipboard.readText()") == "lookcolo@gmail.com"
             page.keyboard.press("Escape")
-            expect(dialog).to_be_hidden()
+            expect(contact).to_be_hidden()
             page.click("#btn-open-settings")
             expect(loc("#select-theme-mode")).to_be_visible()
             expect(loc("#drawer-settings #environment-card")).to_have_count(0)  # In the help only
@@ -294,6 +316,10 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
             page.reload()
             expect(loc("#select-theme-mode")).to_have_value("light")
             page.keyboard.press("F1")
+            expect(loc("#manual-dialog")).to_be_visible()
+            page.click("#btn-manual-close")
+            page.click("#btn-help")
+            page.click("#help-about")
             expect(dialog).to_be_visible()
             if os.environ.get("FOLDPDF_UI_SHOTS"):
                 page.screenshot(path="test-results/about-light.png")
@@ -3818,13 +3844,13 @@ def test_metadata_sanitizer_batch_unlock_presets_shortcuts_and_temp_stats(tmp_pa
             page.click('#doc-info form[method="dialog"] button')
             expect(loc("#doc-info")).to_be_hidden()
 
-            # 2. F1 About/Help dialog displays 3-column keyboard shortcuts quick reference + offline manual viewer & PDF
+            # 2. Shift+F1 lists the shortcuts, F1 opens the offline manual, which can become a PDF tab
+            page.keyboard.press("Shift+F1")
+            expect(loc("#shortcuts-dialog")).to_be_visible()
+            expect(loc("#shortcuts-dialog .about-shortcut-group")).to_have_count(8)
+            expect(loc("#shortcuts-dialog")).to_contain_text("Ctrl+D")
+            page.click("#shortcuts-close")
             page.keyboard.press("F1")
-            expect(loc("#about-dialog")).to_be_visible()
-            expect(loc("#about-shortcuts-details")).to_be_visible()
-            expect(loc("#about-shortcuts-details .about-shortcut-group")).to_have_count(4)
-            expect(loc("#about-shortcuts-details")).to_contain_text("Ctrl+D")
-            page.click("#btn-open-manual")
             expect(loc("#manual-dialog")).to_be_visible()
             expect(loc("#manual-dialog-frame")).to_have_attribute("src", "/manual.html")
             page.click("#btn-manual-open-pdf")
@@ -6862,12 +6888,19 @@ def test_replace_marks_cover_the_whole_word(tmp_path):
             for (_, x, width), (_, x2, width2) in zip(found, marks()):
                 assert abs(x - x2) <= 4 and abs(width - width2) <= 8, (found, marks())
 
-            # Both rows start at the same place, and nothing below them is wider.
+            # With room for it everything is on one row, so the page is not pushed down.
+            box = lambda selector: loc(selector).bounding_box()
+            assert box("#find-query")["y"] == box("#replace-value")["y"] and box("#find-bar")["height"] < 75
+            assert box("#find-close")["x"] > box("#replace-all")["x"]
+            page.set_viewport_size({"width": 900, "height": 860})
+
+            # Otherwise both rows start at the same place, and nothing below them is wider.
             boxes = [loc(s).bounding_box() for s in ("#find-query", "#replace-value", "#replace-preview", "#replace-panel small")]
             assert max(b["x"] for b in boxes) - min(b["x"] for b in boxes) <= 1
             assert abs(boxes[0]["width"] - boxes[1]["width"]) <= 1
             right = [loc(s).bounding_box() for s in ("#find-close", "#replace-all")]
             assert abs(right[0]["x"] + right[0]["width"] - right[1]["x"] - right[1]["width"]) <= 1
+            page.set_viewport_size({"width": 1300, "height": 860})
 
             # After one replacement the other mark on that line follows the new text, also when it is squeezed.
             for value in ("I", "A MUCH LONGER REPLACEMENT TEXT THAN BEFORE"):
@@ -7546,10 +7579,9 @@ def test_organize_view_works_from_the_keyboard(tmp_path):
             key("Enter")
             expect(loc("#stage-reader")).to_be_visible()
             expect(loc("#input-page-jump")).to_have_value("3")
-            key("F1")
-            expect(loc("#about-shortcuts-details")).to_contain_text("往前／往後移一頁")
+            key("Shift+F1")
+            expect(loc("#shortcuts-dialog")).to_contain_text("往前／往後移一頁")
             if os.environ.get("FOLDPDF_SHOT"):
-                loc("#about-shortcuts-details").scroll_into_view_if_needed()
                 page.wait_for_timeout(300)
                 page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "keys.png")
             assert not errors, errors
@@ -7741,7 +7773,7 @@ def test_drawn_lines_and_shapes_can_be_resized(tmp_path):
             def draw(tool, start, end):
                 loc(f'#edit-rail [data-canvas-tool="{tool}"]').click()
                 drag(at(*start), at(*end))
-                expect(loc(".shape-grip")).to_have_count(0)  # The next line may start at the end of this one
+                expect(loc(".shape-grip:not([data-grip=\"bend\"])")).to_have_count(0)  # The next line may start at the end of this one
                 key("Escape")
 
             near = lambda got, want, by=1.5: all(abs(a - b) <= by for a, b in zip(got, want))
@@ -7773,7 +7805,7 @@ def test_drawn_lines_and_shapes_can_be_resized(tmp_path):
 
             # A line and an arrow: each end goes where it is dragged, and Shift keeps a clean direction.
             draw("line", (100, 300), (200, 300))
-            expect(loc(".shape-grip")).to_have_count(2)
+            expect(loc(".shape-grip")).to_have_count(3)  # Both ends, and the node to bend it
             grip("end", (300, 380))
             assert near(ends(last()), (100, 300, 300, 380))
             grip("start", (80, 370), ["Shift"])
@@ -8482,6 +8514,215 @@ def test_a_mark_over_one_word_stays_readable(tmp_path):
             page.mouse.up()
             expect(mark).to_have_count(2)
             expect(mark.last).to_contain_text("待永久塗黑")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="set FOLDPDF_BROWSER_TEST=1 to run browser workflow")
+def test_what_was_just_drawn_follows_the_settings_of_its_tool(tmp_path):
+    """With the frame still around it, a change of the line pattern did nothing until the tool was put down."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    canvas = Canvas(str(tmp_path / "page.pdf"), pagesize=(500, 700))
+    canvas.showPage()
+    canvas.save()
+    server.app_state.open_in_new_tab(tmp_path / "page.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 1000})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            items = lambda: page.evaluate("FoldPDFEditor.annotationPayload()")
+
+            def draw(y):
+                box = loc(".page-overlay-layer").first.bounding_box()
+                page.mouse.move(box["x"] + 60, box["y"] + y)
+                page.mouse.down()
+                page.mouse.move(box["x"] + 300, box["y"] + y + 30, steps=4)
+                page.mouse.up()
+
+            for i, tool in enumerate(("ink", "underline", "line", "arrow", "rect", "ellipse")):
+                button = loc(f'#edit-rail [data-canvas-tool="{tool}"]')
+                button.click()
+                loc("#brush-pattern").select_option("solid")
+                draw(60 + i * 70)
+                assert len(items()) == i + 1 and not items()[-1]["dashed"]
+                before = items()
+                loc("#brush-pattern").select_option("dash")
+                assert items()[-1]["dashed"], tool
+                loc("#brush-width").fill("5")
+                loc("#ann-color").fill("#1255aa")
+                assert (items()[-1]["stroke_width"], items()[-1]["color"]) == (5, "#1255aa")
+                loc("#brush-pattern").select_option("solid")
+                assert not items()[-1]["dashed"] and items()[:-1] == before[:-1]
+                loc("#brush-width").fill("2")
+                expect(button).to_have_class(re.compile("active"))
+
+            # Picking a tool up leaves what is there alone, and the next line has the chosen pattern.
+            before = items()
+            loc('#edit-rail [data-canvas-tool="line"]').click()
+            loc("#brush-pattern").select_option("dash")
+            assert items() == before
+            draw(520)
+            assert items()[-1]["dashed"]
+
+            # One change is one step back.
+            loc("#brush-pattern").select_option("solid")
+            assert not items()[-1]["dashed"]
+            page.keyboard.press("Control+z")
+            assert len(items()) == 7 and items()[-1]["dashed"]
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="set FOLDPDF_BROWSER_TEST=1 to run browser workflow")
+def test_lines_and_arrows_bend_at_the_node_in_their_middle(tmp_path):
+    import math
+
+    import numpy as np
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.mono_ops import _Renderer
+
+    server = FoldPDFServer()
+    canvas = Canvas(str(tmp_path / "page.pdf"), pagesize=(500, 700))
+    canvas.showPage()
+    canvas.save()
+    server.app_state.open_in_new_tab(tmp_path / "page.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            context = browser.new_context(viewport={"width": 1400, "height": 1300})
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            layer = loc(".page-overlay-layer").first
+            grip = lambda name: loc(f'.shape-grip[data-grip="{name}"]')
+
+            def items():
+                return [{**item, "points": [(x * 500, y * 700) for x, y in item["points"]],
+                         "bend": item.get("bend") and (item["bend"][0] * 500, item["bend"][1] * 700)}
+                        for item in page.evaluate("FoldPDFEditor.annotationPayload()")]
+
+            def at(x, y):
+                box = layer.bounding_box()
+                return box["x"] + x / 500 * box["width"], box["y"] + y / 700 * box["height"]
+
+            def drag(start, end):
+                page.mouse.move(*start)
+                page.mouse.down()
+                page.mouse.move((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
+                page.mouse.move(*end)
+                page.mouse.up()
+
+            def pull(name, x, y):
+                box = grip(name).bounding_box()
+                drag((box["x"] + box["width"] / 2, box["y"] + box["height"] / 2), at(x, y))
+
+            near = lambda a, b, by=2: math.dist(a, b) <= by
+
+            # Right after drawing, with the tool still in hand, only the node is offered.
+            loc('#edit-rail [data-canvas-tool="arrow"]').click()
+            drag(at(100, 300), at(400, 300))
+            expect(grip("bend")).to_be_visible()
+            expect(grip("end")).to_have_count(0)
+            straight = items()[0]["points"]
+            pull("bend", 250, 200)
+            assert len(items()) == 1
+            arrow = items()[0]
+            middle = arrow["points"][16]
+            assert near(arrow["bend"], (250, 200)) and near(middle, (250, 200))
+            assert near(arrow["points"][0], (100, 300)) and near(arrow["points"][-2], (400, 300))
+            # The head follows the curve: it now comes from above.
+            wings = [arrow["points"][-3], arrow["points"][-1]]
+            assert max(y for _, y in wings) < 299 and max(y for _, y in straight[2:]) > 302
+
+            # Color, width and pattern keep the curve.
+            loc("#brush-pattern").select_option("dash")
+            loc("#brush-width").fill("4")
+            assert items()[0]["dashed"] and near(items()[0]["points"][16], middle, .1)
+            loc("#brush-pattern").select_option("solid")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "bend.png")
+
+            # The next one can start at the end of the first.
+            drag(at(400, 300), at(400, 450))
+            assert len(items()) == 2 and items()[1]["bend"] is None
+            key("Control+z")
+            assert len(items()) == 1
+
+            # An end that moves takes the curve along, and moving everything keeps it.
+            key("Escape")
+            expect(loc('#edit-rail [data-canvas-tool="arrow"]')).not_to_have_class(re.compile("active"))
+            page.mouse.click(*at(250, 200))
+            expect(grip("end")).to_be_visible()
+            pull("end", 250, 300)
+            half = items()[0]
+            assert near(half["points"][-2], (250, 300)) and near(half["bend"], (175, 250))
+            key("Shift+ArrowDown")
+            moved = items()[0]
+            assert near(moved["bend"], (half["bend"][0], half["bend"][1] + 10), .5)
+            assert near(moved["points"][16], moved["bend"], .5)
+            key("Control+c")
+            key("Control+v")
+            expect(loc(".shape-hit")).to_have_count(2)
+            copy = items()[1]
+            assert near(copy["points"][16], copy["bend"], .5)
+            key("Delete")
+
+            # Out of the page it goes no further than its edge.
+            page.mouse.click(*at(*moved["points"][16]))
+            pull("bend", 170, -200)
+            assert min(y for _, y in items()[0]["points"][:-3]) >= -.01
+            assert min(y for _, y in items()[0]["points"][:-3]) < 20
+
+            # Two clicks make it straight again, so does pulling it back to the line.
+            grip("bend").dblclick()
+            assert items()[0]["bend"] is None and len(items()[0]["points"]) == 5
+            key("Control+z")
+            assert items()[0]["bend"]
+            page.mouse.click(*at(*items()[0]["points"][8]))
+            start, end = items()[0]["points"][0], items()[0]["points"][-2]
+            pull("bend", (start[0] + end[0]) / 2, (start[1] + end[1]) / 2 + 1)
+            assert items()[0]["bend"] is None
+
+            # A line bends the same way, an underline stays level. What is saved is what was shown.
+            loc('#edit-rail [data-canvas-tool="underline"]').click()
+            drag(at(100, 400), at(300, 400))
+            expect(grip("bend")).to_have_count(0)
+            key("Escape")
+            expect(grip("end")).to_be_visible()
+            expect(grip("bend")).to_have_count(0)
+            loc('#edit-rail [data-canvas-tool="line"]').click()
+            drag(at(100, 450), at(400, 450))
+            pull("bend", 250, 500)
+            line = items()[-1]
+            assert len(line["points"]) == 33 and near(line["points"][16], (250, 500))
+            session = server.app_state.session
+            with page.expect_download():
+                key("Control+s")
+            expect(loc(".doc-tab.is-dirty")).to_have_count(0)
+            renderer = _Renderer(session.materialize_temp_pdf().read_bytes())
+            try:
+                gray = np.asarray(renderer.draw(0, dpi=144).convert("RGB")).min(axis=2)
+            finally:
+                renderer.close()
+            assert gray[990:1010, 490:510].min() < 200 and gray[890:910, 490:510].min() > 240
+            assert not errors
             browser.close()
     finally:
         server.stop()

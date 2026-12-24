@@ -80,7 +80,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **建置**：`build_manual.py` 從頁面讀取章節，不再寫死書籤。PDF 會產生兩次，第一次取得頁碼，第二次填入目錄。
 - **畫面**：`capture_details()` 新增第 12 到 25 張，`_shoot(..., clip=...)` 可只截取一部分。
 - **塗黑標記**：`renderOverlay` 只在標記夠寬時顯示「待永久塗黑」，其他情況放在提示文字。
-- **驗證**：新增 `tests/test_manual.py`（連結、圖片、書籤頁碼與版號）與 `test_a_mark_over_one_word_stays_readable`。完整測試 299 項：297 項通過；手冊書籤數量的舊測試已依新手冊更新後通過；`test_scan_panel_previews_applies_and_undoes` 在完整執行時失敗一次，單獨重跑 3 次皆通過，本輪未改動相關程式。
+- **彎曲**：`item.bend` 是曲線中點在頁面上的位置，`linePoints()` 由兩端與 `bend` 算出 33 個點（箭頭再加箭頭尖端），PDF 端仍是一般 `ink` 折線，不需改動。`isArrow`／`isLine`／`lineEnds` 為判斷入口，移動、貼上與改線寬都要一併處理 `bend`。工具還在手上時只提供節點，不提供端點，避免擋住下一條線的起點。
+- **剛畫好的物件**：`restyleObject()` 改用 `framedObject()`，工具在手上也會套用設定。
+- **搜尋取代列**：`#find-bar` 為容器查詢的容器，內容放在 `.find-grid`，寬度 880 px 以上排成一列。
+- **說明選單**：`bindHelpMenu()` 與 `.help-dialog` 視窗。`F1` 改為直接開啟手冊，`Shift+F1` 為快捷鍵。選「檢查更新…」即視為手動檢查，會直接連線。`#whats-new` 為本次更新項目，發版時要一起更新，`data-version` 有測試把關。
+- **穩定測試找到並修正**：`transfer_rotation_to_content()` 只能用於屬於 writer 的頁面，旋轉頁統一尺寸必定失敗；pypdf 直接讀 AES 檔需要 `cryptography`，改先經 pikepdf；檔尾缺損時 qpdf 不會補上 `/Size`，改在 `_open_pikepdf()` 補值，開檔與批次以 `is_writable_pdf()` 判斷是否修復；塗黑以 `MAX_REDACT_PIXELS` 限制像素；`scan_ops.TINY` 略過極小圖片；分頁關閉時的讀取改回應 409。
+- **穩定測試方式**：API 長時間循環 400 輪、重複開檔存檔 360 次（記憶體穩定在 167 MB）、600 頁文件、120 份合併與批次、23 種特殊檔案乘以 28 項工具、12 個執行緒同時存取、強制結束後復原，以及隨機操作介面。都在 Linux 上以合成檔案執行，Windows 實機仍待使用者確認。
+- **驗證**：新增 `test_lines_and_arrows_bend_at_the_node_in_their_middle`、`test_what_was_just_drawn_follows_the_settings_of_its_tool`、`test_rotated_and_cropped_pages_can_be_resized`、`test_batch_takes_restricted_and_damaged_files` 等，以及 `tests/test_manual.py`。
 
 ## v1.1.5 拆分與抽取
 

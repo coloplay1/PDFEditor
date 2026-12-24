@@ -2094,6 +2094,8 @@ html, body {
   border-radius: 3px;
   background: #fff;
 }
+.shape-grip[data-grip="bend"] { width: 13px; height: 13px; border-radius: 50%; border-width: 2px; }
+.shape-frame .shape-grip { pointer-events: auto; }
 .shape-grip::after { content: ""; position: absolute; inset: -5px; }
 .page-overlay-layer.capturing > :not(.capture-frame) { pointer-events: none !important; }
 .page-overlay-layer.capturing > :not(.capture-frame) * { pointer-events: none !important; }
@@ -2817,48 +2819,55 @@ html, body {
 /* About & support */
 .tabstrip-right { flex-shrink: 0; }
 #btn-help { white-space: nowrap; }
-#about-dialog {
+.help-dialog {
   margin: auto;
-  width: min(500px, 92vw);
+  width: min(520px, 92vw);
   max-height: 88vh;
   overflow-y: auto;
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 22px 24px 12px;
+  padding: 22px 24px 20px;
   box-shadow: var(--shadow-md);
   font-size: 14px;
   line-height: 1.7;
 }
-#about-dialog::backdrop { background: rgba(5, 20, 36, .58); }
-#about-dialog header, .about-actions { display: flex; align-items: center; gap: 10px; }
-#about-dialog h2 { font-size: 19px; margin: 0; }
-#about-dialog h3 { font-size: 14px; margin: 0; }
-#about-close { margin-left: auto; }
-#about-version { color: var(--accent-text); background: var(--accent-soft); border-radius: 6px; padding: 1px 7px; font-size: 12px; }
-#about-dialog p { margin: .7em 0; }
+.help-dialog#shortcuts-dialog { width: min(760px, 94vw); }
+.help-dialog::backdrop { background: rgba(5, 20, 36, .58); }
+.help-dialog header, .about-actions { display: flex; align-items: center; gap: 10px; }
+.help-dialog h2 { font-size: 19px; margin: 0; }
+.help-dialog h3 { font-size: 14px; margin: 0; }
+#shortcuts-dialog h3 { margin-top: 14px; }
+#shortcuts-dialog > p { margin: 0; font-size: 13px; }
+.help-close { margin-left: auto; }
+#whats-new { font-size: 13px; }
+.help-dialog #whats-new ul { margin: 4px 0 0; }
+#shortcuts-dialog .about-shortcuts-grid { display: block; columns: 2; column-gap: 10px; margin-bottom: 4px; }
+#shortcuts-dialog .about-shortcut-group { break-inside: avoid; margin-bottom: 10px; }
+.common-tasks ul { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.6; }
+.common-tasks li { margin-bottom: 3px; }
+.link-btn { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.version-tag { color: var(--accent-text); background: var(--accent-soft); border-radius: 6px; padding: 1px 7px; font-size: 12px; }
+.help-dialog p { margin: .7em 0; }
 .update-panel { margin-top: 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .update-panel [hidden] { display: none; }
 .update-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 #update-title { margin-right: auto; }
 #update-status { margin-top: 5px; font-size: 12px; }
 #update-progress { width: 100%; accent-color: var(--accent-text); }
-#about-dialog #update-notes { margin-top: 8px; }
+.help-dialog #update-notes { margin-top: 8px; }
 #update-notes div { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 145px; overflow: auto; user-select: text; }
-.about-contact { padding: 14px 16px; border-radius: var(--radius-md); background: var(--surface-subtle); margin: 16px 0; }
-#about-dialog .about-contact p:last-child { margin-bottom: 0; }
 .about-actions { flex-wrap: wrap; gap: 7px; }
 #about-email { margin-right: auto; user-select: all; font-weight: 600; }
 #compose-email { text-decoration: none; }
 #copy-feedback { color: var(--accent-text); font-size: 12px; }
-#about-dialog details { border-top: 1px solid var(--border); font-size: 13px; }
-#about-dialog summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
-#about-dialog summary::marker { color: var(--accent-text); }
-#about-dialog ul { margin: 0 0 10px; padding-left: 20px; }
+.help-dialog details { border-top: 1px solid var(--border); font-size: 13px; }
+.help-dialog summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
+.help-dialog summary::marker { color: var(--accent-text); }
+.help-dialog ul { margin: 0 0 10px; padding-left: 20px; }
 
-#about-environment .sub-card { margin: 0 0 12px; padding: 12px 16px; line-height: 1.65; }
-#about-environment h4 { font-size: 14px; margin: 0 0 6px; }
+#environment-card { margin: 12px 0 0; padding: 12px 16px; line-height: 1.65; }
 
 /* Page organization and local workspace */
 body.no-document .actionbar .bar-group:nth-child(2),
@@ -3092,11 +3101,14 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 #word-status:not(:empty) { margin-top: 8px; max-height: 160px; overflow: auto; }
 
 /* Document search and selectable PDF text. Editing tools sit above both. */
-#find-bar {
-  flex: none; display: grid; grid-template-columns: minmax(90px, 280px) auto; justify-content: end; align-items: center;
-  gap: 6px 8px; padding: 6px 12px; border-bottom: 1px solid var(--border);
+#find-bar { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--border); container-type: inline-size; }
+/* Both rows share their columns: what to type, then what to do with it */
+.find-grid {
+  display: grid; grid-template-columns: minmax(90px, 280px) auto auto; justify-content: end; align-items: center;
+  gap: 6px 8px;
 }
-/* Both rows share two columns: what to type, then what to do with it */
+#find-close { grid-row: 1; grid-column: 3; }
+#replace-panel .find-actions { grid-column: 2 / -1; }
 .find-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
 #find-count { min-width: 48px; margin-right: auto; font-variant-numeric: tabular-nums; font-size: 12px; }
 #find-hint { grid-column: 1 / -1; }
@@ -3130,9 +3142,19 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 #find-replace[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--brand-primary); }
 #replace-panel { display: contents; }
 #replace-panel .find-actions .btn { flex: 1 0 auto; justify-content: center; }
-#replace-panel small, #replace-preview { grid-column: 1 / -1; font-size: 12px; line-height: 1.5; }
+.replace-notes { grid-column: 1 / -1; font-size: 12px; line-height: 1.5; }
+.replace-notes small { display: block; font-size: inherit; }
 /* As wide as the two rows above, never wider */
-#replace-panel small, #replace-preview, #find-hint { width: 0; min-width: 100%; }
+.replace-notes, #find-hint { width: 0; min-width: 100%; }
+/* With room for it, everything goes on one row and the page keeps its height */
+@container (min-width: 880px) {
+  .find-grid:has(> #replace-panel:not(.hidden)) { grid-template-columns: minmax(90px, 280px) auto minmax(90px, 280px) auto auto; }
+  .find-grid:has(> #replace-panel:not(.hidden)) > #find-close { grid-column: 5; }
+  #replace-panel .find-actions { grid-column: 4; }
+  .replace-notes { display: flex; gap: 16px; }
+  .replace-notes small { flex: none; margin-left: auto; }
+  #replace-preview { min-width: 0; }
+}
 #replace-panel small { color: var(--muted); }
 #replace-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 3.2em; overflow: auto; }
 #replace-preview:empty { display: none; }
@@ -4735,36 +4757,6 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
   width: 100%;
   border: 0;
   background: #ffffff;
-}
-.about-manual-panel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin: 10px 0 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(0, 184, 165, 0.35);
-  background: var(--accent-soft);
-}
-.about-manual-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.about-manual-copy strong {
-  font-size: 13px;
-  color: var(--text);
-}
-.about-manual-copy span {
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.about-manual-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 
 /* Dual-Pane Live Split Editor (Two Different PDFs Side-by-Side) */

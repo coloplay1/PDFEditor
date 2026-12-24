@@ -16,6 +16,9 @@ def test_links_and_pictures_exist():
     ids = re.findall(r'\bid="([^"]+)"', SOURCE)
     assert len(ids) == len(set(ids))
     assert set(re.findall(r'href="#([^"]+)"', SOURCE)) <= set(ids)
+    # No section is empty.
+    for section in re.findall(r'<section class="topic".*?</section>', SOURCE, re.S):
+        assert len(re.sub(r"<h3>.*?</h3>|<[^>]+>|\s", "", section, flags=re.S)) > 40, section[:80]
     pictures = re.findall(r"\{\{IMG:([^}]+)\}\}", SOURCE)
     assert pictures and all((ROOT / "docs" / "assets" / f"{name}.jpg").is_file() for name in pictures)
 

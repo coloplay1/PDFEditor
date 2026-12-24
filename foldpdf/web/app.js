@@ -4628,7 +4628,7 @@
     const ctrl = ev.ctrlKey || ev.metaKey;
     const combo = (ctrl ? "ctrl+" : "") + (ev.altKey ? "alt+" : "") + (ev.shiftKey ? "shift+" : "") + ev.key.toLowerCase();
     if (!["ctrl+w", "ctrl+shift+w", "ctrl+n", "ctrl+t", "ctrl+shift+t", "ctrl+o", "ctrl+alt+s", "ctrl+tab",
-      "ctrl+shift+tab", "ctrl+shift+a", "alt+f", "f1"].includes(combo)) return;
+      "ctrl+shift+tab", "ctrl+shift+a", "alt+f", "f1", "shift+f1"].includes(combo)) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
     Editor?.finishInline?.();
@@ -5711,6 +5711,64 @@
     showContextMenu(ev, targetLabel, entries, rect && !page.is_blank ? "原圖含遮蓋下的內容" : "共 " + state.doc.page_count + " 頁");
   }
 
+  // The help menu looks and works like the file menu.
+  const helpCommands = new Map();
+  function bindHelpMenu(entries) {
+    const menu = $("help-menu"), trigger = $("btn-help");
+    const dismiss = (restore = false) => {
+      menu.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      if (restore) trigger.focus();
+    };
+    const run = (action) => {
+      dismiss();
+      closePageContextMenu();
+      Editor?.finishInline();
+      action();
+    };
+    for (const entry of entries) {
+      if (!entry) { menu.append(document.createElement("hr")); continue; }
+      const [id, title, shortcut, action] = entry;
+      const button = document.createElement("button"), label = document.createElement("span"), key = document.createElement("kbd");
+      button.id = "help-" + id;
+      button.setAttribute("role", "menuitem");
+      label.textContent = title;
+      key.textContent = shortcut;
+      button.append(label, key);
+      button.addEventListener("click", () => run(action));
+      helpCommands.set(id, () => run(action));
+      menu.append(button);
+    }
+    const open = () => {
+      Editor?.finishInline();
+      menu.hidden = false;
+      const box = trigger.getBoundingClientRect();
+      menu.style.left = Math.max(6, Math.min(box.left, innerWidth - menu.offsetWidth - 6)) + "px";
+      menu.style.top = box.bottom + "px";
+      trigger.setAttribute("aria-expanded", "true");
+      menu.querySelector("button").focus();
+    };
+    trigger.addEventListener("click", () => (menu.hidden ? open() : dismiss(true)));
+    trigger.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowDown" && menu.hidden) { ev.preventDefault(); open(); }
+    });
+    menu.addEventListener("keydown", (ev) => {
+      const items = [...menu.querySelectorAll("button")], at = items.indexOf(ev.target);
+      const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+      if (step) items[(at + step + items.length) % items.length].focus();
+      else if (ev.key === "Escape" || ev.key === "Tab") dismiss(true);
+      else if (["Enter", " "].includes(ev.key)) return;
+      else return dismiss();
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
+    document.addEventListener("pointerdown", (ev) => {
+      if (!menu.hidden && !ev.target.closest("#btn-help, #help-menu")) dismiss();
+    });
+    window.addEventListener("resize", () => dismiss());
+    window.addEventListener("blur", () => dismiss());
+  }
+
   function showContextMenu(ev, label, entries, detail = "") {
     // A menu opened from the hosted panel must appear beside it, in the main window.
     if (IS_SPLIT_PANE && ev.target && ev.target.ownerDocument !== document) {
@@ -6213,22 +6271,21 @@
     });
     $("btn-open-settings").addEventListener("click", toggleSettings);
 
-    const about = $("about-dialog");
-    const email = $("about-email");
-    $("about-version").textContent = "v" + BOOT.version;
+    const updates = $("update-dialog"), email = $("about-email");
+    document.querySelectorAll(".version-tag").forEach((tag) => { tag.textContent = "v" + BOOT.version; });
     const check = $("check-update"), get = $("get-update"), cancel = $("cancel-update");
     const status = $("update-status"), title = $("update-title"), notes = $("update-notes");
     const progress = $("update-progress");
-    let offer, ready = false;
+    let offer, ready = false, busy = false;
     if (BOOT.updatesDisabled) {
       check.disabled = true;
       status.textContent = "此電腦已停用線上更新。";
     }
     check.onclick = async () => {
-      check.disabled = true;
+      check.disabled = busy = true;
       get.hidden = notes.hidden = true;
       notes.open = ready = false;
-      title.textContent = "版本更新";
+      title.textContent = "檢查新版";
       status.textContent = "正在查詢 GitHub 正式版…";
       try {
         offer = await apiPost("/api/update/check");
@@ -6248,7 +6305,7 @@
         get.textContent = "下載更新";
         get.hidden = false;
       } catch (err) { status.textContent = err.message; }
-      finally { check.disabled = false; }
+      finally { check.disabled = busy = false; }
     };
     cancel.onclick = async () => {
       cancel.disabled = true;
@@ -6258,11 +6315,11 @@
     };
     get.onclick = async () => {
       if (ready) {
-        about.close();
+        updates.close();
         await workspace.requestExit(false, offer.id);
         return;
       }
-      get.hidden = check.disabled = true;
+      get.hidden = check.disabled = busy = true;
       cancel.hidden = cancel.disabled = progress.hidden = false;
       progress.max = offer.size;
       progress.value = 0;
@@ -6283,21 +6340,38 @@
       } catch (err) { status.textContent = err.message; }
       finally {
         clearInterval(timer);
-        get.hidden = check.disabled = false;
+        get.hidden = check.disabled = busy = false;
         cancel.hidden = progress.hidden = true;
       }
     };
     $("compose-email").href = "mailto:" + email.textContent + "?subject=" +
       encodeURIComponent("FoldPDF v" + BOOT.version + " 使用回饋");
-    $("btn-help").addEventListener("click", () => {
-      $("copy-feedback").textContent = "";
-      about.querySelectorAll("details").forEach(section => {
-        section.open = section.id === "about-shortcuts-details";
+    const helpDialogs = [...document.querySelectorAll(".help-dialog")];
+    const openHelp = (id) => {
+      helpDialogs.forEach((dialog) => dialog.close());
+      $(id).showModal();
+      $(id).scrollTop = 0;
+    };
+    for (const dialog of helpDialogs) {
+      dialog.querySelector(".help-close").addEventListener("click", () => dialog.close());
+      dialog.addEventListener("keydown", (ev) => {
+        ev.stopPropagation();
+        if (ev.key === "F1") ev.preventDefault();
       });
-      about.showModal();
-      about.scrollTop = 0;
-    });
-    $("about-close").addEventListener("click", () => about.close());
+    }
+    $("btn-shortcuts-manual").addEventListener("click", () => openManualViewer());
+    bindHelpMenu([
+      ["manual", "使用手冊", "F1", () => openManualViewer()],
+      ["manual-pdf", "使用手冊 PDF", "", () => openManualPdfTab()],
+      ["shortcuts", "快捷鍵與常用操作…", "Shift+F1", () => openHelp("shortcuts-dialog")],
+      null,
+      // Choosing this is the manual check. What was found or downloaded before stays.
+      ["update", "檢查更新…", "", () => { openHelp("update-dialog"); if (!offer?.available && !busy && !check.disabled) check.click(); }],
+      ["news", "本次更新項目…", "", () => openHelp("update-dialog")],
+      null,
+      ["about", "關於 FoldPDF…", "", () => openHelp("about-dialog")],
+      ["contact", "聯絡方式…", "", () => { $("copy-feedback").textContent = ""; openHelp("contact-dialog"); }],
+    ]);
     const manualDlg = $("manual-dialog");
     const manualFrame = $("manual-dialog-frame");
     const openManualViewer = () => {
@@ -6305,13 +6379,12 @@
         window.open("/manual.html", "_blank", "noopener");
         return;
       }
-      if (about.open) about.close();
+      helpDialogs.forEach((dialog) => dialog.close());
       if (!manualFrame.getAttribute("src")) manualFrame.src = "/manual.html";
       if (!manualDlg.open) manualDlg.showModal();
     };
     const openManualPdfTab = async () => {
       try {
-        if (about.open) about.close();
         if (manualDlg?.open) manualDlg.close();
         const res = await apiPost("/api/help/open_manual_pdf", {});
         if (res.document) {
@@ -6322,15 +6395,9 @@
         toast(err.message || "找不到離線 PDF 手冊，請先使用網頁版使用手冊。", "error");
       }
     };
-    $("btn-open-manual")?.addEventListener("click", openManualViewer);
-    $("btn-open-manual-pdf")?.addEventListener("click", openManualPdfTab);
     $("btn-manual-open-pdf")?.addEventListener("click", openManualPdfTab);
     $("btn-manual-open-tab")?.addEventListener("click", () => window.open("/manual.html", "_blank", "noopener"));
     $("btn-manual-close")?.addEventListener("click", () => manualDlg?.close());
-    about.addEventListener("keydown", ev => {
-      ev.stopPropagation();
-      if (ev.key === "F1") ev.preventDefault();
-    });
     $("copy-email").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(email.textContent);
@@ -8024,7 +8091,7 @@
       }
       if (ev.key === "F1") {
         ev.preventDefault();
-        $("btn-help").click();
+        helpCommands.get(ev.shiftKey ? "shortcuts" : "manual")();
         return;
       }
       if (ev.key === "Escape") {

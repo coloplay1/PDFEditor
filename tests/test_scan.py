@@ -436,7 +436,6 @@ def test_scan_panel_previews_applies_and_undoes(tmp_path, monkeypatch):
             # Every page that comes into view shows its result, and keeps it.
             covered = loc(".reader-page-item:has(.scan-preview)")
             page.click("#btn-fit-page")
-            loc(".reader-page-item").nth(1).scroll_into_view_if_needed()
             page.click("#btn-next-page")
             expect(status).to_have_text("第 2 頁：歪了 1.4°")
             page.click("#btn-next-page")
@@ -1334,3 +1333,13 @@ def test_only_a_complete_scan_choice_is_kept(tmp_path):
     assert _preferences({"scanChoice": {**choice, "more": 1}}) == {"scanChoice": choice}
     for bad in ({**choice, "level": "all"}, {**choice, "white": 1}, {"straighten": True}, "all", None):
         assert _preferences({"scanChoice": bad}) == {}
+
+
+@pytest.mark.parametrize("size", [(1, 1), (3, 200), (40, 40), (65, 500)])
+def test_tiny_pictures_are_left_as_they_are(tmp_path, size):
+    from foldpdf.scan_ops import fix_scan_image
+
+    Image.new("RGB", size, (230, 225, 200)).save(tmp_path / "dot.png")
+    made, _summary = fix_scan_image(tmp_path / "dot.png", tmp_path / "out", straighten=True, clean="strong", edges=True, white=True)
+    with Image.open(made) as picture:
+        assert picture.size == size

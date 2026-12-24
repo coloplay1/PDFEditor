@@ -1292,3 +1292,33 @@ def test_split_into_separate_files_without_a_zip(tmp_path: Path):
         assert set(state.export_dir.iterdir()) == exports and not state.session.dirty
     finally:
         server.stop()
+
+
+def test_rotated_and_cropped_pages_can_be_resized(tmp_path):
+    """A page with /Rotate could not be put on another paper size at all."""
+    import numpy as np
+    import pikepdf
+
+    from foldpdf.mono_ops import _Renderer
+    from foldpdf.pdf_engine import normalize_page_sizes
+
+    canvas = rl_canvas.Canvas(str(tmp_path / "a.pdf"), pagesize=(400, 600))
+    for _ in range(4):
+        canvas.rect(40, 500, 60, 60, fill=1, stroke=0)  # At the top left of the upright page
+        canvas.showPage()
+    canvas.save()
+    with pikepdf.open(tmp_path / "a.pdf") as pdf:
+        for page, turn in zip(pdf.pages, (0, 90, 180, 270)):
+            page.Rotate = turn
+        pdf.save(tmp_path / "turned.pdf")
+    result = normalize_page_sizes(tmp_path / "turned.pdf", tmp_path / "out.pdf", target_size="a4")
+    assert result["affected_pages"] == 4
+    renderer = _Renderer((tmp_path / "out.pdf").read_bytes())
+    try:
+        for index, corner in enumerate(((0, 0), (0, 1), (1, 1), (1, 0))):
+            image = np.asarray(renderer.draw(index, dpi=36).convert("L"))
+            assert (image.shape[1] > image.shape[0]) is (index % 2 == 1)
+            y, x = (np.argwhere(image < 100).mean(axis=0) / image.shape > .5).astype(int)
+            assert (y, x) == corner, index
+    finally:
+        renderer.close()

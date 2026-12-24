@@ -1075,6 +1075,9 @@ def apply_annotations(
 # ---------------------------------------------------------------------------
 
 
+MAX_REDACT_PIXELS = 80_000_000  # More than A0 at 220 DPI
+
+
 def apply_redactions(
     input_path: str | Path,
     output_path: str | Path,
@@ -1126,13 +1129,15 @@ def apply_redactions(
                     finally:
                         fdoc.close()
 
-                # Render affected page to crisp RGB bitmap and paint solid opaque masks directly on pixels
-                png_bytes = render_page_png(input_path, p_idx, scale=scale, password=password)
+                # Render affected page to crisp RGB bitmap and paint solid opaque masks directly on pixels.
+                # A drawing of several meters is rendered less finely, so that it fits in memory.
+                fit = min(scale, math.sqrt(MAX_REDACT_PIXELS / max(1.0, vis_w * vis_h)))
+                png_bytes = render_page_png(input_path, p_idx, scale=fit, password=password)
                 with Image.open(io.BytesIO(png_bytes)) as im:
                     rgb = im.convert("RGB")
                     iw, ih = rgb.size
                     draw = ImageDraw.Draw(rgb)
-                    bleed_px = max(2, int(round(scale * 1.2)))
+                    bleed_px = max(2, int(round(fit * 1.2)))
                     for rect in page_rects:
                         nx = max(0.0, min(1.0, float(rect.get("nx", 0.0))))
                         ny = max(0.0, min(1.0, float(rect.get("ny", 0.0))))
@@ -1364,7 +1369,7 @@ def fill_form_fields(
     """Fill PDF AcroForm fields (with crisp Noto Sans TC visual support & optional flattening)."""
     fields = inspect_form_fields(input_path, password=password)
     if not fields:
-        raise PDFEngineError("此 PDF 不包含互動式表單欄位；您可直接用「批註與簽核 → 文字方塊／手寫簽名」填寫靜態表單。")
+        raise PDFEngineError("此 PDF 不包含互動式表單欄位；請改用左側的「文字框」與「簽名」填寫。")
 
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)

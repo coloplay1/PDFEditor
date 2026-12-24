@@ -804,16 +804,19 @@ def capture_details() -> list[Path]:
                 rail("rect")
                 drag((.78, .205), (.94, .36))
                 rail("arrow")
-                drag((.62, .14), (.77, .215))
+                drag((.52, .165), (.84, .2))
+                # Pulled into a curve at the node in the middle
+                node, b = box('.shape-grip[data-grip="bend"]'), sheet()
+                page.mouse.move(node["x"] + node["width"] / 2, node["y"] + node["height"] / 2)
+                page.mouse.down()
+                page.mouse.move(b["x"] + .72 * b["width"], b["y"] + .135 * b["height"], steps=4)
+                page.mouse.up()
                 page.keyboard.press("Escape")
-                page.wait_for_timeout(300)
-                b = sheet()
-                page.mouse.click(b["x"] + .78 * b["width"], b["y"] + .32 * b["height"])
                 page.wait_for_timeout(400)
                 shoot("17-shapes", [
                     {"num": 1, "box": box('#edit-rail [data-canvas-tool="highlight"]'), "pos": "right-center"},
                     {"num": 2, "box": box("#editor-floating-bar"), "pos": "right-center"},
-                    {"num": 3, "box": box(".shape-frame"), "pos": "right-center"},
+                    {"num": 3, "box": box('.shape-grip[data-grip="bend"]'), "pos": "top-center"},
                     {"num": 4, "box": box('#edit-rail [data-canvas-tool="eraser"]'), "pos": "right-center"},
                 ])
 
@@ -834,12 +837,12 @@ def capture_details() -> list[Path]:
                 loc("#find-query").fill("報價")
                 loc("#replace-value").fill("估價")
                 page.wait_for_timeout(1500)
-                f = box("#find-bar")
+                f = box("#find-query")
                 shoot("19-replace", [
                     {"num": 1, "box": box("#find-query"), "pos": "left-center"},
-                    {"num": 2, "box": box("#replace-value"), "pos": "left-center"},
-                    {"num": 3, "box": box("#replace-one"), "pos": "bottom-center"},
-                ], clip=part(f["x"] + f["width"] - 760, 40, 800, 480))
+                    {"num": 2, "box": box("#replace-value"), "pos": "top-right"},
+                    {"num": 3, "box": box("#replace-one"), "pos": "top-right"},
+                ], clip=part(f["x"] - 60, 40, 1360 - f["x"] + 60, 420))
 
                 # Fill in a form
                 fresh(form)

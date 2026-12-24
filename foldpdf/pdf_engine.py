@@ -155,18 +155,35 @@ def _friendly_pdf_open_error(path: Path, exc: Exception) -> str:
 def _open_pikepdf(path: str | Path, password: Optional[str] = None) -> pikepdf.Pdf:
     p = Path(path)
     try:
-        return pikepdf.open(str(p), password=password or "")
+        pdf = pikepdf.open(str(p), password=password or "")
+        if "/Size" not in pdf.trailer:
+            # Recovered from a file whose end is missing. Without an entry to correct, saving would leave it out again.
+            pdf.trailer["/Size"] = len(pdf.objects) + 1
+        return pdf
     except pikepdf.PasswordError as exc:
         raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
     except Exception as exc:
         raise PDFEngineError(_friendly_pdf_open_error(p, exc)) from exc
 
 
+def is_writable_pdf(path: Path, password: Optional[str] = None) -> bool:
+    """Whether the parts are there that saving and the tools build on."""
+    try:
+        with pikepdf.open(str(path), password=password or "") as pdf:
+            return "/Size" in pdf.trailer and "/Root" in pdf.trailer and len(pdf.pages) > 0
+    except pikepdf.PasswordError:
+        return True  # Asked for elsewhere
+    except Exception:
+        return False
+
+
 def ensure_pdfium_readable(path: str | Path, password: Optional[str] = None) -> bool:
-    """Verify PDFium can open path and load its first page; if not, repair working copy via pikepdf.
+    """Verify that path can be shown and written; if not, repair the working copy.
+
+    PDFium also shows files whose end is missing, which no other tool could then save.
 
     Only call on temporary/working copies, NEVER on the user's original source file.
-    Returns True if the working copy was replaced with a pikepdf-repaired copy.
+    Returns True if the working copy was replaced with a repaired copy.
     """
     p = Path(path)
     if not p.is_file():
@@ -193,13 +210,27 @@ def ensure_pdfium_readable(path: str | Path, password: Optional[str] = None) -> 
                     raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。") from exc
                 return False
 
-    if _probe(p, password):
+    shown = _probe(p, password)
+    if shown and is_writable_pdf(p, password):
         return False
 
     repaired = p.with_name(f"{p.stem}.repaired{p.suffix}")
     try:
-        with _open_pikepdf(p, password=password) as pdf:
-            pdf.save(str(repaired))
+        try:
+            with _open_pikepdf(p, password=password) as pdf:
+                pdf.save(str(repaired))
+        except PasswordRequiredError:
+            raise
+        except Exception:
+            if not shown:
+                raise
+        if shown and not (repaired.is_file() and is_writable_pdf(repaired) and _probe(repaired, None)):
+            with _PDFIUM_LOCK, open(p, "rb") as source:
+                doc = pdfium.PdfDocument(source, password=password or None)
+                try:
+                    doc.save(str(repaired))
+                finally:
+                    doc.close()
         if not _probe(repaired, None):
             repaired.unlink(missing_ok=True)
             return False
@@ -1866,14 +1897,14 @@ def normalize_page_sizes(
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Extract source bookmarks first so outlines are preserved cleanly.
+    # Extract source bookmarks first so outlines are preserved cleanly. pypdf reads neither
+    # AES encryption, also used to only restrict printing or copying, nor a file without its end.
+    norm_buf = io.BytesIO()
     with _open_pikepdf(input_path, password=password) as src_pike:
         src_bookmarks = _extract_bookmarks(src_pike)
-
-    reader = pypdf.PdfReader(str(input_path))
-    if reader.is_encrypted:
-        if not reader.decrypt(password or ""):
-            raise PasswordRequiredError("此 PDF 受密碼保護，請輸入正確密碼。")
+        src_pike.save(norm_buf)
+    norm_buf.seek(0)
+    reader = pypdf.PdfReader(norm_buf)
 
     total = len(reader.pages)
     targets = set(range(total)) if page_indices is None else set(page_indices)
@@ -1889,6 +1920,8 @@ def normalize_page_sizes(
             continue
 
         if (page.rotation or 0) % 360 != 0:
+            # Only a page that belongs to a writer can have its content changed.
+            page = pypdf.PdfWriter().add_page(page)
             page.transfer_rotation_to_content()
 
         box = page.cropbox

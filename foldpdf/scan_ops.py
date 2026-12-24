@@ -124,10 +124,15 @@ def _direction(along: np.ndarray, across: np.ndarray) -> tuple[float, float, int
     return best, float(fine / max(base, 1.0)), long_rows
 
 
+TINY = 64  # Pixels. A smaller picture is a dot or an icon, with neither lines nor paper to go by.
+
+
 def measure_tilt(gray: Image.Image) -> Tilt:
     """Read the tilt from text lines and table rules. An uncertain page counts as straight."""
     import cv2
 
+    if min(gray.size) < TINY:
+        return Tilt(0.0, 0.0)
     if max(gray.size) > MEASURE_SIDE:
         gray = gray.copy()
         gray.thumbnail((MEASURE_SIDE, MEASURE_SIDE), Image.Resampling.LANCZOS)
@@ -307,6 +312,8 @@ def _paint_out(picture: Image.Image, dpi: float, level: str, whole: bool = True)
     """The picture without its specks, or None when there are none."""
     import cv2
 
+    if min(picture.size) < TINY:
+        return None, 0
     gray = np.asarray(picture.convert("L"))
     dirt, count = _specks(gray, dpi, level, whole)
     if not count:
@@ -333,6 +340,8 @@ def _without_edges(picture: Image.Image, dpi: float, whole: bool = True) -> tupl
     """The picture without the black bars of the scanner lid, or None when there are none. Also counts the sides."""
     import cv2
 
+    if min(picture.size) < TINY:
+        return None, 0
     mm = dpi / 25.4
     data = np.asarray(picture.convert("L") if picture.mode == "1" else picture).copy()
     layers = data[..., None] if data.ndim == 2 else data
@@ -422,12 +431,12 @@ def _whitened(picture: Image.Image, dpi: float) -> Optional[Image.Image]:
     Every color is divided by that of the paper around it, so ink, stamps and signatures keep theirs."""
     import cv2
 
-    if picture.mode == "1":
+    if picture.mode == "1" or min(picture.size) < TINY:
         return None
     data = np.asarray(picture)
     layers = data[..., None] if data.ndim == 2 else data
     mm = dpi / 25.4
-    shrink = max(1, round(0.5 * mm))
+    shrink = max(1, min(round(0.5 * mm), min(data.shape[:2]) // 8))
     small = cv2.resize(data, None, fx=1 / shrink, fy=1 / shrink, interpolation=cv2.INTER_AREA).astype(np.float32)
     small = small.reshape(*small.shape[:2], -1)
     tone = small.min(axis=2)
