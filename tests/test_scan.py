@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import os
+import re
 
 import numpy as np
 import pikepdf
@@ -905,9 +906,30 @@ def test_editing_one_split_side_does_not_take_back_the_scan_correction_of_the_ot
             loc("#scan-straighten").check()
             expect(loc(".scan-preview")).to_be_visible()
 
-            # Editing on the right: the left page stays corrected, now in the document as well.
+            # Drawing on the right: the left page stays as it is shown, whatever is clicked.
             focus("right")
             loc('#edit-rail [data-canvas-tool="rect"]').click()
+            box = right.locator(".page-overlay-layer").first.bounding_box()
+            page.mouse.move(box["x"] + 60, box["y"] + 80)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 200, box["y"] + 160, steps=3)
+            page.mouse.up()
+            for _ in range(4):
+                focus("left")
+                focus("right")
+            page.wait_for_timeout(500)
+            expect(loc(".scan-preview")).to_be_visible()
+            drawn = lambda: page.frame(url=re.compile("split")).evaluate("FoldPDFEditor.annotationPayload().length")
+            assert drawn() == 1
+            assert tilt_of(left) > 1.5 and not left.dirty
+            page.evaluate("document.activeElement.blur()")
+            page.keyboard.press("Escape")
+            page.keyboard.press("Control+z")
+            page.wait_for_timeout(300)
+            assert drawn() == 0
+
+            # Changing text needs the corrected page in the document.
+            loc('#edit-rail [data-canvas-tool="text_edit"]').click()
             expect(loc(".scan-preview")).to_have_count(0)
             page.wait_for_timeout(800)
             assert tilt_of(left) < 0.15 and tilt_of(other) > 1 and left.dirty and not other.dirty
@@ -920,7 +942,7 @@ def test_editing_one_split_side_does_not_take_back_the_scan_correction_of_the_ot
             expect(loc(".doc-tab-split-group.active .split-half-left .dirty-dot")).to_be_visible()
 
             # The correction is one step that can be undone.
-            loc('#edit-rail [data-canvas-tool="rect"]').click()
+            loc('#edit-rail [data-canvas-tool="text_edit"]').click()
             focus("left")
             page.keyboard.press("Control+z")
             page.wait_for_timeout(800)
@@ -1010,10 +1032,162 @@ def test_a_capture_takes_the_scan_preview_and_leaves_the_document_alone(tmp_path
 
             assert {name: s.revision for name, s in names.items()} == before and not corrected
 
-            # Drawing still belongs on the corrected page.
-            loc('#edit-rail [data-canvas-tool="rect"]').click()
-            expect(right.locator(".scan-preview")).to_have_count(0)
-            assert names["right.pdf"].revision > before["right.pdf"]
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_drawing_on_a_scan_preview_corrects_the_document_only_when_saving(tmp_path):
+    """Every tool in the left rail corrected the whole document before it could be used."""
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    server = FoldPDFServer()
+    pages = [scan(tilt, 0, SPOTS).convert("RGB") for tilt in (2.1, -1.6)]
+    pages[0].save(tmp_path / "scan.pdf", resolution=200, save_all=True, append_images=pages[1:])
+    server.app_state.open_in_new_tab(tmp_path / "scan.pdf")
+    session = server.app_state.session
+    before = session.revision
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            context = browser.new_context(viewport={"width": 1500, "height": 1000})
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page = context.new_page()
+            errors, corrected = [], []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("request", lambda request: corrected.append(request.url) if request.url.endswith("/scan_fix") else None)
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            layer = loc(".page-overlay-layer").first
+            drafts = lambda: page.evaluate("FoldPDFEditor.annotationPayload()")
+
+            def drag(tool, start, end):
+                loc(f'#edit-rail [data-canvas-tool="{tool}"]').click()
+                page.wait_for_timeout(250)
+                box = layer.bounding_box()
+                at = lambda p: (box["x"] + p[0] * box["width"], box["y"] + p[1] * box["height"])
+                page.mouse.move(*at(start))
+                page.mouse.down()
+                page.mouse.move(*at(end), steps=3)
+                page.mouse.up()
+                key("Escape")
+
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            expect(loc(".scan-preview").first).to_be_visible()
+
+            # A line exactly level on the page as it is shown, a shape, and a pasted picture
+            drag("rect", (.1, .1), (.9, .3))
+            drag("line", (.1, .35), (.9, .35))
+            page.evaluate("""async () => {
+                const c = Object.assign(document.createElement("canvas"), { width: 60, height: 60 });
+                const blob = await new Promise(done => c.toBlob(done, "image/png"));
+                await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); }""")
+            key("Control+v")
+            expect(loc(".overlay-draft-item img")).to_have_count(1)
+            for name in ("textbox", "note", "highlight", "eraser", "ink", "arrow", "ellipse"):
+                button = loc(f'#edit-rail [data-canvas-tool="{name}"]')
+                button.click()
+                expect(button).to_have_attribute("aria-pressed", "true")
+                button.click()
+            assert not corrected and session.revision == before
+            expect(loc(".scan-preview").first).to_be_visible()
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "defer.png")
+            drawn = drafts()
+            assert [d["type"] for d in drawn] == ["rect", "ink", "image"]
+
+            # Saving corrects the page and puts the drawings on it as they were shown.
+            with page.expect_download() as saved:
+                key("Control+s")
+            saved.value.save_as(tmp_path / "saved.pdf")
+            assert len(corrected) == 1
+            assert abs(measure_page(tmp_path / "saved.pdf", 0).angle) < 0.15 and abs(measure_page(tmp_path / "saved.pdf", 1).angle) < 0.15
+            renderer = _Renderer((tmp_path / "saved.pdf").read_bytes())
+            pixels = np.asarray(renderer.draw(0, longest=2000).convert("RGB")).astype(int)
+            renderer.close()
+            line = drawn[0]
+            color = [int(line["color"][i:i + 2], 16) for i in (1, 3, 5)]
+            rows, columns = np.nonzero(abs(pixels - color).max(axis=2) < 60)
+            left, right = (np.median(rows[(abs(columns - x * pixels.shape[1]) < 20) & (rows < .2 * pixels.shape[0])]) for x in (.2, .8))
+            assert abs(left - right) <= 1, "the frame was turned with the page"
+            assert abs(left / pixels.shape[0] - line["ny"]) < .004
+
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_scan_correction_goes_under_drawings_and_comes_first_where_it_must(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    server = FoldPDFServer()
+    scan(2.1, 0, SPOTS).save(tmp_path / "scan.pdf", resolution=200)
+    server.app_state.open_in_new_tab(tmp_path / "scan.pdf")
+    session = server.app_state.session
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 1000})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            drafts = lambda: page.evaluate("FoldPDFEditor.annotationPayload()")
+            rail = lambda name: loc(f'#edit-rail [data-canvas-tool="{name}"]')
+
+            def frame():
+                rail("rect").click()
+                page.wait_for_timeout(250)
+                box = loc(".page-overlay-layer").first.bounding_box()
+                page.mouse.move(box["x"] + 100, box["y"] + 100)
+                page.mouse.down()
+                page.mouse.move(box["x"] + 300, box["y"] + 200, steps=3)
+                page.mouse.up()
+                key("Escape")
+
+            frame()
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            expect(loc(".scan-preview").first).to_be_visible()
+            kept, revision = drafts(), session.revision
+            page.click("#btn-run-scan")
+            expect(loc(".scan-preview")).to_have_count(0, timeout=15000)
+            assert session.revision > revision and drafts() == kept
+            # One step back is the drawing, the next one the correction.
+            page.evaluate("document.activeElement.blur()")
+            key("Control+z")
+            page.wait_for_timeout(300)
+            assert drafts() == []
+            key("Control+z")
+            page.wait_for_timeout(800)
+
+            # A choice of pages is applied when the drawing starts, and so is any for editing the text.
+            for scope, tool in (("current", rail("rect")), ("all", rail("text_edit"))):
+                loc("#scan-scope").select_option(scope)
+                loc("#scan-straighten").check()
+                expect(loc(".scan-preview").first).to_be_visible()
+                revision = session.revision
+                tool.click()
+                expect(loc(".scan-preview")).to_have_count(0, timeout=15000)
+                assert session.revision > revision
+                key("Escape")
+                page.evaluate("FoldPDFEditor.setMode(null)")
+                page.evaluate("document.activeElement.blur()")
+                key("Control+z")
+                page.wait_for_timeout(800)
             assert not errors, errors
             browser.close()
     finally:

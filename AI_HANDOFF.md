@@ -47,11 +47,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.1) 已由 [PR #43](https://github.com/coloplay1/PDFEditor/pull/43) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51295817327)與回下載驗證。使用者回報的「關閉的分頁又出現」是否為同一原因，尚未確認。
 - [v1.1.2](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.2) 已由 [PR #44](https://github.com/coloplay1/PDFEditor/pull/44) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51352517473)與回下載驗證。使用者回報貼上的截圖會變大。
 - [v1.1.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.3) 已由 [PR #45](https://github.com/coloplay1/PDFEditor/pull/45) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51371698725)與回下載驗證。使用者回報掃描檔修正後按「截圖」會重新處理整份文件。
-- 本輪準備 **[v1.1.4](releases/RELEASE-1.1.4.md)**：截圖直接取用掃描檔修正的預覽，等待使用者測試。
+- 本輪準備 **[v1.1.4](releases/RELEASE-1.1.4.md)**：截圖與左側繪圖工具直接用在掃描檔修正的預覽上，等待使用者測試。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.1.4`：多頁掃描檔勾選掃描檔修正後按「截圖」，確認不再處理整份文件，截出的是修正後的樣子。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試複製、存成圖片與辨識文字（剪貼簿寫入尚未在 WebView2 實機試過）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
+1. 在 Windows 實機驗收 `v1.1.4`：多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試複製、存成圖片與辨識文字（剪貼簿寫入尚未在 WebView2 實機試過）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 4. 暫不處理：分割的「組織頁面」中，從檔案總管拖入檔案會開成獨立分頁並離開分割，與分割閱讀「拖到哪一邊就換哪一邊」不一致。使用者於 2026-12-23 決定先不改，也不新增「取代目前文件」的進階選項。
@@ -71,11 +71,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
-## v1.1.4 截圖與掃描檔修正
+## v1.1.4 掃描檔修正後的截圖與繪圖
 
 - **原因**：`modeStarting` 在拿起任何左側工具時都會執行 `scanFix.run()`，`captureArea()` 也會再呼叫 `settleScan()`，因此只看不改的截圖也會修正整份文件。
-- **修正**：截圖不再套用修正，改由 `scanFix.shown()` 送出畫面上預覽的選項，伺服器以 `scan_page()` 只處理該頁並沿用預覽的暫存結果，再套用未儲存的編輯與裁切。關閉預覽時截取原本的頁面。其他繪圖工具仍會先套用修正。
-- **驗證**：新增 `test_a_capture_takes_the_scan_preview_and_leaves_the_document_alone`（含分割右側），修正前失敗。完整測試 283 項。
+- **修正**：截圖不再套用修正，改由 `scanFix.shown()` 送出畫面上預覽的選項，伺服器以 `scan_page()` 只處理該頁並沿用預覽的暫存結果，再套用未儲存的編輯與裁切。關閉預覽時截取原本的頁面。
+- **繪圖工具**：`modeStarting` 只在改字、區域遮蓋、塗黑，或 `scanFix.canWait()` 為否時（範圍不是整份文件，或預覽已關閉）才先修正。其餘工具與貼上（`settleForDrawing`）直接放在預覽上。
+- **順序**：`scan_fix` 不再先把未儲存的編輯寫入 PDF（`Editor.changesText()` 為真時除外），所以修正後的頁面在下、畫好的內容在上，與畫面一致，且仍可調整。`commitAnnotations()` 會先 `settle()`，避免編輯寫進未修正的頁面。
+- **驗證**：新增 `test_a_capture_takes_the_scan_preview_and_leaves_the_document_alone`（含分割右側）、`test_drawing_on_a_scan_preview_corrects_the_document_only_when_saving`、`test_scan_correction_goes_under_drawings_and_comes_first_where_it_must`，並依新行為更新分割測試。完整測試 285 項。
 
 ## v1.1.3 截圖
 

@@ -2462,7 +2462,7 @@
 
   async function pasteObject(at = null) {
     const { item, width, height, pasted } = clipboard();
-    if (!item || (host.settle && !await host.settle())) return;
+    if (!item || (host.settleForDrawing && !await host.settleForDrawing())) return;
     const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry) return;
     const { pageInfo: page, pageIndex } = entry;
@@ -2705,7 +2705,7 @@
 
   async function pastePicture(file, at = null) {
     if (file.size > 30 * 1024 * 1024) return host.toast("這張圖片超過 30 MB，請先縮小再貼上。", "error");
-    if (host.settle && !await host.settle()) return;
+    if (host.settleForDrawing && !await host.settleForDrawing()) return;
     let dataUrl, image;
     try {
       dataUrl = await new Promise((resolve, reject) => {
@@ -3228,8 +3228,12 @@
   }
 
   // --- Commit Annotations / Light Text Edits ---
-  async function commitAnnotations() {
+  // Edits of the text on the page. They look for that text where it was.
+  const changesText = () => ed.drafts.some((d) => d.type === "text_edit");
+
+  async function commitAnnotations({ settle = true } = {}) {
     if (!ed.drafts.length) return true;
+    if (settle && host.settle && !await host.settle()) return false;
     const tab = activeTab;
     host.setLoading(true, `正在寫入 ${ed.drafts.length} 項編輯…`);
     try {
@@ -4008,7 +4012,7 @@
     objectAction,
     clipboardEvent,
     pasteAt,
-    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

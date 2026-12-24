@@ -427,13 +427,15 @@
     if (path === "/api/tools/ocr") {
       if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
       payload = { ...payload, revision: state.doc.revision, annotations: Editor.annotationPayload() };
-    } else if (needsDocument && Editor?.pending().total) {
-      if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
+    } else if (needsDocument && Editor?.pending().redactions) {
+      throw new Error("請先確認或移除待塗黑區域。");
+    } else if (needsDocument && (path === "/api/tools/scan_fix" ? Editor?.changesText() : Editor?.pending().total)) {
+      // A scan correction goes under what was drawn, as on screen, and leaves that open to further changes.
       const tab = state.activeTabId;
       const pages = state.doc.pages;
       const loading = !$("loading-overlay").classList.contains("hidden");
       const message = $("loading-message").textContent;
-      if (!await Editor.commitAnnotations() || state.activeTabId !== tab) throw new Error("編輯尚未寫入，已停止操作。");
+      if (!await Editor.commitAnnotations({ settle: path !== "/api/tools/scan_fix" }) || state.activeTabId !== tab) throw new Error("編輯尚未寫入，已停止操作。");
       if (loading) setLoading(true, message);
       const ids = new Map(pages.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
       payload = { ...payload, expected_tab_id: tab };
@@ -8077,12 +8079,17 @@
       // Both panes share one active tool, including a prepared stamp, signature or picture.
       // What is written or drawn has to land where the page shows it.
       settle: () => settleScan(),
+      settleForDrawing: async () => scanFix?.canWait() || settleScan(),
       captureArea,
       // Keys pressed here can be meant for the document on the right.
       sideClipboard: (type, data, el) => (isRightPaneActive() && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA"
         ? Boolean(getSplitChild()?.clipboardEvent?.(type, data)) : undefined),
-      // A capture only looks at the page, so it takes the correction as shown and leaves the document alone.
-      modeStarting: (mode) => { if (mode !== "capture" && scanFix?.unapplied()) scanFix.run(); },
+      // A capture only looks at the page. Drawings lie on it until they are saved, and the correction goes under
+      // them then. Changing the text itself or removing something for good needs the corrected document at once.
+      modeStarting: (mode) => {
+        if (mode === "capture" || !scanFix?.unapplied()) return;
+        if (["text_edit", "text_cover", "redact"].includes(mode) || !scanFix.canWait()) scanFix.run();
+      },
       onModeChanged: (mode, placement) => {
         if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildMode?.(splitPinnedTabId, mode || "", placement);
         else if (hasRightDocument()) getSplitChild()?.setMode?.(mode || "", placement);

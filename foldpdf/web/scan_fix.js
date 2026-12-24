@@ -277,5 +277,9 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     return $("scan-show").checked && !nothing(o) ? o : null;
   }
 
-  return { sync, unapplied, run, shown, opened() { $("scan-show").checked = true; $("scan-result-box").classList.add("hidden"); sync(); } };
+  // Whether something can be placed on the page as it is on screen, and the document corrected later.
+  // With a choice of pages, those are corrected now: by the time of saving another choice may be in use.
+  const canWait = () => Boolean(shown()) && $("scan-scope").value === "all";
+
+  return { sync, unapplied, run, shown, canWait, opened() { $("scan-show").checked = true; $("scan-result-box").classList.add("hidden"); sync(); } };
 };
