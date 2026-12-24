@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-23（台灣）。前一版為 [v1.1.2](releases/RELEASE-1.1.2.md)，本次版本為 **[v1.1.3](releases/RELEASE-1.1.3.md)**（使用者已於 2026-12-23 同意發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-24（台灣）。前一版為 [v1.1.3](releases/RELEASE-1.1.3.md)，本次版本為 **[v1.1.4](releases/RELEASE-1.1.4.md)**（使用者已於 2026-12-24 同意發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.3) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.2 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.2) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.4) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.3 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.3) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -46,11 +46,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.0](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.0) 已由 [PR #42](https://github.com/coloplay1/PDFEditor/pull/42) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51259415641)與回下載驗證。
 - [v1.1.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.1) 已由 [PR #43](https://github.com/coloplay1/PDFEditor/pull/43) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51295817327)與回下載驗證。使用者回報的「關閉的分頁又出現」是否為同一原因，尚未確認。
 - [v1.1.2](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.2) 已由 [PR #44](https://github.com/coloplay1/PDFEditor/pull/44) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51352517473)與回下載驗證。使用者回報貼上的截圖會變大。
-- 本輪準備 **[v1.1.3](releases/RELEASE-1.1.3.md)**：左側工具列加入「截圖」（使用者提出，參考 LINE 的操作方式）、頁面右鍵貼上、修正貼上截圖的大小。使用者於 2026-12-23 同意發布。
+- [v1.1.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.3) 已由 [PR #45](https://github.com/coloplay1/PDFEditor/pull/45) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51371698725)與回下載驗證。使用者回報掃描檔修正後按「截圖」會重新處理整份文件。
+- 本輪準備 **[v1.1.4](releases/RELEASE-1.1.4.md)**：截圖與左側繪圖工具直接用在掃描檔修正的預覽上、橡皮擦加大並可移除圖片、掃描檔修正預設全選並記住上次的選擇（均為使用者提出）。使用者於 2026-12-24 同意完成後發布。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.1.3`：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試複製、存成圖片與辨識文字（剪貼簿寫入尚未在 WebView2 實機試過）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
+1. 在 Windows 實機驗收 `v1.1.4`：多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試複製、存成圖片與辨識文字（剪貼簿寫入尚未在 WebView2 實機試過）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 4. 暫不處理：分割的「組織頁面」中，從檔案總管拖入檔案會開成獨立分頁並離開分割，與分割閱讀「拖到哪一邊就換哪一邊」不一致。使用者於 2026-12-23 決定先不改，也不新增「取代目前文件」的進階選項。
@@ -69,6 +70,16 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 暫存與匯出 | `foldpdf/temp_cleanup.py`（`make_owned_temp_dir` 於前綴編碼 PID、`scan_orphan_temp_dirs`、`cleanup_orphan_temp_dirs`）於啟動背景與 `檔案 → 進階…` 回收已結束程序殘留的 FoldPDF 暫存目錄；`foldpdf/server.py` 的 `_file_tool` 用個別暫存目錄，`_send_file` 分段傳輸。下載成品與工具輸入分開保存，閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。 |
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v1.1.4 掃描檔修正後的截圖與繪圖
+
+- **原因**：`modeStarting` 在拿起任何左側工具時都會執行 `scanFix.run()`，`captureArea()` 也會再呼叫 `settleScan()`，因此只看不改的截圖也會修正整份文件。
+- **修正**：截圖不再套用修正，改由 `scanFix.shown()` 送出畫面上預覽的選項，伺服器以 `scan_page()` 只處理該頁並沿用預覽的暫存結果，再套用未儲存的編輯與裁切。關閉預覽時截取原本的頁面。
+- **繪圖工具**：`modeStarting` 只在改字、區域遮蓋、塗黑，或 `scanFix.canWait()` 為否時（範圍不是整份文件，或預覽已關閉）才先修正。其餘工具與貼上（`settleForDrawing`）直接放在預覽上。
+- **順序**：`scan_fix` 不再先把未儲存的編輯寫入 PDF（`Editor.changesText()` 為真時除外），所以修正後的頁面在下、畫好的內容在上，與畫面一致，且仍可調整。`commitAnnotations()` 會先 `settle()`，避免編輯寫進未修正的頁面。
+- **掃描檔修正的起始選項**：使用者轉達回饋，要求改回預設全選並記住上次的選擇（取代 v1.1.0 的「預設不勾選」）。`scanStart` 存於 `workspace.json` 的 `scanChoice`，單檔與批次共用。只在面板為該文件開啟時帶入（`openHere()`），分割的另一側在切換過去之前不受影響。全部取消不會被記住，套用後該文件的勾選仍會清除。`tests/test_scan.py` 以 fixture 將起始值設為全部不勾，預設行為另有專門測試。
+- **橡皮擦**：`bindEraser()` 以半徑 14 px 的圓判定（`erasedAt()`，與 `styles.css` 的游標圓圈一致），拖曳一次算一個復原步驟。圖片、印章與簽名由 `pictureAt()` 處理，只在點擊且該處沒有筆畫時移除。
+- **驗證**：新增 `test_a_capture_takes_the_scan_preview_and_leaves_the_document_alone`（含分割右側）、`test_drawing_on_a_scan_preview_corrects_the_document_only_when_saving`、`test_scan_correction_goes_under_drawings_and_comes_first_where_it_must`，`test_eraser_takes_what_its_circle_touches`，`test_scan_tool_starts_with_everything_and_then_with_the_last_choice`、`test_only_a_complete_scan_choice_is_kept`，並依新行為更新分割與未儲存提示的測試。完整測試 288 項。
 
 ## v1.1.3 截圖
 
@@ -112,7 +123,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **去除黑點**：`_specks()` 先估計黑點旁文字的高度，再看大小（句點約為字高的 1/7）、是否與文字同一行、是否在字母正上方、是否成排或密集。表格線不算文字。只改有黑點的圖片。以使用者的測試範本量測，「標準」清除約 82–89%，沒有誤刪標點；「加強」每頁會誤刪數個小點。標點的保護在 `test_punctuation_survives`，清除率在 `test_most_specks_go_even_between_letters_and_table_rules`，調整門檻時兩項都要看。
 - **清除黑邊**：`_without_edges()` 逐邊計算黑色從邊緣往內延伸多深，須連續達該邊的五分之一。離邊緣有距離的細線視為表格外框，有顏色的色帶與深色大圖不處理。補色取自緊鄰的紙張。分條存放的掃描圖只處理左右兩側。測試為 `test_black_scanner_edges_are_removed`。
 - **紙張變白**：`_whitened()` 找出頁面最常見的淺色當作紙色，估計各處的紙色後逐色相除，所以墨水顏色不變。比周圍紙張暗 6% 以上的平整區塊視為表格底色而保留；紙色範圍不到 35% 的頁面視為照片，不處理。黑白單色圖不處理。測試為 `test_paper_turns_white_and_ink_keeps_its_color`。
-- **只轉一次**：自動轉正的頁面會留下 `/FoldPDFStraight` 標記，之後不再量測。預覽的角度與清除結果依頁面存在 `app_state.scan_results`（批次為 `BatchManager._scans`），改變其中一項不會重算另一項。兩個選項預設不勾，套用後也會取消勾選（使用者要求）。
+- **只轉一次**：自動轉正的頁面會留下 `/FoldPDFStraight` 標記，之後不再量測。預覽的角度與清除結果依頁面存在 `app_state.scan_results`（批次為 `BatchManager._scans`），改變其中一項不會重算另一項。套用後會取消勾選（使用者要求）。
 - **介面**：單一文件為 `scan_fix.js`（`/api/doc/page/<uid>/scan_preview` 與 `/api/tools/scan_fix`），批次步驟為 `scan`，排在解除密碼之後。兩邊的選項、預設值與文字須一致：偵測結果都由 `window.describeScan()` 組字，預覽都由 `scan_ops.scan_page()` 產生（傾斜與清除分開快取），批次以 `X-Scan-Found` 標頭回傳結果。測試為 `test_batch_step_works_like_the_tool_for_one_document`。`PICTURE_OPERATIONS` 內的步驟可直接處理圖片並保留圖片格式。
 - **分割時的預覽**：工具面板會跟著使用中的一側移動。`scan_fix.js` 的 `active()` 看的是整個視窗正在用的工具（`toolInUse()`），所以另一側會保留自己的預覽，直到工具關閉或換成別的工具。`handOverTools()` 移動面板期間以 `movingTools` 暫停同步，結束後由 `syncScanPreviews()` 更新兩側。由使用者回報，測試為 `test_each_split_side_keeps_its_scan_preview`。
 - **預覽視為未儲存**：使用者把勾選後的預覽當成已完成，因此回報沒有橘色圓點、關閉不詢問。現在 `choices` 依分頁記住勾選，偵測到會改變頁面時 `unapplied()` 為真，圓點、關閉、全部儲存與結束程式都會計入（`hasUnapplied()`），`saveCurrentDocument()` 會先執行 `scanFix.run()`。關閉工具會清除勾選。測試為 `test_a_scan_preview_counts_as_unsaved`。

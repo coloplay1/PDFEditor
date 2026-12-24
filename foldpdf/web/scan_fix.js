@@ -32,7 +32,7 @@ for (const group of document.querySelectorAll(".segmented")) {
 window.scanAngleText = (value) => (value ? `${value > 0 ? "順時針" : "逆時針"} ${Math.abs(value).toFixed(1)}°` : "0.0°");
 
 window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
-  applyDocState, showPreviewBanner, Editor, openBatch, toolInUse, toolsAreMoving, tabId, choices, onUnapplied }) {
+  applyDocState, showPreviewBanner, Editor, openBatch, toolInUse, toolsAreMoving, tabId, choices, start, onUnapplied }) {
   const $ = (id) => document.getElementById(id);
   const section = $("drawer-scan");
   const scroller = $("reader-scroll");
@@ -74,6 +74,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     picked.disabled = !count;
     if (!count && $("scan-scope").value === "selected") $("scan-scope").value = "all";
     $("btn-run-scan").disabled = nothing(options());
+    $("btn-scan-all").textContent = boxes.every((el) => el.checked) ? "取消全選" : "全選";
   }
 
   // What is chosen belongs to one document and stays with it, also while another one is shown.
@@ -82,15 +83,32 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
   const fields = ["scan-straighten", "scan-angle-mode", "scan-angle", "scan-clean", "scan-level", "scan-edges", "scan-white"].map($);
   const readForm = () => fields.map((el) => (el.type === "checkbox" ? el.checked : el.value));
   const untouched = readForm();
+  const boxes = ["scan-straighten", "scan-edges", "scan-white", "scan-clean"].map($);
+  const startForm = () => {
+    const { straighten, clean, level, edges, white } = start.get();
+    return [straighten, "auto", "0", clean, level, edges, white];
+  };
+
+  // The next document starts with what was chosen here. Taking every choice back only means not this document.
+  let touched = false;
+  function keepAsStart() {
+    if (!touched) return;
+    touched = false;
+    const { straighten, clean, edges, white } = options();
+    if (!nothing(options())) start.set({ straighten, clean: Boolean(clean), edges, white, level: $("scan-level").value });
+  }
   const fillForm = (values) => fields.forEach((el, i) => { el[el.type === "checkbox" ? "checked" : "value"] = values[i]; });
   // In a split the panel follows the side in use. The other side keeps its preview.
   const unapplied = (id = tabId()) => Boolean(choices.get(id)?.changes);
-  const active = () => (toolInUse() === "scan" || unapplied()) && state.centerView === "reader" && state.doc.has_document;
+  // A side that the panel has not been open for is left alone.
+  const openHere = () => state.activeDrawer === "scan";
+  const active = () => ((toolInUse() === "scan" && (openHere() || choices.has(tabId()))) || unapplied()) && state.centerView === "reader" && state.doc.has_document;
 
   function loadForm() {
     if (formFor === tabId() && choices.has(formFor)) return;
+    keepAsStart();
     formFor = tabId();
-    fillForm(choices.get(formFor)?.form || untouched);
+    fillForm(choices.get(formFor)?.form || (openHere() ? startForm() : untouched));
   }
 
 
@@ -127,6 +145,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
   // Called whenever the panel, its options, the pages on screen or their size may have changed.
   function sync() {
     if (toolsAreMoving()) return;
+    if (!openHere()) keepAsStart();
     if (active()) loadForm();
     if (state.activeDrawer === "scan") {
       syncForm();
@@ -202,6 +221,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
   async function correct() {
     if (!state.doc.has_document) return toast("請先開啟 PDF。");
     loadForm();
+    keepAsStart();
     const pages = chosenPages(), o = options();
     if (!pages.length) return toast("請先勾選要修正的頁面。");
     if (manual() && o.straighten && !o.angle && !o.clean && !o.edges && !o.white) return toast("請先拉動角度，或改用自動偵測。");
@@ -241,7 +261,13 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     }
   }
 
+  $("btn-scan-all").addEventListener("click", () => {
+    const all = !boxes.every((el) => el.checked);
+    boxes.forEach((el) => { el.checked = all; });
+    boxes[0].dispatchEvent(new Event("input", { bubbles: true }));
+  });
   section.addEventListener("input", (ev) => {
+    if (boxes.includes(ev.target) || ev.target.name === "scan-level") touched = true;
     // From the tools page: the first choice also brings up the document it is for.
     if (!active() && $("drawer-target-select").value) {
       formFor = $("drawer-target-select").value;
@@ -269,5 +295,24 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     if (scrolled || !active()) return;
     scrolled = setTimeout(() => { scrolled = 0; sync(); }, 120);
   }, { passive: true });
-  return { sync, unapplied, run, opened() { $("scan-show").checked = true; $("scan-result-box").classList.add("hidden"); sync(); } };
+  // The options whose result the pages show now, or null when they show the document itself.
+  function shown() {
+    if (!active()) return null;
+    loadForm();
+    const o = options();
+    return $("scan-show").checked && !nothing(o) ? o : null;
+  }
+
+  // Whether something can be placed on the page as it is on screen, and the document corrected later.
+  // With a choice of pages, those are corrected now: by the time of saving another choice may be in use.
+  const canWait = () => Boolean(shown()) && $("scan-scope").value === "all";
+
+  return { sync, unapplied, run, shown, canWait, opened() {
+    // From the tools page, before a document is on screen
+    if (!active()) {
+      keepAsStart();
+      formFor = "";
+      fillForm(choices.get(tabId())?.form || startForm());
+    }
+    $("scan-show").checked = true; $("scan-result-box").classList.add("hidden"); sync(); } };
 };

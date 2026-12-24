@@ -33,7 +33,7 @@ window.collectDroppedFiles = async function (transfer, { recursive = false } = {
   for (const entry of entries) await open(entry, "", "");
   return { files, fromFolder: true, deeper };
 };
-window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer }) {
+window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer, scanStart }) {
   const $ = (id) => document.getElementById(id);
 
   const PIPELINE_ORDER = ["unlock", "scan", "resize", "watermark", "header_footer", "mono", "compress", "protect", "to_images"];
@@ -387,7 +387,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     syncMonoFields();
   }
 
-  // The same options and the same start as the tool for one document: nothing is chosen yet.
+  // The same options as the tool for one document.
   function fillScan({ straighten = false, angle = null, clean = "", edges = false, white = false }) {
     $("batch-scan-straighten").checked = Boolean(straighten);
     $("batch-scan-angle-mode").value = angle === null ? "auto" : "manual";
@@ -399,7 +399,24 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
     syncScanFields();
   }
 
+  const scanBoxes = ["straighten", "edges", "white", "clean"].map((name) => $(`batch-scan-${name}`));
+
+  // It also starts like that tool.
+  function resetScan() {
+    const { straighten, clean, level, edges, white } = scanStart.get();
+    fillScan({ straighten, edges, white, clean: level });
+    $("batch-scan-clean").checked = clean;
+    syncScanFields();
+  }
+
+  $("btn-batch-scan-all").addEventListener("click", () => {
+    const all = !scanBoxes.every((el) => el.checked);
+    scanBoxes.forEach((el) => { el.checked = all; });
+    scanBoxes[0].dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
   function syncScanFields() {
+    $("btn-batch-scan-all").textContent = scanBoxes.every((el) => el.checked) ? "取消全選" : "全選";
     $("batch-scan-angle-box").classList.toggle("hidden", !$("batch-scan-straighten").checked);
     $("batch-scan-manual").classList.toggle("hidden", $("batch-scan-angle-mode").value !== "manual");
     $("batch-scan-level-box").classList.toggle("hidden", !$("batch-scan-clean").checked);
@@ -433,7 +450,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
       if ($("batch-hf-margin")) $("batch-hf-margin").value = "28";
       if ($("batch-hf-color")) $("batch-hf-color").value = "#202124";
     } else if (op === "scan") {
-      fillScan({});
+      resetScan();
     } else if (op === "mono") {
       fillMono({});
     } else if (op === "compress") {
@@ -1056,6 +1073,10 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
             suffix: $("batch-suffix")?.value ?? "",
           };
       const res = await apiPost("/api/batch/start", payload);
+      if (ops.includes("scan")) {
+        const { straighten, clean, edges, white } = collectOperationOptions("scan");
+        scanStart.set({ straighten, clean: Boolean(clean), edges, white, level: $("batch-scan-level").value });
+      }
       bState.job = res.job;
       renderTable();
       renderJobProgress();

@@ -45,6 +45,10 @@ def _preferences(data):
             clean[key] = data[key]
     if type(data.get("historyLimit")) is int and data["historyLimit"] in (1, 10, 40):
         clean["historyLimit"] = data["historyLimit"]
+    scan = data.get("scanChoice")
+    if (isinstance(scan, dict) and scan.get("level") in ("light", "normal", "strong")
+            and all(type(scan.get(key)) is bool for key in ("straighten", "clean", "edges", "white"))):
+        clean["scanChoice"] = {key: scan[key] for key in ("straighten", "clean", "edges", "white", "level")}
     if data.get("editRailPosition") in ("left", "right", "top", "bottom"):
         clean["editRailPosition"] = data["editRailPosition"]
     for key, low, high in (("railWidth", 230, 480), ("drawerWidth", 260, 560)):

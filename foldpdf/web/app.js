@@ -427,13 +427,15 @@
     if (path === "/api/tools/ocr") {
       if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
       payload = { ...payload, revision: state.doc.revision, annotations: Editor.annotationPayload() };
-    } else if (needsDocument && Editor?.pending().total) {
-      if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
+    } else if (needsDocument && Editor?.pending().redactions) {
+      throw new Error("請先確認或移除待塗黑區域。");
+    } else if (needsDocument && (path === "/api/tools/scan_fix" ? Editor?.changesText() : Editor?.pending().total)) {
+      // A scan correction goes under what was drawn, as on screen, and leaves that open to further changes.
       const tab = state.activeTabId;
       const pages = state.doc.pages;
       const loading = !$("loading-overlay").classList.contains("hidden");
       const message = $("loading-message").textContent;
-      if (!await Editor.commitAnnotations() || state.activeTabId !== tab) throw new Error("編輯尚未寫入，已停止操作。");
+      if (!await Editor.commitAnnotations({ settle: path !== "/api/tools/scan_fix" }) || state.activeTabId !== tab) throw new Error("編輯尚未寫入，已停止操作。");
       if (loading) setLoading(true, message);
       const ids = new Map(pages.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
       payload = { ...payload, expected_tab_id: tab };
@@ -3029,6 +3031,16 @@
 
   // Corrections that are on screen and not in the document yet.
   const scanChoices = new Map();
+  // What the scan tool and its batch step start with: everything at first, then what was used last.
+  const scanStart = {
+    get: () => ({ straighten: true, clean: true, edges: true, white: true, level: "normal", ...prefs.scanChoice }),
+    set(choice) {
+      const before = scanStart.get();
+      if (!Object.keys(choice).some((key) => choice[key] !== before[key]) && prefs.scanChoice) return;
+      prefs.scanChoice = choice;
+      apiPost("/api/workspace/settings", { scanChoice: choice }).catch(() => {});
+    },
+  };
   const hasUnapplied = (tabId) => Boolean(scanChoices.get(tabId)?.changes);
 
   function hasSplitChanges(tabId) {
@@ -5062,6 +5074,7 @@
     window.__foldpdfSplitHost = {
       toolInUse,
       scanChoices,
+      scanStart,
       toolsAreMoving: () => movingTools,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
@@ -5470,13 +5483,13 @@
 
   // Part of a page as a picture or as text, for the tool in the left rail. True when it is done.
   async function captureArea(action, pageIndex, area) {
-    if (!await settleScan()) return false;
     const annotations = Editor.annotationPayload();
     if (Editor.pending().redactions) {
       toast("請先完成永久塗黑，再截圖。", "error");
       return false;
     }
-    const request = { ...area, action, annotations, uid: state.doc.pages[pageIndex]?.uid, revision: state.doc.revision };
+    const request = { ...area, action, annotations, uid: state.doc.pages[pageIndex]?.uid, revision: state.doc.revision,
+      scan: scanFix?.shown() || null };
     const path = "/api/doc/page/capture";
     setLoading(true, action === "text" ? "正在辨識框選範圍的文字（首次使用需載入模型）…" : "正在產生截圖…");
     try {
@@ -8077,11 +8090,17 @@
       // Both panes share one active tool, including a prepared stamp, signature or picture.
       // What is written or drawn has to land where the page shows it.
       settle: () => settleScan(),
+      settleForDrawing: async () => scanFix?.canWait() || settleScan(),
       captureArea,
       // Keys pressed here can be meant for the document on the right.
       sideClipboard: (type, data, el) => (isRightPaneActive() && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA"
         ? Boolean(getSplitChild()?.clipboardEvent?.(type, data)) : undefined),
-      modeStarting: () => { if (scanFix?.unapplied()) scanFix.run(); },
+      // A capture only looks at the page. Drawings lie on it until they are saved, and the correction goes under
+      // them then. Changing the text itself or removing something for good needs the corrected document at once.
+      modeStarting: (mode) => {
+        if (mode === "capture" || !scanFix?.unapplied()) return;
+        if (["text_edit", "text_cover", "redact"].includes(mode) || !scanFix.canWait()) scanFix.run();
+      },
       onModeChanged: (mode, placement) => {
         if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildMode?.(splitPinnedTabId, mode || "", placement);
         else if (hasRightDocument()) getSplitChild()?.setMode?.(mode || "", placement);
@@ -8098,13 +8117,14 @@
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
       applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
       choices: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanChoices || scanChoices : scanChoices,
+      start: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanStart || scanStart : scanStart,
       onUnapplied: () => { syncEditControls(); if (!IS_SPLIT_PANE) renderDocTabs(); },
       tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId),
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
   const batchCenter = window.createBatchCenter
-    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer })
+    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer, scanStart })
     : null;
   bindEvents();
   batchCenter?.init();

@@ -10,7 +10,7 @@
     line: { pill: "直線", hint: "拖曳畫直線，按住 Shift 可畫水平線" },
     arrow: { pill: "箭頭", hint: "由起點拖曳至箭頭尖端" },
     ellipse: { pill: "橢圓", hint: "拖曳框出橢圓" },
-    eraser: { pill: "橡皮擦", hint: "點擊移除本次編輯新增的筆畫或圖形" },
+    eraser: { pill: "橡皮擦", hint: "點擊或按住拖過筆畫與圖形即可移除；圖片、印章與簽名請點一下。只限本次編輯新增的內容" },
     rect: { pill: "框選方框", hint: "在頁面上拖曳即可繪製框線" },
     ink: { pill: "自由筆刷", hint: "按住拖曳繪圖，按住 Shift 可畫水平線" },
     textbox: { pill: "文字方塊", hint: "在頁面上拖曳拉出文字框（或輕點建立），放開即可直接輸入文字" },
@@ -1000,7 +1000,7 @@
     if (ed.mode !== "text_edit") {
       ed.selectedBlocks.clear();
     }
-    if (ed.mode) host.modeStarting?.();
+    if (ed.mode) host.modeStarting?.(ed.mode);
     if (ed.mode && host.ensureReaderView) {
       host.ensureReaderView();
     }
@@ -1951,10 +1951,7 @@
         hit.addEventListener("mousedown", (ev) => dragObject(ev, d, uid));
         svg.appendChild(hit);
       }
-      if (ed.mode === "eraser") {
-        shape.style.pointerEvents = d.type === "highlight" ? "fill" : "stroke";
-        shape.addEventListener("click", () => removeDraftById(d.id));
-      }
+      if (ed.mode === "eraser") shape.dataset.id = d.id;
     });
     layer.appendChild(svg);
     const chosen = pageDrafts.find((d) => d.id === ed.selectedId && ["highlight", "rect", "ellipse", "ink"].includes(d.type));
@@ -2462,7 +2459,7 @@
 
   async function pasteObject(at = null) {
     const { item, width, height, pasted } = clipboard();
-    if (!item || (host.settle && !await host.settle())) return;
+    if (!item || (host.settleForDrawing && !await host.settleForDrawing())) return;
     const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry) return;
     const { pageInfo: page, pageIndex } = entry;
@@ -2705,7 +2702,7 @@
 
   async function pastePicture(file, at = null) {
     if (file.size > 30 * 1024 * 1024) return host.toast("這張圖片超過 30 MB，請先縮小再貼上。", "error");
-    if (host.settle && !await host.settle()) return;
+    if (host.settleForDrawing && !await host.settleForDrawing()) return;
     let dataUrl, image;
     try {
       dataUrl = await new Promise((resolve, reject) => {
@@ -2840,6 +2837,88 @@
     return [start, end, wing(angle + 0.48), end, wing(angle - 0.48)];
   }
 
+  // Takes away whatever its circle touches, so that a thin line need not be hit exactly.
+  const ERASER = 14;  // Radius on the screen, as large as the circle of the cursor in styles.css
+  function erasedAt(uid, clientX, clientY) {
+    const { layer, pageIndex, pageInfo: page } = ed.pageElements.get(uid) || {};
+    if (!layer) return [];
+    const box = layer.getBoundingClientRect();
+    const x = clientX - box.left, y = clientY - box.top;
+    const near = (points, reach) => points.some(([bx, by], i) => {
+      if (!i) return false;
+      const [ax, ay] = points[i - 1], dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
+      const t = length ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0;
+      return Math.hypot(x - ax - t * dx, y - ay - t * dy) <= reach;
+    });
+    return ed.drafts.filter((d) => {
+      if (d.page_index !== pageIndex || !["highlight", "rect", "ellipse", "ink"].includes(d.type)) return false;
+      const reach = ERASER + (d.stroke_width || 0) * box.width / page.width / 2;
+      if (d.points) return near(d.points.map(([px, py]) => [px * box.width, py * box.height]), reach);
+      const left = d.nx * box.width, top = d.ny * box.height, w = d.nw * box.width, h = d.nh * box.height;
+      if (d.type === "highlight") return x >= left - ERASER && x <= left + w + ERASER && y >= top - ERASER && y <= top + h + ERASER;
+      // A frame is its line. What stands inside it can be erased without it.
+      if (d.type === "rect") return near([[left, top], [left + w, top], [left + w, top + h], [left, top + h], [left, top]], reach);
+      return near(Array.from({ length: 49 }, (_, i) => {
+        const a = i / 24 * Math.PI;
+        return [left + w / 2 * (1 + Math.cos(a)), top + h / 2 * (1 + Math.sin(a))];
+      }), reach);
+    }).map((d) => d.id);
+  }
+
+  // A placed picture goes with a click on it, and only where nothing is drawn: erasing a line on a screenshot
+  // or sweeping across it leaves the screenshot.
+  function pictureAt(uid, clientX, clientY) {
+    const { layer, pageIndex } = ed.pageElements.get(uid) || {};
+    if (!layer) return [];
+    const box = layer.getBoundingClientRect(), x = (clientX - box.left) / box.width, y = (clientY - box.top) / box.height;
+    return ed.drafts.filter((d) => d.page_index === pageIndex && ["image", "stamp", "signature"].includes(d.type) &&
+      x >= d.nx && x <= d.nx + d.nw && y >= d.ny && y <= d.ny + d.nh).slice(-1).map((d) => d.id);
+  }
+
+  function bindEraser(layer, uid) {
+    const mark = (ids) => layer.querySelectorAll("[data-id]").forEach((el) => el.classList.toggle("to-erase", ids.includes(el.dataset.id)));
+    layer.addEventListener("pointermove", (ev) => {
+      if (ed.mode !== "eraser" || ev.buttons) return;
+      const drawn = erasedAt(uid, ev.clientX, ev.clientY);
+      mark(drawn.length ? drawn : pictureAt(uid, ev.clientX, ev.clientY));
+    });
+    layer.addEventListener("pointerleave", () => { if (ed.mode === "eraser") mark([]); });
+    layer.addEventListener("pointerdown", (ev) => {
+      if (ed.mode !== "eraser" || !ev.isPrimary || ev.button !== 0) return;
+      ev.preventDefault();
+      let erased = false, swept = false, last = [ev.clientX, ev.clientY];
+      const erase = (x, y, ids = erasedAt(uid, x, y)) => {
+        if (!ids.length) return;
+        // One sweep is one step to undo.
+        if (!erased) checkpoint("橡皮擦", "第 " + ((ed.pageElements.get(uid)?.pageIndex ?? 0) + 1) + " 頁");
+        erased = true;
+        ed.drafts = ed.drafts.filter((d) => !ids.includes(d.id));
+        if (ids.includes(ed.selectedId)) ed.selectedId = null;
+        layer.querySelectorAll("[data-id]").forEach((el) => { if (ids.includes(el.dataset.id)) el.remove(); });
+      };
+      const onMove = (mv) => {
+        // A quick hand moves far between two events.
+        swept ||= Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) > 5;
+        const [x, y] = last, steps = Math.max(1, Math.ceil(Math.hypot(mv.clientX - x, mv.clientY - y) / ERASER));
+        for (let i = 1; i <= steps; i++) erase(x + (mv.clientX - x) * i / steps, y + (mv.clientY - y) * i / steps);
+        last = [mv.clientX, mv.clientY];
+      };
+      const onUp = (up) => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (!erased && !swept && up.type === "pointerup") erase(...last, pictureAt(uid, ...last));
+        if (!erased) return;
+        updateFloatingBar();
+        refreshAllPageOverlays();
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+      erase(...last);
+    });
+  }
+
   function bindBrush(layer, uid) {
     layer.addEventListener("pointerdown", (ev) => {
       if (!ev.isPrimary || ev.button !== 0 || !["underline", "ink", "line", "arrow"].includes(ed.mode)) return;
@@ -2908,6 +2987,7 @@
   function bindLayerPointerEvents(layer, uid) {
     bindObjectCopy(layer, uid);
     bindBrush(layer, uid);
+    bindEraser(layer, uid);
     layer.addEventListener("mousedown", (ev) => {
       if (ev.button !== 0 || !ed.mode) return;
       const entry = ed.pageElements.get(uid);
@@ -3228,8 +3308,12 @@
   }
 
   // --- Commit Annotations / Light Text Edits ---
-  async function commitAnnotations() {
+  // Edits of the text on the page. They look for that text where it was.
+  const changesText = () => ed.drafts.some((d) => d.type === "text_edit");
+
+  async function commitAnnotations({ settle = true } = {}) {
     if (!ed.drafts.length) return true;
+    if (settle && host.settle && !await host.settle()) return false;
     const tab = activeTab;
     host.setLoading(true, `正在寫入 ${ed.drafts.length} 項編輯…`);
     try {
@@ -4008,7 +4092,7 @@
     objectAction,
     clipboardEvent,
     pasteAt,
-    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, finishInline, annotationPayload, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

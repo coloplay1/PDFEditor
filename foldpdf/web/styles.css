@@ -2797,7 +2797,8 @@ html, body {
   background: #0b2239; color: white; white-space: nowrap;
   font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
 }
-.erasing .page-overlay-svg > *:hover { cursor: pointer; opacity: .45; }
+.page-overlay-layer.erasing { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23ffffff' fill-opacity='.35' stroke='%23ffffff' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='14' fill='none' stroke='%23334155' stroke-width='1.5'/%3E%3C/svg%3E") 16 16, crosshair; }
+.erasing .to-erase { opacity: .4; }
 
 /* Compact the single formatting row as the document pane narrows. */
 #word-format-bar { container-type: inline-size; }
@@ -4288,6 +4289,7 @@ body:has(#stage-batch.active) .right-pane.drawer-open:not(.collapsed) { max-widt
 .segmented input:checked + span { background: var(--surface); color: var(--accent-text); font-weight: 600; box-shadow: var(--shadow-sm); }
 .segmented input:focus-visible + span { outline: 2px solid var(--brand-primary); outline-offset: 1px; }
 .segment-hint { margin-top: 5px; font-size: 12px; color: var(--muted); }
+.scan-all-row { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 8px; font-size: 12px; font-weight: 600; }
 .scan-part { padding: 9px 10px; margin-bottom: 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .scan-part .check-row { margin-bottom: 0; }
 .scan-part .form-field { margin: 8px 0 4px; }

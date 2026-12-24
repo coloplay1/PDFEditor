@@ -2215,11 +2215,19 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 number = next((i for i, p in enumerate(session.pages, 1) if p["uid"] == body.get("uid")), None)
                 if not number or session.revision != body.get("revision"):
                     raise PDFEngineError("頁面已變更，請重新框選。")
+                key = scan_key(session.pages[number - 1])
                 base = Path(session.doc_name or "document").stem
             # The page alone, with the edits that are on screen and not in the document yet
             with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as folder:
                 page_pdf = Path(folder) / "page.pdf"
                 session.export_page_pdf(body["uid"], page_pdf)
+                scan = body.get("scan")
+                if isinstance(scan, dict):
+                    # The page as the scan tool shows it. What the preview has worked out is used again.
+                    options = {"angle": scan.get("angle"), "clean": scan.get("clean") or "",
+                               **{name: bool(scan.get(name)) for name in ("straighten", "edges", "white")}}
+                    check_scan_options(options["straighten"], options["angle"], options["clean"], options["edges"], options["white"])
+                    page_pdf, _ = scan_page(self.app_state.scan_results, key, page_pdf, Path(folder), options)
                 edits = [{**a, "page_index": 0} for a in body.get("annotations") or [] if a.get("page_index") == number - 1]
                 if edits:
                     edited = Path(folder) / "edited.pdf"
