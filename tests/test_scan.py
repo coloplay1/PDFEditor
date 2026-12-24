@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 import os
 import re
@@ -21,6 +22,13 @@ from foldpdf.scan_ops import _color_stream, _paint_out, _specks, _whitened, _wit
 FONT = "foldpdf/assets/fonts/NotoSansTC-Regular.ttf"
 W, H = 595, 842
 SPOTS = [(150, 1900), (700, 2050), (1250, 1950), (1450, 2200), (400, 2250)]
+
+
+@pytest.fixture(autouse=True)
+def nothing_chosen_last_time(isolated_workspace, tmp_path):
+    """Most tests are about one choice at a time. How the tool starts by itself has a test of its own."""
+    (tmp_path / "profile" / "workspace.json").write_text(json.dumps({"scanChoice": {
+        "straighten": False, "clean": False, "edges": False, "white": False, "level": "normal"}}), encoding="utf-8")
 
 
 def scan(angle=0.0, lean=0.0, spots=(), paper=248, table=True):
@@ -630,10 +638,16 @@ def test_each_split_side_keeps_its_scan_preview(tmp_path):
             loc("#scan-straighten").check()
             expect(loc(".scan-preview")).to_be_visible()
 
-            # The panel is now for the right side, where nothing is chosen. The left keeps its preview.
+            # Only the side the panel is open for is looked at.
+            page.wait_for_timeout(600)
+            expect(right.locator(".scan-preview")).to_have_count(0)
+
+            # The panel is now for the right side, which starts with the last choice. The left keeps its preview.
             focus("right")
             expect(right.locator("#scan-straighten")).to_be_visible()
-            expect(right.locator("#scan-straighten")).not_to_be_checked()
+            expect(right.locator("#scan-straighten")).to_be_checked()
+            expect(right.locator(".scan-preview")).to_be_visible()
+            right.locator("#scan-straighten").uncheck()
             page.wait_for_timeout(600)
             expect(loc(".scan-preview")).to_be_visible()
             expect(right.locator(".scan-preview")).to_have_count(0)
@@ -703,16 +717,18 @@ def test_a_scan_preview_counts_as_unsaved(tmp_path):
             expect(loc("#scan-status")).to_contain_text("沒有傾斜")
             expect(dot("even.pdf")).to_be_hidden()
 
-            # A choice belongs to the document it was made for.
+            # The next document starts with the same choice.
+            expect(dot("left.pdf")).to_be_hidden()
             tab("left.pdf").click()
-            expect(loc("#scan-straighten")).not_to_be_checked()
-            loc("#scan-straighten").check()
+            expect(loc("#scan-straighten")).to_be_checked()
             expect(loc(".scan-preview")).to_be_visible()
             expect(dot("left.pdf")).to_be_visible()
             expect(loc("#status-save")).to_have_text("尚未儲存")
             assert not names["left.pdf"].dirty
+            # A change belongs to the document it was made for.
             tab("right.pdf").click()
-            expect(loc("#scan-straighten")).not_to_be_checked()
+            expect(dot("right.pdf")).to_be_visible()
+            loc("#scan-straighten").uncheck()
             expect(dot("right.pdf")).to_be_hidden()
             expect(dot("left.pdf")).to_be_visible()
 
@@ -908,6 +924,7 @@ def test_editing_one_split_side_does_not_take_back_the_scan_correction_of_the_ot
 
             # Drawing on the right: the left page stays as it is shown, whatever is clicked.
             focus("right")
+            right.locator("#scan-straighten").uncheck()
             loc('#edit-rail [data-canvas-tool="rect"]').click()
             box = right.locator(".page-overlay-layer").first.bounding_box()
             page.mouse.move(box["x"] + 60, box["y"] + 80)
@@ -1192,3 +1209,128 @@ def test_scan_correction_goes_under_drawings_and_comes_first_where_it_must(tmp_p
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_scan_tool_starts_with_everything_and_then_with_the_last_choice(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    settings = tmp_path / "profile" / "workspace.json"
+    settings.unlink()
+    for name, tilt in (("one.pdf", 2.1), ("two.pdf", -1.4), ("three.pdf", 1.7)):
+        scan(tilt, 0, SPOTS).save(tmp_path / name, resolution=200)
+    names = ("straighten", "edges", "white", "clean")
+
+    def ticked(scope, prefix="scan"):
+        return [name for name in names if scope.locator(f"#{prefix}-{name}").is_checked()]
+
+    def start(browser, *files):
+        server = FoldPDFServer()
+        for name in files:
+            server.app_state.open_in_new_tab(tmp_path / name)
+        page = browser.new_page(viewport={"width": 1500, "height": 900})
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.goto(server.start())
+        expect(page.locator("#splash-overlay")).to_be_hidden()
+        return server, page
+
+    errors, servers = [], []
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            server, page = start(browser, "one.pdf", "two.pdf", "three.pdf")
+            servers.append(server)
+            loc = page.locator
+            tab = lambda name: loc(".doc-tab", has_text=name).first
+            tab("one.pdf").click()
+            expect(loc(".doc-tab.active", has_text="one.pdf")).to_be_visible()
+            page.wait_for_timeout(400)
+
+            # Everything at first. A document the tool was not opened for stays as it is.
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            assert ticked(page) == list(names)
+            expect(loc("#scan-status")).to_contain_text("歪了 2.1°")
+            expect(loc(".scan-preview").first).to_be_visible()
+            expect(tab("two.pdf").locator(".dirty-dot")).to_be_hidden()
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "scanall.png")
+
+            # One click takes everything back or chooses everything.
+            every = loc("#btn-scan-all")
+            expect(every).to_have_text("取消全選")
+            every.click()
+            assert ticked(page) == []
+            expect(loc(".scan-preview")).to_have_count(0)
+            expect(tab("one.pdf").locator(".dirty-dot")).to_be_hidden()
+            expect(loc("#btn-run-scan")).to_be_disabled()
+            expect(every).to_have_text("全選")
+            # Taking everything back was about this document. The next one starts as before.
+            tab("two.pdf").click()
+            expect(loc(".doc-tab.active", has_text="two.pdf")).to_be_visible()
+            expect(loc("#scan-white")).to_be_checked()
+            assert ticked(page) == list(names)
+
+            # The last choice is where the next document starts, also in the batch.
+            loc("#scan-white").uncheck()
+            loc("#scan-level").get_by_text("輕微").click()
+            expect(every).to_have_text("全選")
+            tab("one.pdf").click()
+            expect(loc("#scan-straighten")).not_to_be_checked()
+            assert ticked(page) == []
+            tab("three.pdf").click()
+            expect(loc("#scan-straighten")).to_be_checked()
+            assert ticked(page) == ["straighten", "edges", "clean"] and loc("#scan-level input:checked").input_value() == "light"
+            loc("#btn-drawer-back").click()
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            loc('input[data-batch-pipe="scan"]').check()
+            assert ticked(page, "batch-scan") == ["straighten", "edges", "clean"]
+            loc("#btn-batch-scan-all").click()
+            assert ticked(page, "batch-scan") == list(names)
+            expect(loc("#btn-batch-scan-all")).to_have_text("取消全選")
+            loc("#btn-batch-scan-all").click()
+            expect(loc('[data-batch-summary="scan"]')).to_have_text("尚未勾選項目")
+            page.close()
+
+            # It is still known the next time the program starts, and the side of a split that is not in use is left alone.
+            assert json.loads(settings.read_text(encoding="utf-8"))["scanChoice"] == {
+                "straighten": True, "clean": True, "edges": True, "white": False, "level": "light"}
+            server, page = start(browser, "one.pdf", "two.pdf")
+            servers.append(server)
+            loc = page.locator
+            loc(".doc-tab", has_text="one.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="one.pdf")).to_be_visible()
+            page.wait_for_timeout(400)
+            loc(".doc-tab", has_text="two.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            loc(".doc-tab-split-group.active .split-half-left").click()
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            expect(loc(".scan-preview").first).to_be_visible()
+            page.wait_for_timeout(1500)
+            assert ticked(page) == ["straighten", "edges", "clean"]
+            expect(right.locator(".scan-preview")).to_have_count(0)
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            expect(right.locator(".scan-preview").first).to_be_visible()
+            assert ticked(right) == ["straighten", "edges", "clean"]
+            expect(loc(".scan-preview").first).to_be_visible()
+
+            # What was done is not done again.
+            right.locator("#btn-run-scan").click()
+            expect(right.locator("#scan-result-box")).to_contain_text("轉正 1 頁", timeout=20000)
+            assert ticked(right) == []
+            assert not errors, errors
+            browser.close()
+    finally:
+        for server in servers:
+            server.stop()
+
+
+def test_only_a_complete_scan_choice_is_kept(tmp_path):
+    from foldpdf.workspace import _preferences
+
+    choice = {"straighten": True, "clean": False, "edges": True, "white": True, "level": "strong"}
+    assert _preferences({"scanChoice": {**choice, "more": 1}}) == {"scanChoice": choice}
+    for bad in ({**choice, "level": "all"}, {**choice, "white": 1}, {"straighten": True}, "all", None):
+        assert _preferences({"scanChoice": bad}) == {}

@@ -4289,6 +4289,7 @@ body:has(#stage-batch.active) .right-pane.drawer-open:not(.collapsed) { max-widt
 .segmented input:checked + span { background: var(--surface); color: var(--accent-text); font-weight: 600; box-shadow: var(--shadow-sm); }
 .segmented input:focus-visible + span { outline: 2px solid var(--brand-primary); outline-offset: 1px; }
 .segment-hint { margin-top: 5px; font-size: 12px; color: var(--muted); }
+.scan-all-row { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 8px; font-size: 12px; font-weight: 600; }
 .scan-part { padding: 9px 10px; margin-bottom: 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .scan-part .check-row { margin-bottom: 0; }
 .scan-part .form-field { margin: 8px 0 4px; }

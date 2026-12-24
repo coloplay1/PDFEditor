@@ -3031,6 +3031,16 @@
 
   // Corrections that are on screen and not in the document yet.
   const scanChoices = new Map();
+  // What the scan tool and its batch step start with: everything at first, then what was used last.
+  const scanStart = {
+    get: () => ({ straighten: true, clean: true, edges: true, white: true, level: "normal", ...prefs.scanChoice }),
+    set(choice) {
+      const before = scanStart.get();
+      if (!Object.keys(choice).some((key) => choice[key] !== before[key]) && prefs.scanChoice) return;
+      prefs.scanChoice = choice;
+      apiPost("/api/workspace/settings", { scanChoice: choice }).catch(() => {});
+    },
+  };
   const hasUnapplied = (tabId) => Boolean(scanChoices.get(tabId)?.changes);
 
   function hasSplitChanges(tabId) {
@@ -5064,6 +5074,7 @@
     window.__foldpdfSplitHost = {
       toolInUse,
       scanChoices,
+      scanStart,
       toolsAreMoving: () => movingTools,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
@@ -8106,13 +8117,14 @@
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
       applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
       choices: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanChoices || scanChoices : scanChoices,
+      start: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanStart || scanStart : scanStart,
       onUnapplied: () => { syncEditControls(); if (!IS_SPLIT_PANE) renderDocTabs(); },
       tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId),
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
   const batchCenter = window.createBatchCenter
-    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer })
+    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer, scanStart })
     : null;
   bindEvents();
   batchCenter?.init();
