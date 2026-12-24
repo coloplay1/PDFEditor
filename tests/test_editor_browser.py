@@ -8321,3 +8321,82 @@ def test_eraser_takes_what_its_circle_touches(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_and_extract_save_without_a_zip(tmp_path):
+    import pikepdf
+    from playwright.sync_api import expect, sync_playwright
+
+    canvas = Canvas(str(tmp_path / "report.pdf"), pagesize=(500, 700))
+    for number in range(3):
+        canvas.drawString(60, 600, f"Page {number + 1}")
+        canvas.showPage()
+    canvas.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(tmp_path / "report.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_context(viewport={"width": 1300, "height": 900}, accept_downloads=True).new_page()
+            errors, saved = [], []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("download", saved.append)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click("#tab-tools")
+            page.click('#tools-hub-grid [data-open-drawer="split"]')
+
+            # Without the dialogs of Windows: one download for each file.
+            page.click("#btn-save-extract")
+            expect(loc(".toast", has_text="請輸入要抽取的頁碼")).to_be_visible()
+            loc("#split-ranges").fill("1, 3")
+            with page.expect_download() as extracted:
+                page.click("#btn-save-extract")
+            assert extracted.value.suggested_filename == "report_抽取頁面.pdf"
+            assert len(pikepdf.open(extracted.value.path()).pages) == 2
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(1)
+            loc('[data-all-pages="split-ranges"]').click()
+            expect(loc("#split-ranges")).to_have_value("1-3")
+            expect(loc("#split-folder-options")).to_be_hidden()
+            saved.clear()
+            page.click("#btn-run-split-files")
+            expect(loc("#split-result-box")).to_have_text("已拆分為 3 份 PDF，已開始下載。")
+            page.wait_for_timeout(1500)
+            assert [d.suggested_filename for d in saved] == [f"report_part00{n}_p{n}-{n}.pdf" for n in (1, 2, 3)]
+
+            # In the program: into a folder, which can be opened from here.
+            (tmp_path / "out").mkdir()
+            server.app_state.native_dialogs["open_folder"] = lambda: str(tmp_path / "out")
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click("#tab-tools")
+            page.click('#tools-hub-grid [data-open-drawer="split"]')
+            loc("#split-every-n").fill("2")
+            page.click("#btn-run-split-files")
+            expect(loc("#split-result-box")).to_contain_text("已拆分為 2 份 PDF，存到：")
+            assert len(list((tmp_path / "out" / "report_拆分結果").iterdir())) == 2
+            with page.expect_response("**/api/batch/open_output_dir") as opened:
+                page.click("#btn-open-split-folder")
+            assert opened.value.ok
+            loc('[data-all-pages="split-n-ranges"]').click()
+            expect(loc("#split-n-ranges")).to_have_value("1-3")
+            loc("#split-n-ranges").fill("2-3")
+            loc("#split-folder-name").fill("給客戶")
+            page.click("#btn-run-split-files")
+            expect(loc("#split-result-box")).to_contain_text("給客戶")
+            assert [p.name for p in (tmp_path / "out" / "給客戶").iterdir()] == ["report_part001_p2-3.pdf"]
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "split.png")
+            loc("#split-new-folder").uncheck()
+            expect(loc("#split-folder-field")).to_be_hidden()
+            page.click("#btn-run-split-files")
+            expect(loc("#split-result-box")).not_to_contain_text("給客戶")
+            assert (tmp_path / "out" / "report_part001_p2-3.pdf").is_file()
+            page.click("#btn-run-split-n")
+            expect(loc("#btn-save-split-zip")).to_be_visible()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

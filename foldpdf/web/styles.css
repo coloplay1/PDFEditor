@@ -4298,6 +4298,8 @@ body:has(#stage-batch.active) .right-pane.drawer-open:not(.collapsed) { max-widt
   background: repeating-linear-gradient(transparent 0 39px, rgba(0, 150, 200, .45) 39px 40px);
 }
 .other-way { margin-top: 8px; }
+.label-with-action { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+.label-with-action label { margin: 0; }
 /* Lines end after a phrase, not inside a word. */
 .scan-note { word-break: keep-all; overflow-wrap: anywhere; margin: 4px 0 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .scan-note strong { color: var(--text); }

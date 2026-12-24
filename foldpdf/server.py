@@ -46,7 +46,7 @@ from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_av
 from .ipc import get_runtime_dir
 from .updates import Updates, UpdateError, disabled as updates_disabled
 from .office_converter import detect_office_capabilities
-from .batch_ops import BATCH_OPERATIONS, BatchManager
+from .batch_ops import BATCH_OPERATIONS, BatchManager, _sanitize_name, add_to_folder, fill_new_folder
 from .mono_ops import convert_pdf_to_mono
 from .scan_ops import Recent, check_scan_options, fix_scan_pdf, scan_page
 from .compare_ops import build_compare_report_html, compare_pdfs
@@ -2378,8 +2378,43 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             every_n = int(body.get("every_n", 1))
             base = Path(session.doc_name or "document").stem
             split_dir = scratch / "parts"
+            ranges = str(body.get("ranges") or "").strip()
+            chosen_pages = parse_page_ranges(ranges, session.tab_summary()["page_count"]) if ranges else None
+            if body.get("separate"):
+                # Each part as a file of its own, without a ZIP to unpack
+                picker = self.app_state.native_dialogs.get("open_output_folder") or self.app_state.native_dialogs.get("open_folder")
+                chosen = None
+                if picker:
+                    if every_n < 1:
+                        raise PDFEngineError("每份頁數必須大於或等於 1。")
+                    folder = picker()
+                    chosen = folder[0] if isinstance(folder, (list, tuple)) and folder else folder
+                    if not chosen:
+                        return {"cancelled": True}
+                summary = split_pdf_every_n(snap, every_n, split_dir, base_name=base, page_indices=chosen_pages)
+                parts = [Path(f) for f in summary["files"]]
+                summary["files"] = [part.name for part in parts]
+                if chosen:
+                    if body.get("new_folder", True):
+                        def write(target: Path) -> None:
+                            for part in parts:
+                                shutil.copyfile(part, target / part.name)
+
+                        folder_name = _sanitize_name(str(body.get("folder_name") or "")[:120], f"{base}_拆分結果")
+                        saved = fill_new_folder(chosen, folder_name, write)
+                    else:
+                        saved = add_to_folder(chosen, parts)
+                    return {"cancelled": False, "summary": summary, "saved_path": str(saved)}
+                if len(parts) > self.app_state.DOWNLOAD_LIMIT // 2:
+                    raise PDFEngineError(f"拆分後有 {len(parts)} 份，瀏覽器無法逐一下載，請改用「打包成 ZIP」。")
+                downloads = []
+                for part in parts:
+                    kept = self.app_state.export_dir / f"part_{uuid.uuid4().hex}.pdf"
+                    shutil.move(part, kept)
+                    downloads.append(self._save_or_download(kept, part.name))
+                return {"cancelled": False, "summary": summary, "downloads": downloads}
             zip_tmp = self.app_state.export_dir / f"split_{uuid.uuid4().hex[:10]}.zip"
-            summary = split_pdf_every_n(snap, every_n, split_dir, base_name=base, zip_output=zip_tmp)
+            summary = split_pdf_every_n(snap, every_n, split_dir, base_name=base, zip_output=zip_tmp, page_indices=chosen_pages)
             preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 zip_tmp,

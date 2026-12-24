@@ -18,7 +18,7 @@ import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 import pikepdf
 from PIL import Image
@@ -592,6 +592,43 @@ def process_batch_pipeline_file(
     raise PDFEngineError("批次串接步驟為空。")
 
 
+def add_to_folder(folder: str | Path, files: Sequence[Path]) -> Path:
+    """Put files into a folder that exists. Those with a name that is taken get a number."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise PDFEngineError("找不到要存放的資料夾。")
+    made: list[Path] = []
+    try:
+        for file in files:
+            target, number = folder / file.name, 2
+            while target.exists():
+                target, number = folder / f"{file.stem} ({number}){file.suffix}", number + 1
+            made.append(target)
+            shutil.copyfile(file, target)
+    except OSError as exc:
+        for target in made:
+            target.unlink(missing_ok=True)
+        raise PDFEngineError(f"無法存到這個資料夾：{exc.strerror or exc}") from exc
+    return folder
+
+
+def fill_new_folder(parent: str | Path, name: str, write: Callable[[Path], None]) -> Path:
+    """Make a folder of its own for several results, so that nothing is replaced. A failed one is taken away again."""
+    parent = Path(parent)
+    if not parent.is_dir():
+        raise PDFEngineError("找不到要存放的資料夾。")
+    target, number = parent / name, 2
+    while target.exists():
+        target, number = parent / f"{name} ({number})", number + 1
+    try:
+        target.mkdir()
+        write(target)
+    except OSError as exc:
+        shutil.rmtree(target, ignore_errors=True)
+        raise PDFEngineError(f"無法存到這個資料夾：{exc.strerror or exc}") from exc
+    return target
+
+
 class BatchManager:
     """Thread-safe queue and background job runner for FoldPDF's Batch Processing Center."""
 
@@ -1130,20 +1167,12 @@ class BatchManager:
     def save_results(self, job_id: str, folder: str | Path) -> Path:
         """Write the finished files into a new folder, with their subfolders and without a ZIP to unpack."""
         archive, name = self.get_job_zip(job_id)
-        parent = Path(folder)
-        if not parent.is_dir():
-            raise PDFEngineError("找不到要存放的資料夾。")
-        target, number = parent / Path(name).stem, 2
-        while target.exists():
-            target, number = parent / f"{Path(name).stem} ({number})", number + 1
-        try:
-            target.mkdir()
+
+        def unpack(target: Path) -> None:
             with zipfile.ZipFile(archive) as zf:
                 zf.extractall(target)
-        except OSError as exc:
-            shutil.rmtree(target, ignore_errors=True)
-            raise PDFEngineError(f"無法存到這個資料夾：{exc.strerror or exc}") from exc
-        return target
+
+        return fill_new_folder(folder, Path(name).stem, unpack)
 
     def get_active_job(self) -> Optional[dict[str, Any]]:
         with self._lock:

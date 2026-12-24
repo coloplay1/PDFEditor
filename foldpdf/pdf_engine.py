@@ -766,8 +766,9 @@ def split_pdf_every_n(
     base_name: str = "split",
     password: Optional[str] = None,
     zip_output: Optional[str | Path] = None,
+    page_indices: Optional[Sequence[int]] = None,
 ) -> dict[str, Any]:
-    """Split a PDF into chunks of `every_n` pages, optionally packaging as a ZIP."""
+    """Split a PDF, or the given 0-based pages of it, into chunks of `every_n` pages, optionally packaging as a ZIP."""
     if every_n < 1:
         raise PDFEngineError("每份頁數必須大於或等於 1。")
     out_dir = Path(output_dir)
@@ -777,13 +778,18 @@ def split_pdf_every_n(
         total = len(src.pages)
         if total == 0:
             raise PDFEngineError("來源 PDF 沒有頁面。")
+        pages = list(range(total)) if page_indices is None else list(page_indices)
         part_num = 1
-        for start in range(0, total, every_n):
-            end = min(start + every_n, total)
-            part_path = out_dir / f"{base_name}_part{part_num:03d}_p{start + 1}-{end}.pdf"
+        for start in range(0, len(pages), every_n):
+            chunk = pages[start:start + every_n]
+            # "p3-5" for pages in a row, and "p1+4" or "p1+4等" where some are left out
+            joined = f"{chunk[0] + 1}-{chunk[-1] + 1}"
+            if chunk != list(range(chunk[0], chunk[-1] + 1)):
+                joined = "+".join(str(i + 1) for i in chunk[:6]) + ("等" if len(chunk) > 6 else "")
+            part_path = out_dir / f"{base_name}_part{part_num:03d}_p{joined}.pdf"
             out_pdf = pikepdf.Pdf.new()
             try:
-                for i in range(start, end):
+                for i in chunk:
                     out_pdf.pages.append(src.pages[i])
                 out_pdf.save(str(part_path))
             finally:

@@ -389,7 +389,7 @@
               </button>
               <button class="quick-card" data-open-drawer="split">
                 <span class="quick-card-head"><span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg></span><strong>拆分與抽取</strong></span>
-                <span class="quick-card-desc">抽取指定頁碼預覽，或依固定頁數批次拆成 ZIP</span>
+                <span class="quick-card-desc">抽取指定頁碼，或依固定頁數拆成多份 PDF</span>
               </button>
               <button class="quick-card" data-open-drawer="crop-resize">
                 <span class="quick-card-head"><span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg></span><strong>裁切與頁面尺寸</strong></span>
@@ -928,20 +928,33 @@
             <!-- Drawer: Split & Extract -->
             <div class="drawer-section" id="drawer-split">
               <div class="sub-card">
-                <h4>抽取指定頁碼（開新分頁編輯）</h4>
+                <h4>抽取指定頁碼</h4>
                 <div class="form-field">
-                  <label for="split-ranges">頁碼範圍（例如 1-3, 5）</label>
+                  <div class="label-with-action"><label for="split-ranges">頁碼範圍</label><button type="button" class="btn btn-secondary btn-xs" data-all-pages="split-ranges">全選</button></div>
                   <input type="text" id="split-ranges" placeholder="例如：1-3, 5" />
                 </div>
                 <button class="btn btn-primary btn-block" id="btn-run-extract">抽取至新分頁繼續編輯</button>
+                <button class="btn btn-secondary btn-block other-way" id="btn-save-extract">直接另存成 PDF</button>
               </div>
               <div class="sub-card">
-                <h4>依固定頁數批次拆成多檔（ZIP）</h4>
+                <h4>依固定頁數拆成多份 PDF</h4>
+                <div class="form-field">
+                  <div class="label-with-action"><label for="split-n-ranges">頁碼範圍</label><button type="button" class="btn btn-secondary btn-xs" data-all-pages="split-n-ranges">全選</button></div>
+                  <input type="text" id="split-n-ranges" placeholder="留空為全部頁面，例如：1-3, 5" />
+                </div>
                 <div class="form-field">
                   <label for="split-every-n">每份頁數</label>
                   <input type="number" id="split-every-n" min="1" value="1" />
                 </div>
-                <button class="btn btn-secondary btn-block" id="btn-run-split-n">產生拆分 ZIP</button>
+                <div id="split-folder-options">
+                  <label class="check-row"><input type="checkbox" id="split-new-folder" checked /> 新建資料夾存放個別 PDF</label>
+                  <div class="form-field" id="split-folder-field">
+                    <label for="split-folder-name">資料夾名稱（選填）</label>
+                    <input type="text" id="split-folder-name" maxlength="120" placeholder="留空則使用「檔名_拆分結果」" />
+                  </div>
+                </div>
+                <button class="btn btn-primary btn-block" id="btn-run-split-files" title="選擇存放位置後，每一份各存成一個 PDF">直接存成個別 PDF</button>
+                <button class="btn btn-secondary btn-block other-way" id="btn-run-split-n">打包成 ZIP</button>
               </div>
               <div class="result-box hidden" id="split-result-box"></div>
             </div>
