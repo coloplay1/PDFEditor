@@ -375,10 +375,11 @@ def test_the_replaced_word_is_shown_before_going_on(tmp_path):
             place = lambda: loc("#reader-scroll").evaluate("e => e.scrollTop")
             top = place()
             loc("#replace-value").fill("新的估價")
+            field_x = loc("#find-query").bounding_box()["x"]
             one.click()
             shown = loc(".find-hit.replace-done")
             expect(shown).to_be_in_viewport()
-            expect(count).to_have_text("已取代，還有 2 筆")
+            expect(count).to_have_text("已取代，剩 2 筆")
             expect(one).to_have_text("下一筆")
             expect(loc("#replace-preview")).to_have_text("第 2 頁　第2份新的估價單內容")
             expect(loc(".find-hit.current")).to_have_count(0)
@@ -389,12 +390,24 @@ def test_the_replaced_word_is_shown_before_going_on(tmp_path):
             width, sheet = shown.bounding_box()["width"], loc(".preview-canvas-wrap").first.bounding_box()["width"]
             assert abs(width / sheet * 500 - 64) < 1.5 and draft["text"] == "第2份新的估價單內容"
 
+            # The message stays on one line, next to the arrows, in any window. It used to be squeezed into two.
+            window, box = page.viewport_size, lambda selector: loc(selector).bounding_box()
+            for size in (1500, 1060, 900, 700, 560):
+                page.set_viewport_size({"width": size, "height": window["height"]})
+                words, arrow = box("#find-count"), box("#find-prev")
+                assert words["height"] < 22 and words["x"] + words["width"] <= arrow["x"], (size, words, arrow)
+                assert box("#find-replace")["height"] < 32 and box("#find-query")["width"] >= 90
+            page.set_viewport_size(window)
+            assert box("#find-query")["x"] == field_x
+            page.wait_for_timeout(400)
+            top = place()
+
             # Undoing comes back to the same match.
             page.click("#btn-undo")
             expect(count).to_have_text("2 / 3")
             expect(one).to_have_text("取代這筆")
             expect(shown).to_have_count(0)
-            assert place() == top
+            assert abs(place() - top) <= 2  # Changing the window rounds the position.
 
             # The same button then goes on, and replaces only what has been seen.
             one.click()
@@ -404,7 +417,7 @@ def test_the_replaced_word_is_shown_before_going_on(tmp_path):
             expect(loc(".find-hit.current")).to_be_in_viewport()
             assert place() > top and page.evaluate("() => FoldPDFEditor.pending().edits") == 1
             loc("#replace-value").press("Enter")
-            expect(count).to_have_text("已取代，還有 1 筆")
+            expect(count).to_have_text("已取代，剩 1 筆")
             loc("#find-prev").click()
             expect(count).to_have_text("1 / 1")
             one.click()

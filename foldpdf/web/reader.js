@@ -326,7 +326,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     });
     current = index;
     stack.querySelectorAll("img[data-loaded]").forEach(img => paint(img.parentElement));
-    if (stay) status(hits.length ? "已取代，還有 " + hits.length + " 筆" : "已取代 1 筆");
+    if (stay) status(hits.length ? "已取代，剩 " + hits.length + " 筆" : "已取代 1 筆");
     else move(0);
   }
 

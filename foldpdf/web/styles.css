@@ -3188,8 +3188,12 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 }
 #find-close { grid-row: 1; grid-column: 3; }
 #replace-panel .find-actions { grid-column: 2 / -1; }
-.find-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
-#find-count { min-width: 48px; margin-right: auto; font-variant-numeric: tabular-nums; font-size: 12px; }
+/* The fields give way, never the words between them. */
+.find-actions { display: flex; align-items: center; gap: 4px; min-width: min-content; }
+.find-actions > .btn { flex-shrink: 0; white-space: nowrap; }
+#find-count { min-width: 48px; margin-right: auto; padding-left: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; }
+/* Room for the longest message, so that nothing moves after a replacement */
+.find-grid:has(> #replace-panel:not(.hidden)) #find-count { min-width: 106px; }
 #find-hint { grid-column: 1 / -1; }
 .reader-page-caption, .preview-canvas-wrap > img { user-select: none; -webkit-user-drag: none; }
 .reader-text {

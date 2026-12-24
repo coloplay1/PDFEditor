@@ -1660,7 +1660,7 @@ def test_literal_replace_across_pages_and_undo(tmp_path):
             loc("#replace-one").click()
             drafts = loc(".source-edit")
             expect(drafts).to_have_text("聯絡使用者和帳號")
-            expect(loc("#find-count")).to_have_text("已取代，還有 2 筆")
+            expect(loc("#find-count")).to_have_text("已取代，剩 2 筆")
             value.fill("帳戶")
             loc("#replace-all").click()
             expect(loc("#app-confirm-dialog")).to_be_visible()
