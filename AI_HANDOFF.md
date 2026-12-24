@@ -77,9 +77,10 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **拆分計畫**：`split_ops.plan_split()` 決定每一份的頁面與檔名，`/api/doc/split_plan` 供面板即時顯示，`/api/tools/split` 以同一個函式拆分，因此畫面上的檔名就是實際檔名。`split_plan` 刻意不放在 `/api/tools/`，避免預覽時寫入未儲存的編輯或掃描檔修正。原本的 `split_every_n` 已移除。
 - **介面**：`#drawer-split` 與 `split_tool.js`。使用者看不懂書籤拆分、全選沒有回饋、邏輯奇怪，因此改成先選「拆成多份／抽取成一份」，以 `data-split-for` 只顯示相關欄位，兩者共用一個頁碼欄並顯示已選頁數。`showBookmarks()` 帶使用者到左側書籤欄。沒有 Windows 對話框時逐一下載，超過 `DOWNLOAD_LIMIT` 的一半則請使用者改用 ZIP。
 - **書籤**：`bookmarks_for()` 換算每一份的書籤頁碼與層級，抽取也使用。同一頁有多個書籤時無法分開，檔名以「、」連接。第一個書籤之前的頁面存成「開頭頁面」。
+- **首頁最近開啟**：`.home-recent-card` 為 `overflow: hidden` 且會縮小，超出的列被裁掉（使用者回報）。改由 `.home-recent-rows` 捲動，驗證為 `test_a_long_recent_list_scrolls`。
 - **存檔**：`batch_ops.fill_new_folder()`（批次的「存到資料夾」共用）建立不重複的資料夾，`add_to_folder()` 放進既有資料夾並為同名檔案編號。失敗時會移除已寫入的檔案。
 - **抽取**：「直接另存成 PDF」與頁面右鍵的另存共用 `saveExtractedPages()`。
-- **驗證**：新增 `test_split_into_separate_files_without_a_zip`、`test_split_and_extract_save_without_a_zip` 與 `tests/test_split.py`。完整測試 295 項。
+- **驗證**：新增 `test_split_into_separate_files_without_a_zip`、`test_split_and_extract_save_without_a_zip` 與 `tests/test_split.py`。完整測試 296 項。
 
 ## v1.1.4 掃描檔修正後的截圖與繪圖
 

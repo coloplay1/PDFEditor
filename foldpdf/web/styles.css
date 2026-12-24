@@ -3913,9 +3913,19 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border);
 }
+.home-recent-head,
+.home-recent-cols {
+  flex: none;
+}
+/* The names scroll and the headings stay. Both keep room for the scroll bar, so the columns line up. */
+.home-recent-cols,
 .home-recent-rows {
-  display: flex;
-  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.home-recent-rows {
+  flex: 0 1 auto;
+  min-height: 0;
 }
 .home-recent-row {
   display: grid;

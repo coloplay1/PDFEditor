@@ -8399,3 +8399,46 @@ def test_split_and_extract_save_without_a_zip(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_a_long_recent_list_scrolls(tmp_path):
+    """The end of the list was cut off, without a scroll bar."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    workspace = server.app_state.workspace
+    for number in range(20):
+        path = tmp_path / f"file{number:02d}.pdf"
+        path.write_bytes(b"%PDF-1.4")
+        workspace.remember(str(path))
+        workspace.update_recent("pin", workspace.recent[0]["id"]) if number < 10 else None
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1100, "height": 600})
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            rows = loc("#recent-list .home-recent-row")
+            assert rows.count() >= 12
+            heading, box = loc("#home-recent-cols"), loc("#recent-section").bounding_box()
+            top = heading.bounding_box()
+            assert rows.last.bounding_box()["y"] > box["y"] + box["height"]
+            page.mouse.move(500, 400)
+            page.mouse.wheel(0, 5000)
+            page.wait_for_timeout(400)
+            last = rows.last.bounding_box()
+            assert last["y"] + last["height"] <= box["y"] + box["height"] + 1
+            assert heading.bounding_box() == top
+            ends = "(el) => el.lastElementChild.getBoundingClientRect().right"
+            assert abs(heading.evaluate(ends) - rows.last.evaluate(ends)) < 1
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "home.png")
+
+            # A short list takes no more room than it needs.
+            loc("#home-recent-search").fill("file19")
+            expect(loc("#recent-list .home-recent-row:visible")).to_have_count(1)
+            browser.close()
+    finally:
+        server.stop()
