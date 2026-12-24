@@ -49,7 +49,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.3) 已由 [PR #45](https://github.com/coloplay1/PDFEditor/pull/45) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51371698725)與回下載驗證。使用者回報掃描檔修正後按「截圖」會重新處理整份文件。
 - [v1.1.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.4) 已由 [PR #46](https://github.com/coloplay1/PDFEditor/pull/46) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51483499347)與回下載驗證。
 - [v1.1.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.5) 已由 [PR #47](https://github.com/coloplay1/PDFEditor/pull/47) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51500548497)與回下載驗證。依檔案大小拆分僅為建議，尚未核定。
-- 本輪準備 **[v1.1.6](releases/RELEASE-1.1.6.md)**：使用者要求製作詳細版使用手冊、穩定測試，並陸續提出取代列高度、線條樣式切換、箭頭彎曲、說明選單與右鍵合併畫面。Windows 測試版待使用者試用，尚未同意發布。合併到 `main` 會同時更新線上手冊與發布新版。
+- 本輪準備 **[v1.1.6](releases/RELEASE-1.1.6.md)**：使用者要求製作詳細版使用手冊、穩定測試，並陸續提出取代列高度、線條樣式切換、箭頭彎曲、說明選單、右鍵合併畫面、取代後字型改變、說明選單重複項目，以及首頁拖入多檔時各開一個分頁（先提議直接進合併畫面，試想後改為分頁）。Windows 測試版待使用者試用，尚未同意發布。合併到 `main` 會同時更新線上手冊與發布新版。
 
 ## 接下來怎麼做
 
@@ -67,6 +67,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 書籤與裁切縮放 | `foldpdf/pdf_engine.py`（`_write_bookmarks`、`merge_files`、`crop_pdf_pages`、`normalize_page_sizes`、`ensure_pdfium_readable`、`read_pdf_metadata`、`update_pdf_metadata`）、`foldpdf/session.py`（`page_uid` 書籤錨定與歷史快照）、`foldpdf/server.py`（`/api/doc/bookmarks`、`/api/doc/metadata`、`/api/tools/crop_resize`）。 |
 | PDF 差異比對 | `foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare` 連續多頁捲動與等比例鎖定、`scrollToComparePage`、`#drawer-compare` 一鍵清空、`file_menu.js`）。 |
 | 多檔批次處理 | `foldpdf/batch_ops.py`（`BatchManager`、`PIPELINE_ORDER` 含首步 `unlock`、`normalize_batch_steps`、`process_batch_pipeline_file`、`process_single_batch_file`）、`foldpdf/workspace.py`（`batch_presets` 無密碼範本持久化）、`foldpdf/server.py`（`/api/batch/*`、`/api/batch/presets`、`/api/dialogs/pick_batch_*`）、`foldpdf/web/batch_center.js`、`foldpdf/web/batch_preview.js`、`#stage-batch`、`#drawer-batch`。使用獨立 `batch_work_dir`（與 `export_dir` 分離），逐檔依序串接並在單檔完成後清理中間暫存，絕不覆蓋原檔。 |
+| 只改幾個字 | `foldpdf/line_edit.py`（`PageText` 讀出每個字的位置，`change_line()` 移動、移除或加入字）、`editor_ops.change_lines()`、`show_changed_lines()`、`/api/doc/lines`，前端 `keepLetters`、`showLine`、`fetchLines`。做不到時丟出 `Unsupported`，改用底色遮蓋。 |
 | 行內改字與文字框 | 前端 `sampleLineColors`、`openSingleBlockEditor`、`openInlineTextBoxEditor`、`finishInline`、`fitLineRoom` 及後端 `foldpdf/editor_ops.py`。原始 nw、nh 用於遮蓋與重新辨識，line_width、line_height 是調整後的頁面比例。 |
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程（預設 40 步，可在進階調整 40／10／1）及 PNG 快取（預設 80 張／64 MiB，省記憶體模式 20 張／16 MiB），切換時清前一分頁快取；`editor_ops.py` 提供 `unload_ocr_engine()` 釋放 OCR 模型。 |
 | 暫存與匯出 | `foldpdf/temp_cleanup.py`（`make_owned_temp_dir` 於前綴編碼 PID、`scan_orphan_temp_dirs`、`cleanup_orphan_temp_dirs`）於啟動背景與 `檔案 → 進階…` 回收已結束程序殘留的 FoldPDF 暫存目錄；`foldpdf/server.py` 的 `_file_tool` 用個別暫存目錄，`_send_file` 分段傳輸。下載成品與工具輸入分開保存，閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。 |
@@ -82,12 +83,18 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **塗黑標記**：`renderOverlay` 只在標記夠寬時顯示「待永久塗黑」，其他情況放在提示文字。
 - **彎曲**：`item.bend` 是曲線中點在頁面上的位置，`linePoints()` 由兩端與 `bend` 算出 33 個點（箭頭再加箭頭尖端），PDF 端仍是一般 `ink` 折線，不需改動。`isArrow`／`isLine`／`lineEnds` 為判斷入口，移動、貼上與改線寬都要一併處理 `bend`。工具還在手上時只提供節點，不提供端點，避免擋住下一條線的起點。
 - **合併畫面**：`merge_page.js` 與 `#merge-prep-modal`（改為分頁列以下的整頁畫面，id 沿用）。縮圖由 `/api/merge/preview` 提供，Office 檔只顯示格式。卡片依檔案 id 重複使用，排序時不重新載入。`MergeQueue._past` 供復原，`_release_uploads()` 會保留還能復原的檔案。快捷鍵在 capture 階段處理，不會傳到後面的文件。「關閉」會清空清單，點分頁離開則保留。
+- **取代後字型改變**（使用者回報，附截圖）：原因是整行遮蓋後以單一字型重打，粗體認不出來（瀏覽器產生的 Type 3 字型，PDFium 不回報名稱），Windows 字型的中文名稱也對不上 PDF 裡的英文名稱。現在只改字的草稿帶有 `in_place`（原文），由 `change_lines()` 直接修改頁面內容串流：沒改到的字保留原本的編碼與字型，後面的字移動，新字優先用文件內同名字型的其它子集，沒有才嵌入 `match_font()` 找到的字型。調整字型、字級或文字框大小會移除 `in_place`，回到整行重寫。
+- **寬度規則**：先用同欄的右緣，再用到旁邊文字、表格框線（從頁面影像判斷）或頁邊之前的空間，仍不夠才壓縮。靠右或置中由周圍的行判斷。底線、框線等圖形不會移動。
+- **改字預覽**：畫面上的結果是伺服器以同一段程式產生的圖片（`.as-saved`），等待時不顯示替代字型。做不到的行由前端以最接近的字型顯示。
+- **改字驗證**：`tests/test_line_edit.py`。另以手冊、Chrome 與 LibreOffice 產生的 PDF、特殊檔案逐行改字並比對，其它行的像素沒有改變。600 頁、24,000 筆取代約需 1 到 2 分鐘（Linux）。
+- **首頁拖入多檔**：`onHome()` 為真時由 `openSeveral()` 各開一個分頁，結束後停在第一份，有密碼的最後再逐一詢問。`_bind_desktop_drop()` 一次回傳所有路徑，缺任何一個就改傳內容。閱讀文件時拖入多檔，以及拖入資料夾，仍是右側合併清單。Windows 實機尚未確認。
+- **說明選單**：移除「本次更新項目…」，內容保留在「檢查更新…」的視窗。
 - **剛畫好的物件**：`restyleObject()` 改用 `framedObject()`，工具在手上也會套用設定。
 - **搜尋取代列**：`#find-bar` 為容器查詢的容器，內容放在 `.find-grid`，寬度 880 px 以上排成一列。
 - **說明選單**：`bindHelpMenu()` 與 `.help-dialog` 視窗。`F1` 改為直接開啟手冊，`Shift+F1` 為快捷鍵。選「檢查更新…」即視為手動檢查，會直接連線。`#whats-new` 為本次更新項目，發版時要一起更新，`data-version` 有測試把關。
 - **穩定測試找到並修正**：`transfer_rotation_to_content()` 只能用於屬於 writer 的頁面，旋轉頁統一尺寸必定失敗；pypdf 直接讀 AES 檔需要 `cryptography`，改先經 pikepdf；檔尾缺損時 qpdf 不會補上 `/Size`，改在 `_open_pikepdf()` 補值，開檔與批次以 `is_writable_pdf()` 判斷是否修復；塗黑以 `MAX_REDACT_PIXELS` 限制像素；`scan_ops.TINY` 略過極小圖片；分頁關閉時的讀取改回應 409。
 - **穩定測試方式**：API 長時間循環 400 輪、重複開檔存檔 360 次（記憶體穩定在 167 MB）、600 頁文件、120 份合併與批次、23 種特殊檔案乘以 28 項工具、12 個執行緒同時存取、強制結束後復原，以及隨機操作介面。都在 Linux 上以合成檔案執行，Windows 實機仍待使用者確認。
-- **驗證**：新增 `test_lines_and_arrows_bend_at_the_node_in_their_middle`、`test_what_was_just_drawn_follows_the_settings_of_its_tool`、`test_rotated_and_cropped_pages_can_be_resized`、`test_batch_takes_restricted_and_damaged_files` 等，`test_files_from_explorer_are_seen_and_put_in_order_before_merging`、`test_what_was_taken_off_the_merge_list_can_be_undone`，以及 `tests/test_manual.py`。完整測試 312 項通過。
+- **驗證**：新增 `test_lines_and_arrows_bend_at_the_node_in_their_middle`、`test_what_was_just_drawn_follows_the_settings_of_its_tool`、`test_rotated_and_cropped_pages_can_be_resized`、`test_batch_takes_restricted_and_damaged_files` 等，`test_files_from_explorer_are_seen_and_put_in_order_before_merging`、`test_what_was_taken_off_the_merge_list_can_be_undone`，以及 `tests/test_manual.py`。完整測試 354 項通過。
 
 ## v1.1.5 拆分與抽取
 

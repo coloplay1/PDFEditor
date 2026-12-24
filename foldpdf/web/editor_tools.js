@@ -167,6 +167,7 @@
     checkpoint("格式刷", "第 " + (pageIndex + 1) + " 頁");
     const item = upsertTextEditForBlock(uid, pageIndex, block, { ...(old || blockStyle(block)), ...painter });
     // Expand both height and width for larger/wider painted typography while retaining the original cover mask.
+    delete item.in_place;
     fitLineRoom(uid, block, item, { resetSize: true });
     refitLineWhenFontReady(uid, block, item);
     ed.selectedId = null;
@@ -199,6 +200,7 @@
       const item = { id: inlineEdit.recoveryId, sourceBlockKey: key, type: "text_edit", page_index: pageIndex,
         nx: block.nx, ny: block.ny, nw: block.nw, nh: block.nh, baseline: block.baseline,
         ...(old || blockStyle(block)), text: input.value };
+      if (!old) keepLetters(item, block);
       saveLineSize(item, block, inlineEdit.size);
       if (old) drafts[i] = item;
       else drafts.push(item);
@@ -752,17 +754,9 @@
     }
   }
 
+  // The closest font to that of the line. Scanned lines do not have one.
   function matchFont(block) {
-    if (!block.font_name) return ed.fmt.font_id;
-    const family = name => name.toLowerCase().replace(/^foldfont_/, "").replace(/[\s,_-]/g, "")
-      .replace(/(regular|bold|italic|oblique|medium|light|ps|mt)+$/, "");
-    const key = family(block.font_name);
-    const exact = ed.fonts.find(f => key && (family(f.css_family) === key || family(f.label) === key));
-    if (exact) return exact.id;
-    if (/kai|楷/.test(key)) return "builtin_lxgw_wenkai_tc";
-    if (/huninn|粉圓/.test(key)) return "builtin_huninn";
-    if (/serif|mingliu|song|times|明體|宋體/.test(key)) return "builtin_noto_serif_tc";
-    return "builtin_noto_sans_tc";
+    return block.font_id || ed.fmt.font_id;
   }
 
   function blockStyle(block) {
@@ -1354,8 +1348,10 @@
 
   function saveLineSize(item, block, size) {
     if (size.font_size != null) item.font_size = size.font_size;
-    if (size.line_width !== block.nw || size.line_height !== block.nh || size.font_size != null) Object.assign(item, size);
-    else {
+    if (size.line_width !== block.nw || size.line_height !== block.nh || size.font_size != null) {
+      Object.assign(item, size);
+      delete item.in_place;
+    } else {
       delete item.line_width;
       delete item.line_height;
     }
@@ -1485,6 +1481,7 @@
     const item = upsertTextEditForBlock(uid, pageIndex, block, {
       ...(old || blockStyle(block)), text: input.value,
     });
+    if (!old) keepLetters(item, block);
     saveLineSize(item, block, size);
     syncSelectionStyle();
     updateFloatingBar();
@@ -1723,6 +1720,98 @@
     return created;
   }
 
+  // Only the words change. The other letters of the line stay as they are in the document,
+  // unless the line is a scan or gets another look afterwards.
+  function keepLetters(item, block) {
+    if (!block.font_id) return;
+    item.in_place = block.text;
+    item.summaryLabel = "修改文字";
+  }
+
+  const lineShots = new Map();  // How changed lines will look in the saved file, by draft
+  const linePages = new Set();
+  let lineTimer = null, lineBusy = false, lineWatcher = null;
+
+  const showsInPlace = (item) => item.type === "text_edit" && typeof item.in_place === "string" &&
+    !(previewFont && (ed.selectedBlocks.has(item.sourceBlockKey) || item.id === ed.selectedId));
+
+  function currentShot(item) {
+    const shot = lineShots.get(item.id);
+    return shot?.text === item.text && shot.revision === host.getDoc().revision ? shot : null;
+  }
+
+  function showLine(el, item, uid) {
+    el.classList.remove("as-saved", "waiting");
+    if (!showsInPlace(item)) return;
+    const shot = currentShot(item);
+    if (!shot) {
+      // Do not flash another font before the picture is there.
+      el.classList.add("waiting");
+      setTimeout(() => el.classList.remove("waiting"), 2500);
+      wantLines(uid);
+    } else if (shot.image) {
+      el.classList.add("as-saved");
+      Object.assign(el.style, { left: shot.nx * 100 + "%", top: shot.ny * 100 + "%", width: shot.nw * 100 + "%",
+        height: shot.nh * 100 + "%", background: `url("${shot.image}") 0 0 / 100% 100% no-repeat` });
+      const width = ed.pageElements.get(uid)?.el.querySelector("img")?.naturalWidth;
+      if (width && Math.abs(width / shot.width - 1) > 0.15) wantLines(uid);
+    }
+  }
+
+  function wantLines(uid) {
+    const entry = ed.pageElements.get(uid);
+    if (!entry) return;
+    lineWatcher ||= new IntersectionObserver((rows) => {
+      for (const { isIntersecting, target } of rows) {
+        if (!isIntersecting) continue;
+        lineWatcher.unobserve(target);
+        linePages.add(target.dataset.uid);
+        clearTimeout(lineTimer);
+        lineTimer = setTimeout(fetchLines, 0);
+      }
+    }, { rootMargin: "600px 0px" });
+    lineWatcher.unobserve(entry.layer);
+    lineWatcher.observe(entry.layer);
+  }
+
+  async function fetchLines() {
+    if (lineBusy || !linePages.size) return;
+    const uid = linePages.values().next().value, entry = ed.pageElements.get(uid);
+    linePages.delete(uid);
+    const items = entry ? ed.drafts.filter(d => showsInPlace(d) && d.page_index === entry.pageIndex) : [];
+    if (!items.length) return fetchLines();
+    const { revision } = host.getDoc(), tab = activeTab;
+    const width = entry.el.querySelector("img")?.naturalWidth || entry.layer.clientWidth * devicePixelRatio;
+    const asked = items.map(({ id, text }) => ({ id, text }));
+    lineBusy = true;
+    let lines = [];
+    try {
+      ({ lines } = await host.apiPost("/api/doc/lines", { revision, scale: width / entry.pageInfo.width,
+        edits: items.map(({ type, page_index, nx, ny, nw, nh, baseline, text, in_place }) =>
+          ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place })) }));
+    } catch { /* The line is shown in the closest font instead. */ }
+    lineBusy = false;
+    if (tab === activeTab && revision === host.getDoc().revision) {
+      asked.forEach(({ id, text }, i) => lineShots.set(id, { ...lines[i], id, text, revision, width }));
+      while (lineShots.size > 400) lineShots.delete(lineShots.keys().next().value);
+      const layer = ed.pageElements.get(uid)?.layer;
+      layer?.querySelectorAll(".source-edit").forEach(el => {
+        const item = ed.drafts.find(d => d.id === el.dataset.id);
+        // One that changed in the meantime asks again.
+        if (item) showLine(el, item, uid);
+      });
+      layer?.dispatchEvent(new CustomEvent("lines-shown", { bubbles: true }));
+    }
+    fetchLines();
+  }
+
+  // Left and right of every letter of a changed line, once it is known
+  function lineEdges(key, text) {
+    const item = ed.drafts.find(d => d.sourceBlockKey === key);
+    const edges = item?.text === text && showsInPlace(item) && currentShot(item)?.edges;
+    return edges || null;
+  }
+
   function editedLines() {
     return ed.drafts.filter(d => d.type === "text_edit" && d.sourceBlockKey);
   }
@@ -1745,7 +1834,7 @@
       if (draft) draft.text = after;
       else {
         sampleLineColors(ed.pageElements.get(uid)?.el.querySelector("img"), block);
-        upsertTextEditForBlock(uid, page_index, block, { ...blockStyle(block), text: after });
+        keepLetters(upsertTextEditForBlock(uid, page_index, block, { ...blockStyle(block), text: after }), block);
       }
       changed.add(uid);
     }
@@ -1777,6 +1866,7 @@
         const item = old
           ? Object.assign(old, patch)
           : upsertTextEditForBlock(uid, pageIndex, block, { ...blockStyle(block), ...patch });
+        delete item.in_place;
         if (resizesText) {
           fitLineRoom(uid, block, item, { resetSize: key === "font_size" });
           refitLineWhenFontReady(uid, block, item);
@@ -2055,6 +2145,7 @@
         fit();
         document.fonts.ready.then(fit);
       });
+      showLine(el, item, uid);
     } else if (item.type === "textbox") {
       el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : "rgba(255,255,255,0.88)";
       el.style.color = item.color || "#202124";
@@ -4160,7 +4251,7 @@
       bindControls();
       loadFontCatalog(false);
     },
-    getCssFontFamily, editedLines, replaceLines, setHistoryLimit,
+    getCssFontFamily, editedLines, lineEdges, replaceLines, setHistoryLimit,
     objectAction,
     clipboardEvent,
     pasteAt,

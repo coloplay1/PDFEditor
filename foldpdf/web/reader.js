@@ -125,7 +125,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   // An edited line on the screen shows exactly where its letters are, with its own font, size and alignment.
   function placeOnEdit(wrap, mark, hit, drafts) {
     const id = drafts.get(hit.line?.key);
-    const line = id && wrap.querySelector(`.source-edit[data-id="${CSS.escape(id)}"] .line-preview`);
+    const line = id && wrap.querySelector(`.source-edit[data-id="${CSS.escape(id)}"]:not(.as-saved) .line-preview`);
     const text = line?.firstChild;
     if (!text || text.data !== hit.line.before) return;
     const range = document.createRange(), page = wrap.getBoundingClientRect();
@@ -248,7 +248,8 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   }
 
   function positionHit(hit) {
-    const { block, before, edges } = hit.line;
+    const { block, before, key } = hit.line;
+    const edges = Editor.lineEdges(key, before) || hit.line.edges;
     if (edges?.length === before.length) {
       hit.nx = edges[hit.start][0];
       hit.nw = edges[hit.end - 1][1] - hit.nx;
@@ -418,6 +419,13 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     if (input.value) find();
   });
 
+  // A changed line has its final letters now, so the marks of the other hits in it move there.
+  stack.addEventListener("lines-shown", ({ target }) => {
+    const wrap = target.closest(".preview-canvas-wrap");
+    if (!wrap || !replacing()) return;
+    for (const i of byPage.get(wrap.dataset.uid) || []) if (hits[i]?.line) positionHit(hits[i]);
+    paint(wrap);
+  });
   window.addEventListener("foldpdf-history", () => {
     if (replacing() && input.value.trim()) find();
   });

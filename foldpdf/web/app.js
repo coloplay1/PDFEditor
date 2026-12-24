@@ -3130,6 +3130,49 @@
     }
   }
 
+  // Several files at once, each in a tab of its own. Those with a password are asked for at the end.
+  async function openSeveral(sources) {
+    const locked = [];
+    let first = null, count = 0;
+    const open = async ({ path, file }, password = "") => {
+      const res = await apiPost("/api/doc/open", { password, new_tab: true,
+        ...(path ? { path } : { filename: file.name, data_base64: await fileToBase64(file) }) });
+      if (file && !path) tabSources.set(res.document.tab_id || state.activeTabId, { file });
+      showOpenedDocument(res.document);
+      first ||= state.activeTabId;
+    };
+    setLoading(true);
+    try {
+      for (const source of sources) {
+        setLoading(true, `正在開啟 ${++count} / ${sources.length}：${source.name}`);
+        try {
+          await open(source);
+        } catch (err) {
+          if (err.code === "PASSWORD_REQUIRED") locked.push(source);
+          else toast(`${source.name}：${err.message}`, "error");
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+    if (first && first !== state.activeTabId) await switchDocTab(first);
+    const unlock = () => {
+      if (!locked.length) return;
+      askPassword(async (password) => {
+        try {
+          await open(locked[0], password);
+          locked.shift();
+        } catch (err) {
+          const again = err.code === "PASSWORD_REQUIRED";
+          toast(again ? "密碼不正確，請重新輸入。" : err.message, "error");
+          if (!again) locked.shift();
+        }
+        unlock();
+      }, locked[0].name);
+    };
+    unlock();
+  }
+
   function openRecent(path) {
     return openPathWithPassword(path);
   }
@@ -6358,7 +6401,6 @@
       null,
       // Choosing this is the manual check. What was found or downloaded before stays.
       ["update", "檢查更新…", "", () => { openHelp("update-dialog"); if (!offer?.available && !busy && !check.disabled) check.click(); }],
-      ["news", "本次更新項目…", "", () => openHelp("update-dialog")],
       null,
       ["about", "關於 FoldPDF…", "", () => openHelp("about-dialog")],
       ["contact", "聯絡方式…", "", () => { $("copy-feedback").textContent = ""; openHelp("contact-dialog"); }],
@@ -7075,11 +7117,15 @@
         if (!state.draggingTabId) clearSplitDropState();
       }
     });
+    const droppedFolder = (ev) => [...ev.dataTransfer.items].some((item) => item.webkitGetAsEntry?.()?.isDirectory);
+    // Several files dropped on the home page are opened. Next to a document they go to the merge list.
+    const onHome = (ev) => !IS_SPLIT_PANE && state.centerView === "home" && !droppedFolder(ev);
     // Stamp the event before pywebview serializes it in the bubble phase.
     // Retain the File only until its native path arrives or we fall back to bytes.
     document.body.addEventListener("drop", (ev) => {
       const hasNative = Boolean(document.body.dataset.nativeDrop || stage.dataset.nativeDrop);
-      if (hasNative && ev.dataTransfer?.files?.length === 1 && !isInsideMergeDrop(ev.target) && state.centerView !== "batch") {
+      const count = ev.dataTransfer?.files?.length;
+      if (hasNative && (count === 1 || count > 1 && onHome(ev)) && !isInsideMergeDrop(ev.target) && state.centerView !== "batch") {
         ev.foldpdfDropId = crypto.randomUUID();
       }
     }, true);
@@ -7106,8 +7152,7 @@
         batchCenter?.dropFiles(ev.dataTransfer);
         return;
       }
-      const hasFolder = [...ev.dataTransfer.items].some((item) => item.webkitGetAsEntry?.()?.isDirectory);
-      if (hasFolder || isInsideMergeDrop(ev.target)) {
+      if (droppedFolder(ev) || isInsideMergeDrop(ev.target)) {
         dropIntoMergeQueue(ev.dataTransfer);
         return;
       }
@@ -7118,7 +7163,17 @@
         return;
       }
       if (ev.dataTransfer.files.length > 1) {
-        uploadFilesToMergeQueue(ev.dataTransfer.files);
+        const files = [...ev.dataTransfer.files], id = ev.foldpdfDropId;
+        if (!onHome(ev)) return uploadFilesToMergeQueue(files);
+        const finish = (paths) => {
+          clearTimeout(timeout);
+          window.removeEventListener("foldpdf-drop", receive);
+          openSeveral(files.map((file, i) => ({ name: file.name, file, path: paths?.[i] })));
+        };
+        const receive = ({ detail }) => { if (detail.id === id) finish(detail.paths); };
+        window.addEventListener("foldpdf-drop", receive);
+        // Without the places of the files, their content is read here.
+        const timeout = setTimeout(() => finish(null), id ? 2000 : 0);
       } else if (ev.foldpdfDropId) {
         const file = ev.dataTransfer.files[0], id = ev.foldpdfDropId;
         const finish = path => {

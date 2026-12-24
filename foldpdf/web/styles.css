@@ -2838,6 +2838,9 @@ html, body {
 .overlay-text-block:hover { border-color: var(--brand-primary); background: rgba(0, 184, 165, .10); }
 .overlay-text-block.selected { border: 1px solid var(--brand-primary); background: rgba(0, 184, 165, .14); box-shadow: none; }
 .overlay-draft-item.source-edit { outline: none; pointer-events: none; overflow: visible; }
+/* A changed line, pictured as it will be saved */
+.source-edit.as-saved .line-preview, .source-edit.waiting { visibility: hidden; }
+.source-edit.as-saved::before { display: none; }
 .overlay-draft-item.kind-redact { z-index: 4; }
 .inline-line-frame {
   position: absolute; z-index: 5; box-shadow: var(--shadow-sm);

@@ -270,7 +270,7 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
             # The help button opens a menu, and each entry its own window.
             menu, dialog, contact = loc("#help-menu"), loc("#about-dialog"), loc("#contact-dialog")
             page.click("#btn-help")
-            expect(menu.locator("button")).to_have_count(7)
+            expect(menu.locator("button")).to_have_count(6)
             box = menu.bounding_box()
             assert box["x"] + box["width"] <= 1285 and box["y"] + box["height"] <= 845
             if os.environ.get("FOLDPDF_SHOT"):
@@ -292,7 +292,7 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
                 expect(card).to_contain_text(text)
             page.click("#about-close")
             page.click("#btn-help")
-            page.click("#help-news")
+            page.click("#help-update")
             expect(loc("#whats-new")).to_be_visible()
             assert loc("#whats-new").get_attribute("data-version") == APP_VERSION
             expect(loc("#whats-new")).to_contain_text("v" + APP_VERSION)
@@ -6859,6 +6859,8 @@ def test_replace_marks_cover_the_whole_word(tmp_path):
     """Marks were placed as if all letters had the same width, so opening 取代 moved them off the word."""
     from playwright.sync_api import expect, sync_playwright
 
+    from foldpdf.editor_ops import apply_annotations, search_pdf_text
+
     c = Canvas(str(tmp_path / "a.pdf"))
     c.setFont("Helvetica", 24)
     c.drawString(60, 760, "Search target: ORANGE")
@@ -6909,14 +6911,13 @@ def test_replace_marks_cover_the_whole_word(tmp_path):
                 page.click("#replace-one")
                 expect(loc(".source-edit")).to_have_text(f"ill {value} will ORANGE MMM")
                 page.wait_for_timeout(500)
-                word = page.evaluate("""() => {
-                    const text = document.querySelector('.source-edit .line-preview').firstChild;
-                    const range = document.createRange(), at = text.data.indexOf('ORANGE');
-                    range.setStart(text, at);
-                    range.setEnd(text, at + 6);
-                    const box = range.getBoundingClientRect();
-                    return [box.left, box.width];
-                }""")
+                # Where the word is in the file that would be saved now
+                apply_annotations(tmp_path / "a.pdf", tmp_path / "out.pdf", page.evaluate("() => FoldPDFEditor.annotationPayload()"))
+                hit = next(b for b in search_pdf_text(tmp_path / "out.pdf", "ORANGE", editable_lines=True) if value in b["text"])
+                at = hit["text"].index("ORANGE")
+                sheet = loc(".preview-canvas-wrap").first.bounding_box()
+                left, right = (hit["edges"][at][0], hit["edges"][at + 5][1])
+                word = [sheet["x"] + left * sheet["width"], (right - left) * sheet["width"]]
                 mark = marks()[1]
                 assert abs(mark[1] - word[0]) <= 2 and abs(mark[2] - word[1]) <= 2, (value, mark, word)
                 page.click("#btn-undo")
@@ -8863,6 +8864,90 @@ def test_files_from_explorer_are_seen_and_put_in_order_before_merging(tmp_path):
             expect(sheet).to_be_hidden()
             assert server.app_state.merge_queue.get_state()["count"] == 0
             assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+@pytest.mark.parametrize("native", [False, True])
+def test_several_files_dropped_on_home_get_a_tab_each(tmp_path, native):
+    """With their paths, they are opened from where they are."""
+    import base64
+    from unittest.mock import Mock
+
+    import pikepdf
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.main import _bind_desktop_drop
+
+    paths = []
+    for name in ("one", "two", "locked"):
+        path = tmp_path / f"{name}.pdf"
+        c = Canvas(str(path), pagesize=(300, 400))
+        c.drawString(40, 300, name)
+        c.showPage()
+        c.save()
+        paths.append(path)
+    with pikepdf.open(paths[2], allow_overwriting_input=True) as pdf:
+        pdf.save(paths[2], encryption=pikepdf.Encryption(user="open", owner="own"))
+    server = FoldPDFServer()
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1200, "height": 760})
+            page.set_default_timeout(8000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(url)
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            if native:
+                win = Mock()
+                win.get_current_url.return_value = url
+                win.run_js.side_effect = lambda script: page.evaluate("() => { " + script + " }")
+                _bind_desktop_drop(win, url)
+                on_drop = win.dom.body.on.call_args.args[1]
+
+            def drop(files, target):
+                ident = page.evaluate("""([files, target]) => {
+                    const dt = new DataTransfer();
+                    for (const [name, data] of files)
+                        dt.items.add(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], name));
+                    const ev = new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true });
+                    document.querySelector(target).dispatchEvent(ev);
+                    return ev.foldpdfDropId || null;
+                }""", [[[p.name, base64.b64encode(p.read_bytes()).decode()] for p in files], target])
+                assert bool(ident) == (native and target == "#stage-home")
+                if ident:
+                    on_drop({"foldpdfDropId": ident, "dataTransfer": {"files": [
+                        {"name": p.name, "size": p.stat().st_size, "pywebviewFullPath": str(p)} for p in files]}})
+
+            page.click("#tab-home")
+            drop([paths[0], paths[2], paths[1]], "#stage-home")
+            titles = loc("#doc-tabs-strip .doc-tab-title")
+            expect(loc("#password-file")).to_contain_text("locked.pdf")
+            expect(titles).to_have_text(["one.pdf", "two.pdf"])
+            expect(loc(".doc-tab.active")).to_contain_text("one.pdf")
+            page.fill("#modal-password-input", "wrong")
+            page.click("#btn-pw-submit")
+            expect(loc("#modal-password-input")).to_have_value("")
+            page.fill("#modal-password-input", "open")
+            page.click("#btn-pw-submit")
+            expect(titles).to_have_count(3)
+            assert sorted(titles.all_inner_texts()) == ["locked.pdf", "one.pdf", "two.pdf"]
+            expect(loc("#merge-prep-modal")).to_be_hidden()
+            assert server.app_state.merge_queue.items == []
+            expect(loc("#password-modal")).to_be_hidden()
+            origins = {t.get_state()["origin_path"] for t in server.app_state.tabs.values()}
+            assert origins == ({str(p) for p in paths} if native else {None} if None in origins else {""})
+
+            # Next to a document the list still opens at its side.
+            drop(paths[:2], "#reader-scroll")
+            expect(loc("#drawer-merge .merge-row")).to_have_count(2)
+            expect(loc("#merge-prep-modal")).to_be_hidden()
+            assert not errors
             browser.close()
     finally:
         server.stop()

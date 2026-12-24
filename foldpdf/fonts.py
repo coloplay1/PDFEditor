@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import struct
 import sys
 import threading
@@ -201,6 +202,70 @@ def _read_ttf_family_name(path: Path) -> Optional[str]:
         return None
 
 
+def _font_names(path: Path) -> set[str]:
+    """Every name a font file goes by, in all its languages. Documents mostly use the English ones."""
+    names: set[str] = set()
+    try:
+        with open(path, "rb") as f:
+            starts = [0]
+            if f.read(4) == b"ttcf":
+                f.seek(8)
+                count = min(struct.unpack(">I", f.read(4))[0], 16)
+                starts = struct.unpack(f">{count}I", f.read(4 * count))
+            for start in starts:
+                f.seek(start + 4)
+                tables = f.read(8 + 16 * 64)
+                for i in range(min(struct.unpack(">H", tables[:2])[0], 64)):
+                    entry = tables[8 + 16 * i:24 + 16 * i]
+                    if entry[:4] != b"name":
+                        continue
+                    offset, length = struct.unpack(">II", entry[8:16])
+                    if length > 2_000_000:
+                        break
+                    f.seek(offset)
+                    data = f.read(length)
+                    count, base = struct.unpack(">HH", data[2:6])
+                    for k in range(min(count, 512)):
+                        platform, _, _, kind, size, at = struct.unpack(">6H", data[6 + 12 * k:18 + 12 * k])
+                        if kind in (1, 4, 6, 16) and platform in (0, 1, 3):
+                            text = data[base + at:base + at + size].decode(
+                                "mac_roman" if platform == 1 else "utf-16-be", "ignore").strip()
+                            if text:
+                                names.add(text)
+                    break
+    except (OSError, struct.error):
+        pass
+    return names
+
+
+def _font_key(name: str) -> str:
+    key = re.sub(r"[\s,_()（）-]", "", name.lower().removeprefix("foldfont_")).replace("cjk", "")
+    return re.sub(r"(regular|roman|bold|italic|oblique|medium|semi|demi|light|black|heavy|ps|mt)+$", "", key) or key
+
+
+def match_font(name: str, *, bold: bool = False, serif: bool = False) -> tuple[str, bool]:
+    """The font that comes closest to one of a document, and whether it is a bold face itself."""
+    key = _font_key(name or "")
+    with _FONT_LOCK:
+        if _CATALOG_CACHE is None:
+            list_available_fonts()
+        assert _CATALOG_CACHE is not None
+        same = [e for e in _CATALOG_CACHE if key and key in e["keys"]]
+    if bold and (face := next((e for e in same if e["bold"]), None)):
+        return face["id"], True
+    if regular := next((e for e in same if not e["bold"]), None):
+        return regular["id"], False
+    if re.search("kai|楷", key):
+        return "builtin_lxgw_wenkai_tc", False
+    if re.search("huninn|粉圓|圓體|yuan", key):
+        return "builtin_huninn", False
+    sans = re.search("sans|gothic|hei|黑|arial|helvetica|calibri|segoe|verdana|tahoma", key)
+    if re.search("serif|mingliu|ming|song|sung|times|georgia|garamond|cambria|roman|明|宋", key) and not sans or (
+            serif and not sans):
+        return "builtin_noto_serif_tc", False
+    return "builtin_noto_sans_tc", False
+
+
 def _system_font_dirs() -> list[Path]:
     dirs: list[Path] = []
     if sys.platform == "win32":
@@ -321,6 +386,10 @@ def _build_font_catalog() -> list[dict[str, Any]]:
 
     sys_entries.sort(key=lambda t: (t[0], t[1]))
     entries.extend(item for _, _, item in sys_entries)
+    for entry in entries:
+        names = {entry["label"], entry["css_family"], *_font_names(Path(entry["path"]))}
+        entry["keys"] = {_font_key(n) for n in names}
+        entry["bold"] = bool(re.search("bold", entry["label"], re.I))
     return entries
 
 

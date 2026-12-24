@@ -32,6 +32,7 @@ from .editor_ops import (
     extract_embedded_image,
     image_text,
     extract_page_text_blocks,
+    show_changed_lines,
     fill_form_fields,
     inspect_form_fields,
     is_ocr_available,
@@ -2225,6 +2226,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 mime="image/png",
                 use_native_save_dialog=bool(body.get("use_dialog", False)),
             )
+
+        if path == "/api/doc/lines":
+            edits = body.get("edits") or []
+            with session._lock:
+                if session.revision != body.get("revision"):
+                    raise PDFEngineError("頁面已變更。")
+                snap = session.materialize_temp_pdf()
+            try:
+                return {"lines": show_changed_lines(snap, self.app_state.export_dir, edits,
+                                                    min(4.0, max(1.0, float(body.get("scale") or 2))))}
+            finally:
+                snap.unlink(missing_ok=True)
 
         if path == "/api/doc/page/capture":
             action = body.get("action")
