@@ -1003,6 +1003,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self._send_bytes(doc.encode("utf-8"), "text/html; charset=utf-8")
                 return
 
+            if path == "/api/merge/preview":
+                try:
+                    number, width = (int(query.get(name, [default])[0]) for name, default in (("page", "1"), ("w", "240")))
+                except ValueError as exc:
+                    raise PDFEngineError("無效的預覽頁碼。") from exc
+                self._send_bytes(self.app_state.merge_queue.preview(query.get("id", [""])[0], number, width), "image/png")
+                return
+
             if path == "/api/batch/preview":
                 try:
                     number = int(query.get("page", ["1"])[0])
@@ -2115,7 +2123,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             }
 
         if path == "/api/merge/remove":
-            return {"merge_queue": queue.remove(str(body.get("id", "")))}
+            return {"merge_queue": queue.remove(*[str(ident) for ident in body.get("ids") or [body.get("id", "")]])}
+
+        if path == "/api/merge/undo":
+            return {"merge_queue": queue.undo()}
 
         if path == "/api/merge/keep":
             return {"merge_queue": queue.keep()}

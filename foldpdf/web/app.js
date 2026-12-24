@@ -3198,7 +3198,7 @@
   // A list that was set aside, with files added to it since
   const hasKeptAndNew = (items) => items.some((item) => item.kept) && items.some((item) => !item.kept);
 
-  function renderMergeItemsInto(containerEl, items, { showGrip = false } = {}) {
+  function renderMergeItemsInto(containerEl, items) {
     if (!containerEl) return;
     containerEl.innerHTML = "";
     if (!items.length) {
@@ -3215,7 +3215,6 @@
       const kindLabel = item.kind === "pdf" ? "PDF" : item.kind === "image" ? "圖片" : "Office";
       const pageLabel = item.pages != null ? `${item.pages} 頁` : item.kind === "office" ? "自動轉 PDF" : "自動偵測";
       row.innerHTML = `
-        ${showGrip ? '<span class="drag-grip" title="拖曳調整順序">⋮⋮</span>' : ""}
         <span class="kind-tag">${kindLabel}</span>
         <div class="merge-info">
           <div class="merge-name" title="${escapeHtml(item.name)}">${index + 1}. ${escapeHtml(item.name)}</div>
@@ -3277,25 +3276,12 @@
       }
     }
 
-    renderMergeItemsInto($("merge-list"), qState.items, { showGrip: false });
-    renderMergeItemsInto($("merge-prep-list"), qState.items, { showGrip: true });
+    renderMergeItemsInto($("merge-list"), qState.items);
+    if (mergePage?.isOpen()) mergePage.render();
 
     $("merge-kept-note").classList.toggle("hidden", !hasKeptAndNew(qState.items));
     $("merge-kept-text").textContent = `其中 ${qState.items.filter((item) => item.kept).length} 個是上次保留的檔案，會一起合併。`;
 
-    const prepSub = $("merge-prep-subtitle");
-    if (prepSub) {
-      if (qState.count > 0) {
-        const knownPages = qState.items.reduce((acc, it) => acc + (typeof it.pages === "number" ? it.pages : 0), 0);
-        const hasUnknown = qState.items.some((it) => it.pages == null);
-        const pagesNote = knownPages > 0 ? `（${hasUnknown ? "至少 " : "共 "}${knownPages} 頁）` : "";
-        prepSub.textContent = `已匯入 ${qState.count} 個待合併檔案${pagesNote}，可拖曳或點按鈕調整合併順序，確認後開始合併或取消。`;
-      } else {
-        prepSub.textContent = "目前沒有待合併檔案，可按「＋ 加檔案」新增，或取消合併。";
-      }
-    }
-    const prepRunBtn = $("btn-prep-run");
-    if (prepRunBtn) prepRunBtn.disabled = qState.count === 0;
     const hint = buildAutoMergePlaceholder(qState.items);
     if ($("merge-filename")) $("merge-filename").placeholder = hint;
     if ($("prep-merge-filename")) $("prep-merge-filename").placeholder = hint;
@@ -3339,8 +3325,12 @@
     $("prep-merge-filename").value = $("merge-filename").value || "";
     $("prep-merge-image-mode").value = $("merge-image-mode").value || "a4";
     $("prep-merge-bookmarks").checked = $("merge-add-bookmarks").checked;
+    $("prep-merge-skip").checked = $("merge-skip-errors").checked;
+    Editor?.finishInline();
+    closePageContextMenu();
     applyMergeQueue(state.mergeQueue);
     modal.classList.remove("hidden");
+    mergePage.opened();
   }
 
   function closeMergePrepModal() {
@@ -3366,6 +3356,7 @@
     if ($("prep-merge-bookmarks")) {
       $("merge-add-bookmarks").checked = $("prep-merge-bookmarks").checked;
     }
+    $("merge-skip-errors").checked = $("prep-merge-skip").checked;
   }
 
   function showMergeConfirmModal(res, sourceItems) {
@@ -3477,7 +3468,7 @@
     }
     const box = $("merge-result-box");
     if (box) {
-      box.innerHTML = `已從資料夾接收 ${state.mergeQueue.count} 個檔案，正在開啟合併排序視窗…`;
+      box.innerHTML = `已從資料夾接收 ${state.mergeQueue.count} 個檔案，正在開啟合併畫面…`;
       box.classList.remove("hidden");
     }
     state.autoMergeTimer = setTimeout(() => {
@@ -6995,7 +6986,7 @@
       const types = ev.dataTransfer?.types;
       return Boolean(types && Array.from(types).includes("Files"));
     };
-    const isInsideMergeDrop = (target) => Boolean(target?.closest?.("#merge-dropzone, #drawer-merge .merge-list"));
+    const isInsideMergeDrop = (target) => Boolean(target?.closest?.("#merge-dropzone, #drawer-merge .merge-list, #merge-prep-modal"));
     const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right, #split-empty-state"));
     const isTabDragEvent = (ev) => {
       const types = ev.dataTransfer?.types;
@@ -7111,7 +7102,7 @@
       clearSplitDropState();
       if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
-      if (state.centerView === "batch") {
+      if (state.centerView === "batch" && !isInsideMergeDrop(ev.target)) {
         batchCenter?.dropFiles(ev.dataTransfer);
         return;
       }
@@ -7906,29 +7897,8 @@
 
     // Merge preparation & ordering modal
     $("btn-prep-add-files").addEventListener("click", () => $("btn-merge-add-files").click());
-    $("btn-prep-sort-name-asc").addEventListener("click", async () => {
-      const res = await apiPost("/api/merge/sort", { by: "name", reverse: false });
-      applyMergeQueue(res.merge_queue);
-      toast("已依檔名由小到大（A→Z）排序。");
-    });
-    $("btn-prep-sort-name-desc").addEventListener("click", async () => {
-      const res = await apiPost("/api/merge/sort", { by: "name", reverse: true });
-      applyMergeQueue(res.merge_queue);
-      toast("已依檔名由大到小（Z→A）排序。");
-    });
-    $("btn-prep-sort-time").addEventListener("click", async () => {
-      state.mergeSortReverse = !state.mergeSortReverse;
-      const res = await apiPost("/api/merge/sort", { by: "mtime", reverse: state.mergeSortReverse });
-      applyMergeQueue(res.merge_queue);
-      toast(state.mergeSortReverse ? "已依修改時間（新→舊）排序。" : "已依修改時間（舊→新）排序。");
-    });
-    $("btn-prep-reverse").addEventListener("click", async () => {
-      const ids = state.mergeQueue.items.map((x) => x.id).reverse();
-      if (!ids.length) return;
-      const res = await apiPost("/api/merge/reorder", { ordered_ids: ids });
-      applyMergeQueue(res.merge_queue);
-      toast("已反轉合併順序。");
-    });
+    $("btn-prep-add-folder").addEventListener("click", () => $("btn-merge-add-folder").click());
+    $("btn-merge-open-page").addEventListener("click", openMergePrepModal);
     $("btn-prep-cancel").addEventListener("click", async () => {
       if (state.autoMergeTimer) {
         clearTimeout(state.autoMergeTimer);
@@ -7939,7 +7909,7 @@
       applyMergeQueue(res.merge_queue);
       resetMergeFilename();
       $("merge-result-box").classList.add("hidden");
-      toast("已取消合併並清空待合併清單。");
+      toast("已關閉，合併清單已清空。");
     });
     $("btn-prep-later").addEventListener("click", () => {
       syncPrepSettingsToDrawer();
@@ -7956,13 +7926,14 @@
       closeMergePrepModal();
       runMergePreview({ isAuto: false });
     });
-    $("merge-prep-modal").addEventListener("click", (ev) => {
-      if (ev.target.id === "merge-prep-modal") {
-        syncPrepSettingsToDrawer();
-        closeMergePrepModal();
-        keepMergeList();
-      }
-    });
+    // The tabs stay in reach. Going there leaves the list in the panel on the right.
+    document.querySelector(".tabstrip").addEventListener("click", (ev) => {
+      if (!mergePage.isOpen() || !ev.target.closest(".tabstrip-left button, .tabstrip-left .doc-tab, #btn-open-settings")) return;
+      syncPrepSettingsToDrawer();
+      closeMergePrepModal();
+      keepMergeList();
+      if (state.mergeQueue.count) toast("合併清單已保留，可從右側「合併檔案」繼續。");
+    }, true);
 
     // Merge complete confirmation modal
     $("btn-merge-modal-cancel").addEventListener("click", async () => {
@@ -8102,7 +8073,6 @@
         }
         $("pending-save").classList.add("hidden");
         closePageContextMenu();
-        closeMergePrepModal();
         closeMergeConfirmModal();
         closeTabConfirmModal();
         closePasswordModal();
@@ -8186,6 +8156,7 @@
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
+  const mergePage = window.createMergePage({ state, BOOT, apiPost, toast, formatBytes, applyMergeQueue, showContextMenu, closeContextMenu: closePageContextMenu });
   const splitTool = window.createSplitTool({ state, BOOT, apiPost, toast, setLoading, formatBytes, triggerDownload, saveExportById,
     saveExtractedPages, showBookmarks, showFeedback: (text) => Anim?.showFeedback("split", text) });
   const batchCenter = window.createBatchCenter

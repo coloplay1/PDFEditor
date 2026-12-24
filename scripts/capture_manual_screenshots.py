@@ -772,6 +772,20 @@ def capture_details() -> list[Path]:
                     {"num": 3, "box": box("#merge-image-mode"), "pos": "left-center"},
                     {"num": 4, "box": box("#btn-merge-run"), "pos": "left-center"},
                 ], clip=part(d["x"] - 330, 40, 1360 - d["x"] + 330, 720))
+                app.merge_queue.add_paths([form])
+                page.reload()
+                expect(loc("#splash-overlay")).to_be_hidden(timeout=10000)
+                tool("merge")
+                page.click("#btn-merge-open-page")
+                loc("#merge-prep-list .merge-card").nth(1).click()
+                page.wait_for_timeout(1500)
+                shoot("26-merge-page", [
+                    {"num": 1, "box": box("#btn-prep-add-files"), "pos": "bottom-center"},
+                    {"num": 2, "box": box("#btn-merge-as-grid"), "pos": "bottom-center"},
+                    {"num": 3, "box": box("#merge-prep-list .merge-card >> nth=1"), "pos": "right-center"},
+                    {"num": 4, "box": box("#prep-merge-filename"), "pos": "top-center"},
+                    {"num": 5, "box": box("#btn-prep-run"), "pos": "bottom-center"},
+                ], clip=part(0, 0, 1360, 840))
                 app.merge_queue.clear()
 
                 # Split by bookmarks

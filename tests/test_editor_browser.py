@@ -7327,12 +7327,12 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             send(paths[4:])
             expect(loc("#merge-prep-modal")).to_be_visible()
             expect(loc("#merge-kept-text")).to_contain_text("其中 1 個是上次")
-            expect(loc("#merge-prep-list .merge-row", has_text="a.pdf")).to_contain_text("上次保留")
-            expect(loc("#merge-prep-list .merge-row", has_text="c.pdf")).not_to_contain_text("上次保留")
+            expect(loc("#merge-prep-list .merge-card", has_text="a.pdf")).to_contain_text("上次保留")
+            expect(loc("#merge-prep-list .merge-card", has_text="c.pdf")).not_to_contain_text("上次保留")
             if os.environ.get("FOLDPDF_SHOT"):
                 page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "kept.png")
             page.click("#btn-merge-drop-kept")
-            expect(loc("#merge-prep-list .merge-row")).to_have_count(2)
+            expect(loc("#merge-prep-list .merge-card")).to_have_count(2)
             expect(loc("#merge-kept-note")).to_be_hidden()
             assert "a.pdf" not in names()
             assert not errors, errors
@@ -8723,6 +8723,146 @@ def test_lines_and_arrows_bend_at_the_node_in_their_middle(tmp_path):
                 renderer.close()
             assert gray[990:1010, 490:510].min() < 200 and gray[890:910, 490:510].min() > 240
             assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="set FOLDPDF_BROWSER_TEST=1 to run browser workflow")
+def test_files_from_explorer_are_seen_and_put_in_order_before_merging(tmp_path):
+    from PIL import Image
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    paths = []
+    for name, pages in (("a", 1), ("b", 3), ("c", 1), ("d", 2)):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(300, 400))
+        for number in range(pages):
+            canvas.drawString(60, 200, f"{name}{number + 1}")
+            canvas.showPage()
+        canvas.save()
+        paths.append(tmp_path / f"{name}.pdf")
+    Image.new("RGB", (600, 300), "red").save(tmp_path / "e.png")
+    (tmp_path / "f.docx").write_bytes(b"PK")  # Shown by its kind, since it is only converted when merging
+    paths += [tmp_path / "e.png", tmp_path / "f.docx"]
+    server.app_state.open_in_new_tab(paths[1])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 800})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            sheet, cards = loc("#merge-prep-modal"), loc("#merge-prep-list .merge-card")
+            order = lambda: "".join(name[0] for name in cards.locator(".merge-name").all_inner_texts())
+            card = lambda name: cards.filter(has_text=name + ".")
+
+            def settled(want):
+                expect(cards.locator(".merge-name")).to_have_text([re.compile("^" + letter) for letter in want])
+
+            queue = server.app_state.merge_queue.add_paths(paths, from_external=True)
+            server.app_state.emit_event("merge", {"count": queue["count"], "incoming_seq": queue["incoming_seq"]})
+            expect(sheet).to_be_visible()
+            settled("abcdef")
+            expect(loc("#merge-prep-subtitle")).to_contain_text("6 個檔案")
+            expect(cards.locator("img")).to_have_count(5)
+            page.wait_for_function("[...document.querySelectorAll('.merge-card img')].every((i) => i.naturalWidth > 0)")
+            expect(card("f")).to_contain_text("DOCX")
+            # The tabs stay in reach above it.
+            assert sheet.bounding_box()["y"] >= loc(".tabstrip").bounding_box()["height"] - 1
+
+            # By mouse: one, then several together to the end.
+            card("d").drag_to(card("a"), target_position={"x": 10, "y": 100})
+            settled("dabcef")
+            card("a").click()
+            card("c").click(modifiers=["Control"])
+            expect(loc(".merge-card.selected")).to_have_count(2)
+            card("a").drag_to(card("f"), target_position={"x": card("f").bounding_box()["width"] - 8, "y": 100})
+            settled("dbefac")
+
+            # Undone step by step, by key and by button.
+            key("Control+z")
+            settled("dabcef")
+            page.click("#btn-prep-undo")
+            settled("abcdef")
+            expect(loc("#btn-prep-undo")).to_be_disabled()
+
+            # By key: choose, move, remove.
+            card("a").click()
+            key("ArrowRight")
+            expect(card("b")).to_have_class(re.compile("selected"))
+            key("Alt+ArrowRight")
+            settled("acbdef")
+            key("Alt+ArrowLeft")
+            settled("abcdef")
+            key("Shift+ArrowRight")
+            expect(loc(".merge-card.selected")).to_have_count(2)
+            key("Delete")
+            settled("adef")
+            key("Control+z")
+            settled("abcdef")
+
+            # A closer look turns the pages of a file. The page behind does not move.
+            card("b").dblclick()
+            expect(loc("#merge-preview")).to_be_visible()
+            expect(loc("#merge-preview-page")).to_have_text("1 / 3")
+            key("ArrowRight")
+            expect(loc("#merge-preview-page")).to_have_text("2 / 3")
+            page.wait_for_function("document.getElementById('merge-preview-image').naturalWidth > 900")
+            key("Escape")
+            expect(loc("#merge-preview")).to_be_hidden()
+            expect(sheet).to_be_visible()
+            expect(loc("#input-page-jump")).to_have_value("1")
+            assert not server.app_state.session.dirty
+
+            # The menu, sorting, a list instead of thumbnails, and their size.
+            card("c").click(button="right")
+            loc("#pdf-context-menu").get_by_text("移到最前面").click()
+            settled("cabdef")
+            loc("#merge-sort").select_option("name:down")
+            settled("fedcba")
+            loc("#merge-sort").select_option("turn")
+            settled("abcdef")
+            wide = card("a").locator("img").bounding_box()["width"]
+            page.click("#btn-merge-larger")
+            assert card("a").locator("img").bounding_box()["width"] > wide + 20
+            page.click("#btn-merge-as-list")
+            card("a").drag_to(card("c"), target_position={"x": 300, "y": 50})
+            settled("bcadef")
+            page.click("#btn-merge-as-grid")
+
+            # Leaving for a tab keeps the list. Merging follows the order shown.
+            loc(".doc-tab", has_text="b.pdf").first.click()
+            expect(sheet).to_be_hidden()
+            page.click("#btn-merge-open-page")
+            expect(sheet).to_be_visible()
+            settled("bcadef")
+            card("f").hover()
+            card("f").locator(".btn-del").click()
+            settled("bcade")
+            loc("#prep-merge-filename").fill("成果")
+            key("Delete")  # In a text field it belongs to the text
+            settled("bcade")
+            page.click("#btn-prep-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            document = server.app_state.session.get_state()
+            assert document["doc_name"] == "成果.pdf" and document["page_count"] == 8
+            assert [mark["title"] for mark in document["bookmarks"]] == ["b", "c", "a", "d", "e"]
+            page.click("#btn-merge-modal-preview")
+
+            # Closing empties the list, so the next merge starts anew. A file that cannot be read says so.
+            (tmp_path / "b.png").write_bytes(b"no picture")
+            queue = server.app_state.merge_queue.add_paths([paths[0], tmp_path / "b.png"], from_external=True)
+            server.app_state.emit_event("merge", {"count": queue["count"], "incoming_seq": queue["incoming_seq"]})
+            expect(sheet).to_be_visible()
+            settled("ab")
+            expect(card("b")).to_contain_text("無法讀取")
+            page.click("#btn-prep-cancel")
+            expect(sheet).to_be_hidden()
+            assert server.app_state.merge_queue.get_state()["count"] == 0
+            assert not errors, errors
             browser.close()
     finally:
         server.stop()

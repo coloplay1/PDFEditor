@@ -417,3 +417,27 @@ def test_a_slow_opening_is_not_repeated_after_the_tab_was_closed(tmp_path, monke
     finally:
         clear_instance_info(runtime_dir=runtime_dir)
         server.stop()
+
+
+def test_what_was_taken_off_the_merge_list_can_be_undone(tmp_path):
+    from foldpdf.session import MergeQueue
+
+    canvas = rl_canvas.Canvas(str(tmp_path / "a.pdf"))
+    canvas.drawString(50, 700, "A")
+    canvas.save()
+    raw = (tmp_path / "a.pdf").read_bytes()
+    queue = MergeQueue(staging_dir=tmp_path / "queue")
+    for name in ("a.pdf", "b.pdf", "c.pdf"):
+        queue.add_uploaded_file(name, raw)
+    a, b, c = (item["id"] for item in queue.items)
+    names = lambda: [item["name"] for item in queue.items]
+    queue.reorder([c, a, b])
+    queue.remove(a, b)
+    assert names() == ["c.pdf"]
+    # The files are still there, so they come back whole.
+    assert queue.undo()["can_undo"] and names() == ["c.pdf", "a.pdf", "b.pdf"]
+    assert queue.preview(a, 1, 200)[:4] == b"\x89PNG"
+    queue.undo()
+    assert names() == ["a.pdf", "b.pdf", "c.pdf"]
+    queue.clear()
+    assert not queue.get_state()["can_undo"] and not list((tmp_path / "queue").iterdir())

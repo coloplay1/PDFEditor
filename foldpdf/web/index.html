@@ -906,6 +906,7 @@
                 <button class="btn btn-ghost" id="btn-merge-sort-time" title="依修改時間排序">時間排</button>
                 <button class="btn btn-ghost btn-danger-text" id="btn-merge-clear">清空</button>
               </div>
+              <button class="btn btn-secondary btn-block" id="btn-merge-open-page" style="margin-bottom:8px;">以縮圖檢視與排序</button>
               <div class="merge-drop-mini" id="merge-dropzone">
                 拖曳 PDF / 圖片 / Office 檔案到此加入
               </div>
@@ -2442,6 +2443,7 @@
       <div id="whats-new" data-version="1.1.6">
         <strong>本次更新項目 <span class="muted">v1.1.6</span></strong>
         <ul>
+          <li>右鍵合併時，先用縮圖確認每個檔案的內容與順序。</li>
           <li>使用手冊改為詳細版，加入功能索引、工作範例與更多圖解。</li>
           <li>直線與箭頭可以彎曲：畫好後拖曳中間的節點，點兩下恢復直線。</li>
           <li>剛畫好的線條與圖形，可直接切換實線、虛線、顏色與線寬。</li>
@@ -2767,59 +2769,71 @@
   </div>
 
   <!-- Merge Preparation & Ordering Modal (shown when files arrive from Explorer or when reordering) -->
-  <div class="modal-backdrop hidden" id="merge-prep-modal" role="dialog" aria-modal="true" aria-labelledby="merge-prep-title">
-    <div class="modal-card modal-card-merge">
-      <div class="modal-head-row">
-        <span class="modal-ok-badge" aria-hidden="true">⇄</span>
-        <div style="min-width:0; flex:1;">
-          <h3 id="merge-prep-title" style="margin:0;">確認合併檔案與順序</h3>
-          <div class="muted" id="merge-prep-subtitle">可拖曳或點擊按鈕調整順序，確認後開始合併，或取消合併。</div>
-        </div>
+  <div class="modal-backdrop merge-page hidden" id="merge-prep-modal" role="dialog" aria-modal="true" aria-labelledby="merge-prep-title">
+    <header class="merge-page-bar">
+      <div class="merge-page-title">
+        <h2 id="merge-prep-title">合併檔案</h2>
+        <span class="muted" id="merge-prep-subtitle" role="status"></span>
       </div>
-
-      <div class="prep-toolbar">
-        <button class="btn btn-secondary btn-xs" id="btn-prep-add-files">＋ 加檔案</button>
-        <button class="btn btn-ghost btn-xs" id="btn-prep-sort-name-asc" title="依檔名由小到大排序">檔名 A→Z</button>
-        <button class="btn btn-ghost btn-xs" id="btn-prep-sort-name-desc" title="依檔名由大到小排序">檔名 Z→A</button>
-        <button class="btn btn-ghost btn-xs" id="btn-prep-sort-time" title="依檔案修改時間排序">時間排序</button>
-        <button class="btn btn-ghost btn-xs" id="btn-prep-reverse" title="反轉目前合併順序">反轉順序</button>
+      <div class="merge-page-tools">
+        <button class="btn btn-secondary" id="btn-prep-add-files">＋ 新增檔案</button>
+        <button class="btn btn-ghost" id="btn-prep-add-folder">＋ 資料夾</button>
+        <button class="btn btn-ghost" id="btn-prep-remove" disabled title="移除選取的檔案（Delete）">移除</button>
+        <button class="btn btn-ghost btn-icon" id="btn-prep-undo" disabled title="復原（Ctrl+Z）" aria-label="復原"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M4 12h10a5 5 0 0 1 0 10h-2" transform="translate(0 -3)"/></svg></button>
+        <span class="bar-sep" aria-hidden="true"></span>
+        <button class="btn btn-ghost btn-icon" id="btn-merge-as-grid" aria-pressed="true" title="縮圖" aria-label="以縮圖顯示"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg></button>
+        <button class="btn btn-ghost btn-icon" id="btn-merge-as-list" aria-pressed="false" title="清單" aria-label="以清單顯示"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+        <select id="merge-sort" aria-label="排序" title="排序">
+          <option value="" selected>排序…</option>
+          <option value="name:up">檔名 A→Z</option>
+          <option value="name:down">檔名 Z→A</option>
+          <option value="mtime:up">時間 舊→新</option>
+          <option value="mtime:down">時間 新→舊</option>
+          <option value="turn">反轉目前順序</option>
+        </select>
       </div>
-
-      <div class="merge-kept-note hidden" id="merge-kept-note" role="status">
-        <span id="merge-kept-text"></span>
-        <button class="btn btn-secondary btn-xs" id="btn-merge-drop-kept">移除上次保留的檔案</button>
+      <div class="merge-page-actions">
+        <button class="btn btn-primary" id="btn-prep-run">合併</button>
+        <button class="btn btn-secondary" id="btn-prep-cancel" title="關閉並清空清單">關閉</button>
       </div>
-
-      <div class="merge-prep-list" id="merge-prep-list">
-        <div class="empty-hint">合併清單目前為空</div>
-      </div>
-
-      <div class="prep-settings-grid">
-        <div class="form-field" style="margin-bottom:0;">
-          <label for="prep-merge-filename">合併後文件名稱</label>
-          <input type="text" id="prep-merge-filename" value="" placeholder="留空自動以首檔名＋合併時間命名" />
-        </div>
-        <div class="form-field" style="margin-bottom:0;">
-          <label for="prep-merge-image-mode">圖片轉頁方式</label>
-          <select id="prep-merge-image-mode">
-            <option value="a4" selected>統一 A4 頁面留白置中</option>
-            <option value="fit">依原圖尺寸建立頁面</option>
-          </select>
-        </div>
-      </div>
-      <label class="check-row" style="margin-top:8px; margin-bottom:14px;">
-        <input type="checkbox" id="prep-merge-bookmarks" checked /> 自動以檔名建立書籤
-      </label>
-
-      <div class="modal-actions modal-actions-split">
-        <button class="btn btn-secondary btn-danger-text" id="btn-prep-cancel">取消合併</button>
-        <div class="btn-row">
-          <button class="btn btn-ghost" id="btn-prep-later" title="先不合併。下次右鍵合併的檔案會加在這份清單後面。">先保留清單</button>
-          <button class="btn btn-primary" id="btn-prep-run">確認合併並預覽</button>
-        </div>
-      </div>
+    </header>
+    <div class="merge-kept-note hidden" id="merge-kept-note" role="status">
+      <span id="merge-kept-text"></span>
+      <button class="btn btn-secondary btn-xs" id="btn-merge-drop-kept">移除上次保留的檔案</button>
     </div>
+    <div class="merge-page-body">
+      <div class="merge-prep-list" id="merge-prep-list" role="listbox" aria-multiselectable="true" aria-label="要合併的檔案"></div>
+      <div class="merge-page-empty hidden" id="merge-page-empty">把 PDF、圖片或 Office 檔案拖到這裡，或按「＋ 新增檔案」。</div>
+    </div>
+    <footer class="merge-page-foot">
+      <label for="prep-merge-filename">檔名</label>
+      <input type="text" id="prep-merge-filename" value="" placeholder="留空自動以首檔名＋合併時間命名" />
+      <label for="prep-merge-image-mode">圖片</label>
+      <select id="prep-merge-image-mode">
+        <option value="a4" selected>放進 A4 頁面置中</option>
+        <option value="fit">依原圖尺寸</option>
+      </select>
+      <label class="check-row"><input type="checkbox" id="prep-merge-bookmarks" checked /> 用檔名建立書籤</label>
+      <label class="check-row" title="遇到打不開的檔案時跳過，繼續合併其他檔案"><input type="checkbox" id="prep-merge-skip" /> 略過異常檔案</label>
+      <button class="btn btn-ghost btn-xs" id="btn-prep-later" title="先不合併。下次右鍵合併的檔案會加在這份清單後面。">先保留清單</button>
+      <span class="muted" id="merge-page-hint"></span>
+      <span class="merge-size-row" id="merge-size-row">
+        <button class="btn btn-ghost btn-icon" id="btn-merge-smaller" title="縮小縮圖" aria-label="縮小縮圖">−</button>
+        <input type="range" id="merge-size" min="110" max="320" step="10" value="170" aria-label="縮圖大小" />
+        <button class="btn btn-ghost btn-icon" id="btn-merge-larger" title="放大縮圖" aria-label="放大縮圖">＋</button>
+      </span>
+    </footer>
   </div>
+  <dialog id="merge-preview" aria-labelledby="merge-preview-title">
+    <header>
+      <strong id="merge-preview-title"></strong>
+      <button class="btn btn-ghost btn-icon" id="merge-preview-prev" title="上一頁" aria-label="上一頁">‹</button>
+      <span id="merge-preview-page" role="status"></span>
+      <button class="btn btn-ghost btn-icon" id="merge-preview-next" title="下一頁" aria-label="下一頁">›</button>
+      <button class="btn btn-ghost btn-icon" id="merge-preview-close" title="關閉（Esc）" aria-label="關閉預覽">✕</button>
+    </header>
+    <div id="merge-preview-view" tabindex="0"><img id="merge-preview-image" alt="檔案內容" /></div>
+  </dialog>
 
   <!-- Merge Complete Confirmation Modal -->
   <div class="modal-backdrop hidden" id="merge-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="merge-confirm-title">
@@ -2891,6 +2905,7 @@
   <script src="/reader.js"></script>
   <script src="/scan_fix.js"></script>
   <script src="/split_tool.js"></script>
+  <script src="/merge_page.js"></script>
   <script src="/batch_preview.js"></script>
   <script src="/batch_center.js"></script>
   <script src="/app.js"></script>

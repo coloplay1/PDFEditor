@@ -49,7 +49,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.3) 已由 [PR #45](https://github.com/coloplay1/PDFEditor/pull/45) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51371698725)與回下載驗證。使用者回報掃描檔修正後按「截圖」會重新處理整份文件。
 - [v1.1.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.4) 已由 [PR #46](https://github.com/coloplay1/PDFEditor/pull/46) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51483499347)與回下載驗證。
 - [v1.1.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.5) 已由 [PR #47](https://github.com/coloplay1/PDFEditor/pull/47) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51500548497)與回下載驗證。依檔案大小拆分僅為建議，尚未核定。
-- 本輪準備 **[v1.1.6](releases/RELEASE-1.1.6.md)**：使用者要求製作詳細版使用手冊。手冊 PDF 已提供使用者檢視，尚未同意發布。合併到 `main` 會同時更新線上手冊與發布新版。
+- 本輪準備 **[v1.1.6](releases/RELEASE-1.1.6.md)**：使用者要求製作詳細版使用手冊、穩定測試，並陸續提出取代列高度、線條樣式切換、箭頭彎曲、說明選單與右鍵合併畫面。Windows 測試版待使用者試用，尚未同意發布。合併到 `main` 會同時更新線上手冊與發布新版。
 
 ## 接下來怎麼做
 
@@ -78,15 +78,16 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **內容**：`docs/manual.src.html` 重寫為功能索引加 13 章，每一節是 `<section class="topic" id>`，章節內的連結與編號互相對應。內容逐項對照介面文字與程式，不照舊手冊沿用。
 - **更正的舊說明**：沒有橢圓章；簽名板不能匯入圖檔；裁切只能輸入公釐，不能拖曳邊界；常用章按鈕是「儲存設定」（`F1` 說明一併修正）。塗黑過的頁面會變成圖片，裁切只改 CropBox，都已寫進手冊。
 - **建置**：`build_manual.py` 從頁面讀取章節，不再寫死書籤。PDF 會產生兩次，第一次取得頁碼，第二次填入目錄。
-- **畫面**：`capture_details()` 新增第 12 到 25 張，`_shoot(..., clip=...)` 可只截取一部分。
+- **畫面**：`capture_details()` 新增第 12 到 26 張，`_shoot(..., clip=...)` 可只截取一部分。
 - **塗黑標記**：`renderOverlay` 只在標記夠寬時顯示「待永久塗黑」，其他情況放在提示文字。
 - **彎曲**：`item.bend` 是曲線中點在頁面上的位置，`linePoints()` 由兩端與 `bend` 算出 33 個點（箭頭再加箭頭尖端），PDF 端仍是一般 `ink` 折線，不需改動。`isArrow`／`isLine`／`lineEnds` 為判斷入口，移動、貼上與改線寬都要一併處理 `bend`。工具還在手上時只提供節點，不提供端點，避免擋住下一條線的起點。
+- **合併畫面**：`merge_page.js` 與 `#merge-prep-modal`（改為分頁列以下的整頁畫面，id 沿用）。縮圖由 `/api/merge/preview` 提供，Office 檔只顯示格式。卡片依檔案 id 重複使用，排序時不重新載入。`MergeQueue._past` 供復原，`_release_uploads()` 會保留還能復原的檔案。快捷鍵在 capture 階段處理，不會傳到後面的文件。「關閉」會清空清單，點分頁離開則保留。
 - **剛畫好的物件**：`restyleObject()` 改用 `framedObject()`，工具在手上也會套用設定。
 - **搜尋取代列**：`#find-bar` 為容器查詢的容器，內容放在 `.find-grid`，寬度 880 px 以上排成一列。
 - **說明選單**：`bindHelpMenu()` 與 `.help-dialog` 視窗。`F1` 改為直接開啟手冊，`Shift+F1` 為快捷鍵。選「檢查更新…」即視為手動檢查，會直接連線。`#whats-new` 為本次更新項目，發版時要一起更新，`data-version` 有測試把關。
 - **穩定測試找到並修正**：`transfer_rotation_to_content()` 只能用於屬於 writer 的頁面，旋轉頁統一尺寸必定失敗；pypdf 直接讀 AES 檔需要 `cryptography`，改先經 pikepdf；檔尾缺損時 qpdf 不會補上 `/Size`，改在 `_open_pikepdf()` 補值，開檔與批次以 `is_writable_pdf()` 判斷是否修復；塗黑以 `MAX_REDACT_PIXELS` 限制像素；`scan_ops.TINY` 略過極小圖片；分頁關閉時的讀取改回應 409。
 - **穩定測試方式**：API 長時間循環 400 輪、重複開檔存檔 360 次（記憶體穩定在 167 MB）、600 頁文件、120 份合併與批次、23 種特殊檔案乘以 28 項工具、12 個執行緒同時存取、強制結束後復原，以及隨機操作介面。都在 Linux 上以合成檔案執行，Windows 實機仍待使用者確認。
-- **驗證**：新增 `test_lines_and_arrows_bend_at_the_node_in_their_middle`、`test_what_was_just_drawn_follows_the_settings_of_its_tool`、`test_rotated_and_cropped_pages_can_be_resized`、`test_batch_takes_restricted_and_damaged_files` 等，以及 `tests/test_manual.py`。
+- **驗證**：新增 `test_lines_and_arrows_bend_at_the_node_in_their_middle`、`test_what_was_just_drawn_follows_the_settings_of_its_tool`、`test_rotated_and_cropped_pages_can_be_resized`、`test_batch_takes_restricted_and_damaged_files` 等，`test_files_from_explorer_are_seen_and_put_in_order_before_merging`、`test_what_was_taken_off_the_merge_list_can_be_undone`，以及 `tests/test_manual.py`。完整測試 312 項通過。
 
 ## v1.1.5 拆分與抽取
 

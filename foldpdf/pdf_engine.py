@@ -416,6 +416,34 @@ def render_page_png(
     return buf.getvalue()
 
 
+def render_page_fitted(path: Path, index: int, width: int) -> bytes:
+    """One page as PNG, about as wide as asked for, whatever its size on paper."""
+    size = _page_size(path, index)
+    return render_page_png(path, index, scale=width / max(1.0, size[0]))
+
+
+def _page_size(path: Path, index: int) -> tuple[float, float]:
+    try:
+        with _PDFIUM_LOCK, open(path, "rb") as fh, pdfium.PdfDocument(fh) as doc:
+            if not 0 <= index < len(doc):
+                raise PDFEngineError("預覽頁碼超出範圍。")
+            return doc.get_page_size(index)
+    except pdfium.PdfiumError:
+        return 595.0, 842.0  # Damaged. Drawing the page repairs it first.
+
+
+def image_preview_png(path: Path, width: int) -> bytes:
+    with Image.open(path) as image:
+        image.draft("RGB", (width * 2, width * 3))  # A photo need not be decoded at full size
+        picture = ImageOps.exif_transpose(image)
+        if picture.mode not in ("RGB", "RGBA", "L"):
+            picture = picture.convert("RGB")
+        picture.thumbnail((width, width * 3))
+        buf = io.BytesIO()
+        picture.save(buf, format="PNG")
+        return buf.getvalue()
+
+
 def render_batch_preview(source, index: int, *, thumbnail: bool = False) -> tuple[bytes, float, float]:
     """Render one visible page without loading the entire document into Python."""
     def _render_once(src_obj) -> tuple[Image.Image, float, float]:
