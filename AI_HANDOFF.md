@@ -47,7 +47,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.1](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.1) 已由 [PR #43](https://github.com/coloplay1/PDFEditor/pull/43) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51295817327)與回下載驗證。使用者回報的「關閉的分頁又出現」是否為同一原因，尚未確認。
 - [v1.1.2](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.2) 已由 [PR #44](https://github.com/coloplay1/PDFEditor/pull/44) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51352517473)與回下載驗證。使用者回報貼上的截圖會變大。
 - [v1.1.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.3) 已由 [PR #45](https://github.com/coloplay1/PDFEditor/pull/45) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51371698725)與回下載驗證。使用者回報掃描檔修正後按「截圖」會重新處理整份文件。
-- 本輪準備 **[v1.1.4](releases/RELEASE-1.1.4.md)**：截圖與左側繪圖工具直接用在掃描檔修正的預覽上，等待使用者測試。
+- 本輪準備 **[v1.1.4](releases/RELEASE-1.1.4.md)**：截圖與左側繪圖工具直接用在掃描檔修正的預覽上、橡皮擦加大並可移除圖片（均為使用者提出），等待使用者測試。
 
 ## 接下來怎麼做
 
@@ -77,7 +77,8 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **修正**：截圖不再套用修正，改由 `scanFix.shown()` 送出畫面上預覽的選項，伺服器以 `scan_page()` 只處理該頁並沿用預覽的暫存結果，再套用未儲存的編輯與裁切。關閉預覽時截取原本的頁面。
 - **繪圖工具**：`modeStarting` 只在改字、區域遮蓋、塗黑，或 `scanFix.canWait()` 為否時（範圍不是整份文件，或預覽已關閉）才先修正。其餘工具與貼上（`settleForDrawing`）直接放在預覽上。
 - **順序**：`scan_fix` 不再先把未儲存的編輯寫入 PDF（`Editor.changesText()` 為真時除外），所以修正後的頁面在下、畫好的內容在上，與畫面一致，且仍可調整。`commitAnnotations()` 會先 `settle()`，避免編輯寫進未修正的頁面。
-- **驗證**：新增 `test_a_capture_takes_the_scan_preview_and_leaves_the_document_alone`（含分割右側）、`test_drawing_on_a_scan_preview_corrects_the_document_only_when_saving`、`test_scan_correction_goes_under_drawings_and_comes_first_where_it_must`，並依新行為更新分割測試。完整測試 285 項。
+- **橡皮擦**：`bindEraser()` 以半徑 14 px 的圓判定（`erasedAt()`，與 `styles.css` 的游標圓圈一致），拖曳一次算一個復原步驟。圖片、印章與簽名由 `pictureAt()` 處理，只在點擊且該處沒有筆畫時移除。
+- **驗證**：新增 `test_a_capture_takes_the_scan_preview_and_leaves_the_document_alone`（含分割右側）、`test_drawing_on_a_scan_preview_corrects_the_document_only_when_saving`、`test_scan_correction_goes_under_drawings_and_comes_first_where_it_must`，`test_eraser_takes_what_its_circle_touches`，並依新行為更新分割測試。完整測試 286 項。
 
 ## v1.1.3 截圖
 

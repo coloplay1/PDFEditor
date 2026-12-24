@@ -8212,3 +8212,112 @@ def test_part_of_a_page_is_captured_as_picture_and_as_text(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_eraser_takes_what_its_circle_touches(tmp_path):
+    """A thin line had to be hit exactly."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    canvas = Canvas(str(tmp_path / "page.pdf"), pagesize=(500, 700))
+    canvas.showPage()
+    canvas.save()
+    server.app_state.open_in_new_tab(tmp_path / "page.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            context = browser.new_context(viewport={"width": 1300, "height": 1000})
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            layer = loc(".page-overlay-layer").first
+            tool = lambda name: (loc(f'#edit-rail [data-canvas-tool="{name}"]').click(), page.wait_for_timeout(250))
+            count = lambda: page.evaluate("FoldPDFEditor.annotationPayload().length")
+
+            def drag(start, end, steps=3):
+                box = layer.bounding_box()
+                page.mouse.move(box["x"] + start[0], box["y"] + start[1])
+                page.mouse.down()
+                page.mouse.move(box["x"] + end[0], box["y"] + end[1], steps=steps)
+                page.mouse.up()
+
+            def click(x, y):
+                box = layer.bounding_box()
+                page.mouse.move(box["x"] + x, box["y"] + y)
+                page.mouse.click(box["x"] + x, box["y"] + y)
+
+            tool("line")
+            for y in (100, 150, 200):
+                drag((100, y), (400, y))
+            tool("rect")
+            drag((100, 300), (400, 460))
+            tool("ellipse")
+            drag((500, 300), (700, 460))
+            tool("eraser")
+            assert count() == 5
+            assert "r='14'" in layer.evaluate("el => decodeURIComponent(getComputedStyle(el).cursor)")
+
+            # Near is enough, and shows what would go. Further away nothing happens.
+            box = layer.bounding_box()
+            page.mouse.move(box["x"] + 250, box["y"] + 111)
+            expect(loc(".to-erase")).to_have_count(1)
+            click(250, 125)
+            click(250, 380)
+            click(600, 380)
+            assert count() == 5
+            expect(loc(".to-erase")).to_have_count(0)
+            click(250, 111)
+            assert count() == 4
+            key("Control+z")
+            assert count() == 5
+
+            # A quick sweep takes all it passes, and is one step to undo.
+            drag((250, 80), (250, 230), steps=1)
+            assert count() == 2
+            key("Control+z")
+            assert count() == 5
+            click(250, 311)
+            click(510, 380)
+            assert count() == 3
+
+            # A pasted picture goes with a click, but not when a line on it is erased or the eraser is swept across.
+            page.evaluate("""async () => {
+                const c = Object.assign(document.createElement("canvas"), { width: 300, height: 200 });
+                c.getContext("2d").fillRect(0, 0, 300, 200);
+                const blob = await new Promise(done => c.toBlob(done, "image/png"));
+                await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]); }""")
+            key("Control+v")
+            image = loc(".overlay-draft-item.kind-image")
+            expect(image).to_have_count(1)
+            key("Escape")
+            box, put = layer.bounding_box(), image.bounding_box()
+            x, y = put["x"] - box["x"], put["y"] - box["y"]
+            tool("line")
+            drag((x + 50, y + 60), (x + 250, y + 60))
+            tool("eraser")
+            assert count() == 5
+            drag((x + 60, y + 120), (x + 240, y + 120))
+            assert count() == 5
+            click(x + 150, y + 68)
+            assert count() == 4
+            expect(image).to_have_count(1)
+            box = layer.bounding_box()
+            page.mouse.move(box["x"] + x + 150, box["y"] + y + 120)
+            expect(loc(".overlay-draft-item.to-erase")).to_have_count(1)
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "eraser.png")
+            click(x + 150, y + 120)
+            expect(image).to_have_count(0)
+            assert count() == 3
+            key("Control+z")
+            expect(image).to_have_count(1)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
