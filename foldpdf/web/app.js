@@ -2340,6 +2340,15 @@
     titleInput?.focus();
   }
 
+  // From the split tool: the list in the sidebar, ready for a first bookmark when there is none.
+  async function showBookmarks() {
+    if (documentHidden()) await switchDocTab(state.activeTabId);
+    if (IS_SPLIT_PANE) window.parent.__foldpdfSplitHost?.openPagePanel?.();
+    else if (!state.leftOpen) setLeftOpen(true);
+    switchLeftTab("bookmarks");
+    if (!state.doc.bookmarks?.length) openBookmarkAddPanel(true);
+  }
+
   async function addCurrentPageBookmark() {
     if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。");
     const input = $("bm-new-title");
@@ -5075,6 +5084,7 @@
     window.__foldpdfSyncSplitDrafts = pullSplitDraftToParent;
     window.__foldpdfSplitHost = {
       toolInUse,
+      openPagePanel: () => { if (!state.leftOpen) setLeftOpen(true); },
       scanChoices,
       scanStart,
       toolsAreMoving: () => movingTools,
@@ -8110,7 +8120,7 @@
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
   const splitTool = window.createSplitTool({ state, BOOT, apiPost, toast, setLoading, formatBytes, triggerDownload, saveExportById,
-    saveExtractedPages, showFeedback: (text) => Anim?.showFeedback("split", text) });
+    saveExtractedPages, showBookmarks, showFeedback: (text) => Anim?.showFeedback("split", text) });
   const batchCenter = window.createBatchCenter
     ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer, scanStart })
     : null;

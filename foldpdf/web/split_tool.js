@@ -1,27 +1,58 @@
 /* Split & extract. The panel says which files a split makes before anything is written. */
-window.createSplitTool = function ({ state, BOOT, apiPost, toast, setLoading, formatBytes, triggerDownload, saveExportById, saveExtractedPages, showFeedback }) {
+window.createSplitTool = function ({ state, BOOT, apiPost, toast, setLoading, formatBytes, triggerDownload, saveExportById, saveExtractedPages, showBookmarks, showFeedback }) {
   const $ = (id) => document.getElementById(id);
   const shown = 100;  // Names listed in the panel
-  let timer = 0, serial = 0;
+  let timer = 0, serial = 0, resultFor = "";
 
   function options() {
     const mode = $("split-mode").value;
     return {
       mode,
       every_n: Number($("split-every-n").value) || 0,
-      ranges: mode === "every" ? $("split-n-ranges").value : mode === "ranges" ? $("split-own-ranges").value : "",
+      ranges: mode === "every" ? $("split-ranges").value : mode === "ranges" ? $("split-own-ranges").value : "",
       every_level: $("split-level").value === "all",
       naming: $("split-naming").value,
     };
   }
 
   function syncForm() {
-    const { mode } = options(), marks = state.doc.bookmarks || [];
-    for (const name of ["every", "bookmarks", "ranges"]) $(`split-by-${name}`).classList.toggle("hidden", mode !== name);
+    const { mode } = options(), marks = state.doc.bookmarks || [], task = $("split-task").value;
+    // Only what belongs to the choice above is on the panel.
+    const wanted = task === "split" ? ["split", mode] : ["extract"];
+    for (const part of document.querySelectorAll("#drawer-split [data-split-for]")) {
+      part.classList.toggle("hidden", !part.dataset.splitFor.split(" ").some((name) => wanted.includes(name)));
+    }
+    $("split-marks-info").textContent = marks.length ? `有 ${marks.length} 個書籤`
+      : "這份文件還沒有書籤。請在每一份的第一頁加上書籤並取名，這裡就會照著拆。";
+    $("btn-split-marks").textContent = marks.length ? "查看或新增書籤" : "到左側新增書籤";
+    $("btn-split-marks").disabled = !state.doc.has_document;
+    syncPages(task === "extract");
     $("split-level-field").classList.toggle("hidden", new Set(marks.map((mark) => mark.level)).size < 2);
     $("split-naming").querySelector('[value="title"]').closest("label").classList.toggle("hidden", mode !== "bookmarks");
     if (mode !== "bookmarks" && $("split-naming").value === "title") $("split-naming").value = "pages";
     $("split-folder-field").classList.toggle("hidden", !$("split-new-folder").checked);
+  }
+
+  // The pages of "1-3, 5", or null when it cannot be read or a page does not exist.
+  function pagesOf(text, count) {
+    const pages = new Set();
+    for (const piece of text.split(/[,，;\s]+/).filter(Boolean)) {
+      const [, from, to = from] = piece.match(/^(\d+)(?:-(\d+))?$/) || [];
+      if (!from || [from, to].some((n) => Number(n) < 1 || Number(n) > count)) return null;
+      for (let n = Math.min(from, to); n <= Math.max(from, to); n++) pages.add(n);
+    }
+    return pages;
+  }
+
+  function syncPages(extracting) {
+    const count = state.doc.pages.length, pages = pagesOf($("split-ranges").value, count);
+    const all = count > 0 && pages?.size === count;
+    $("btn-split-all").textContent = all ? "取消全選" : "全選";
+    $("btn-split-all").disabled = !count;
+    $("split-pages-hint").textContent = !count ? "" : !pages ? `請檢查頁碼，這份文件是第 1 到 ${count} 頁。`
+      : all ? `已全選，共 ${count} 頁。` : pages.size ? `已選 ${pages.size} 頁，共 ${count} 頁。`
+        : extracting ? `尚未選擇頁面，共 ${count} 頁。` : `沒有填寫時，會拆分全部 ${count} 頁。`;
+    for (const id of ["btn-run-extract", "btn-save-extract"]) $(id).disabled = !pages?.size;
   }
 
   const buttons = (ready) => { for (const id of ["btn-run-split-files", "btn-run-split-n"]) $(id).disabled = !ready; };
@@ -33,7 +64,7 @@ window.createSplitTool = function ({ state, BOOT, apiPost, toast, setLoading, fo
       const row = document.createElement("li"), pages = document.createElement("span");
       row.textContent = file.name;
       row.title = `${file.name}（第 ${file.range} 頁）`;
-      pages.textContent = `${file.pages} 頁`;
+      pages.textContent = $("split-naming").value === "pages" ? `${file.pages} 頁` : `第 ${file.range.replaceAll("+", ", ")} 頁`;
       row.append(pages);
       return row;
     }));
@@ -45,11 +76,17 @@ window.createSplitTool = function ({ state, BOOT, apiPost, toast, setLoading, fo
   function sync() {
     if (state.activeDrawer !== "split") return;
     syncForm();
+    // What was done with another document or other options is not the result of what is chosen now.
+    if (resultFor !== resultKey()) $("split-result-box").classList.add("hidden");
     clearTimeout(timer);
     const request = ++serial;
     if (!state.doc.has_document) {
       buttons(false);
       return say("開啟 PDF 後，這裡會列出拆分的結果。");
+    }
+    if (options().mode === "bookmarks" && !state.doc.bookmarks?.length) {
+      buttons(false);
+      return say("加上書籤後，這裡會列出拆分的結果。");
     }
     timer = setTimeout(async () => {
       const wanted = options();
@@ -73,7 +110,10 @@ window.createSplitTool = function ({ state, BOOT, apiPost, toast, setLoading, fo
     }, 200);
   }
 
+  const resultKey = () => JSON.stringify([state.activeTabId, state.doc.doc_name, $("split-task").value, options()]);
+
   function showResult(text, action) {
+    resultFor = resultKey();
     const box = $("split-result-box"), line = document.createElement("div");
     line.textContent = text;
     box.replaceChildren(line, ...(action ? [action] : []));
@@ -120,26 +160,20 @@ window.createSplitTool = function ({ state, BOOT, apiPost, toast, setLoading, fo
       button("btn-save-split-zip", `另存 ${res.filename}`, "btn-primary", () => saveExportById(res.download_id, res.download_url, res.filename)));
   }));
 
-  $("btn-save-extract").addEventListener("click", () => {
-    const pages = $("split-ranges").value.trim();
-    if (pages) return saveExtractedPages(pages);
-    toast("請輸入要抽取的頁碼。", "error");
-    $("split-ranges").focus();
-  });
-
-  document.querySelectorAll("[data-all-pages]").forEach((all) => all.addEventListener("click", () => {
-    const count = state.doc.pages.length;
-    if (!count) return toast("請先開啟 PDF。");
-    $(all.dataset.allPages).value = count > 1 ? `1-${count}` : "1";
+  $("btn-save-extract").addEventListener("click", () => saveExtractedPages($("split-ranges").value.trim()));
+  $("btn-split-marks").addEventListener("click", showBookmarks);
+  $("btn-split-all").addEventListener("click", () => {
+    const count = state.doc.pages.length, all = pagesOf($("split-ranges").value, count)?.size === count;
+    $("split-ranges").value = all ? "" : count > 1 ? `1-${count}` : "1";
     sync();
-  }));
+  });
 
   $("split-mode").addEventListener("change", () => {
     // The names of the sections are why one splits by them.
     $("split-naming").value = $("split-mode").value === "bookmarks" ? "title" : "pages";
   });
-  $("split-parts-card").addEventListener("input", sync);
-  $("split-parts-card").addEventListener("change", sync);
+  $("drawer-split").addEventListener("input", sync);
+  $("drawer-split").addEventListener("change", sync);
   // A browser saves downloads where it always does.
   $("split-folder-options").classList.toggle("hidden", !BOOT.hasNativeDialogs);
 

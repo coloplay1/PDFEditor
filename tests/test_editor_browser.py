@@ -8349,15 +8349,16 @@ def test_split_and_extract_save_without_a_zip(tmp_path):
             page.click('#tools-hub-grid [data-open-drawer="split"]')
 
             # Without the dialogs of Windows: one download for each file.
-            page.click("#btn-save-extract")
-            expect(loc(".toast", has_text="請輸入要抽取的頁碼")).to_be_visible()
+            loc("#split-task").get_by_text("抽取成一份").click()
+            expect(loc("#btn-save-extract")).to_be_disabled()
             loc("#split-ranges").fill("1, 3")
             with page.expect_download() as extracted:
                 page.click("#btn-save-extract")
             assert extracted.value.suggested_filename == "report_抽取頁面.pdf"
             assert len(pikepdf.open(extracted.value.path()).pages) == 2
             expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(1)
-            loc('[data-all-pages="split-ranges"]').click()
+            loc("#split-task").get_by_text("拆成多份").click()
+            loc("#btn-split-all").click()
             expect(loc("#split-ranges")).to_have_value("1-3")
             expect(loc("#split-folder-options")).to_be_hidden()
             saved.clear()
@@ -8380,9 +8381,7 @@ def test_split_and_extract_save_without_a_zip(tmp_path):
             with page.expect_response("**/api/batch/open_output_dir") as opened:
                 page.click("#btn-open-split-folder")
             assert opened.value.ok
-            loc('[data-all-pages="split-n-ranges"]').click()
-            expect(loc("#split-n-ranges")).to_have_value("1-3")
-            loc("#split-n-ranges").fill("2-3")
+            loc("#split-ranges").fill("2-3")
             loc("#split-folder-name").fill("給客戶")
             page.click("#btn-run-split-files")
             expect(loc("#split-result-box")).to_contain_text("給客戶")
