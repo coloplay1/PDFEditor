@@ -1660,7 +1660,7 @@ def test_literal_replace_across_pages_and_undo(tmp_path):
             loc("#replace-one").click()
             drafts = loc(".source-edit")
             expect(drafts).to_have_text("聯絡使用者和帳號")
-            expect(loc("#find-count")).to_have_text("1 / 2")
+            expect(loc("#find-count")).to_have_text("已取代，還有 2 筆")
             value.fill("帳戶")
             loc("#replace-all").click()
             expect(loc("#app-confirm-dialog")).to_be_visible()
@@ -6878,7 +6878,7 @@ def test_replace_marks_cover_the_whole_word(tmp_path):
             loc = page.locator
 
             def marks():
-                return sorted([round(b["y"]), b["x"], b["width"]] for b in (m.bounding_box() for m in loc(".find-hit").all()))
+                return sorted([round(b["y"]), b["x"], b["width"]] for b in (m.bounding_box() for m in loc(".find-hit:not(.replace-done)").all()))
 
             expect(loc("#splash-overlay")).to_be_hidden()
             page.keyboard.press("Control+f")
@@ -6907,7 +6907,8 @@ def test_replace_marks_cover_the_whole_word(tmp_path):
             # After one replacement the other mark on that line follows the new text, also when it is squeezed.
             for value in ("I", "A MUCH LONGER REPLACEMENT TEXT THAN BEFORE"):
                 loc("#replace-value").fill(value)
-                page.click("#find-next")
+                if value == "I":
+                    page.click("#find-next")  # Undoing stays at this match.
                 page.click("#replace-one")
                 expect(loc(".source-edit")).to_have_text(f"ill {value} will ORANGE MMM")
                 page.wait_for_timeout(500)
@@ -8827,6 +8828,16 @@ def test_files_from_explorer_are_seen_and_put_in_order_before_merging(tmp_path):
             loc("#merge-sort").select_option("turn")
             settled("abcdef")
             wide = card("a").locator("img").bounding_box()["width"]
+            # The size of the pictures is set at the top, and nothing there is cut off in a small window.
+            box = lambda selector: loc(selector).bounding_box()
+            window = page.viewport_size
+            for width in (1300, 1000, 860):
+                page.set_viewport_size({"width": width, "height": window["height"]})
+                bar, size, title = box(".merge-page-bar"), box("#merge-size"), box("#merge-prep-title")
+                assert bar["y"] < size["y"] < bar["y"] + bar["height"] and size["width"] >= 60
+                if size["y"] < title["y"] + title["height"]:
+                    assert title["x"] + title["width"] <= box("#btn-prep-add-files")["x"]
+            page.set_viewport_size(window)
             page.click("#btn-merge-larger")
             assert card("a").locator("img").bounding_box()["width"] > wide + 20
             page.click("#btn-merge-as-list")
@@ -8947,6 +8958,138 @@ def test_several_files_dropped_on_home_get_a_tab_each(tmp_path, native):
             drop(paths[:2], "#reader-scroll")
             expect(loc("#drawer-merge .merge-row")).to_have_count(2)
             expect(loc("#merge-prep-modal")).to_be_hidden()
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_dragging_a_tool_never_changes_the_favorites(tmp_path):
+    """A favorite that was pulled below the others lost its star."""
+    from playwright.sync_api import expect, sync_playwright
+
+    c = Canvas(str(tmp_path / "a.pdf"))
+    c.drawString(60, 700, "a")
+    c.save()
+    server = FoldPDFServer()
+    prefs = server.app_state.workspace
+    stars = ["ocr", "split", "compress"]
+    prefs.preferences({"favorites": stars})
+    server.app_state.open_in_new_tab(tmp_path / "a.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 1000})
+            page.set_default_timeout(8000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            tool = lambda key: loc(f'#tool-rail-list .rail-item[data-open-drawer="{key}"]')
+            keys = lambda: loc("#tool-rail-list .rail-item").evaluate_all(
+                "els => els.map(e => e.dataset.openDrawer || e.dataset.action)")
+            favorites = lambda: loc("#tool-rail-list .rail-item.favorite").evaluate_all("els => els.map(e => e.dataset.openDrawer)")
+
+            def drag(key, y):
+                box = tool(key).bounding_box()
+                page.mouse.move(box["x"] + 20, box["y"] + box["height"] / 2)
+                page.mouse.down()
+                expect(tool(key)).to_have_class(re.compile("rail-dragging"))
+                page.mouse.move(box["x"] + 20, y, steps=5)
+                page.mouse.up()
+                expect(tool(key)).not_to_have_class(re.compile("rail-dragging"))
+
+            first = favorites()
+            assert sorted(first) == sorted(stars) and keys()[:3] == first
+            others = keys()[3:]
+
+            # Far below the favorites it becomes the last of them.
+            drag(first[0], 800)
+            assert keys()[:3] == favorites() == [first[1], first[2], first[0]]
+            # Among them it goes where it is put.
+            drag(first[0], tool(first[1]).bounding_box()["y"] + 3)
+            assert keys()[:3] == favorites() == first
+
+            # One of the others stops below the favorites.
+            drag(others[2], tool(first[0]).bounding_box()["y"] + 3)
+            assert favorites() == first
+            assert keys()[3:] == [others[2], others[0], others[1], *others[3:]]
+
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            assert favorites() == first and keys()[3] == others[2]
+            assert sorted(prefs.prefs["favorites"]) == sorted(stars)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_tools_can_be_dragged_past_the_edge_of_their_window(tmp_path):
+    """The list did not scroll while a tool was dragged, so those below could not be reached."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    server.app_state.workspace.preferences({"favorites": ["split"]})
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1200, "height": 640})
+            page.set_default_timeout(8000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click("#btn-open-settings")
+            page.click("#customize-tools")
+            box = loc("#custom-tools-list")
+            keys = lambda: box.locator(".work-row").evaluate_all("els => els.map(e => e.dataset.key)")
+            grip = lambda key: box.locator(f'.work-row[data-key="{key}"] .tool-grip')
+            expect(box.get_by_text("↑")).to_have_count(0)
+            before = keys()
+            assert before[0] == "split"  # Favorites come first, as in the tool list.
+            assert box.evaluate("e => e.scrollHeight - e.clientHeight") > 200
+
+            def hold(key, y):
+                spot = grip(key).bounding_box()
+                page.mouse.move(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2)
+                page.mouse.down()
+                page.mouse.move(spot["x"] + spot["width"] / 2, y, steps=6)
+
+            frame = box.bounding_box()
+            moved = before[1]
+            hold(moved, frame["y"] + frame["height"] - 5)
+            page.wait_for_function("() => { const e = document.getElementById('custom-tools-list'); return e.scrollTop + e.clientHeight >= e.scrollHeight - 1; }")
+            page.mouse.up()
+            assert keys() == ["split", *before[2:], moved]
+            expect(grip(moved)).to_be_in_viewport()
+            assert box.locator(f'.work-row[data-key="{moved}"] input').is_checked()
+
+            # And all the way up again, where it stops below the favorites.
+            hold(moved, frame["y"] - 60)
+            page.wait_for_function("() => document.getElementById('custom-tools-list').scrollTop === 0")
+            page.mouse.up()
+            assert keys() == before
+
+            # Esc puts it back and leaves the window open. The keys work too.
+            hold(moved, frame["y"] + frame["height"] / 2)
+            page.keyboard.press("Escape")
+            page.mouse.up()
+            expect(loc("#tools-dialog")).to_be_visible()
+            assert keys() == before
+            grip(moved).press("ArrowDown")
+            assert keys() == ["split", before[2], moved, *before[3:]]
+            expect(grip(moved)).to_be_focused()
+            page.keyboard.press("ArrowUp")
+            page.keyboard.press("ArrowUp")
+            assert keys() == before
+            page.keyboard.press("ArrowDown")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "drag-tools.png")
+            page.click("#tools-save")
+            shown = loc("#tool-rail-list .rail-item").evaluate_all("els => els.map(e => e.dataset.openDrawer || e.dataset.action)")
+            assert shown == ["split", before[2], moved, *before[3:]]
             assert not errors
             browser.close()
     finally:

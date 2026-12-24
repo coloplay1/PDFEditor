@@ -2448,7 +2448,7 @@
           <li>使用手冊改為詳細版，加入功能索引、工作範例與更多圖解。</li>
           <li>直線與箭頭可以彎曲：畫好後拖曳中間的節點，點兩下恢復直線。</li>
           <li>剛畫好的線條與圖形，可直接切換實線、虛線、顏色與線寬。</li>
-          <li>搜尋取代與改字只更動改到的字，同一行其它字的字型、粗細與顏色都保留。</li>
+          <li>搜尋取代與改字只更動改到的字，同一行其它字的字型、粗細與顏色都保留。取代後會先停在原處。</li>
           <li>「取代」列改成一排，不再遮住頁面。</li>
           <li>「說明」改為選單，手冊、快捷鍵、更新與聯絡方式各自獨立。</li>
         </ul>
@@ -2611,7 +2611,7 @@
 
   <dialog id="tools-dialog" class="modal-card" aria-labelledby="tools-title">
     <h3 id="tools-title">自訂右側工具列</h3>
-    <p class="muted">拖曳或按箭頭排序。打星號的工具會置頂，取消勾選可隱藏。</p>
+    <p class="muted">拖曳左側的 ⠿ 調整順序。打星號的工具會置頂，取消勾選可隱藏。</p>
     <div id="custom-tools-list"></div>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="tools-default">還原預設</button>
@@ -2785,6 +2785,11 @@
         <span class="bar-sep" aria-hidden="true"></span>
         <button class="btn btn-ghost btn-icon" id="btn-merge-as-grid" aria-pressed="true" title="縮圖" aria-label="以縮圖顯示"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg></button>
         <button class="btn btn-ghost btn-icon" id="btn-merge-as-list" aria-pressed="false" title="清單" aria-label="以清單顯示"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+        <span class="merge-size-row" id="merge-size-row">
+          <button class="btn btn-ghost btn-icon" id="btn-merge-smaller" title="縮小縮圖" aria-label="縮小縮圖">−</button>
+          <input type="range" id="merge-size" min="110" max="320" step="10" value="170" aria-label="縮圖大小" />
+          <button class="btn btn-ghost btn-icon" id="btn-merge-larger" title="放大縮圖" aria-label="放大縮圖">＋</button>
+        </span>
         <select id="merge-sort" aria-label="排序" title="排序">
           <option value="" selected>排序…</option>
           <option value="name:up">檔名 A→Z</option>
@@ -2819,11 +2824,6 @@
       <label class="check-row" title="遇到打不開的檔案時跳過，繼續合併其他檔案"><input type="checkbox" id="prep-merge-skip" /> 略過異常檔案</label>
       <button class="btn btn-ghost btn-xs" id="btn-prep-later" title="先不合併。下次右鍵合併的檔案會加在這份清單後面。">先保留清單</button>
       <span class="muted" id="merge-page-hint"></span>
-      <span class="merge-size-row" id="merge-size-row">
-        <button class="btn btn-ghost btn-icon" id="btn-merge-smaller" title="縮小縮圖" aria-label="縮小縮圖">−</button>
-        <input type="range" id="merge-size" min="110" max="320" step="10" value="170" aria-label="縮圖大小" />
-        <button class="btn btn-ghost btn-icon" id="btn-merge-larger" title="放大縮圖" aria-label="放大縮圖">＋</button>
-      </span>
     </footer>
   </div>
   <dialog id="merge-preview" aria-labelledby="merge-preview-title">

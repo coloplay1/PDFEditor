@@ -336,3 +336,83 @@ def test_replacing_shows_and_saves_the_same_line(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_the_replaced_word_is_shown_before_going_on(tmp_path):
+    """The view used to jump to the next match, perhaps on another page, before the result could be seen."""
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    source = tmp_path / "in.pdf"
+    c = Canvas(str(source), pagesize=(500, 700))
+    for i in range(3):
+        c.setFont(SERIF, 16)
+        c.drawString(50, 600, f"第{i + 1}份報價單內容")
+        c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(source)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1200, "height": 700})
+            page.set_default_timeout(8000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.keyboard.press("Control+h")
+            loc("#find-query").fill("報價")
+            loc("#find-query").press("Enter")
+            count, one = loc("#find-count"), loc("#replace-one")
+            expect(count).to_have_text("1 / 3")
+            loc("#find-next").click()
+            expect(count).to_have_text("2 / 3")
+            page.wait_for_timeout(400)
+            place = lambda: loc("#reader-scroll").evaluate("e => e.scrollTop")
+            top = place()
+            loc("#replace-value").fill("新的估價")
+            one.click()
+            shown = loc(".find-hit.replace-done")
+            expect(shown).to_be_in_viewport()
+            expect(count).to_have_text("已取代，還有 2 筆")
+            expect(one).to_have_text("下一筆")
+            expect(loc("#replace-preview")).to_have_text("第 2 頁　第2份新的估價單內容")
+            expect(loc(".find-hit.current")).to_have_count(0)
+            expect(loc(".source-edit.as-saved")).to_have_count(1)
+            page.wait_for_timeout(300)
+            assert place() == top
+            draft = page.evaluate("() => FoldPDFEditor.annotationPayload()[0]")
+            width, sheet = shown.bounding_box()["width"], loc(".preview-canvas-wrap").first.bounding_box()["width"]
+            assert abs(width / sheet * 500 - 64) < 1.5 and draft["text"] == "第2份新的估價單內容"
+
+            # Undoing comes back to the same match.
+            page.click("#btn-undo")
+            expect(count).to_have_text("2 / 3")
+            expect(one).to_have_text("取代這筆")
+            expect(shown).to_have_count(0)
+            assert place() == top
+
+            # The same button then goes on, and replaces only what has been seen.
+            one.click()
+            one.click()
+            expect(count).to_have_text("2 / 2")
+            expect(shown).to_have_count(0)
+            expect(loc(".find-hit.current")).to_be_in_viewport()
+            assert place() > top and page.evaluate("() => FoldPDFEditor.pending().edits") == 1
+            loc("#replace-value").press("Enter")
+            expect(count).to_have_text("已取代，還有 1 筆")
+            loc("#find-prev").click()
+            expect(count).to_have_text("1 / 1")
+            one.click()
+            expect(count).to_have_text("已取代 1 筆")
+            expect(shown).to_be_in_viewport()
+            expect(one).to_be_disabled()
+            assert page.evaluate("() => FoldPDFEditor.pending().edits") == 3
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()

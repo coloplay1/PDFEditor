@@ -84,6 +84,10 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **彎曲**：`item.bend` 是曲線中點在頁面上的位置，`linePoints()` 由兩端與 `bend` 算出 33 個點（箭頭再加箭頭尖端），PDF 端仍是一般 `ink` 折線，不需改動。`isArrow`／`isLine`／`lineEnds` 為判斷入口，移動、貼上與改線寬都要一併處理 `bend`。工具還在手上時只提供節點，不提供端點，避免擋住下一條線的起點。
 - **合併畫面**：`merge_page.js` 與 `#merge-prep-modal`（改為分頁列以下的整頁畫面，id 沿用）。縮圖由 `/api/merge/preview` 提供，Office 檔只顯示格式。卡片依檔案 id 重複使用，排序時不重新載入。`MergeQueue._past` 供復原，`_release_uploads()` 會保留還能復原的檔案。快捷鍵在 capture 階段處理，不會傳到後面的文件。「關閉」會清空清單，點分頁離開則保留。
 - **取代後字型改變**（使用者回報，附截圖）：原因是整行遮蓋後以單一字型重打，粗體認不出來（瀏覽器產生的 Type 3 字型，PDFium 不回報名稱），Windows 字型的中文名稱也對不上 PDF 裡的英文名稱。現在只改字的草稿帶有 `in_place`（原文），由 `change_lines()` 直接修改頁面內容串流：沒改到的字保留原本的編碼與字型，後面的字移動，新字優先用文件內同名字型的其它子集，沒有才嵌入 `match_font()` 找到的字型。調整字型、字級或文字框大小會移除 `in_place`，回到整行重寫。
+- **合併畫面的縮放條**：依使用者意見由底部移到上方工具列，視窗窄於 920 px 時工具列改為兩排。
+- **取代後停留**（使用者要求）：`reader.js` 的 `result` 是剛取代的字，存在時按鈕顯示「下一筆」，`move()` 才離開。復原時以 `find(false, at)` 回到同一筆。
+- **右側工具列的最愛**：`updateRailDropTarget()` 只在同一組（最愛或一般）裡找位置，拖曳不再改變 `favorites`。
+- **自訂右側工具列視窗**：改用 pointer 事件拖曳（`startToolDrag`／`dragTool`），停在邊緣時以計時器捲動，右側工具列的長按拖曳也相同。↑↓ 按鈕已移除，鍵盤可在 ⠿ 上按上下鍵。
 - **寬度規則**：先用同欄的右緣，再用到旁邊文字、表格框線（從頁面影像判斷）或頁邊之前的空間，仍不夠才壓縮。靠右或置中由周圍的行判斷。底線、框線等圖形不會移動。
 - **改字預覽**：畫面上的結果是伺服器以同一段程式產生的圖片（`.as-saved`），等待時不顯示替代字型。做不到的行由前端以最接近的字型顯示。
 - **改字驗證**：`tests/test_line_edit.py`。另以手冊、Chrome 與 LibreOffice 產生的 PDF、特殊檔案逐行改字並比對，其它行的像素沒有改變。600 頁、24,000 筆取代約需 1 到 2 分鐘（Linux）。
@@ -94,7 +98,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **說明選單**：`bindHelpMenu()` 與 `.help-dialog` 視窗。`F1` 改為直接開啟手冊，`Shift+F1` 為快捷鍵。選「檢查更新…」即視為手動檢查，會直接連線。`#whats-new` 為本次更新項目，發版時要一起更新，`data-version` 有測試把關。
 - **穩定測試找到並修正**：`transfer_rotation_to_content()` 只能用於屬於 writer 的頁面，旋轉頁統一尺寸必定失敗；pypdf 直接讀 AES 檔需要 `cryptography`，改先經 pikepdf；檔尾缺損時 qpdf 不會補上 `/Size`，改在 `_open_pikepdf()` 補值，開檔與批次以 `is_writable_pdf()` 判斷是否修復；塗黑以 `MAX_REDACT_PIXELS` 限制像素；`scan_ops.TINY` 略過極小圖片；分頁關閉時的讀取改回應 409。
 - **穩定測試方式**：API 長時間循環 400 輪、重複開檔存檔 360 次（記憶體穩定在 167 MB）、600 頁文件、120 份合併與批次、23 種特殊檔案乘以 28 項工具、12 個執行緒同時存取、強制結束後復原，以及隨機操作介面。都在 Linux 上以合成檔案執行，Windows 實機仍待使用者確認。
-- **驗證**：新增 `test_lines_and_arrows_bend_at_the_node_in_their_middle`、`test_what_was_just_drawn_follows_the_settings_of_its_tool`、`test_rotated_and_cropped_pages_can_be_resized`、`test_batch_takes_restricted_and_damaged_files` 等，`test_files_from_explorer_are_seen_and_put_in_order_before_merging`、`test_what_was_taken_off_the_merge_list_can_be_undone`，以及 `tests/test_manual.py`。完整測試 354 項通過。
+- **驗證**：新增 `test_lines_and_arrows_bend_at_the_node_in_their_middle`、`test_what_was_just_drawn_follows_the_settings_of_its_tool`、`test_rotated_and_cropped_pages_can_be_resized`、`test_batch_takes_restricted_and_damaged_files` 等，`test_files_from_explorer_are_seen_and_put_in_order_before_merging`、`test_what_was_taken_off_the_merge_list_can_be_undone`，以及 `tests/test_manual.py`。完整測試 357 項通過。
 
 ## v1.1.5 拆分與抽取
 
