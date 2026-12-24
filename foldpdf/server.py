@@ -50,6 +50,7 @@ from .batch_ops import BATCH_OPERATIONS, BatchManager, _sanitize_name, add_to_fo
 from .mono_ops import convert_pdf_to_mono
 from .scan_ops import Recent, check_scan_options, fix_scan_pdf, scan_page
 from .compare_ops import build_compare_report_html, compare_pdfs
+from .split_ops import bookmarks_for, describe_plan, plan_split, write_split
 from .pdf_engine import (
     PAPER_SIZES_PT,
     OperationCancelled,
@@ -67,7 +68,6 @@ from .pdf_engine import (
     protect_pdf,
     read_pdf_metadata,
     render_page_png,
-    split_pdf_every_n,
     split_pdf_extract,
     unprotect_pdf,
     update_pdf_metadata,
@@ -2181,6 +2181,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return self._save_or_download(output, name, mime="image/png" if fmt == "png" else "image/jpeg",
                                           use_native_save_dialog=bool(body.get("use_dialog")))
 
+        if path == "/api/doc/split_plan":
+            # What the split would make, before anything is written
+            state = session.get_state()
+            plan = plan_split(len(state["pages"]), Path(session.doc_name or "document").stem, body, state["bookmarks"])
+            return describe_plan(plan, len(state["pages"]))
+
         if path == "/api/doc/page/export_image":
             uid = str(body.get("uid") or "").strip()
             if not uid:
@@ -2352,7 +2358,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             else:
                 default_name = f"{base}_抽取頁面.pdf"
             out_tmp = self.app_state.export_dir / f"extract_{uuid.uuid4().hex[:10]}.pdf"
-            summary = split_pdf_extract(snap, indices, out_tmp)
+            summary = split_pdf_extract(snap, indices, out_tmp, bookmarks=bookmarks_for(indices, session.get_state()["bookmarks"]))
             preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 out_tmp,
@@ -2374,47 +2380,36 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 )
             return res
 
-        if path == "/api/tools/split_every_n":
-            every_n = int(body.get("every_n", 1))
+        if path == "/api/tools/split":
             base = Path(session.doc_name or "document").stem
+            state = session.get_state()
+            plan = plan_split(len(state["pages"]), base, body, state["bookmarks"])
             split_dir = scratch / "parts"
-            ranges = str(body.get("ranges") or "").strip()
-            chosen_pages = parse_page_ranges(ranges, session.tab_summary()["page_count"]) if ranges else None
+            summary = {"count": len(plan), "files": [part["name"] for part in plan]}
             if body.get("separate"):
                 # Each part as a file of its own, without a ZIP to unpack
                 picker = self.app_state.native_dialogs.get("open_output_folder") or self.app_state.native_dialogs.get("open_folder")
-                chosen = None
                 if picker:
-                    if every_n < 1:
-                        raise PDFEngineError("每份頁數必須大於或等於 1。")
                     folder = picker()
                     chosen = folder[0] if isinstance(folder, (list, tuple)) and folder else folder
                     if not chosen:
                         return {"cancelled": True}
-                summary = split_pdf_every_n(snap, every_n, split_dir, base_name=base, page_indices=chosen_pages)
-                parts = [Path(f) for f in summary["files"]]
-                summary["files"] = [part.name for part in parts]
-                if chosen:
                     if body.get("new_folder", True):
-                        def write(target: Path) -> None:
-                            for part in parts:
-                                shutil.copyfile(part, target / part.name)
-
                         folder_name = _sanitize_name(str(body.get("folder_name") or "")[:120], f"{base}_拆分結果")
-                        saved = fill_new_folder(chosen, folder_name, write)
+                        saved = fill_new_folder(chosen, folder_name, lambda target: write_split(snap, plan, target, state["bookmarks"]))
                     else:
-                        saved = add_to_folder(chosen, parts)
+                        saved = add_to_folder(chosen, write_split(snap, plan, split_dir, state["bookmarks"]))
                     return {"cancelled": False, "summary": summary, "saved_path": str(saved)}
-                if len(parts) > self.app_state.DOWNLOAD_LIMIT // 2:
-                    raise PDFEngineError(f"拆分後有 {len(parts)} 份，瀏覽器無法逐一下載，請改用「打包成 ZIP」。")
+                if len(plan) > self.app_state.DOWNLOAD_LIMIT // 2:
+                    raise PDFEngineError(f"拆分後有 {len(plan)} 份，瀏覽器無法逐一下載，請改用「打包成 ZIP」。")
                 downloads = []
-                for part in parts:
+                for part in write_split(snap, plan, split_dir, state["bookmarks"]):
                     kept = self.app_state.export_dir / f"part_{uuid.uuid4().hex}.pdf"
                     shutil.move(part, kept)
                     downloads.append(self._save_or_download(kept, part.name))
                 return {"cancelled": False, "summary": summary, "downloads": downloads}
             zip_tmp = self.app_state.export_dir / f"split_{uuid.uuid4().hex[:10]}.zip"
-            summary = split_pdf_every_n(snap, every_n, split_dir, base_name=base, zip_output=zip_tmp, page_indices=chosen_pages)
+            write_split(snap, plan, split_dir, state["bookmarks"], zip_output=zip_tmp)
             preview_only = bool(body.get("preview_only", False))
             res = self._save_or_download(
                 zip_tmp,
@@ -2423,7 +2418,6 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 mime="application/zip",
                 use_native_save_dialog=False if preview_only else bool(body.get("use_dialog", False)),
             )
-            summary["files"] = [Path(f).name for f in summary["files"]]
             res["summary"] = summary
             return res
 

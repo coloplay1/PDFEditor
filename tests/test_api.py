@@ -390,7 +390,7 @@ def test_temporary_tool_inputs_and_streamed_results(monkeypatch):
 
         monkeypatch.setattr(Path, "read_bytes", guard_read)
         assert _req(base + "/api/doc/inline.pdf", app.token)[1].startswith(b"%PDF")
-        for tool, body in [("split_every_n", {"every_n": 1}), ("to_images", {"dpi": 72})]:
+        for tool, body in [("split", {"every_n": 1}), ("to_images", {"dpi": 72})]:
             result = json.loads(_req(base + "/api/tools/" + tool, app.token, body)[1])
             data = _req(base + result["download_url"])[1]
             with ZipFile(io.BytesIO(data)) as archive:
@@ -1245,8 +1245,8 @@ def test_split_into_separate_files_without_a_zip(tmp_path: Path):
     state.open_in_new_tab(source)
     server = FoldPDFServer(port=0, app_state=state)
     base = server.start().rstrip("/")
-    split = lambda **body: json.loads(_req(base + "/api/tools/split_every_n", state.token, {"every_n": 2, "separate": True, **body})[1])
-    names = ["report_part001_p1-2.pdf", "report_part002_p3-4.pdf", "report_part003_p5-5.pdf"]
+    split = lambda **body: json.loads(_req(base + "/api/tools/split", state.token, {"every_n": 2, "separate": True, **body})[1])
+    names = ["report_第1-2頁.pdf", "report_第3-4頁.pdf", "report_第5頁.pdf"]
     pages = lambda data: len(pikepdf.open(io.BytesIO(data)).pages)
     try:
         # A browser gets each file as a download of its own.
@@ -1278,9 +1278,9 @@ def test_split_into_separate_files_without_a_zip(tmp_path: Path):
         state.native_dialogs["open_folder"] = lambda: str(plain)
         assert Path(split(new_folder=False)["saved_path"]) == plain
         assert (plain / names[0]).read_text() == "mine"
-        assert sorted(p.name for p in plain.iterdir()) == sorted([*names, "report_part001_p1-2 (2).pdf"])
+        assert sorted(p.name for p in plain.iterdir()) == sorted([*names, "report_第1-2頁 (2).pdf"])
         result = split(ranges="1, 3-5", folder_name="some")
-        assert result["summary"]["files"] == ["report_part001_p1+3.pdf", "report_part002_p4-5.pdf"]
+        assert result["summary"]["files"] == ["report_第1+3頁.pdf", "report_第4-5頁.pdf"]
         with pytest.raises(urllib.error.HTTPError):
             split(ranges="9")
         state.native_dialogs["open_folder"] = lambda: pytest.fail("asked for a place first")

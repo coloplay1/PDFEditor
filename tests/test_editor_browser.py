@@ -8364,7 +8364,7 @@ def test_split_and_extract_save_without_a_zip(tmp_path):
             page.click("#btn-run-split-files")
             expect(loc("#split-result-box")).to_have_text("已拆分為 3 份 PDF，已開始下載。")
             page.wait_for_timeout(1500)
-            assert [d.suggested_filename for d in saved] == [f"report_part00{n}_p{n}-{n}.pdf" for n in (1, 2, 3)]
+            assert [d.suggested_filename for d in saved] == [f"report_第{n}頁.pdf" for n in (1, 2, 3)]
 
             # In the program: into a folder, which can be opened from here.
             (tmp_path / "out").mkdir()
@@ -8386,14 +8386,14 @@ def test_split_and_extract_save_without_a_zip(tmp_path):
             loc("#split-folder-name").fill("給客戶")
             page.click("#btn-run-split-files")
             expect(loc("#split-result-box")).to_contain_text("給客戶")
-            assert [p.name for p in (tmp_path / "out" / "給客戶").iterdir()] == ["report_part001_p2-3.pdf"]
+            assert [p.name for p in (tmp_path / "out" / "給客戶").iterdir()] == ["report_第2-3頁.pdf"]
             if os.environ.get("FOLDPDF_SHOT"):
                 page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "split.png")
             loc("#split-new-folder").uncheck()
             expect(loc("#split-folder-field")).to_be_hidden()
             page.click("#btn-run-split-files")
             expect(loc("#split-result-box")).not_to_contain_text("給客戶")
-            assert (tmp_path / "out" / "report_part001_p2-3.pdf").is_file()
+            assert (tmp_path / "out" / "report_第2-3頁.pdf").is_file()
             page.click("#btn-run-split-n")
             expect(loc("#btn-save-split-zip")).to_be_visible()
             assert not errors, errors

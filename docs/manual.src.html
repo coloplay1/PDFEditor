@@ -614,6 +614,7 @@
         <a class="toc-sub" href="#ch5-mono">轉灰階／黑白</a>
         <a class="toc-sub" href="#ch5-scan">掃描檔修正：轉正、去黑邊黑點</a>
         <a class="toc-sub" href="#ch5-compare">並排比對、OCR 與 Word</a>
+        <a class="toc-sub" href="#ch5-split">拆分與抽取頁面</a>
         <a class="toc-link" href="#ch6"><span class="toc-num">6</span>快捷鍵、維護與 FAQ</a>
         <a class="toc-sub" href="#ch6-maintenance">進階效能與暫存清理</a>
         <a class="toc-sub" href="#ch6-shortcuts">完整快捷鍵速查表</a>
@@ -1009,6 +1010,14 @@
         <ol class="steps">
           <li><strong>掃描檔離線 OCR</strong>：開啟純圖片掃描 PDF 後點右側「掃描檔 OCR」（可選 150／180／220 DPI 與頁碼範圍），FoldPDF 使用內建 RapidOCR 在本機辨識繁體中文與英文，結果會於<strong>新分頁</strong>開啟，完整保留原畫面並加上可搜尋、可複製的透明文字層。辨識時會顯示目前頁數，也可以按「中止」。</li>
           <li><strong>匯出為 Word（.docx）</strong>：點選「檔案 → 匯出為 → Word 文件（.docx）」，無須安裝 Microsoft Office 即可將文字段落轉為可編輯 Word，或選擇以原頁圖片保留複雜版面，亦可指定只匯出部分頁碼。</li>
+        </ol>
+
+        <h3 id="ch5-split">5.5 拆分與抽取頁面</h3>
+        <ol class="steps">
+          <li><strong>抽取指定頁碼</strong>：輸入頁碼（例如 <code>1-3, 5</code>）或按「全選」，可抽取至新分頁繼續編輯，也可直接另存成一份 PDF。</li>
+          <li><strong>選擇拆分方式</strong>：「依頁數」每份固定頁數，可另外指定頁碼範圍。「依書籤」讓每個書籤各成一份，合併時自動建立書籤的文件可照原本的檔案拆回。「依範圍」用逗號分成不同份，例如 <code>1-3, 4-8</code>，要合在同一份時用「+」，例如 <code>1-3+7</code>。</li>
+          <li><strong>確認結果</strong>：面板會先列出份數、檔名與每份頁數，沒有包含在內的頁面也會提示。檔名可用頁碼、編號或書籤名稱。</li>
+          <li><strong>存檔</strong>：「直接存成個別 PDF」不經過壓縮檔，可新建資料夾並自訂名稱，同名時會自動加上編號。也可「打包成 ZIP」。拆分後的書籤會保留在對應的頁面。</li>
         </ol>
       </article>
 

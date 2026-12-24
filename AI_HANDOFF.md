@@ -48,11 +48,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.2](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.2) 已由 [PR #44](https://github.com/coloplay1/PDFEditor/pull/44) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51352517473)與回下載驗證。使用者回報貼上的截圖會變大。
 - [v1.1.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.3) 已由 [PR #45](https://github.com/coloplay1/PDFEditor/pull/45) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51371698725)與回下載驗證。使用者回報掃描檔修正後按「截圖」會重新處理整份文件。
 - [v1.1.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.4) 已由 [PR #46](https://github.com/coloplay1/PDFEditor/pull/46) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51483499347)與回下載驗證。
-- 本輪準備 **[v1.1.5](releases/RELEASE-1.1.5.md)**：拆分與抽取可直接存檔，不經過 ZIP（使用者提出），等待使用者測試。
+- 本輪準備 **[v1.1.5](releases/RELEASE-1.1.5.md)**：拆分與抽取可直接存檔、依書籤或自訂範圍拆分、先看結果、檔名規則（使用者提出或選定），等待使用者測試。依檔案大小拆分僅為建議，尚未核定。
 
 ## 接下來怎麼做
 
-1. 在 Windows 實機驗收 `v1.1.5`：拆分時選擇資料夾並直接存成個別 PDF，試新建資料夾與不新建兩種。`v1.1.4` 尚待確認的項目：重新啟動後掃描檔修正沿用上次的選擇；多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試存成圖片與辨識文字（使用者已於 2026-12-24 確認複製後可貼到 Word 與 LINE）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
+1. 在 Windows 實機驗收 `v1.1.5`：拆分時選擇資料夾並直接存成個別 PDF，試新建資料夾與不新建兩種；以合併過的文件依書籤拆分。`v1.1.4` 尚待確認的項目：重新啟動後掃描檔修正沿用上次的選擇；多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試存成圖片與辨識文字（使用者已於 2026-12-24 確認複製後可貼到 Word 與 LINE）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 4. 暫不處理：分割的「組織頁面」中，從檔案總管拖入檔案會開成獨立分頁並離開分割，與分割閱讀「拖到哪一邊就換哪一邊」不一致。使用者於 2026-12-23 決定先不改，也不新增「取代目前文件」的進階選項。
@@ -72,12 +72,14 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
-## v1.1.5 拆分與抽取直接存檔
+## v1.1.5 拆分與抽取
 
-- **介面**：`#drawer-split`。「直接存成個別 PDF」呼叫 `/api/tools/split_every_n` 並帶 `separate`、`ranges`、`new_folder`、`folder_name`，伺服器先開啟資料夾選擇視窗再拆分。沒有 Windows 對話框時改為逐一下載，超過 `DOWNLOAD_LIMIT` 的一半則請使用者改用 ZIP。
+- **拆分計畫**：`split_ops.plan_split()` 決定每一份的頁面與檔名，`/api/doc/split_plan` 供面板即時顯示，`/api/tools/split` 以同一個函式拆分，因此畫面上的檔名就是實際檔名。`split_plan` 刻意不放在 `/api/tools/`，避免預覽時寫入未儲存的編輯或掃描檔修正。原本的 `split_every_n` 已移除。
+- **介面**：`#drawer-split` 與 `split_tool.js`。沒有 Windows 對話框時逐一下載，超過 `DOWNLOAD_LIMIT` 的一半則請使用者改用 ZIP。
+- **書籤**：`bookmarks_for()` 換算每一份的書籤頁碼與層級，抽取也使用。同一頁有多個書籤時無法分開，檔名以「、」連接。第一個書籤之前的頁面存成「開頭頁面」。
 - **存檔**：`batch_ops.fill_new_folder()`（批次的「存到資料夾」共用）建立不重複的資料夾，`add_to_folder()` 放進既有資料夾並為同名檔案編號。失敗時會移除已寫入的檔案。
 - **抽取**：「直接另存成 PDF」與頁面右鍵的另存共用 `saveExtractedPages()`。
-- **驗證**：新增 `test_split_into_separate_files_without_a_zip`、`test_split_and_extract_save_without_a_zip`。完整測試 290 項。
+- **驗證**：新增 `test_split_into_separate_files_without_a_zip`、`test_split_and_extract_save_without_a_zip` 與 `tests/test_split.py`。完整測試 295 項。
 
 ## v1.1.4 掃描檔修正後的截圖與繪圖
 

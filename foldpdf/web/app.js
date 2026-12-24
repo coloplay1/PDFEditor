@@ -785,6 +785,7 @@
       batchCenter?.onOpened();
     }
     if (drawerName === "scan") scanFix?.opened();
+    if (drawerName === "split") splitTool.opened();
     syncScanPreviews();
     if (Editor && drawerName) {
       Editor.onDrawerOpened(drawerName);
@@ -1898,6 +1899,7 @@
     state.twoPageMode = Boolean(spread);
     state.twoPageCover = Boolean(spread?.cover);
     reader.sync();
+    splitTool?.sync();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
     const validUids = new Set(docState.pages.map((p) => p.uid));
@@ -7192,7 +7194,7 @@
       homeMergeNow.addEventListener("click", () => runMergePreview({ isAuto: false }));
     }
 
-    // Split drawer (Extract -> new tab or one file; Split every N -> separate files or a ZIP)
+    // Split drawer: extract into a new tab. The rest is in split_tool.js.
     $("btn-run-extract").addEventListener("click", async () => {
       setLoading(true, "正在抽取頁面並開啟新分頁…");
       try {
@@ -7208,77 +7210,6 @@
         if (cmpBox) cmpBox.classList.add("hidden");
         if (res.document) applyDocState(res.document, { animateOpen: true, switchToReader: true });
         showPreviewBanner(`已於新分頁開啟抽取的 ${res.summary.page_count} 頁（原檔案分頁保留不變，可繼續編輯、列印或儲存）。`, "split", `已開啟新分頁（${res.summary.page_count} 頁）`);
-      } catch (err) {
-        toast(err.message, "error");
-      } finally {
-        setLoading(false);
-      }
-    });
-
-    $("btn-save-extract").addEventListener("click", () => {
-      const spec = $("split-ranges").value.trim();
-      if (spec) return saveExtractedPages(spec);
-      toast("請輸入要抽取的頁碼。", "error");
-      $("split-ranges").focus();
-    });
-
-    document.querySelectorAll("[data-all-pages]").forEach((button) => button.addEventListener("click", () => {
-      const count = state.doc.pages.length;
-      if (!count) return toast("請先開啟 PDF。");
-      $(button.dataset.allPages).value = count > 1 ? `1-${count}` : "1";
-    }));
-    // A browser saves downloads where it always does.
-    $("split-folder-options").classList.toggle("hidden", !BOOT.hasNativeDialogs);
-    $("split-new-folder").addEventListener("change", (ev) => $("split-folder-field").classList.toggle("hidden", !ev.target.checked));
-
-    $("btn-run-split-files").addEventListener("click", async () => {
-      setLoading(true, BOOT.hasNativeDialogs ? "請選擇存放位置，接著會依頁數拆分…" : "正在依頁數拆分…");
-      try {
-        const res = await apiPost("/api/tools/split_every_n", {
-          every_n: Number($("split-every-n").value || 1), ranges: $("split-n-ranges").value, separate: true,
-          new_folder: $("split-new-folder").checked, folder_name: $("split-folder-name").value,
-        });
-        if (res.cancelled) return;
-        const box = $("split-result-box"), text = document.createElement("div");
-        text.textContent = `已拆分為 ${res.summary.count} 份 PDF` + (res.saved_path ? `，存到：${res.saved_path}` : "，已開始下載。");
-        text.style.overflowWrap = "anywhere";
-        box.replaceChildren(text);
-        box.classList.remove("hidden");
-        if (res.saved_path) {
-          const open = document.createElement("button");
-          open.type = "button";
-          open.className = "btn btn-secondary btn-block";
-          open.id = "btn-open-split-folder";
-          open.textContent = "開啟資料夾";
-          open.addEventListener("click", () => apiPost("/api/batch/open_output_dir", { output_dir: res.saved_path }).catch((err) => toast(err.message, "error")));
-          box.append(open);
-        }
-        if (Anim) Anim.showFeedback("split", `已拆分為 ${res.summary.count} 份 PDF`);
-        toast(text.textContent, "success");
-        for (const file of res.downloads || []) {
-          triggerDownload(file.download_url, file.filename);
-          await new Promise((resolve) => setTimeout(resolve, 250));  // A browser drops downloads that start at once
-        }
-      } catch (err) {
-        toast(err.message, "error");
-      } finally {
-        setLoading(false);
-      }
-    });
-
-    $("btn-run-split-n").addEventListener("click", async () => {
-      setLoading(true, "正在依頁數拆分並打包 ZIP…");
-      try {
-        const res = await apiPost("/api/tools/split_every_n", {
-          every_n: Number($("split-every-n").value || 1),
-          ranges: $("split-n-ranges").value,
-          preview_only: true,
-        });
-        if (Anim) Anim.showFeedback("split", `已拆分為 ${res.summary.count} 份 PDF`);
-        const box = $("split-result-box");
-        box.innerHTML = `<div>已拆分為 <strong>${res.summary.count} 份 PDF</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-split-zip">另存 ${escapeHtml(res.filename)}</button>`;
-        box.classList.remove("hidden");
-        $("btn-save-split-zip").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -8178,6 +8109,8 @@
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
+  const splitTool = window.createSplitTool({ state, BOOT, apiPost, toast, setLoading, formatBytes, triggerDownload, saveExportById,
+    saveExtractedPages, showFeedback: (text) => Anim?.showFeedback("split", text) });
   const batchCenter = window.createBatchCenter
     ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer, scanStart })
     : null;

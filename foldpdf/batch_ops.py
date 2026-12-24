@@ -623,9 +623,11 @@ def fill_new_folder(parent: str | Path, name: str, write: Callable[[Path], None]
     try:
         target.mkdir()
         write(target)
-    except OSError as exc:
+    except Exception as exc:
         shutil.rmtree(target, ignore_errors=True)
-        raise PDFEngineError(f"無法存到這個資料夾：{exc.strerror or exc}") from exc
+        if isinstance(exc, OSError):
+            raise PDFEngineError(f"無法存到這個資料夾：{exc.strerror or exc}") from exc
+        raise
     return target
 
 

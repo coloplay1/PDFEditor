@@ -735,6 +735,7 @@ def split_pdf_extract(
     page_indices: Sequence[int],
     output_path: str | Path,
     password: Optional[str] = None,
+    bookmarks: Optional[Sequence[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Extract specified 0-based page indices into a new PDF."""
     if not page_indices:
@@ -749,6 +750,8 @@ def split_pdf_extract(
                 if idx < 0 or idx >= total:
                     raise PDFEngineError(f"頁碼超出範圍（1–{total}）：{idx + 1}")
                 out_pdf.pages.append(src.pages[idx])
+            if bookmarks:
+                _write_bookmarks(out_pdf, bookmarks)
             out_pdf.save(str(out_path))
         finally:
             out_pdf.close()
@@ -756,60 +759,6 @@ def split_pdf_extract(
         "output_path": str(out_path),
         "page_count": len(page_indices),
         "size_bytes": out_path.stat().st_size,
-    }
-
-
-def split_pdf_every_n(
-    input_path: str | Path,
-    every_n: int,
-    output_dir: str | Path,
-    base_name: str = "split",
-    password: Optional[str] = None,
-    zip_output: Optional[str | Path] = None,
-    page_indices: Optional[Sequence[int]] = None,
-) -> dict[str, Any]:
-    """Split a PDF, or the given 0-based pages of it, into chunks of `every_n` pages, optionally packaging as a ZIP."""
-    if every_n < 1:
-        raise PDFEngineError("每份頁數必須大於或等於 1。")
-    out_dir = Path(output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    created: list[Path] = []
-    with _open_pikepdf(input_path, password=password) as src:
-        total = len(src.pages)
-        if total == 0:
-            raise PDFEngineError("來源 PDF 沒有頁面。")
-        pages = list(range(total)) if page_indices is None else list(page_indices)
-        part_num = 1
-        for start in range(0, len(pages), every_n):
-            chunk = pages[start:start + every_n]
-            # "p3-5" for pages in a row, and "p1+4" or "p1+4等" where some are left out
-            joined = f"{chunk[0] + 1}-{chunk[-1] + 1}"
-            if chunk != list(range(chunk[0], chunk[-1] + 1)):
-                joined = "+".join(str(i + 1) for i in chunk[:6]) + ("等" if len(chunk) > 6 else "")
-            part_path = out_dir / f"{base_name}_part{part_num:03d}_p{joined}.pdf"
-            out_pdf = pikepdf.Pdf.new()
-            try:
-                for i in chunk:
-                    out_pdf.pages.append(src.pages[i])
-                out_pdf.save(str(part_path))
-            finally:
-                out_pdf.close()
-            created.append(part_path)
-            part_num += 1
-
-    zip_path_str = ""
-    if zip_output:
-        zp = Path(zip_output)
-        zp.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for f in created:
-                zf.write(f, arcname=f.name)
-        zip_path_str = str(zp)
-
-    return {
-        "files": [str(f) for f in created],
-        "count": len(created),
-        "zip_path": zip_path_str,
     }
 
 
