@@ -2024,7 +2024,9 @@
     el.style.height = `${item.nh * 100}%`;
 
     if (isRedact) {
-      el.textContent = item.label || "待永久塗黑";
+      // A mark over a single word has no room for it.
+      const label = el.title = item.label || "待永久塗黑";
+      if (item.nw * layer.clientWidth >= label.length * 11 + 4) el.textContent = label;
     } else if (item.type === "stamp" || item.type === "signature" || item.type === "image") {
       const img = document.createElement("img");
       img.src = item.image_base64;

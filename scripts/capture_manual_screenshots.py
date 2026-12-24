@@ -316,8 +316,8 @@ def _box(page, selector: str) -> dict | None:
     return None
 
 
-def _shoot(page, out: Path, callouts: list[dict]) -> Path:
-    """Photograph the window. The temporary folder of this script is shown as an ordinary example folder."""
+def _shoot(page, out: Path, callouts: list[dict], *, clip: dict | None = None) -> Path:
+    """Photograph the window, or the part of it in clip. The temporary folder of this script is shown as an ordinary example folder."""
     page.evaluate(
         r"""() => {
             const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -329,7 +329,9 @@ def _shoot(page, out: Path, callouts: list[dict]) -> Path:
     page.wait_for_function("() => !document.querySelector('#toast-stack > *')", timeout=15000)
     with tempfile.TemporaryDirectory(prefix="foldpdf_manual_shot_") as tmp:
         raw = Path(tmp) / "raw.png"
-        page.screenshot(path=str(raw))
+        page.screenshot(path=str(raw), **({"clip": clip} if clip else {}))
+        if clip:
+            callouts = [{**c, "box": c["box"] and {**c["box"], "x": c["box"]["x"] - clip["x"], "y": c["box"]["y"] - clip["y"]}} for c in callouts]
         _annotate_image(raw, out, callouts, scale=1.5)
     return out
 
@@ -637,8 +639,276 @@ def capture_all() -> list[Path]:
         finally:
             server.stop()
 
+    saved += capture_details()
     for p in saved:
         print(f"Captured {p.relative_to(ROOT)} ({p.stat().st_size / 1024:.1f} KB)")
+    return saved
+
+
+def _make_sample_form_pdf(path: Path) -> None:
+    font = _register_tc_font()
+    c = Canvas(str(path), pagesize=(595.28, 841.89))
+    c.setFont(font, 20)
+    c.drawString(60, 770, "教育訓練報名表（範例）")
+    c.setFont(font, 12)
+    for y, label in ((700, "姓名"), (650, "部門"), (600, "聯絡分機")):
+        c.drawString(60, y, label)
+        c.rect(160, y - 8, 300, 24)
+        c.acroForm.textfield(name=label, tooltip=label, x=160, y=y - 8, width=300, height=24, borderWidth=1)
+    c.drawString(60, 550, "用餐")
+    c.rect(160, 545, 18, 18)
+    c.acroForm.checkbox(name="需要素食", tooltip="需要素食", x=160, y=545, size=18)
+    c.drawString(186, 550, "需要素食")
+    c.save()
+
+
+def capture_details() -> list[Path]:
+    """One picture for each tool of the detailed chapters, cut to what the text is about."""
+    saved: list[Path] = []
+    with tempfile.TemporaryDirectory(prefix="foldpdf_manual_cap_") as tmp:
+        tmp_dir = Path(tmp)
+        quote, contract, form = tmp_dir / "企業服務報價單.pdf", tmp_dir / "服務合約.pdf", tmp_dir / "教育訓練報名表.pdf"
+        _make_sample_quotation_pdf(quote)
+        _make_sample_quotation_pdf(contract, version_label="v2.0", total_text="NT$ 115,000")
+        _make_sample_form_pdf(form)
+        photo = tmp_dir / "現場照片.png"
+        Image.new("RGB", (900, 600), (196, 214, 208)).save(photo)
+        os.environ["XDG_CACHE_HOME"] = str(tmp_dir / "xdg_cache")
+        os.environ["LOCALAPPDATA"] = str(tmp_dir / "local_appdata")
+        server = FoldPDFServer()
+        app = server.app_state
+        url = server.start()
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome")
+                context = browser.new_context(viewport={"width": 1360, "height": 840}, device_scale_factor=1.5)
+                page = context.new_page()
+                page.set_default_timeout(15000)
+                loc, box = page.locator, lambda selector: _box(page, selector)
+
+                def shoot(name: str, callouts: list[dict], clip: dict | None = None) -> None:
+                    saved.append(_shoot(page, ASSETS_OUT / f"{name}.jpg", callouts, clip=clip))
+
+                def fresh(*files: Path, native: bool = False) -> None:
+                    for tab in list(app.tabs):
+                        app.close_tab(tab)
+                    app.native_dialogs.clear()
+                    if native:
+                        app.native_dialogs["open_folder"] = lambda: str(tmp_dir)
+                    for file in files:
+                        app.open_in_new_tab(file)
+                    page.goto(url)
+                    expect(loc("#splash-overlay")).to_be_hidden(timeout=10000)
+                    if files:
+                        expect(loc('#stage-reader img[alt="第 1 頁預覽"]')).to_be_visible()
+                        page.click("#btn-fit-page")
+                        page.wait_for_timeout(900)
+
+                def tool(name: str) -> None:
+                    page.click(f'#tool-rail-list [data-open-drawer="{name}"]')
+                    page.wait_for_timeout(400)
+
+                def part(x: float, y: float, width: float, height: float) -> dict:
+                    return {"x": x, "y": y, "width": width, "height": height}
+
+                sheet = lambda: loc(".page-overlay-layer").first.bounding_box()
+
+                def drag(start: tuple[float, float], end: tuple[float, float]) -> None:
+                    b = sheet()
+                    page.mouse.move(b["x"] + start[0] * b["width"], b["y"] + start[1] * b["height"])
+                    page.mouse.down()
+                    page.mouse.move(b["x"] + end[0] * b["width"], b["y"] + end[1] * b["height"], steps=6)
+                    page.mouse.up()
+
+                def rail(name: str) -> None:
+                    page.click(f'#edit-rail [data-canvas-tool="{name}"]')
+                    page.wait_for_timeout(350)
+
+                # Tools page
+                fresh(quote)
+                page.click("#tab-tools")
+                page.wait_for_timeout(500)
+                shoot("12-tools-hub", [
+                    {"num": 1, "box": box("#tab-tools"), "pos": "bottom-center"},
+                    {"num": 2, "box": box('#tools-hub-grid [data-open-drawer="scan"]'), "pos": "bottom-center"},
+                    {"num": 3, "box": box("#btn-customize-rail"), "pos": "left-center"},
+                ])
+
+                # Menu of a page
+                fresh(quote)
+                b = sheet()
+                page.mouse.click(b["x"] + b["width"] * .55, b["y"] + b["height"] * .12, button="right")
+                page.wait_for_timeout(300)
+                m = box("#pdf-context-menu")
+                shoot("13-context-menu", [], clip=part(m["x"] - 190, m["y"] - 40, 640, min(m["height"] + 70, 800 - m["y"] + 40)))
+
+                # Organize
+                page.keyboard.press("Escape")
+                page.click("#btn-toggle-organize")
+                loc("#organize-grid .page-card, #organize-grid [data-uid]").nth(1).wait_for()
+                page.keyboard.press("Home")
+                page.wait_for_timeout(1500)
+                loc("#organize-grid [data-uid]").nth(1).click()
+                page.wait_for_timeout(400)
+                shoot("14-organize", [
+                    {"num": 1, "box": box("#org-zoom-slider"), "pos": "bottom-center"},
+                    {"num": 2, "box": box("#org-select-all"), "pos": "bottom-center"},
+                    {"num": 3, "box": box("#org-rot-l"), "pos": "bottom-center"},
+                    {"num": 4, "box": box("#org-insert-blank"), "pos": "bottom-center"},
+                    {"num": 5, "box": box("#org-extract"), "pos": "bottom-center"},
+                    {"num": 6, "box": box("#organize-grid [data-uid] >> nth=1"), "pos": "right-center"},
+                ], clip=part(0, 0, 1360, 460))
+
+                # Merge
+                fresh()
+                app.merge_queue.add_paths([quote, contract, photo])
+                page.reload()
+                expect(loc("#splash-overlay")).to_be_hidden(timeout=10000)
+                tool("merge")
+                d = box("#right-drawer-view")
+                shoot("15-merge", [
+                    {"num": 1, "box": box("#btn-merge-add-files"), "pos": "left-center"},
+                    {"num": 2, "box": box("#merge-list"), "pos": "left-center"},
+                    {"num": 3, "box": box("#merge-image-mode"), "pos": "left-center"},
+                    {"num": 4, "box": box("#btn-merge-run"), "pos": "left-center"},
+                ], clip=part(d["x"] - 330, 40, 1360 - d["x"] + 330, 720))
+                app.merge_queue.clear()
+
+                # Split by bookmarks
+                page.set_viewport_size({"width": 1360, "height": 930})
+                fresh(quote, native=True)
+                if loc("#left-pane.collapsed").count():
+                    page.click("#btn-toggle-left")
+                page.click('#left-pane [data-left-tab="bookmarks"]')
+                tool("split")
+                loc("#split-mode").get_by_text("依書籤").click()
+                expect(loc("#split-plan-files li")).to_have_count(3)
+                page.click("#btn-fit-page")
+                page.wait_for_timeout(900)
+                shoot("16-split", [
+                    {"num": 1, "box": box("#bookmark-list"), "pos": "right-center"},
+                    {"num": 2, "box": box("#split-task"), "pos": "left-center"},
+                    {"num": 3, "box": box("#split-mode"), "pos": "left-center"},
+                    {"num": 4, "box": box("#split-plan-files"), "pos": "left-center"},
+                    {"num": 5, "box": box("#btn-run-split-files"), "pos": "left-center"},
+                ])
+                page.click("#btn-toggle-left")
+                page.set_viewport_size({"width": 1360, "height": 840})
+
+                # Lines and shapes, with the settings of the chosen one
+                fresh(quote)
+                page.click("#btn-fit-width")
+                page.wait_for_timeout(700)
+                rail("highlight")
+                drag((.065, .155), (.44, .177))
+                rail("rect")
+                drag((.78, .205), (.94, .36))
+                rail("arrow")
+                drag((.62, .14), (.77, .215))
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+                b = sheet()
+                page.mouse.click(b["x"] + .78 * b["width"], b["y"] + .32 * b["height"])
+                page.wait_for_timeout(400)
+                shoot("17-shapes", [
+                    {"num": 1, "box": box('#edit-rail [data-canvas-tool="highlight"]'), "pos": "right-center"},
+                    {"num": 2, "box": box("#editor-floating-bar"), "pos": "right-center"},
+                    {"num": 3, "box": box(".shape-frame"), "pos": "right-center"},
+                    {"num": 4, "box": box('#edit-rail [data-canvas-tool="eraser"]'), "pos": "right-center"},
+                ])
+
+                # Capture
+                rail("capture")
+                drag((.065, .205), (.945, .36))
+                page.wait_for_timeout(400)
+                shoot("18-capture", [
+                    {"num": 1, "box": box('#edit-rail [data-canvas-tool="capture"]'), "pos": "right-center"},
+                    {"num": 2, "box": box(".capture-frame"), "pos": "top-center"},
+                    {"num": 3, "box": box("#capture-bar"), "pos": "left-center"},
+                ])
+
+                # Find and replace
+                fresh(quote)
+                page.click("#btn-fit-width")
+                page.keyboard.press("Control+h")
+                loc("#find-query").fill("報價")
+                loc("#replace-value").fill("估價")
+                page.wait_for_timeout(1500)
+                f = box("#find-bar")
+                shoot("19-replace", [
+                    {"num": 1, "box": box("#find-query"), "pos": "left-center"},
+                    {"num": 2, "box": box("#replace-value"), "pos": "left-center"},
+                    {"num": 3, "box": box("#replace-one"), "pos": "bottom-center"},
+                ], clip=part(f["x"] + f["width"] - 760, 40, 800, 480))
+
+                # Fill in a form
+                fresh(form)
+                tool("forms")
+                loc('#forms-fields-list [data-form-name="姓名"]').fill("林小華（範例）")
+                page.wait_for_timeout(600)
+                shoot("20-forms", [
+                    {"num": 1, "box": box("#forms-fields-list"), "pos": "left-center"},
+                    {"num": 2, "box": box("#forms-flatten"), "pos": "left-center"},
+                    {"num": 3, "box": box("#btn-apply-forms"), "pos": "left-center"},
+                ])
+
+                # Watermark
+                fresh(quote)
+                tool("watermark")
+                loc("#wm-text").fill("僅供內部核對")
+                loc("#wm-fontsize").fill("60")
+                page.wait_for_timeout(900)
+                shoot("21-watermark", [
+                    {"num": 1, "box": box("#wm-text"), "pos": "left-center"},
+                    {"num": 2, "box": box("#wm-pos-grid"), "pos": "left-center"},
+                    {"num": 3, "box": box("#btn-run-watermark"), "pos": "left-center"},
+                ])
+
+                # Redaction
+                fresh(quote)
+                tool("redact")
+                loc("#redact-search-input").fill("NT$")
+                page.click("#btn-redact-search")
+                expect(loc("#redact-draft-count")).not_to_have_text("0")
+                page.wait_for_timeout(700)
+                shoot("22-redact", [
+                    {"num": 1, "box": box("#btn-start-redact-draw"), "pos": "left-center"},
+                    {"num": 2, "box": box("#redact-search-input"), "pos": "left-center"},
+                    {"num": 3, "box": box("#redact-draft-list"), "pos": "left-center"},
+                    {"num": 4, "box": box("#btn-apply-redactions"), "pos": "left-center"},
+                ])
+
+                # Export to Word, print, settings
+                fresh(quote)
+                page.click("#file-button")
+                page.click("#file-export")
+                page.click("#file-word")
+                page.wait_for_timeout(500)
+                w = box("#word-dialog")
+                shoot("23-word", [
+                    {"num": 1, "box": box("#word-scope"), "pos": "left-center"},
+                    {"num": 2, "box": box("#word-editable"), "pos": "left-center"},
+                    {"num": 3, "box": box("#word-layout"), "pos": "left-center"},
+                ], clip=part(w["x"] - 60, w["y"] - 24, w["width"] + 120, w["height"] + 48))
+                page.click("#word-cancel")
+                page.click("#file-button")
+                page.click("#file-print-advanced")
+                page.wait_for_timeout(1500)
+                w = box("#print-dialog")
+                shoot("24-print", [
+                    {"num": 1, "box": box("#print-scope"), "pos": "left-center"},
+                    {"num": 2, "box": box("#print-filter"), "pos": "left-center"},
+                    {"num": 3, "box": box("#print-size"), "pos": "left-center"},
+                    {"num": 4, "box": box("#print-marks"), "pos": "left-center"},
+                ], clip=part(max(0, w["x"] - 30), max(0, w["y"] - 20), min(1360, w["width"] + 60), min(840 - max(0, w["y"] - 20), w["height"] + 40)))
+                page.click("#print-cancel")
+                page.click("#btn-customize-rail")
+                page.wait_for_timeout(400)
+                w = box("#tools-dialog")
+                shoot("25-customize", [], clip=part(w["x"] - 30, w["y"] - 20, w["width"] + 60, min(w["height"] + 40, 840 - w["y"] + 20)))
+                browser.close()
+        finally:
+            server.stop()
     return saved
 
 

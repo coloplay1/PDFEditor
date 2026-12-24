@@ -3830,7 +3830,9 @@ def test_metadata_sanitizer_batch_unlock_presets_shortcuts_and_temp_stats(tmp_pa
             page.click("#btn-manual-open-pdf")
             expect(loc("#manual-dialog")).to_be_hidden()
             expect(loc(".doc-tab.active")).to_contain_text("FoldPDF-使用手冊.pdf")
-            expect(loc("#bookmark-summary")).to_have_text("7")
+            source = (Path(__file__).resolve().parent.parent / "docs" / "manual.src.html").read_text(encoding="utf-8")
+            sections = len(re.findall(r'class="(?:chapter|topic)"', source))
+            expect(loc("#bookmark-summary")).to_have_text(str(sections + 1))
 
             # 3. Advanced dialog displays 4th card (#adv-stat-temp)
             page.click("#file-button")
@@ -8439,6 +8441,47 @@ def test_a_long_recent_list_scrolls(tmp_path):
             # A short list takes no more room than it needs.
             loc("#home-recent-search").fill("file19")
             expect(loc("#recent-list .home-recent-row:visible")).to_have_count(1)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="set FOLDPDF_BROWSER_TEST=1 to run browser workflow")
+def test_a_mark_over_one_word_stays_readable(tmp_path):
+    """The label of a mark ran out of a short word and over the lines around it."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    canvas = Canvas(str(tmp_path / "page.pdf"), pagesize=(500, 700))
+    canvas.setFont("Helvetica", 14)
+    canvas.drawString(60, 600, "USD 1200")
+    canvas.showPage()
+    canvas.save()
+    server.app_state.open_in_new_tab(tmp_path / "page.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 900})
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            page.click('#tool-rail-list [data-open-drawer="redact"]')
+            page.fill("#redact-search-input", "USD")
+            page.click("#btn-redact-search")
+            mark = loc(".kind-redact")
+            expect(mark).to_have_count(1)
+            expect(mark).to_have_attribute("title", "待永久塗黑")
+            expect(mark).not_to_contain_text("待永久塗黑")
+
+            page.click("#btn-start-redact-draw")
+            box = loc(".page-overlay-layer").first.bounding_box()
+            page.mouse.move(box["x"] + 60, box["y"] + 300)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 300, box["y"] + 360, steps=3)
+            page.mouse.up()
+            expect(mark).to_have_count(2)
+            expect(mark.last).to_contain_text("待永久塗黑")
             browser.close()
     finally:
         server.stop()
