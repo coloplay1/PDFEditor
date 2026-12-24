@@ -939,3 +939,82 @@ def test_editing_one_split_side_does_not_take_back_the_scan_correction_of_the_ot
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_a_capture_takes_the_scan_preview_and_leaves_the_document_alone(tmp_path):
+    """Choosing the capture tool corrected every page of the document first."""
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+
+    server = FoldPDFServer()
+    for name, tilt in (("left.pdf", 2.1), ("right.pdf", -1.4)):
+        scan(tilt, 0, SPOTS).save(tmp_path / name, resolution=200)
+        server.app_state.open_in_new_tab(tmp_path / name)
+    names = {s.doc_name: s for s in server.app_state.tabs.values()}
+    before = {name: s.revision for name, s in names.items()}
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1500, "height": 900})
+            errors, corrected = [], []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("request", lambda request: corrected.append(request.url) if request.url.endswith("/scan_fix") else None)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            tool = loc('#edit-rail [data-canvas-tool="capture"]')
+
+            def tilt_of_capture(frame, name):
+                tool.click()
+                expect(tool).to_have_attribute("aria-pressed", "true")
+                box = frame.locator(".page-overlay-layer").first.bounding_box()
+                view = frame.locator("#reader-scroll").bounding_box()
+                bottom = min(box["y"] + box["height"], view["y"] + view["height"]) - 3
+                page.mouse.move(box["x"] + 2, max(box["y"], view["y"]) + 3)
+                page.mouse.down()
+                page.mouse.move(box["x"] + box["width"] - 3, bottom, steps=3)
+                page.mouse.up()
+                with page.expect_download() as saved:
+                    frame.locator('#capture-bar [data-capture="save"]').click()
+                saved.value.save_as(tmp_path / name)
+                with Image.open(tmp_path / name) as picture:
+                    return abs(measure_tilt(picture.convert("L")).angle)
+
+            loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
+            assert tilt_of_capture(page, "plain.png") > 1.8
+            page.click('#tool-rail-list [data-open-drawer="scan"]')
+            loc("#scan-straighten").check()
+            expect(loc(".scan-preview")).to_be_visible()
+            assert tilt_of_capture(page, "shown.png") < 0.2
+            expect(loc(".scan-preview")).to_be_visible()
+            expect(loc("#scan-straighten")).to_be_checked()
+
+            # With the preview switched off, the page as it is in the document
+            page.click('#tool-rail-list [data-open-drawer="scan"]') if not loc("#scan-show").is_visible() else None
+            loc("#scan-show").uncheck()
+            expect(loc(".scan-preview")).to_have_count(0)
+            assert tilt_of_capture(page, "original.png") > 1.8
+
+            # The same on the right side of a split
+            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            right = page.frame_locator("#split-pane-frame")
+            expect(right.locator(".reader-page-item img").first).to_be_visible()
+            loc(".doc-tab-split-group.active .split-half-right").click()
+            right.locator("#scan-straighten").check()
+            expect(right.locator(".scan-preview")).to_be_visible()
+            assert tilt_of_capture(right, "right.png") < 0.2
+            expect(right.locator(".scan-preview")).to_be_visible()
+
+            assert {name: s.revision for name, s in names.items()} == before and not corrected
+
+            # Drawing still belongs on the corrected page.
+            loc('#edit-rail [data-canvas-tool="rect"]').click()
+            expect(right.locator(".scan-preview")).to_have_count(0)
+            assert names["right.pdf"].revision > before["right.pdf"]
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()

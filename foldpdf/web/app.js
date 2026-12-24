@@ -5470,13 +5470,13 @@
 
   // Part of a page as a picture or as text, for the tool in the left rail. True when it is done.
   async function captureArea(action, pageIndex, area) {
-    if (!await settleScan()) return false;
     const annotations = Editor.annotationPayload();
     if (Editor.pending().redactions) {
       toast("請先完成永久塗黑，再截圖。", "error");
       return false;
     }
-    const request = { ...area, action, annotations, uid: state.doc.pages[pageIndex]?.uid, revision: state.doc.revision };
+    const request = { ...area, action, annotations, uid: state.doc.pages[pageIndex]?.uid, revision: state.doc.revision,
+      scan: scanFix?.shown() || null };
     const path = "/api/doc/page/capture";
     setLoading(true, action === "text" ? "正在辨識框選範圍的文字（首次使用需載入模型）…" : "正在產生截圖…");
     try {
@@ -8081,7 +8081,8 @@
       // Keys pressed here can be meant for the document on the right.
       sideClipboard: (type, data, el) => (isRightPaneActive() && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA"
         ? Boolean(getSplitChild()?.clipboardEvent?.(type, data)) : undefined),
-      modeStarting: () => { if (scanFix?.unapplied()) scanFix.run(); },
+      // A capture only looks at the page, so it takes the correction as shown and leaves the document alone.
+      modeStarting: (mode) => { if (mode !== "capture" && scanFix?.unapplied()) scanFix.run(); },
       onModeChanged: (mode, placement) => {
         if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildMode?.(splitPinnedTabId, mode || "", placement);
         else if (hasRightDocument()) getSplitChild()?.setMode?.(mode || "", placement);

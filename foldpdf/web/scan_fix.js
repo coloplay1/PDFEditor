@@ -269,5 +269,13 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
     if (scrolled || !active()) return;
     scrolled = setTimeout(() => { scrolled = 0; sync(); }, 120);
   }, { passive: true });
-  return { sync, unapplied, run, opened() { $("scan-show").checked = true; $("scan-result-box").classList.add("hidden"); sync(); } };
+  // The options whose result the pages show now, or null when they show the document itself.
+  function shown() {
+    if (!active()) return null;
+    loadForm();
+    const o = options();
+    return $("scan-show").checked && !nothing(o) ? o : null;
+  }
+
+  return { sync, unapplied, run, shown, opened() { $("scan-show").checked = true; $("scan-result-box").classList.add("hidden"); sync(); } };
 };
