@@ -26,7 +26,9 @@ from .pdf_engine import (
     image_to_pdf_bytes,
     inspect_pdf,
     natural_sort_key,
+    image_preview_png,
     render_blank_page_png,
+    render_page_fitted,
     render_page_png,
 )
 
@@ -957,6 +959,7 @@ class MergeQueue:
         self._merges = 0
         self.incoming_seq: int = 0
         self.last_incoming_mode: str = ""
+        self._past: list[list[dict[str, Any]]] = []  # Earlier lists, to undo a removal or another order
         self.merged = False  # This list was merged as it is, and stays only so the order can be changed
         self.batch = 0  # Goes up when files from Explorer start a new list
 
@@ -994,6 +997,33 @@ class MergeQueue:
             "kept": False,  # Set aside for later, so not part of what is chosen next
         }
 
+    def _remember(self) -> None:
+        self._past.append(list(self.items))
+        del self._past[:-30]
+
+    def undo(self) -> dict[str, Any]:
+        with self._lock:
+            if self._past:
+                self.items = self._past.pop()
+                self.merged = False
+                self._release_uploads()
+            return self.get_state()
+
+    def preview(self, item_id: str, number: int = 1, width: int = 240) -> bytes:
+        """A page of a waiting file as PNG. Office files have none before they are converted."""
+        with self._lock:
+            item = next((it for it in self.items if it["id"] == item_id), None)
+        if item is None or item["kind"] not in ("pdf", "image") or item["encrypted"]:
+            raise PDFEngineError("這個檔案無法預覽。")
+        width = max(60, min(int(width), 1600))
+        path = Path(item["path"])
+        if item["kind"] == "pdf":
+            return render_page_fitted(path, number - 1, width)
+        try:
+            return image_preview_png(path, width)
+        except OSError as exc:
+            raise PDFEngineError("無法讀取這張圖片。") from exc
+
     def add_paths(
         self,
         paths: Sequence[str | Path],
@@ -1016,6 +1046,8 @@ class MergeQueue:
                 self.batch += 1
             elif expanded:
                 self.merged = False
+            if expanded and not from_external:
+                self._remember()
             existing_paths = {it["path"] for it in self.items}
             for p in expanded:
                 resolved = str(p.resolve())
@@ -1050,6 +1082,7 @@ class MergeQueue:
             raise
         with self._lock:
             self._uploads.add(staged)
+            self._remember()
             self.items.append(item)
             self.merged = False
             return self.get_state()
@@ -1057,7 +1090,7 @@ class MergeQueue:
     def _release_uploads(self) -> None:
         if self._merges or not self._uploads:
             return
-        retained = {it["path"] for it in self.items}
+        retained = {it["path"] for items in (self.items, *self._past) for it in items}
         for path in self._uploads.copy():
             if str(path.resolve()) not in retained:
                 try:
@@ -1093,6 +1126,7 @@ class MergeQueue:
 
     def drop_kept(self) -> dict[str, Any]:
         with self._lock:
+            self._remember()
             self.items = [item for item in self.items if not item["kept"]]
             self._release_uploads()
             return self.get_state()
@@ -1103,11 +1137,13 @@ class MergeQueue:
             by_id = {it["id"]: it for it in self.items}
             new_list = [by_id[i] for i in ordered_ids if i in by_id]
             if len(new_list) == len(self.items):
+                self._remember()
                 self.items = new_list
             return self.get_state()
 
     def sort_items(self, by: str = "name", reverse: bool = False) -> dict[str, Any]:
         with self._lock:
+            self._remember()
             if by == "mtime":
                 self.items.sort(key=lambda it: (it["mtime"], natural_sort_key(it["name"])), reverse=reverse)
             elif by == "size":
@@ -1116,15 +1152,17 @@ class MergeQueue:
                 self.items.sort(key=lambda it: natural_sort_key(it["name"]), reverse=reverse)
             return self.get_state()
 
-    def remove(self, item_id: str) -> dict[str, Any]:
+    def remove(self, *item_ids: str) -> dict[str, Any]:
         with self._lock:
-            self.items = [it for it in self.items if it["id"] != item_id]
+            self._remember()
+            self.items = [it for it in self.items if it["id"] not in item_ids]
             self._release_uploads()
             return self.get_state()
 
     def clear(self) -> dict[str, Any]:
         with self._lock:
-            self.items.clear()
+            self.items = []
+            self._past.clear()
             self.merged = False
             self._release_uploads()
             return self.get_state()
@@ -1141,6 +1179,7 @@ class MergeQueue:
         with self._lock:
             return {
                 "count": len(self.items),
+                "can_undo": bool(self._past),
                 "incoming_seq": self.incoming_seq,
                 "merged": self.merged,
                 "batch": self.batch,

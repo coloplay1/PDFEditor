@@ -6,6 +6,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   const panel = $("replace-panel"), value = $("replace-value"), preview = $("replace-preview");
   const replacing = () => !panel.classList.contains("hidden");
   let key, timer, truncated, serial = 0, hits = [], current = -1, busy = false;
+  let result = null;  // The word that was just replaced, for as long as it is being looked at
   const percent = n => n * 100 + "%";
 
   // Letters differ in width. Where the PDF does not tell, as for recognised or edited text, a font does.
@@ -125,7 +126,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   // An edited line on the screen shows exactly where its letters are, with its own font, size and alignment.
   function placeOnEdit(wrap, mark, hit, drafts) {
     const id = drafts.get(hit.line?.key);
-    const line = id && wrap.querySelector(`.source-edit[data-id="${CSS.escape(id)}"] .line-preview`);
+    const line = id && wrap.querySelector(`.source-edit[data-id="${CSS.escape(id)}"]:not(.as-saved) .line-preview`);
     const text = line?.firstChild;
     if (!text || text.data !== hit.line.before) return;
     const range = document.createRange(), page = wrap.getBoundingClientRect();
@@ -141,10 +142,12 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   function paint(wrap) {
     wrap.querySelectorAll(".find-hit").forEach(el => el.remove());
     const marks = [];
+    const mine = (byPage.get(wrap.dataset.uid) || []).map(i => [hits[i], !result && i === current ? " current" : ""]);
+    if (result?.line.uid === wrap.dataset.uid && result.end > result.start) mine.push([result, " replace-done"]);
     const drafts = new Map(replacing() ? Editor.editedLines().map(d => [d.sourceBlockKey, d.id]) : []);
-    for (const i of byPage.get(wrap.dataset.uid) || []) {
-      const hit = hits[i], mark = document.createElement("div");
-      mark.className = "find-hit" + (hit.line ? " replace-hit" : "") + (i === current ? " current" : "");
+    for (const [hit, look] of mine) {
+      const mark = document.createElement("div");
+      mark.className = "find-hit" + (hit.line ? " replace-hit" : "") + look;
       Object.assign(mark.style, { left: percent(hit.nx), top: percent(hit.ny),
         width: percent(hit.nw), height: percent(hit.nh) });
       if (drafts.has(hit.line?.key)) marks.push([mark, hit]);
@@ -161,6 +164,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   function status(message) {
     $("find-count").textContent = message;
     $("replace-one").disabled = !hits.length;
+    $("replace-one").textContent = result && hits.length ? "下一筆" : "取代這筆";
     $("replace-all").disabled = !hits.length || !!truncated;
     showPreview();
     $("find-prev").disabled = $("find-next").disabled = !hits.length;
@@ -173,6 +177,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     clearTimeout(timer);
     serial++;
     hits = [];
+    result = null;
     byPage.clear();
     current = -1;
     stack.querySelectorAll(".find-hit").forEach(el => el.remove());
@@ -200,6 +205,12 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
 
   function move(step) {
     if (!hits.length) return;
+    if (result) {
+      // The current match is already the one behind the word that was replaced.
+      result = null;
+      stack.querySelector(".find-hit.replace-done")?.remove();
+      step = Math.min(step, 0);
+    }
     current = (current + step + hits.length) % hits.length;
     status((current + 1) + " / " + hits.length + (truncated ? "+，請縮小搜尋範圍" : ""));
     const idx = hits[current].page_index;
@@ -237,8 +248,15 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
 
   function showPreview() {
     preview.replaceChildren();
-    const hit = hits[current];
+    const hit = result || hits[current];
     if (!hit?.line) return;
+    if (result) {
+      const { before, page_index } = hit.line, now = document.createElement("strong");
+      now.textContent = before.slice(hit.start, hit.end) || "（已清除）";
+      preview.append("第 " + (page_index + 1) + " 頁　", before.slice(Math.max(0, hit.start - 15), hit.start),
+        now, before.slice(hit.end, hit.end + 15));
+      return;
+    }
     const { before, page_index } = hit.line;
     const mark = document.createElement("mark"), replacement = document.createElement("strong");
     mark.textContent = before.slice(hit.start, hit.end);
@@ -248,8 +266,9 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   }
 
   function positionHit(hit) {
-    const { block, before, edges } = hit.line;
-    if (edges?.length === before.length) {
+    const { block, before, key } = hit.line;
+    const edges = Editor.lineEdges(key, before) || hit.line.edges;
+    if (edges?.length === before.length && hit.end > hit.start) {
       hit.nx = edges[hit.start][0];
       hit.nw = edges[hit.end - 1][1] - hit.nx;
     } else {
@@ -296,7 +315,8 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     return results;
   }
 
-  function displayHits(index) {
+  // stay: show the word that was replaced, before going on
+  function displayHits(index, stay = false) {
     byPage.clear();
     stack.querySelectorAll(".find-hit").forEach(el => el.remove());
     hits.forEach((hit, i) => {
@@ -306,11 +326,13 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     });
     current = index;
     stack.querySelectorAll("img[data-loaded]").forEach(img => paint(img.parentElement));
-    move(0);
+    if (stay) status(hits.length ? "已取代，剩 " + hits.length + " 筆" : "已取代 1 筆");
+    else move(0);
   }
 
   async function replace(all) {
     if (!replacing() || !hits.length || (all && truncated)) return;
+    if (result && !all) return move(1);
     const text = value.value, selected = all ? hits : [hits[current]];
     if (all || !text) {
       const ok = await window.foldpdfConfirm(
@@ -334,12 +356,13 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     if (!count) return toast("取代文字與原文相同。");
     try { Editor.replaceLines([...changes.values()], count); }
     catch (err) { toast(err.message, "error"); find(); return; }
-    if (all || hits.length === 1) {
+    if (all) {
       reset();
       status("已取代 " + count + " 筆");
       return;
     }
     const [done] = hits.splice(current, 1);
+    done.index = current;
     done.line.before = changes.get(done.line.key).after;
     done.line.edges = null;  // They belonged to the old text.
     const delta = text.length - (done.end - done.start);
@@ -348,33 +371,36 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
       if (hit.start >= done.end) { hit.start += delta; hit.end += delta; }
       positionHit(hit);
     }
-    displayHits(current % hits.length);
+    done.end = done.start + text.length;
+    result = positionHit(done);
+    displayHits(hits.length ? current % hits.length : -1, true);
   }
 
-  async function find(backwards = false) {
+  // at: the match to go to, when it is not the first or the last
+  async function find(backwards = false, at = 0) {
     reset();
     const query = input.value.trim(), request = serial;
     if (!query) return;
     status("搜尋中…");
     // Coalesce keystrokes while a long document is being searched.
     if (busy) {
-      timer = setTimeout(() => find(backwards), 150);
+      timer = setTimeout(() => find(backwards, at), 150);
       return;
     }
     busy = true;
     try {
-      const result = await apiPost("/api/doc/find", {
+      const found = await apiPost("/api/doc/find", {
         query, editable_lines: replacing(), expected_tab_id: state.activeTabId, revision: state.doc.revision,
       });
       if (request !== serial) return;
-      truncated = result.truncated;
-      if (replacing()) hits = editableHits(result.matches, query);
+      truncated = found.truncated;
+      if (replacing()) hits = editableHits(found.matches, query);
       else {
-        hits = result.matches;
+        hits = found.matches;
         addScanResults(query);
       }
       if (!hits.length) return status("找不到文字");
-      displayHits(backwards ? hits.length - 1 : 0);
+      displayHits(backwards ? hits.length - 1 : Math.max(0, Math.min(at, hits.length - 1)));
     } catch {
       if (request === serial) status("搜尋失敗，請重試");
     } finally {
@@ -418,8 +444,17 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     if (input.value) find();
   });
 
+  // A changed line has its final letters now, so the marks of the other hits in it move there.
+  stack.addEventListener("lines-shown", ({ target }) => {
+    const wrap = target.closest(".preview-canvas-wrap");
+    if (!wrap || !replacing()) return;
+    for (const i of byPage.get(wrap.dataset.uid) || []) if (hits[i]?.line) positionHit(hits[i]);
+    if (result?.line.uid === wrap.dataset.uid) positionHit(result);
+    paint(wrap);
+  });
   window.addEventListener("foldpdf-history", () => {
-    if (replacing() && input.value.trim()) find();
+    // Undoing brings the same match back, not the first one of the document.
+    if (replacing() && input.value.trim()) find(false, result ? result.index : current);
   });
   $("find-replace").onclick = () => {
     setReplaceMode(!replacing());
@@ -434,7 +469,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
   $("find-prev").onclick = () => move(-1);
   input.oninput = () => {
     reset();
-    if (input.value.trim()) timer = setTimeout(find, 300);
+    if (input.value.trim()) timer = setTimeout(() => find(), 300);
   };
   return { sync, load, unload, paint, handleKey, setTextLayerEnabled };
 };

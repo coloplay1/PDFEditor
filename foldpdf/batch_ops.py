@@ -42,6 +42,8 @@ from .pdf_engine import (
     compress_pdf,
     image_to_pdf_bytes,
     normalize_page_sizes,
+    ensure_pdfium_readable,
+    is_writable_pdf,
     pdf_to_images,
     protect_pdf,
     unprotect_pdf,
@@ -541,6 +543,19 @@ def process_batch_pipeline_file(
                 page, dest_root, steps=rest, suffix=suffix, display_stem=display_stem,
                 scratch_dir=scratch_dir, wm_image_path=wm_image_path, progress=progress)
             return {**result, "input_bytes": src_path.stat().st_size}
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    if src_path.suffix.lower() == ".pdf" and not is_writable_pdf(src_path):
+        # Repaired as when it is opened. The original stays as it is.
+        work = Path(tempfile.mkdtemp(prefix="fix_", dir=str(scratch_dir)))
+        try:
+            copy = work / src_path.name
+            shutil.copyfile(src_path, copy)
+            if ensure_pdfium_readable(copy):
+                result = process_batch_pipeline_file(
+                    copy, dest_root, steps=steps, suffix=suffix, display_stem=display_stem,
+                    scratch_dir=scratch_dir, wm_image_path=wm_image_path, progress=progress)
+                return {**result, "input_bytes": src_path.stat().st_size}
         finally:
             shutil.rmtree(work, ignore_errors=True)
     if len(steps) == 1:

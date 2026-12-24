@@ -69,6 +69,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       const d = railDrag;
       railDrag = null;
       if (d.timer) clearTimeout(d.timer);
+      clearInterval(d.scroll);
       clearDropIndicators();
       d.item.classList.remove("rail-dragging");
       railList.classList.remove("rail-reordering");
@@ -81,7 +82,6 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       suppressRailClickUntil = Date.now() + 400;
       if (!commit || !d.targetKey || d.targetKey === d.key) return;
       const order = visualOrder();
-      const stars = new Set(prefs.favorites);
       const fromIdx = order.indexOf(d.key);
       if (fromIdx === -1) return;
       order.splice(fromIdx, 1);
@@ -89,23 +89,19 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       if (targetIdx === -1) return;
       const insertIdx = targetIdx + (d.placeAfter ? 1 : 0);
       order.splice(insertIdx, 0, d.key);
-      if (stars.size) {
-        const prev = order[insertIdx - 1];
-        const next = order[insertIdx + 1];
-        if (!stars.has(d.key) && next && stars.has(next)) stars.add(d.key);
-        else if (stars.has(d.key) && prev && !stars.has(prev)) stars.delete(d.key);
-      }
-      savePrefs({ order, favorites: [...stars] });
+      savePrefs({ order });
       layout();
     };
 
     const updateRailDropTarget = (clientY) => {
       if (!railDrag?.active) return;
       const listRect = railList.getBoundingClientRect();
-      if (clientY < listRect.top + 28) railList.scrollTop -= 10;
-      else if (clientY > listRect.bottom - 28) railList.scrollTop += 10;
+      if (clientY < listRect.top + 28) railList.scrollTop -= 6;
+      else if (clientY > listRect.bottom - 28) railList.scrollTop += 6;
+      // Favorites change places among themselves, and so do the others. Only the star makes a favorite.
+      const starred = railDrag.item.classList.contains("favorite");
       const visible = Array.from(railList.querySelectorAll(".rail-item")).filter(
-        el => el.dataset.excluded !== "true" && !el.classList.contains("hidden") && el.offsetParent !== null
+        el => el.classList.contains("favorite") === starred && el.dataset.excluded !== "true" && !el.classList.contains("hidden") && el.offsetParent !== null
       );
       if (!visible.length) return;
       let target = visible[visible.length - 1];
@@ -153,6 +149,8 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
         railList.classList.add("rail-reordering");
         try { item.setPointerCapture?.(d.pointerId); } catch (_e) {}
         updateRailDropTarget(d.lastY);
+        // Holding it at the edge keeps the list going.
+        d.scroll = setInterval(() => updateRailDropTarget(d.lastY), 16);
       }, 240);
       railDrag = d;
     });
@@ -598,25 +596,82 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
   }
 
   let config;
+  let toolDrag = null;
+  const toolBox = $("custom-tools-list");
+  // As the tool list shows them: favorites first
+  const groupOf = key => config.order.filter(k => config.stars.has(k) === config.stars.has(key));
+
+  function moveTool(key, target, after) {
+    if (key === target) return;
+    config.order.splice(config.order.indexOf(key), 1);
+    config.order.splice(config.order.indexOf(target) + (after ? 1 : 0), 0, key);
+    renderTools(key);
+  }
+
+  function endToolDrag(commit) {
+    const d = toolDrag;
+    if (!d) return;
+    toolDrag = null;
+    clearInterval(d.timer);
+    d.row.classList.remove("rail-dragging");
+    d.target?.classList.remove("rail-drop-before", "rail-drop-after");
+    if (d.active && commit && d.target) moveTool(d.key, d.target.dataset.key, d.after);
+  }
+
+  // Also runs while the pointer rests, so that holding a tool at the edge keeps the list going.
+  function dragTool() {
+    const d = toolDrag, box = toolBox.getBoundingClientRect(), edge = 44;
+    const beyond = Math.max(box.top + edge - d.y, 0) * -1 || Math.max(d.y - box.bottom + edge, 0);
+    if (beyond) toolBox.scrollTop += Math.sign(beyond) * Math.min(16, 3 + Math.abs(beyond) / 5);
+    const y = Math.max(box.top + 1, Math.min(box.bottom - 1, d.y)), group = new Set(groupOf(d.key));
+    const rows = [...toolBox.children].filter(row => group.has(row.dataset.key));
+    const next = rows.find(row => { const r = row.getBoundingClientRect(); return y < r.top + r.height / 2; });
+    d.target?.classList.remove("rail-drop-before", "rail-drop-after");
+    d.target = next || rows[rows.length - 1];
+    d.after = !next;
+    if (d.target !== d.row) d.target.classList.add(d.after ? "rail-drop-after" : "rail-drop-before");
+  }
+
+  function startToolDrag(ev, key, row) {
+    if (ev.button !== 0 || ev.target.closest("button:not(.tool-grip), input")) return;
+    endToolDrag(false);
+    toolDrag = { key, row, id: ev.pointerId, start: ev.clientY, y: ev.clientY, active: false };
+  }
+  if (toolBox?.addEventListener) {
+    toolBox.addEventListener("pointermove", ev => {
+      const d = toolDrag;
+      if (!d || ev.pointerId !== d.id) return;
+      d.y = ev.clientY;
+      if (!d.active) {
+        if (Math.abs(ev.clientY - d.start) < 4) return;
+        d.active = true;
+        d.row.classList.add("rail-dragging");
+        try { toolBox.setPointerCapture(ev.pointerId); } catch { /* The pointer is gone */ }
+        d.timer = setInterval(dragTool, 16);
+      }
+      dragTool();
+    });
+    toolBox.addEventListener("pointerup", () => endToolDrag(true));
+    toolBox.addEventListener("pointercancel", () => endToolDrag(false));
+    // Esc puts the tool back instead of closing the window.
+    $("tools-dialog").addEventListener("cancel", ev => {
+      if (!toolDrag?.active) return;
+      ev.preventDefault();
+      endToolDrag(false);
+    });
+    $("tools-dialog").addEventListener("close", () => endToolDrag(false));
+  }
+
   function renderTools(focus) {
-    const box = $("custom-tools-list");
+    const box = toolBox, top = box.scrollTop;
+    let focused = null;
     box.replaceChildren();
-    const move = (key, index) => {
-      config.order.splice(config.order.indexOf(key), 1);
-      config.order.splice(index, 0, key);
-      renderTools(key);
-    };
-    config.order.forEach((key, index) => {
+    config.order.sort((a, b) => Number(config.stars.has(b)) - Number(config.stars.has(a)));
+    config.order.forEach(key => {
       const row = document.createElement("div");
       row.className = "work-row";
-      row.draggable = true;
-      row.ondragstart = e => e.dataTransfer.setData("application/x-foldpdf-tool", key);
-      row.ondragover = e => e.preventDefault();
-      row.ondrop = e => {
-        e.preventDefault();
-        const source = e.dataTransfer.getData("application/x-foldpdf-tool");
-        if (source !== key && tools.has(source)) move(source, index);
-      };
+      row.dataset.key = key;
+      row.addEventListener("pointerdown", ev => startToolDrag(ev, key, row));
       const title = tools.get(key).title;
       const label = document.createElement("label");
       const visible = document.createElement("input");
@@ -642,14 +697,22 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
         renderTools();
       });
       star.setAttribute("aria-pressed", String(config.stars.has(key)));
-      const up = action("↑", "上移" + title, () => move(key, index - 1));
-      const down = action("↓", "下移" + title, () => move(key, index + 1));
-      up.disabled = !index;
-      down.disabled = index === defaults.length - 1;
-      row.append("⠿", label, star, up, down);
+      const grip = action("⠿", "移動" + title + "（拖曳，或按上下鍵）", () => {});
+      grip.classList.add("tool-grip");
+      grip.addEventListener("keydown", ev => {
+        const step = { ArrowUp: -1, ArrowDown: 1 }[ev.key];
+        if (!step) return;
+        ev.preventDefault();
+        const group = groupOf(key), target = group[group.indexOf(key) + step];
+        if (target) moveTool(key, target, step > 0);
+      });
+      row.append(grip, label, star);
       box.append(row);
-      if (key === focus) row.scrollIntoView({ block: "nearest" });
+      if (key === focus) focused = row;
     });
+    box.scrollTop = top;
+    focused?.scrollIntoView({ block: "nearest" });
+    focused?.querySelector(".tool-grip").focus({ preventScroll: true });
     $("tools-save").disabled = config.order.every(k => config.hidden.has(k));
   }
 

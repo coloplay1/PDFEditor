@@ -281,17 +281,20 @@ def _bind_desktop_drop(win, url: str) -> None:
     def on_drop(event):
         request = event.get("foldpdfDropId")
         files = event.get("dataTransfer", {}).get("files", [])
-        if not request or len(files) != 1:
+        if not request or not files:
             return
-        file = files[0]
-        path = Path(file.get("pywebviewFullPath") or "")
-        try:
-            if not (path.is_absolute() and path.name == file.get("name")
-                    and path.is_file() and path.stat().st_size == file.get("size")):
+        paths = []
+        for file in files:
+            path = Path(file.get("pywebviewFullPath") or "")
+            try:
+                if not (path.is_absolute() and path.name == file.get("name")
+                        and path.is_file() and path.stat().st_size == file.get("size")):
+                    path = None
+            except OSError:
                 path = None
-        except OSError:
-            path = None
-        detail = json.dumps({"id": request, "path": str(path) if path else None})
+            paths.append(str(path) if path else None)
+        # The page reads the files itself when one of them cannot be told for certain.
+        detail = json.dumps({"id": request, "path": paths[0], "paths": paths if all(paths) else None})
         win.run_js(
             f"if (location.href === {json.dumps(url)}) "
             f"window.dispatchEvent(new CustomEvent('foldpdf-drop', {{detail: {detail}}}));"

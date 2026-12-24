@@ -7,8 +7,8 @@
   const MODE_META = {
     highlight: { pill: "螢光筆", hint: "在 PDF 文字上拖曳即可加上螢光標記" },
     underline: { pill: "水平底線", hint: "從落筆位置左右拖曳，線條固定在起點高度" },
-    line: { pill: "直線", hint: "拖曳畫直線，按住 Shift 可畫水平線" },
-    arrow: { pill: "箭頭", hint: "由起點拖曳至箭頭尖端" },
+    line: { pill: "直線", hint: "拖曳畫直線，按住 Shift 可畫水平線。拖曳中間的節點可彎曲" },
+    arrow: { pill: "箭頭", hint: "由起點拖曳至箭頭尖端，拖曳中間的節點可彎曲" },
     ellipse: { pill: "橢圓", hint: "拖曳框出橢圓" },
     eraser: { pill: "橡皮擦", hint: "點擊或按住拖過筆畫與圖形即可移除；圖片、印章與簽名請點一下。只限本次編輯新增的內容" },
     rect: { pill: "框選方框", hint: "在頁面上拖曳即可繪製框線" },
@@ -167,6 +167,7 @@
     checkpoint("格式刷", "第 " + (pageIndex + 1) + " 頁");
     const item = upsertTextEditForBlock(uid, pageIndex, block, { ...(old || blockStyle(block)), ...painter });
     // Expand both height and width for larger/wider painted typography while retaining the original cover mask.
+    delete item.in_place;
     fitLineRoom(uid, block, item, { resetSize: true });
     refitLineWhenFontReady(uid, block, item);
     ed.selectedId = null;
@@ -199,6 +200,7 @@
       const item = { id: inlineEdit.recoveryId, sourceBlockKey: key, type: "text_edit", page_index: pageIndex,
         nx: block.nx, ny: block.ny, nw: block.nw, nh: block.nh, baseline: block.baseline,
         ...(old || blockStyle(block)), text: input.value };
+      if (!old) keepLetters(item, block);
       saveLineSize(item, block, inlineEdit.size);
       if (old) drafts[i] = item;
       else drafts.push(item);
@@ -752,17 +754,9 @@
     }
   }
 
+  // The closest font to that of the line. Scanned lines do not have one.
   function matchFont(block) {
-    if (!block.font_name) return ed.fmt.font_id;
-    const family = name => name.toLowerCase().replace(/^foldfont_/, "").replace(/[\s,_-]/g, "")
-      .replace(/(regular|bold|italic|oblique|medium|light|ps|mt)+$/, "");
-    const key = family(block.font_name);
-    const exact = ed.fonts.find(f => key && (family(f.css_family) === key || family(f.label) === key));
-    if (exact) return exact.id;
-    if (/kai|楷/.test(key)) return "builtin_lxgw_wenkai_tc";
-    if (/huninn|粉圓/.test(key)) return "builtin_huninn";
-    if (/serif|mingliu|song|times|明體|宋體/.test(key)) return "builtin_noto_serif_tc";
-    return "builtin_noto_sans_tc";
+    return block.font_id || ed.fmt.font_id;
   }
 
   function blockStyle(block) {
@@ -1354,8 +1348,10 @@
 
   function saveLineSize(item, block, size) {
     if (size.font_size != null) item.font_size = size.font_size;
-    if (size.line_width !== block.nw || size.line_height !== block.nh || size.font_size != null) Object.assign(item, size);
-    else {
+    if (size.line_width !== block.nw || size.line_height !== block.nh || size.font_size != null) {
+      Object.assign(item, size);
+      delete item.in_place;
+    } else {
       delete item.line_width;
       delete item.line_height;
     }
@@ -1485,6 +1481,7 @@
     const item = upsertTextEditForBlock(uid, pageIndex, block, {
       ...(old || blockStyle(block)), text: input.value,
     });
+    if (!old) keepLetters(item, block);
     saveLineSize(item, block, size);
     syncSelectionStyle();
     updateFloatingBar();
@@ -1723,6 +1720,98 @@
     return created;
   }
 
+  // Only the words change. The other letters of the line stay as they are in the document,
+  // unless the line is a scan or gets another look afterwards.
+  function keepLetters(item, block) {
+    if (!block.font_id) return;
+    item.in_place = block.text;
+    item.summaryLabel = "修改文字";
+  }
+
+  const lineShots = new Map();  // How changed lines will look in the saved file, by draft
+  const linePages = new Set();
+  let lineTimer = null, lineBusy = false, lineWatcher = null;
+
+  const showsInPlace = (item) => item.type === "text_edit" && typeof item.in_place === "string" &&
+    !(previewFont && (ed.selectedBlocks.has(item.sourceBlockKey) || item.id === ed.selectedId));
+
+  function currentShot(item) {
+    const shot = lineShots.get(item.id);
+    return shot?.text === item.text && shot.revision === host.getDoc().revision ? shot : null;
+  }
+
+  function showLine(el, item, uid) {
+    el.classList.remove("as-saved", "waiting");
+    if (!showsInPlace(item)) return;
+    const shot = currentShot(item);
+    if (!shot) {
+      // Do not flash another font before the picture is there.
+      el.classList.add("waiting");
+      setTimeout(() => el.classList.remove("waiting"), 2500);
+      wantLines(uid);
+    } else if (shot.image) {
+      el.classList.add("as-saved");
+      Object.assign(el.style, { left: shot.nx * 100 + "%", top: shot.ny * 100 + "%", width: shot.nw * 100 + "%",
+        height: shot.nh * 100 + "%", background: `url("${shot.image}") 0 0 / 100% 100% no-repeat` });
+      const width = ed.pageElements.get(uid)?.el.querySelector("img")?.naturalWidth;
+      if (width && Math.abs(width / shot.width - 1) > 0.15) wantLines(uid);
+    }
+  }
+
+  function wantLines(uid) {
+    const entry = ed.pageElements.get(uid);
+    if (!entry) return;
+    lineWatcher ||= new IntersectionObserver((rows) => {
+      for (const { isIntersecting, target } of rows) {
+        if (!isIntersecting) continue;
+        lineWatcher.unobserve(target);
+        linePages.add(target.dataset.uid);
+        clearTimeout(lineTimer);
+        lineTimer = setTimeout(fetchLines, 0);
+      }
+    }, { rootMargin: "600px 0px" });
+    lineWatcher.unobserve(entry.layer);
+    lineWatcher.observe(entry.layer);
+  }
+
+  async function fetchLines() {
+    if (lineBusy || !linePages.size) return;
+    const uid = linePages.values().next().value, entry = ed.pageElements.get(uid);
+    linePages.delete(uid);
+    const items = entry ? ed.drafts.filter(d => showsInPlace(d) && d.page_index === entry.pageIndex) : [];
+    if (!items.length) return fetchLines();
+    const { revision } = host.getDoc(), tab = activeTab;
+    const width = entry.el.querySelector("img")?.naturalWidth || entry.layer.clientWidth * devicePixelRatio;
+    const asked = items.map(({ id, text }) => ({ id, text }));
+    lineBusy = true;
+    let lines = [];
+    try {
+      ({ lines } = await host.apiPost("/api/doc/lines", { revision, scale: width / entry.pageInfo.width,
+        edits: items.map(({ type, page_index, nx, ny, nw, nh, baseline, text, in_place }) =>
+          ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place })) }));
+    } catch { /* The line is shown in the closest font instead. */ }
+    lineBusy = false;
+    if (tab === activeTab && revision === host.getDoc().revision) {
+      asked.forEach(({ id, text }, i) => lineShots.set(id, { ...lines[i], id, text, revision, width }));
+      while (lineShots.size > 400) lineShots.delete(lineShots.keys().next().value);
+      const layer = ed.pageElements.get(uid)?.layer;
+      layer?.querySelectorAll(".source-edit").forEach(el => {
+        const item = ed.drafts.find(d => d.id === el.dataset.id);
+        // One that changed in the meantime asks again.
+        if (item) showLine(el, item, uid);
+      });
+      layer?.dispatchEvent(new CustomEvent("lines-shown", { bubbles: true }));
+    }
+    fetchLines();
+  }
+
+  // Left and right of every letter of a changed line, once it is known
+  function lineEdges(key, text) {
+    const item = ed.drafts.find(d => d.sourceBlockKey === key);
+    const edges = item?.text === text && showsInPlace(item) && currentShot(item)?.edges;
+    return edges || null;
+  }
+
   function editedLines() {
     return ed.drafts.filter(d => d.type === "text_edit" && d.sourceBlockKey);
   }
@@ -1745,7 +1834,7 @@
       if (draft) draft.text = after;
       else {
         sampleLineColors(ed.pageElements.get(uid)?.el.querySelector("img"), block);
-        upsertTextEditForBlock(uid, page_index, block, { ...blockStyle(block), text: after });
+        keepLetters(upsertTextEditForBlock(uid, page_index, block, { ...blockStyle(block), text: after }), block);
       }
       changed.add(uid);
     }
@@ -1777,6 +1866,7 @@
         const item = old
           ? Object.assign(old, patch)
           : upsertTextEditForBlock(uid, pageIndex, block, { ...blockStyle(block), ...patch });
+        delete item.in_place;
         if (resizesText) {
           fitLineRoom(uid, block, item, { resetSize: key === "font_size" });
           refitLineWhenFontReady(uid, block, item);
@@ -1972,8 +2062,9 @@
         del.addEventListener("click", () => removeDraftById(chosen.id));
         if (b.ny * layer.clientHeight < 32) Object.assign(del.style, { top: "auto", bottom: "-26px" });
         frame.appendChild(del);
-        addGrips(frame, chosen, uid);
       }
+      // With its tool in hand a line can be bent at once. Its ends are left alone, since the next line may start there.
+      if (!ed.mode || ["line", "arrow"].includes(ed.mode)) addGrips(frame, chosen, uid);
       layer.appendChild(frame);
     }
 
@@ -2024,7 +2115,9 @@
     el.style.height = `${item.nh * 100}%`;
 
     if (isRedact) {
-      el.textContent = item.label || "待永久塗黑";
+      // A mark over a single word has no room for it.
+      const label = el.title = item.label || "待永久塗黑";
+      if (item.nw * layer.clientWidth >= label.length * 11 + 4) el.textContent = label;
     } else if (item.type === "stamp" || item.type === "signature" || item.type === "image") {
       const img = document.createElement("img");
       img.src = item.image_base64;
@@ -2052,6 +2145,7 @@
         fit();
         document.fonts.ready.then(fit);
       });
+      showLine(el, item, uid);
     } else if (item.type === "textbox") {
       el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : "rgba(255,255,255,0.88)";
       el.style.color = item.color || "#202124";
@@ -2225,7 +2319,9 @@
     const b = objectBounds(item);
     const x = Math.max(-b.nx, Math.min(Math.max(0, 1 - b.nx - b.nw), dx));
     const y = Math.max(-b.ny, Math.min(Math.max(0, 1 - b.ny - b.nh), dy));
-    return item.points ? { points: item.points.map(([px, py]) => [px + x, py + y]) } : { nx: item.nx + x, ny: item.ny + y };
+    if (!item.points) return { nx: item.nx + x, ny: item.ny + y };
+    const moved = ([px, py]) => [px + x, py + y];
+    return { points: item.points.map(moved), ...(item.bend && { bend: moved(item.bend) }) };
   }
 
   function selectObject(id) {
@@ -2269,8 +2365,42 @@
   }
 
   // --- Resizing: the ends of a line or an arrow, the corners and sides of everything else ---
-  const isArrow = (item) => item.points?.length === 5 && item.summaryLabel === MODE_META.arrow.pill;
-  const isLine = (item) => item.points?.length === 2;
+  // A line or an arrow can be bent: `bend` is the place on the page that the middle of the curve goes through.
+  const isArrow = (item) => item.points && item.summaryLabel === MODE_META.arrow.pill && (item.points.length === 5 || Boolean(item.bend));
+  const isLine = (item) => item.points && !isArrow(item) && (item.points.length === 2 || Boolean(item.bend));
+  const lineEnds = (item) => [item.points[0], item.points[item.points.length - (isArrow(item) ? 2 : 1)]];
+
+  // The points of a line or an arrow between two ends, straight or bent.
+  function linePoints(arrow, start, end, bend, strokeWidth, page) {
+    const curve = bend ? curvePoints(start, end, bend) : [start, end];
+    if (!arrow) return curve;
+    // The head points the way the curve arrives
+    const from = bend ? [2 * bend[0] - (start[0] + end[0]) / 2, 2 * bend[1] - (start[1] + end[1]) / 2] : start;
+    return [...curve, ...arrowPoints(from, end, strokeWidth, page).slice(2)];
+  }
+
+  function curvePoints(start, end, bend, steps = 32) {
+    return Array.from({ length: steps + 1 }, (_, i) => {
+      const t = i / steps, a = (1 - t) * (1 - 2 * t), b = 4 * t * (1 - t), c = t * (2 * t - 1);
+      return [0, 1].map((k) => a * start[k] + b * bend[k] + c * end[k]);
+    });
+  }
+
+  // Near the straight line it snaps back to it, and nothing of the curve leaves the page.
+  function withBend(origin, x, y, page) {
+    const [start, end] = lineEnds(origin), middle = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
+    const dx = (end[0] - start[0]) * page.width, dy = (end[1] - start[1]) * page.height;
+    const off = Math.abs(dx * (y - start[1]) * page.height - dy * (x - start[0]) * page.width) / Math.hypot(dx, dy);
+    let bend = null;
+    if (off >= 4) {
+      const inside = ([px, py]) => px >= -1e-9 && px <= 1 + 1e-9 && py >= -1e-9 && py <= 1 + 1e-9;
+      for (let part = 1; part > 0; part -= 0.02) {
+        bend = [middle[0] + (x - middle[0]) * part, middle[1] + (y - middle[1]) * part];
+        if (curvePoints(start, end, bend).every(inside)) break;
+      }
+    }
+    return { bend, points: linePoints(isArrow(origin), start, end, bend, origin.stroke_width, page) };
+  }
 
   function addGrips(frame, item, uid) {
     const { layer } = ed.pageElements.get(uid), b = objectBounds(item);
@@ -2278,17 +2408,33 @@
       const grip = document.createElement("div");
       grip.className = "shape-grip";
       grip.dataset.grip = name;
-      grip.title = name === "start" || name === "end" ? "拖曳調整長度與方向，按住 Shift 對齊水平、垂直或 45 度" : "拖曳調整大小，按住 Shift 維持比例";
+      grip.title = name === "bend" ? "拖曳彎曲，點兩下恢復直線" :
+        name === "start" || name === "end" ? "拖曳調整長度與方向，按住 Shift 對齊水平、垂直或 45 度" : "拖曳調整大小，按住 Shift 維持比例";
       Object.assign(grip.style, { left: x, top: y, cursor });
       grip.addEventListener("mousedown", (ev) => dragGrip(ev, item, uid, change));
       frame.appendChild(grip);
+      return grip;
     };
     if (isLine(item) || isArrow(item)) {
       // The frame lies 5 px outside the line.
       const along = (v, from, size) => `calc(5px + ${size ? (v - from) / size : 0} * (100% - 10px))`;
-      ["start", "end"].forEach((name, i) => {
-        const [x, y] = item.points[i];
-        add(name, along(x, b.nx, b.nw), along(y, b.ny, b.nh), "crosshair", (origin, x, y, shift, page) => withEnd(origin, i, x, y, shift, page));
+      const ends = lineEnds(item), { pageInfo } = ed.pageElements.get(uid);
+      const place = ([x, y]) => [along(x, b.nx, b.nw), along(y, b.ny, b.nh)];
+      const length = Math.hypot((ends[1][0] - ends[0][0]) * layer.clientWidth, (ends[1][1] - ends[0][1]) * layer.clientHeight);
+      if (item.summaryLabel !== MODE_META.underline.pill && (item.bend || length >= 36)) {
+        const node = add("bend", ...place(item.bend || [(ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2]), "move",
+          (origin, x, y, shift, page) => withBend(origin, x, y, page));
+        node.addEventListener("dblclick", (ev) => {
+          ev.stopPropagation();
+          if (!item.bend) return;
+          checkpoint("恢復直線", "第 " + (item.page_index + 1) + " 頁");
+          Object.assign(item, { bend: null, points: linePoints(isArrow(item), ...ends, null, item.stroke_width, pageInfo) });
+          updateFloatingBar();
+          renderOverlayForPage(uid);
+        });
+      }
+      if (!ed.mode) ["start", "end"].forEach((name, i) => {
+        add(name, ...place(ends[i]), "crosshair", (origin, x, y, shift, page) => withEnd(origin, i, x, y, shift, page));
       });
       return;
     }
@@ -2341,7 +2487,7 @@
   const onPage = (v) => Math.max(0, Math.min(1, v));
 
   function withEnd(origin, index, x, y, shift, page) {
-    const fixed = origin.points[1 - index], underline = origin.summaryLabel === MODE_META.underline.pill;
+    const old = lineEnds(origin), fixed = old[1 - index], underline = origin.summaryLabel === MODE_META.underline.pill;
     let end = [onPage(x), underline ? fixed[1] : onPage(y)];
     if (shift && !underline) {
       let dx = (end[0] - fixed[0]) * page.width, dy = (end[1] - fixed[1]) * page.height;
@@ -2356,7 +2502,13 @@
     }
     if (Math.hypot((end[0] - fixed[0]) * page.width, (end[1] - fixed[1]) * page.height) < 3) return null;
     const [start, stop] = index ? [fixed, end] : [end, fixed];
-    return { points: isArrow(origin) ? arrowPoints(start, stop, origin.stroke_width, page) : [start, stop] };
+    const next = { ...origin, bend: null, points: linePoints(isArrow(origin), start, stop, null, origin.stroke_width, page) };
+    if (!origin.bend) return { points: next.points };
+    // The curve turns and grows with its ends and keeps its shape.
+    const size = [page.width, page.height], way = (a, b) => [0, 1].map((k) => (b[k] - a[k]) * size[k]);
+    const [ax, ay] = way(...old), [bx, by] = way(old[0], origin.bend), [cx, cy] = way(start, stop), whole = ax * ax + ay * ay;
+    const u = (bx * ax + by * ay) / whole, v = (by * ax - bx * ay) / whole;
+    return withBend(next, start[0] + (u * cx - v * cy) / page.width, start[1] + (u * cy + v * cx) / page.height, page);
   }
 
   function withSize(origin, name, dx, dy, shift, page) {
@@ -2467,7 +2619,8 @@
     // The same size on paper, whatever the size of the other page
     const sx = width / page.width, sy = height / page.height, b = objectBounds(item);
     const copy = { ...item, id: uidShort(), page_index: pageIndex };
-    if (item.points) copy.points = item.points.map(([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy]);
+    const resized = ([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy];
+    if (item.points) Object.assign(copy, { points: item.points.map(resized), ...(item.bend && { bend: resized(item.bend) }) });
     else Object.assign(copy, { nw: Math.min(1, item.nw * sx), nh: Math.min(1, item.nh * sy) });
     if (at) {
       const now = objectBounds(copy);
@@ -2620,7 +2773,8 @@
     toolStyle = styleShown = null;
     restyling = "";
   }
-  const styledObject = () => (ed.mode ? null : ed.drafts.find((d) => d.id === ed.selectedId && (d.type === "note" || DRAWING_MODES.includes(d.type))));
+  const framedObject = () => ed.drafts.find((d) => d.id === ed.selectedId && (d.type === "note" || DRAWING_MODES.includes(d.type)));
+  const styledObject = () => (ed.mode ? null : framedObject());
 
   function showObjectStyle(bar, item) {
     // Not while a number is being typed there
@@ -2640,7 +2794,8 @@
   }
 
   function restyleObject(control) {
-    const item = styledObject();
+    // What was just drawn still has its frame. It follows the settings together with the tool.
+    const item = framedObject();
     if (!item) return;
     const style = drawingStyle();
     const width = Number($("brush-width").value);
@@ -2654,7 +2809,7 @@
     if (control === "brush-pattern") item.dashed = style.dashed;
     if (control === "brush-width") {
       item.stroke_width = style.stroke_width;
-      if (isArrow(item) && entry) item.points = arrowPoints(item.points[0], item.points[1], item.stroke_width, entry.pageInfo);
+      if (isArrow(item) && entry) item.points = linePoints(true, ...lineEnds(item), item.bend, item.stroke_width, entry.pageInfo);
     }
     updateFloatingBar();
     if (entry) renderOverlayForPage(entry.pageInfo.uid);
@@ -2778,6 +2933,9 @@
     const once = (action) => () => { if (!ev.repeat) action(); };
     const redaction = ed.redactions.find((d) => d.id === ed.selectedId);
     if (ev.key === "Delete" && !ev.shiftKey) return item ? once(() => removeDraftById(item.id)) : redaction ? once(() => removeRedactionById(redaction.id)) : null;
+    if (!item && ev.key === "Escape" && [...DRAWING_MODES, "eraser", "textbox", "note", "stamp", "signature", "image"].includes(ed.mode)) {
+      return () => setMode(null);
+    }
     if (!item) return null;
     // With a tool in hand Esc puts it down, and what was just drawn can be moved and resized.
     if (ev.key === "Escape") {
@@ -2921,7 +3079,8 @@
 
   function bindBrush(layer, uid) {
     layer.addEventListener("pointerdown", (ev) => {
-      if (!ev.isPrimary || ev.button !== 0 || !["underline", "ink", "line", "arrow"].includes(ed.mode)) return;
+      if (!ev.isPrimary || ev.button !== 0 || !["underline", "ink", "line", "arrow"].includes(ed.mode) ||
+        ev.target?.closest?.(".shape-grip")) return;
       const entry = ed.pageElements.get(uid);
       const svg = layer.querySelector(".page-overlay-svg");
       if (!entry || !svg) return;
@@ -2985,6 +3144,10 @@
   }
 
   function bindLayerPointerEvents(layer, uid) {
+    // Back on the page the keys are for the page again, not for the number typed last in the settings.
+    layer.addEventListener("pointerdown", () => {
+      if (document.activeElement?.closest?.("#editor-floating-bar")) document.activeElement.blur();
+    }, true);
     bindObjectCopy(layer, uid);
     bindBrush(layer, uid);
     bindEraser(layer, uid);
@@ -4088,7 +4251,7 @@
       bindControls();
       loadFontCatalog(false);
     },
-    getCssFontFamily, editedLines, replaceLines, setHistoryLimit,
+    getCssFontFamily, editedLines, lineEdges, replaceLines, setHistoryLimit,
     objectAction,
     clipboardEvent,
     pasteAt,

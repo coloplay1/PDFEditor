@@ -350,10 +350,52 @@ def test_truncated_pdf_auto_repairs_working_copy_for_rendering_without_modifying
         batch_png, w, h = render_batch_preview(truncated, 0)
         assert batch_png[:8] == b"\x89PNG\r\n\x1a\n"
         assert w > 100 and h > 100
+        # What was repaired can be saved, and the result is complete for other programs.
+        import pypdf
+
+        from foldpdf.pdf_engine import apply_watermark
+
+        session.export_assembled_pdf(tmp_path / "saved.pdf")
+        assert len(pypdf.PdfReader(str(tmp_path / "saved.pdf"), strict=True).pages) == 5
+        # The original alone, as in batch processing, can be worked on too.
+        apply_watermark(truncated, tmp_path / "marked.pdf", text="A")
+        assert len(pypdf.PdfReader(str(tmp_path / "marked.pdf")).pages) == 5
         # Original file on disk must remain byte-for-byte untouched.
         assert truncated.read_bytes() == truncated_bytes
     finally:
         session.close()
+
+
+def test_a_missing_end_is_repaired_for_saving_and_every_tool(tmp_path: Path):
+    """Only the last lines were missing. It opened, but could neither be saved nor changed."""
+    import pypdf
+
+    from foldpdf.pdf_engine import compress_pdf
+    from foldpdf.session import DocumentSession
+
+    raw = _make_sample_pdf(tmp_path / "healthy.pdf", num_pages=3).read_bytes()
+    (tmp_path / "cut.pdf").write_bytes(raw[:-300])
+    session = DocumentSession()
+    try:
+        assert session.open_path(tmp_path / "cut.pdf")["page_count"] == 3
+        work = session.materialize_temp_pdf()
+        compress_pdf(work, tmp_path / "small.pdf", level="medium")
+        session.export_assembled_pdf(tmp_path / "saved.pdf")
+        for name in ("small.pdf", "saved.pdf"):
+            assert len(pypdf.PdfReader(str(tmp_path / name), strict=True).pages) == 3
+    finally:
+        session.close()
+
+
+def test_a_drawing_of_several_meters_can_be_redacted(tmp_path: Path):
+    from foldpdf.editor_ops import apply_redactions
+
+    c = rl_canvas.Canvas(str(tmp_path / "plan.pdf"), pagesize=(7000, 5000))
+    c.drawString(100, 100, "PLAN")
+    c.save()
+    apply_redactions(tmp_path / "plan.pdf", tmp_path / "out.pdf", [{"page_index": 0, "nx": 0, "ny": .9, "nw": .2, "nh": .1}])
+    info = inspect_pdf(tmp_path / "out.pdf")
+    assert info["page_count"] == 1
 
 
 def test_non_pdf_and_empty_file_return_friendly_chinese_errors_without_temp_paths(tmp_path: Path):
@@ -509,3 +551,27 @@ def test_orphan_temp_cleanup_only_removes_dead_or_old_foldpdf_dirs(tmp_path: Pat
     assert active_dir.exists()
     assert fresh_unmarked.exists()
     assert other_dir.exists()
+
+
+@pytest.mark.parametrize("operation, options", [("resize", {"target_size": "a4"}), ("to_images", {"format": "jpg", "dpi": 72})])
+def test_batch_takes_restricted_and_damaged_files(tmp_path: Path, operation, options):
+    """Statements of banks often restrict printing only, and could not be put on another paper size."""
+    from foldpdf.batch_ops import process_batch_pipeline_file
+
+    raw = _make_sample_pdf(tmp_path / "healthy.pdf", num_pages=2).read_bytes()
+    (tmp_path / "cut.pdf").write_bytes(raw[:-300])
+    with pikepdf.open(tmp_path / "healthy.pdf") as pdf:
+        pdf.save(tmp_path / "restricted.pdf", encryption=pikepdf.Encryption(
+            user="", owner="owner", allow=pikepdf.Permissions(print_highres=False, extract=False)))
+    (tmp_path / "scratch").mkdir()
+    (tmp_path / "out").mkdir()
+    for name in ("restricted", "cut"):
+        before = (tmp_path / f"{name}.pdf").read_bytes()
+        result = process_batch_pipeline_file(
+            tmp_path / f"{name}.pdf", tmp_path / "out", steps=[(operation, options)], suffix="_x",
+            display_stem=name, scratch_dir=tmp_path / "scratch")
+        made = Path(result["output_path"])  # Pictures come in a folder
+        assert all(file.stat().st_size > 0 for file in ([made] if made.is_file() else [*made.iterdir()] or [made]))
+        assert made.is_file() or len(list(made.iterdir())) == 2
+        assert (tmp_path / f"{name}.pdf").read_bytes() == before
+    assert not list((tmp_path / "scratch").iterdir())

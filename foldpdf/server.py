@@ -32,6 +32,7 @@ from .editor_ops import (
     extract_embedded_image,
     image_text,
     extract_page_text_blocks,
+    show_changed_lines,
     fill_form_fields,
     inspect_form_fields,
     is_ocr_available,
@@ -1003,6 +1004,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self._send_bytes(doc.encode("utf-8"), "text/html; charset=utf-8")
                 return
 
+            if path == "/api/merge/preview":
+                try:
+                    number, width = (int(query.get(name, [default])[0]) for name, default in (("page", "1"), ("w", "240")))
+                except ValueError as exc:
+                    raise PDFEngineError("無效的預覽頁碼。") from exc
+                self._send_bytes(self.app_state.merge_queue.preview(query.get("id", [""])[0], number, width), "image/png")
+                return
+
             if path == "/api/batch/preview":
                 try:
                     number = int(query.get("page", ["1"])[0])
@@ -1063,6 +1072,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         except (PDFEngineError, MissingGlyphError) as exc:
             logging.warning("GET %s error: %s", path, exc)
             self._send_json({"error": str(exc)}, status=400)
+        except FileNotFoundError:
+            # The tab was closed, or the page replaced, while it was still being read.
+            logging.warning("GET %s: the document is gone", path)
+            self._send_json({"error": "頁面已變更。"}, status=409)
         except Exception as exc:
             logging.exception("GET %s internal error", path)
             self._send_json({"error": f"伺服器內部錯誤：{exc}"}, status=500)
@@ -2111,7 +2124,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             }
 
         if path == "/api/merge/remove":
-            return {"merge_queue": queue.remove(str(body.get("id", "")))}
+            return {"merge_queue": queue.remove(*[str(ident) for ident in body.get("ids") or [body.get("id", "")]])}
+
+        if path == "/api/merge/undo":
+            return {"merge_queue": queue.undo()}
 
         if path == "/api/merge/keep":
             return {"merge_queue": queue.keep()}
@@ -2210,6 +2226,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 mime="image/png",
                 use_native_save_dialog=bool(body.get("use_dialog", False)),
             )
+
+        if path == "/api/doc/lines":
+            edits = body.get("edits") or []
+            with session._lock:
+                if session.revision != body.get("revision"):
+                    raise PDFEngineError("頁面已變更。")
+                snap = session.materialize_temp_pdf()
+            try:
+                return {"lines": show_changed_lines(snap, self.app_state.export_dir, edits,
+                                                    min(4.0, max(1.0, float(body.get("scale") or 2))))}
+            finally:
+                snap.unlink(missing_ok=True)
 
         if path == "/api/doc/page/capture":
             action = body.get("action")

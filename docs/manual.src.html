@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>FoldPDF v{{VERSION}} 完整使用手冊（離線版）</title>
+  <title>FoldPDF v{{VERSION}} 使用手冊</title>
   <style>
     :root {
       --brand-dark: #0B2239;
@@ -344,6 +344,33 @@
       justify-content: center;
     }
 
+    /* Points, links and sub-headings */
+    .points {
+      margin: 8px 0 14px;
+      padding-left: 22px;
+      font-size: 14px;
+    }
+    .points li { margin-bottom: 5px; }
+    .points li::marker { color: var(--brand-accent); }
+    .chapter h4 {
+      margin: 16px 0 6px;
+      font-size: 14.5px;
+      color: var(--brand-dark);
+    }
+    .topic { scroll-margin-top: 12px; }
+    .chapter { scroll-margin-top: 12px; }
+    .ref {
+      color: var(--brand-primary);
+      font-weight: 600;
+      text-decoration: underline;
+      text-decoration-color: rgba(0, 105, 95, 0.35);
+      text-underline-offset: 3px;
+    }
+    code { font-size: 0.92em; overflow-wrap: anywhere; }
+
+    /* Printed table of contents. On screen the side rail takes its place. */
+    .contents { display: none; }
+
     /* Callouts */
     .callout {
       border-radius: 10px;
@@ -373,9 +400,10 @@
     }
     .figure-card img {
       display: block;
-      width: 100%;
-      height: auto;
-      border-bottom: 1px solid var(--border);
+      width: auto;
+      max-width: 100%;
+      max-height: 600px;
+      margin: 0 auto;
     }
     .figure-caption {
       padding: 12px 15px;
@@ -423,8 +451,8 @@
       border-collapse: collapse;
       margin: 12px 0 16px;
       font-size: 13.6px;
-      break-inside: avoid;
     }
+    table.info-table tr { break-inside: avoid; page-break-inside: avoid; }
     table.info-table th, table.info-table td {
       border: 1px solid var(--border);
       padding: 9px 11px;
@@ -437,6 +465,15 @@
       font-weight: 700;
     }
     table.info-table tr:nth-child(even) td { background: #FAFCFC; }
+
+    table.info-table.cols-2 th:first-child { width: 34%; }
+    table.info-table.cols-3 th:first-child { width: 28%; }
+    table.info-table.cols-3 th { width: 36%; }
+    #find table.info-table th:first-child { width: 32%; }
+    #find table.info-table th { width: 34%; }
+    #batch table.info-table th:first-child { width: 9%; }
+    #batch table.info-table th:nth-child(2) { width: 25%; }
+    #batch table.info-table th { width: auto; }
 
     /* Shortcut Grid */
     .shortcut-grid {
@@ -495,7 +532,7 @@
       color: var(--brand-dark);
       margin-bottom: 4px;
     }
-    .faq-a {
+    .chapter .faq-a {
       margin: 0;
       color: #334155;
       font-size: 13.8px;
@@ -511,7 +548,7 @@
       border-radius: 12px;
       margin-bottom: 20px;
     }
-    .chapter.is-filtered-out { display: none; }
+    .is-filtered-out { display: none; }
 
     .manual-footer {
       text-align: center;
@@ -548,37 +585,71 @@
       }
       .cover-hero {
         box-shadow: none;
-        padding: 24px 26px;
-        margin-bottom: 16px;
+        padding: 74mm 14mm 26mm;
+        margin-bottom: 20px;
       }
+      .cover-hero h1 { font-size: 32pt; }
+      .cover-lead { font-size: 12pt; }
       .quick-grid {
         grid-template-columns: repeat(3, 1fr);
         margin-bottom: 16px;
       }
       .chapter {
         box-shadow: none;
-        border: 1px solid #D8E2EC;
-        padding: 18px 20px;
-        margin-bottom: 16px;
+        border: 0;
+        border-radius: 0;
+        padding: 0;
+        margin-bottom: 0;
         page-break-before: always;
         break-before: page;
       }
-      .chapter.first-chapter {
-        page-break-before: auto;
-        break-before: auto;
+      .contents { display: block; break-before: page; page-break-before: always; }
+      .contents h2 { margin: 6px 0 8px; font-size: 16pt; color: var(--brand-dark); }
+      .contents ol { list-style: none; margin: 0; padding: 0; }
+      .contents > ol { columns: 2; column-gap: 26px; }
+      .contents > ol > li { break-inside: avoid; margin-bottom: 9px; }
+      .contents a {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        color: #334155;
+        text-decoration: none;
+        font-size: 10.4pt;
+        line-height: 1.68;
+      }
+      .contents ol ol { padding-left: 12px; }
+      .contents a.contents-chapter {
+        font-size: 11pt;
+        font-weight: 700;
+        color: var(--brand-primary);
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 2px;
       }
       .figure-card, .callout, .faq-item, .shortcut-box {
         break-inside: avoid;
         page-break-inside: avoid;
       }
       .legend-list { grid-template-columns: repeat(2, 1fr); }
-      .shortcut-grid { grid-template-columns: repeat(2, 1fr); }
+      .figure-card { margin: 10px 0 14px; }
+      .figure-card:not(:has(.legend-list)) img { max-height: 78mm; }
       /* Headings stay with what follows, and steps are not cut in two. */
-      h3 { break-after: avoid; page-break-after: avoid; }
+      h2, h3, h4, thead { break-after: avoid; page-break-after: avoid; }
+      p { orphans: 2; widows: 2; }
+      p:has(+ figure), p:has(+ table), p:has(+ ul), p:has(+ ol) { break-after: avoid; page-break-after: avoid; }
+      .points li { break-inside: avoid; margin-bottom: 3px; }
+      table.info-table { margin: 8px 0 12px; }
+      table.info-table th, table.info-table td { padding: 5px 9px; }
+      table.info-table tbody tr:first-child, table.info-table tbody tr:nth-last-child(2) { break-after: avoid; page-break-after: avoid; }
       .steps { display: block; }
-      .steps li { margin-bottom: 7px; break-inside: avoid; page-break-inside: avoid; }
-      .figure-card img { width: 86%; margin: 0 auto; border: 1px solid var(--border); border-top: 0; }
-      .shortcut-grid { break-inside: avoid; page-break-inside: avoid; }
+      .steps li::before { top: 7px; }
+      .steps li:first-child, .steps li:nth-last-child(2) { break-after: avoid; page-break-after: avoid; }
+      #find table.info-table th, #find table.info-table td { padding: 4px 9px; }
+      .steps li { margin-bottom: 5px; padding-top: 6px; padding-bottom: 6px; break-inside: avoid; page-break-inside: avoid; }
+      .figure-card img { width: auto; max-width: 84%; max-height: 92mm; margin: 0 auto; border: 1px solid var(--border); border-top: 0; }
+      .manual-footer { margin-top: 14px; }
+      .shortcut-grid { display: block; columns: 2; column-gap: 12px; }
+      .shortcut-box { margin-bottom: 12px; }
+      .faq-item { padding: 8px 13px; margin-bottom: 7px; }
     }
   </style>
 </head>
@@ -589,35 +660,85 @@
         <div class="toc-logo">{{LOGO_SVG}}</div>
         <div>
           <div class="toc-brand-title">FoldPDF 使用手冊</div>
-          <div class="toc-brand-sub">v{{VERSION}} · 離線辦公指南</div>
+          <div class="toc-brand-sub">v{{VERSION}}</div>
         </div>
       </div>
 
       <input type="search" id="manual-search" class="toc-search" placeholder="搜尋功能或關鍵字（如：塗黑、批次）…" aria-label="搜尋手冊內容" />
 
       <nav class="toc-nav" id="toc-nav">
-        <a class="toc-link" href="#ch1"><span class="toc-num">1</span>3 分鐘快速上手</a>
-        <a class="toc-sub" href="#ch1-install">安裝版與免安裝版</a>
-        <a class="toc-sub" href="#ch1-rightclick">檔案總管右鍵合併</a>
-        <a class="toc-link" href="#ch2"><span class="toc-num">2</span>閱讀與頁面整理</a>
-        <a class="toc-sub" href="#ch2-organize">縮圖、書籤與組織頁面</a>
-        <a class="toc-sub" href="#ch2-split">分割檢視：兩份並排編輯</a>
-        <a class="toc-sub" href="#ch2-print">搜尋、裁切與列印</a>
-        <a class="toc-link" href="#ch3"><span class="toc-num">3</span>改字、批註與簽核</a>
-        <a class="toc-sub" href="#ch3-textedit">行內改字與格式刷</a>
-        <a class="toc-sub" href="#ch3-stamp">公司章、手寫簽名與表單</a>
-        <a class="toc-link" href="#ch4"><span class="toc-num">4</span>資安與分享前檢查</a>
-        <a class="toc-sub" href="#ch4-redact">永久塗黑 vs 改字遮蓋</a>
-        <a class="toc-sub" href="#ch4-pii">一鍵清除個資與加密</a>
-        <a class="toc-link" href="#ch5"><span class="toc-num">5</span>批次處理與進階神器</a>
-        <a class="toc-sub" href="#ch5-batch">9 步驟批次串接與範本</a>
-        <a class="toc-sub" href="#ch5-mono">轉灰階／黑白</a>
-        <a class="toc-sub" href="#ch5-scan">掃描檔修正：轉正、去黑邊黑點</a>
-        <a class="toc-sub" href="#ch5-compare">並排比對、OCR 與 Word</a>
-        <a class="toc-sub" href="#ch5-split">拆分與抽取頁面</a>
-        <a class="toc-link" href="#ch6"><span class="toc-num">6</span>快捷鍵、維護與 FAQ</a>
-        <a class="toc-sub" href="#ch6-maintenance">進階效能與暫存清理</a>
-        <a class="toc-sub" href="#ch6-shortcuts">完整快捷鍵速查表</a>
+        <a class="toc-link" href="#start"><span class="toc-num">★</span>功能索引</a>
+        <a class="toc-sub" href="#find">依需求查找</a>
+        <a class="toc-sub" href="#flows">常見工作範例</a>
+        <a class="toc-link" href="#ch1"><span class="toc-num">1</span>安裝與認識畫面</a>
+        <a class="toc-sub" href="#install">安裝版與免安裝版</a>
+        <a class="toc-sub" href="#home">首頁</a>
+        <a class="toc-sub" href="#open">開啟檔案的幾種方式</a>
+        <a class="toc-sub" href="#screen">閱讀與編輯畫面</a>
+        <a class="toc-sub" href="#tools">所有工具與自訂工具列</a>
+        <a class="toc-link" href="#ch2"><span class="toc-num">2</span>閱讀文件</a>
+        <a class="toc-sub" href="#tabs">分頁</a>
+        <a class="toc-sub" href="#zoom">翻頁、縮放與雙頁閱讀</a>
+        <a class="toc-sub" href="#search">搜尋與複製文字</a>
+        <a class="toc-sub" href="#context">頁面右鍵選單</a>
+        <a class="toc-link" href="#ch3"><span class="toc-num">3</span>整理頁面</a>
+        <a class="toc-sub" href="#organize">組織頁面</a>
+        <a class="toc-sub" href="#insert">插入空白頁或其他檔案</a>
+        <a class="toc-sub" href="#bookmarks">書籤</a>
+        <a class="toc-sub" href="#merge">合併檔案</a>
+        <a class="toc-sub" href="#split">拆分與抽取</a>
+        <a class="toc-sub" href="#crop">裁切與統一頁面尺寸</a>
+        <a class="toc-link" href="#ch4"><span class="toc-num">4</span>分割檢視</a>
+        <a class="toc-sub" href="#split-view">開始分割</a>
+        <a class="toc-sub" href="#split-use">操作哪一側</a>
+        <a class="toc-sub" href="#split-more">同時保留多組分割</a>
+        <a class="toc-sub" href="#split-pages">在兩份文件之間複製或移動頁面</a>
+        <a class="toc-link" href="#ch5"><span class="toc-num">5</span>改字、批註與截圖</a>
+        <a class="toc-sub" href="#edit-text">改字</a>
+        <a class="toc-sub" href="#replace">搜尋取代</a>
+        <a class="toc-sub" href="#textbox">文字框與便利貼</a>
+        <a class="toc-sub" href="#shapes">螢光筆、線條與圖形</a>
+        <a class="toc-sub" href="#eraser">橡皮擦</a>
+        <a class="toc-sub" href="#picture">插入圖片</a>
+        <a class="toc-sub" href="#paste">貼上截圖或圖片</a>
+        <a class="toc-sub" href="#capture">截圖：取出頁面的一部分</a>
+        <a class="toc-link" href="#ch6"><span class="toc-num">6</span>印章、簽名、表單與浮水印</a>
+        <a class="toc-sub" href="#stamp">公司章與職章</a>
+        <a class="toc-sub" href="#signature">手寫簽名</a>
+        <a class="toc-sub" href="#forms">填寫 PDF 表單</a>
+        <a class="toc-sub" href="#watermark">浮水印</a>
+        <a class="toc-sub" href="#header">頁碼與頁首頁尾</a>
+        <a class="toc-link" href="#ch7"><span class="toc-num">7</span>掃描檔、灰階與壓縮</a>
+        <a class="toc-sub" href="#scan">掃描檔修正</a>
+        <a class="toc-sub" href="#ocr">文字辨識（OCR）</a>
+        <a class="toc-sub" href="#mono">轉灰階或黑白</a>
+        <a class="toc-sub" href="#compress">壓縮檔案</a>
+        <a class="toc-link" href="#ch8"><span class="toc-num">8</span>保護資料與安全分享</a>
+        <a class="toc-sub" href="#redact">永久塗黑敏感資料</a>
+        <a class="toc-sub" href="#pii">清除作者等隱藏資訊</a>
+        <a class="toc-sub" href="#password">加上或移除密碼</a>
+        <a class="toc-sub" href="#check">寄出前的檢查順序</a>
+        <a class="toc-link" href="#ch9"><span class="toc-num">9</span>儲存、匯出與列印</a>
+        <a class="toc-sub" href="#save">儲存</a>
+        <a class="toc-sub" href="#export">匯出為 Word、圖片與其他格式</a>
+        <a class="toc-sub" href="#print">列印</a>
+        <a class="toc-link" href="#ch10"><span class="toc-num">10</span>批次處理多份檔案</a>
+        <a class="toc-sub" href="#batch">批次處理中心</a>
+        <a class="toc-sub" href="#batch-result">查看與存放結果</a>
+        <a class="toc-sub" href="#preset">常用範本</a>
+        <a class="toc-link" href="#ch11"><span class="toc-num">11</span>比對兩份 PDF</a>
+        <a class="toc-sub" href="#compare">找出新舊版本的差異</a>
+        <a class="toc-link" href="#ch12"><span class="toc-num">12</span>復原、設定與維護</a>
+        <a class="toc-sub" href="#undo">復原與歷史紀錄</a>
+        <a class="toc-sub" href="#recover">找回沒有儲存的內容</a>
+        <a class="toc-sub" href="#settings">設定</a>
+        <a class="toc-sub" href="#advanced">進階設定與釋放記憶體</a>
+        <a class="toc-sub" href="#update">更新</a>
+        <a class="toc-link" href="#ch13"><span class="toc-num">13</span>快捷鍵與常見問題</a>
+        <a class="toc-sub" href="#shortcuts">快捷鍵</a>
+        <a class="toc-sub" href="#trouble">遇到問題時</a>
+        <a class="toc-sub" href="#faq">常見問題</a>
+        <a class="toc-sub" href="#it">給 IT 人員的資訊</a>
       </nav>
 
       <div class="toc-actions">
@@ -626,429 +747,1261 @@
     </aside>
 
     <main class="manual-main" id="manual-content">
-      <header class="cover-hero">
+      <header class="cover-hero" id="cover">
         <div class="cover-top">
           <div class="cover-logo">{{LOGO_SVG}}</div>
-          <span class="cover-badge">FoldPDF v{{VERSION}} · 100% 本機離線</span>
+          <span class="cover-badge">FoldPDF v{{VERSION}}</span>
         </div>
-        <h1>FoldPDF 完整使用與導入手冊</h1>
+        <h1>FoldPDF 使用手冊</h1>
         <p class="cover-lead">
-          專為 Windows 10／11 辦公人員與 IT 團隊打造的輕量離線 PDF 編輯器。從資料夾右鍵合併、行內改字、公司核准章、永久塗黑與一鍵清除個資，到多檔批次處理中心與並排差異比對，所有檔案均於本機完成，絕不上傳雲端。
+          FoldPDF 是在自己的電腦上使用的 PDF 編輯工具。這份手冊從安裝開始，依序說明閱讀、整理、編輯、簽核、掃描檔處理與批次作業，每個步驟都對照實際畫面。
         </p>
         <div class="cover-pills">
-          <span class="cover-pill">繁體中文介面與四套內建中文字型</span>
-          <span class="cover-pill">免管理員權限安裝</span>
-          <span class="cover-pill">商用安全開源授權</span>
+          <span class="cover-pill">適用 Windows 10／11</span>
+          <span class="cover-pill">文件都在電腦上處理</span>
           <span class="cover-pill">更新日期：{{BUILD_DATE}}</span>
         </div>
       </header>
 
-      <section class="quick-grid" aria-label="核心優勢">
+      <section class="quick-grid" aria-label="開始使用">
         <div class="quick-card">
-          <h3>零雲端外傳・原生不覆蓋</h3>
-          <p>編輯、OCR、比對與批次作業皆在電腦離線執行；存檔與批次輸出均建立新檔，保護原始文件不被誤覆寫。</p>
+          <h3>第一次使用</h3>
+          <p>先看<a class="ref" href="#ch1">第 1 章</a>，認識首頁與各個工具的位置。</p>
         </div>
         <div class="quick-card">
-          <h3>檔案總管右鍵即合即開</h3>
-          <p>支援 PDF、圖片、Word／Excel／PPT 混合多選，按右鍵即可於 FoldPDF 排序並一鍵合併為含書籤的 PDF。</p>
+          <h3>想完成某件事</h3>
+          <p>從<a class="ref" href="#find">功能索引</a>找到要用的功能與說明位置。</p>
         </div>
         <div class="quick-card">
-          <h3>重度辦公全工具整合</h3>
-          <p>內建 9 步驟批次處理＋常用範本、兩份 PDF 差異比對、掃描檔離線繁中 OCR、永久塗黑與個資清除。</p>
+          <h3>遇到問題</h3>
+          <p>查看<a class="ref" href="#trouble">遇到問題時</a>與<a class="ref" href="#faq">常見問題</a>。</p>
         </div>
       </section>
 
-      <div class="search-empty" id="search-empty">找不到符合關鍵字的章節，請嘗試較短的詞彙（例如：浮水印、塗黑、批次、右鍵）。</div>
+      <div class="search-empty" id="search-empty">找不到符合的內容，請試試較短的詞，例如「浮水印」、「塗黑」或「拆分」。</div>
 
-      <!-- Chapter 1 -->
-      <article class="chapter first-chapter" id="ch1">
+      <nav class="contents" id="contents" aria-label="目錄">
+        <h2>目錄</h2>
+        <ol>
+          <li><a class="contents-chapter" href="#start"><span>索引　功能索引：想做什麼，從這裡找</span><span data-page="start"></span></a>
+            <ol>
+              <li><a href="#find"><span>依需求查找</span><span data-page="find"></span></a></li>
+              <li><a href="#flows"><span>常見工作範例</span><span data-page="flows"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch1"><span>第 1 章　安裝與認識畫面</span><span data-page="ch1"></span></a>
+            <ol>
+              <li><a href="#install"><span>1.1 安裝版與免安裝版</span><span data-page="install"></span></a></li>
+              <li><a href="#home"><span>1.2 首頁</span><span data-page="home"></span></a></li>
+              <li><a href="#open"><span>1.3 開啟檔案的幾種方式</span><span data-page="open"></span></a></li>
+              <li><a href="#screen"><span>1.4 閱讀與編輯畫面</span><span data-page="screen"></span></a></li>
+              <li><a href="#tools"><span>1.5 所有工具與自訂工具列</span><span data-page="tools"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch2"><span>第 2 章　閱讀文件</span><span data-page="ch2"></span></a>
+            <ol>
+              <li><a href="#tabs"><span>2.1 分頁</span><span data-page="tabs"></span></a></li>
+              <li><a href="#zoom"><span>2.2 翻頁、縮放與雙頁閱讀</span><span data-page="zoom"></span></a></li>
+              <li><a href="#search"><span>2.3 搜尋與複製文字</span><span data-page="search"></span></a></li>
+              <li><a href="#context"><span>2.4 頁面右鍵選單</span><span data-page="context"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch3"><span>第 3 章　整理頁面</span><span data-page="ch3"></span></a>
+            <ol>
+              <li><a href="#organize"><span>3.1 組織頁面</span><span data-page="organize"></span></a></li>
+              <li><a href="#insert"><span>3.2 插入空白頁或其他檔案</span><span data-page="insert"></span></a></li>
+              <li><a href="#bookmarks"><span>3.3 書籤</span><span data-page="bookmarks"></span></a></li>
+              <li><a href="#merge"><span>3.4 合併檔案</span><span data-page="merge"></span></a></li>
+              <li><a href="#split"><span>3.5 拆分與抽取</span><span data-page="split"></span></a></li>
+              <li><a href="#crop"><span>3.6 裁切與統一頁面尺寸</span><span data-page="crop"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch4"><span>第 4 章　分割檢視：同時處理兩份文件</span><span data-page="ch4"></span></a>
+            <ol>
+              <li><a href="#split-view"><span>4.1 開始分割</span><span data-page="split-view"></span></a></li>
+              <li><a href="#split-use"><span>4.2 操作哪一側</span><span data-page="split-use"></span></a></li>
+              <li><a href="#split-more"><span>4.3 同時保留多組分割</span><span data-page="split-more"></span></a></li>
+              <li><a href="#split-pages"><span>4.4 在兩份文件之間複製或移動頁面</span><span data-page="split-pages"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch5"><span>第 5 章　改字、批註與截圖</span><span data-page="ch5"></span></a>
+            <ol>
+              <li><a href="#edit-text"><span>5.1 改字</span><span data-page="edit-text"></span></a></li>
+              <li><a href="#replace"><span>5.2 搜尋取代</span><span data-page="replace"></span></a></li>
+              <li><a href="#textbox"><span>5.3 文字框與便利貼</span><span data-page="textbox"></span></a></li>
+              <li><a href="#shapes"><span>5.4 螢光筆、線條與圖形</span><span data-page="shapes"></span></a></li>
+              <li><a href="#eraser"><span>5.5 橡皮擦</span><span data-page="eraser"></span></a></li>
+              <li><a href="#picture"><span>5.6 插入圖片</span><span data-page="picture"></span></a></li>
+              <li><a href="#paste"><span>5.7 貼上截圖或圖片</span><span data-page="paste"></span></a></li>
+              <li><a href="#capture"><span>5.8 截圖：取出頁面的一部分</span><span data-page="capture"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch6"><span>第 6 章　印章、簽名、表單與浮水印</span><span data-page="ch6"></span></a>
+            <ol>
+              <li><a href="#stamp"><span>6.1 公司章與職章</span><span data-page="stamp"></span></a></li>
+              <li><a href="#signature"><span>6.2 手寫簽名</span><span data-page="signature"></span></a></li>
+              <li><a href="#forms"><span>6.3 填寫 PDF 表單</span><span data-page="forms"></span></a></li>
+              <li><a href="#watermark"><span>6.4 浮水印</span><span data-page="watermark"></span></a></li>
+              <li><a href="#header"><span>6.5 頁碼與頁首頁尾</span><span data-page="header"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch7"><span>第 7 章　掃描檔、灰階與壓縮</span><span data-page="ch7"></span></a>
+            <ol>
+              <li><a href="#scan"><span>7.1 掃描檔修正</span><span data-page="scan"></span></a></li>
+              <li><a href="#ocr"><span>7.2 文字辨識（OCR）</span><span data-page="ocr"></span></a></li>
+              <li><a href="#mono"><span>7.3 轉灰階或黑白</span><span data-page="mono"></span></a></li>
+              <li><a href="#compress"><span>7.4 壓縮檔案</span><span data-page="compress"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch8"><span>第 8 章　保護資料與安全分享</span><span data-page="ch8"></span></a>
+            <ol>
+              <li><a href="#redact"><span>8.1 永久塗黑敏感資料</span><span data-page="redact"></span></a></li>
+              <li><a href="#pii"><span>8.2 清除作者等隱藏資訊</span><span data-page="pii"></span></a></li>
+              <li><a href="#password"><span>8.3 加上或移除密碼</span><span data-page="password"></span></a></li>
+              <li><a href="#check"><span>8.4 寄出前的檢查順序</span><span data-page="check"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch9"><span>第 9 章　儲存、匯出與列印</span><span data-page="ch9"></span></a>
+            <ol>
+              <li><a href="#save"><span>9.1 儲存</span><span data-page="save"></span></a></li>
+              <li><a href="#export"><span>9.2 匯出為 Word、圖片與其他格式</span><span data-page="export"></span></a></li>
+              <li><a href="#print"><span>9.3 列印</span><span data-page="print"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch10"><span>第 10 章　批次處理多份檔案</span><span data-page="ch10"></span></a>
+            <ol>
+              <li><a href="#batch"><span>10.1 批次處理中心</span><span data-page="batch"></span></a></li>
+              <li><a href="#batch-result"><span>10.2 查看與存放結果</span><span data-page="batch-result"></span></a></li>
+              <li><a href="#preset"><span>10.3 常用範本</span><span data-page="preset"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch11"><span>第 11 章　比對兩份 PDF</span><span data-page="ch11"></span></a>
+            <ol>
+              <li><a href="#compare"><span>11.1 找出新舊版本的差異</span><span data-page="compare"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch12"><span>第 12 章　復原、設定與維護</span><span data-page="ch12"></span></a>
+            <ol>
+              <li><a href="#undo"><span>12.1 復原與歷史紀錄</span><span data-page="undo"></span></a></li>
+              <li><a href="#recover"><span>12.2 找回沒有儲存的內容</span><span data-page="recover"></span></a></li>
+              <li><a href="#settings"><span>12.3 設定</span><span data-page="settings"></span></a></li>
+              <li><a href="#advanced"><span>12.4 進階設定與釋放記憶體</span><span data-page="advanced"></span></a></li>
+              <li><a href="#update"><span>12.5 更新</span><span data-page="update"></span></a></li>
+            </ol></li>
+          <li><a class="contents-chapter" href="#ch13"><span>第 13 章　快捷鍵與常見問題</span><span data-page="ch13"></span></a>
+            <ol>
+              <li><a href="#shortcuts"><span>13.1 快捷鍵</span><span data-page="shortcuts"></span></a></li>
+              <li><a href="#trouble"><span>13.2 遇到問題時</span><span data-page="trouble"></span></a></li>
+              <li><a href="#faq"><span>13.3 常見問題</span><span data-page="faq"></span></a></li>
+              <li><a href="#it"><span>13.4 給 IT 人員的資訊</span><span data-page="it"></span></a></li>
+            </ol></li>
+        </ol>
+      </nav>
+
+      <article class="chapter" id="start">
         <div class="chapter-head">
-          <span class="chapter-tag">第 1 章</span>
-          <h2>3 分鐘快速上手：安裝、首頁與右鍵合併</h2>
+          <span class="chapter-tag">索引</span>
+          <h2>功能索引：想做什麼，從這裡找</h2>
         </div>
-
-        <h3 id="ch1-install">1.1 安裝版 vs 免安裝綠色版怎麼選？</h3>
-        <table class="info-table">
-          <thead>
-            <tr>
-              <th style="width:22%;">版本類型</th>
-              <th style="width:40%;">適用對象與特色</th>
-              <th style="width:38%;">安裝與更新方式</th>
-            </tr>
-          </thead>
+        <p>不確定要用哪個工具時，先從下表找到想做的事，再翻到對應的章節。網頁版可以直接點連結，也可以用左上角的搜尋框找關鍵字。</p>
+        <section class="topic" id="find">
+        <h3>依需求查找</h3>
+        <table class="info-table cols-3">
+          <thead><tr><th>我想要…</th><th>使用的功能</th><th>說明位置</th></tr></thead>
           <tbody>
-            <tr>
-              <td><strong>安裝版（推薦）</strong><br /><code>FoldPDF-Setup.exe</code></td>
-              <td>一般辦公同仁首選。自動固定程式路徑、建立桌面捷徑，並自動啟用檔案總管右鍵選單與「傳送到」。</td>
-              <td>雙擊安裝精靈即可（<strong>不需管理員權限</strong>）。安裝時可勾選「開啟預設應用程式」將 FoldPDF 設為預設 PDF 檢視器。</td>
-            </tr>
-            <tr>
-              <td><strong>免安裝綠色版</strong><br /><code>FoldPDF-win64-portable.zip</code></td>
-              <td>習慣免安裝或 IT 備用測試。解壓縮至固定資料夾後，雙擊 <code>FoldPDF.exe</code> 即開啟獨立視窗。</td>
-              <td>啟動後點右上角「設定（齒輪）」可一鍵啟用／移除檔案總管右鍵選單；按 <kbd>F1</kbd> 可手動檢查並自動更新。</td>
-            </tr>
+            <tr><td>把好幾個檔案合成一份 PDF</td><td>檔案總管右鍵選單，或「合併檔案」</td><td><a class="ref" href="#merge">3.4 合併檔案</a></td></tr>
+            <tr><td>把一份 PDF 拆成好幾個檔案</td><td>拆分與抽取</td><td><a class="ref" href="#split">3.5 拆分與抽取</a></td></tr>
+            <tr><td>只要其中幾頁</td><td>拆分與抽取的「抽取成一份」</td><td><a class="ref" href="#split">3.5 拆分與抽取</a></td></tr>
+            <tr><td>刪頁、換順序、轉方向</td><td>組織頁面</td><td><a class="ref" href="#organize">3.1 組織頁面</a></td></tr>
+            <tr><td>把 A 文件的幾頁放進 B 文件</td><td>分割檢視加上組織頁面</td><td><a class="ref" href="#split-pages">4.4 在兩份文件之間複製或移動頁面</a></td></tr>
+            <tr><td>兩份文件對照著看，或同時編輯</td><td>分割檢視</td><td><a class="ref" href="#split-view">4.1 開始分割</a></td></tr>
+            <tr><td>找出新舊兩版哪裡不同</td><td>比對兩份 PDF</td><td><a class="ref" href="#compare">11.1 找出新舊版本的差異</a></td></tr>
+            <tr><td>修正錯字、日期或金額</td><td>改字</td><td><a class="ref" href="#edit-text">5.1 改字</a></td></tr>
+            <tr><td>同一個詞整份換掉</td><td>搜尋取代</td><td><a class="ref" href="#replace">5.2 搜尋取代</a></td></tr>
+            <tr><td>畫線、框重點、寫註解</td><td>螢光筆、圖形、文字框、便利貼</td><td><a class="ref" href="#shapes">5.4 螢光筆、線條與圖形</a></td></tr>
+            <tr><td>把畫面截圖貼進 PDF</td><td>直接按 <kbd>Ctrl+V</kbd> 貼上</td><td><a class="ref" href="#paste">5.7 貼上截圖或圖片</a></td></tr>
+            <tr><td>截下 PDF 的一部分給別人看</td><td>截圖</td><td><a class="ref" href="#capture">5.8 截圖：取出頁面的一部分</a></td></tr>
+            <tr><td>蓋章、簽名</td><td>印章與簽核、簽名</td><td><a class="ref" href="#stamp">6.1 公司章與職章</a></td></tr>
+            <tr><td>填寫 PDF 表單</td><td>表單填寫</td><td><a class="ref" href="#forms">6.3 填寫 PDF 表單</a></td></tr>
+            <tr><td>加上浮水印或頁碼</td><td>浮水印、頁碼與頁首頁尾</td><td><a class="ref" href="#watermark">6.4 浮水印</a></td></tr>
+            <tr><td>掃描歪了、紙張發黃、有黑邊黑點</td><td>掃描檔修正</td><td><a class="ref" href="#scan">7.1 掃描檔修正</a></td></tr>
+            <tr><td>讓掃描檔可以搜尋和複製文字</td><td>掃描檔 OCR</td><td><a class="ref" href="#ocr">7.2 文字辨識（OCR）</a></td></tr>
+            <tr><td>彩色轉成灰階或黑白</td><td>轉灰階／黑白</td><td><a class="ref" href="#mono">7.3 轉灰階或黑白</a></td></tr>
+            <tr><td>檔案太大，寄不出去</td><td>壓縮最佳化</td><td><a class="ref" href="#compress">7.4 壓縮檔案</a></td></tr>
+            <tr><td>徹底移除身分證字號、電話等資料</td><td>敏感資料塗黑</td><td><a class="ref" href="#redact">8.1 永久塗黑敏感資料</a></td></tr>
+            <tr><td>寄出前清除作者等隱藏資訊</td><td>文件資訊</td><td><a class="ref" href="#pii">8.2 清除作者等隱藏資訊</a></td></tr>
+            <tr><td>加上或移除密碼</td><td>保護與解密</td><td><a class="ref" href="#password">8.3 加上或移除密碼</a></td></tr>
+            <tr><td>轉成 Word 或圖片</td><td>匯出為 Word、轉存為圖片</td><td><a class="ref" href="#export">9.2 匯出為 Word、圖片與其他格式</a></td></tr>
+            <tr><td>一次處理一整個資料夾</td><td>批次處理中心</td><td><a class="ref" href="#batch">10.1 批次處理中心</a></td></tr>
+            <tr><td>找回沒存到的編輯內容</td><td>可復原的草稿</td><td><a class="ref" href="#recover">12.2 找回沒有儲存的內容</a></td></tr>
           </tbody>
         </table>
+        </section>
+        <section class="topic" id="flows">
+        <h3>常見工作範例</h3>
+        <p>下面四個範例把幾個功能串在一起，可以照著做一次熟悉流程。</p>
+        <h4>範例一：掃描的合約，整理後簽名寄出</h4>
+        <ol class="steps">
+          <li><span>把掃描檔拖進視窗，開啟右側「掃描檔修正」，確認歪斜、黑邊和底色都處理好。</span></li>
+          <li><span>按左側「簽名」，手寫後點一下頁面放上去，再拖曳到正確的位置。</span></li>
+          <li><span>需要蓋章時，開啟右側「印章與簽核」，選好印章後點一下頁面。</span></li>
+          <li><span>按 <kbd>Ctrl+D</kbd>，再按「一鍵清除全部個資」，移除作者與編輯工具等資訊。</span></li>
+          <li><span>按 <kbd>Ctrl+Shift+S</kbd> 另存新檔。檔案太大時，先用「壓縮最佳化」縮小。</span></li>
+        </ol>
+        <h4>範例二：一整包報價單，統一加浮水印和頁碼</h4>
+        <ol class="steps">
+          <li><span>開啟右側「批次處理中心」，把整個資料夾拖進來。</span></li>
+          <li><span>勾選「統一紙張尺寸」、「浮水印」和「頁碼／頁首頁尾」，填好內容，從中間的預覽確認位置。</span></li>
+          <li><span>按「存範本」取個名字，下次可以直接套用。</span></li>
+          <li><span>按最下方的開始按鈕，完成後按「存到資料夾…」。</span></li>
+        </ol>
+        <h4>範例三：把合併過的檔案拆回來</h4>
+        <ol class="steps">
+          <li><span>開啟合併後的 PDF，再開啟右側「拆分與抽取」。</span></li>
+          <li><span>選「拆成多份」和「依書籤」。FoldPDF 合併時已經用檔名建立書籤，所以每一份都會照原本的檔案分開。</span></li>
+          <li><span>看過「拆分結果」列出的檔名與頁數，按「直接存成個別 PDF」。</span></li>
+        </ol>
+        <h4>範例四：從 A 文件拿幾頁放進 B 文件</h4>
+        <ol class="steps">
+          <li><span>開啟兩份文件，按上方的分割按鈕，讓它們左右並排。</span></li>
+          <li><span>按「組織頁面」，兩份文件的縮圖會分成上下兩區。</span></li>
+          <li><span>選「複製」或「移動」，把縮圖拖到另一份文件的兩頁之間。</span></li>
+          <li><span>分別按「儲存」存好兩份文件。</span></li>
+        </ol>
+        </section>
+      </article>
 
-        <div class="callout callout-warn">
-          <strong class="callout-title">⚠️ 首次執行看到 Windows SmartScreen「保護您的電腦」藍框怎麼辦？</strong>
-          FoldPDF 為獨立開源免費軟體，未購買商業程式碼簽章憑證，因此首次下載執行時 Windows 會跳出提醒。請點選視窗內的<strong>「其他資訊」→「仍要執行」</strong>即可正常安裝或啟動。
+      <article class="chapter" id="ch1">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 1 章</span>
+          <h2>安裝與認識畫面</h2>
         </div>
-
+        <section class="topic" id="install">
+        <h3>1.1 安裝版與免安裝版</h3>
+        <table class="info-table cols-3">
+          <thead><tr><th>版本</th><th>適合誰</th><th>怎麼開始</th></tr></thead>
+          <tbody>
+            <tr><td><strong>安裝版（建議）</strong> <code>FoldPDF-Setup.exe</code></td><td>一般使用。會建立桌面捷徑、檔案總管右鍵選單與「傳送到」。</td><td>點兩下執行，不需要系統管理員權限，只安裝給目前的 Windows 使用者。</td></tr>
+            <tr><td><strong>免安裝版</strong> <code>FoldPDF-win64-portable.zip</code></td><td>不方便安裝，或想先試用。</td><td>解壓縮到固定的資料夾，再執行 <code>FoldPDF.exe</code>。右鍵選單可在設定中啟用。</td></tr>
+          </tbody>
+        </table>
+        <p>安裝時可以選擇的項目：</p>
+        <ul class="points">
+          <li><span><strong>建立桌面捷徑</strong></span></li>
+          <li><span><strong>加入檔案總管右鍵選單</strong>：對 PDF 按右鍵可直接開啟，選取多個檔案可直接合併。</span></li>
+          <li><span><strong>「傳送到」合併捷徑</strong>：一次選取超過 15 個檔案時使用。</span></li>
+          <li><span><strong>開啟 Windows 預設程式設定</strong>：想把 FoldPDF 設成 PDF 的預設程式時再勾選，預設不勾選。</span></li>
+        </ul>
+        <div class="callout callout-warn">
+          <strong class="callout-title">第一次執行時出現「Windows 已保護您的電腦」</strong>
+          FoldPDF 沒有購買程式碼簽章憑證，所以 Windows 會提醒。確認檔案是從 FoldPDF 的 GitHub 下載後，按「其他資訊」，再按「仍要執行」。
+        </div>
+        <div class="callout callout-tip">
+          <strong class="callout-title">更新到新版</strong>
+          按右上角的「說明」，選「檢查更新…」。安裝版也可以直接執行新版的安裝檔，設定、常用章與範本都會保留。
+        </div>
+        </section>
+        <section class="topic" id="home">
+        <h3>1.2 首頁</h3>
         <figure class="figure-card">
-          <img src="{{IMG:01-home-overview}}" alt="FoldPDF 首頁與主導覽區塊圖解" />
+          <img src="{{IMG:01-home-overview}}" alt="FoldPDF 首頁" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 1-1：FoldPDF 首頁與常用入口總覽</div>
+            <div class="figure-title">圖 1-1：首頁</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>檔案選單（Alt+F）</strong>：集中所有開檔、存檔、匯出 Word、列印、文件個資與進階維護功能。</span></li>
-              <li><span class="num-dot">2</span><span><strong>左側快速導覽</strong>：開啟檔案、新增空白 PDF、雙文件並排，以及切換「最近開啟／已加星號」。合併、比對、批次等工具請從右側工具列或上方「工具」頁開啟。</span></li>
-              <li><span class="num-dot">3</span><span><strong>最近開啟與星號清單</strong>：支援檔名篩選、星號釘選常用文件；拖曳任何 PDF／圖片／Office 檔案到視窗即可直接開啟。</span></li>
-              <li><span class="num-dot">4</span><span><strong>說明（F1）與外觀設定</strong>：查閱本手冊、快捷鍵速查表、手動檢查更新與切換深淺色模式。</span></li>
+              <li><span class="num-dot">1</span><span>檔案選單（<kbd>Alt+F</kbd>）：開啟、儲存、匯出、列印與其他文件功能。</span></li>
+              <li><span class="num-dot">2</span><span>左側捷徑：開啟檔案、新增空白 PDF、兩份文件並排，以及切換「最近開啟」和「已加星號」。</span></li>
+              <li><span class="num-dot">3</span><span>最近開啟：點一下開啟，也可以用檔名篩選。清單較長時可以上下捲動。</span></li>
+              <li><span class="num-dot">4</span><span>說明選單（手冊、快捷鍵、更新與聯絡方式）、深色／淺色模式與設定。</span></li>
             </ul>
           </figcaption>
         </figure>
-
-        <h3 id="ch1-rightclick">1.2 檔案總管右鍵一鍵合併（PDF ＋ 圖片 ＋ Office 混排）</h3>
-        <ol class="steps">
-          <li>在 Windows 檔案總管中，框選 2 個以上要合併的檔案（可混合 <code>.pdf</code>、<code>.jpg/.png</code>、<code>.docx/.xlsx/.pptx</code>）。</li>
-          <li>按下滑鼠右鍵，點選<strong>「在 FoldPDF 中合併檔案…」</strong>；若一次選取<strong>超過 15 個檔案</strong>，請改選<strong>「傳送到 → FoldPDF 合併成 PDF」</strong>，或直接對整個資料夾按右鍵選擇<strong>「在 FoldPDF 中合併資料夾內檔案…」</strong>。</li>
-          <li>FoldPDF 會自動將視窗帶到最前景並彈出合併確認視窗，您可上下調整檔案順序或移除不需要的項目，確認後按「開始合併」，合併結果會直接在新分頁預覽並自動為每份來源檔案建立書籤。下次合併會重新開始，不會列出上次的檔案。</li>
-        </ol>
-
-        <div class="callout callout-tip">
-          <strong class="callout-title">💡 效率技巧：直接拖曳整批檔案進視窗</strong>
-          不需透過檔案總管右鍵，直接從桌面或資料夾把多份檔案拖進 FoldPDF 視窗任意位置，單檔會直接開啟，多檔或整個資料夾會自動加入合併清單。
+        <p>「最近開啟」會記住上次看到的頁碼、縮放比例與捲動位置。常用的檔案按「釘選」後會固定保留，不會被新的紀錄擠掉。不想留下紀錄時，可以按「清除紀錄」，或在設定中取消「記住最近開啟的本機檔案」。</p>
+        </section>
+        <section class="topic" id="open">
+        <h3>1.3 開啟檔案的幾種方式</h3>
+        <ul class="points">
+          <li><span>按 <kbd>Ctrl+O</kbd>，或按首頁的「開啟檔案…」。</span></li>
+          <li><span>把檔案拖進視窗的任何位置。拖入一個檔案會直接開啟，在首頁拖入多個檔案時，每個檔案會各開一個分頁。拖入資料夾，或在閱讀文件時拖入多個檔案，會加入右側的合併清單。</span></li>
+          <li><span>在檔案總管點兩下 PDF（要先把 FoldPDF 設成預設程式），或按右鍵選「使用 FoldPDF 開啟與編輯」。</span></li>
+          <li><span>按分頁列的「＋」新增空白 PDF，再加入其他頁面。</span></li>
+        </ul>
+        <table class="info-table cols-3">
+          <thead><tr><th>檔案類型</th><th>支援的格式</th><th>說明</th></tr></thead>
+          <tbody>
+            <tr><td>PDF</td><td><code>.pdf</code></td><td>有密碼的檔案會詢問開啟密碼。</td></tr>
+            <tr><td>圖片</td><td><code>.png</code> <code>.jpg</code> <code>.jpeg</code> <code>.bmp</code> <code>.tif</code> <code>.tiff</code> <code>.webp</code></td><td>轉成 PDF 開啟，原本的圖片不變。</td></tr>
+            <tr><td>Office</td><td><code>.doc</code> <code>.docx</code> <code>.rtf</code> <code>.xls</code> <code>.xlsx</code> <code>.xlsm</code> <code>.ppt</code> <code>.pptx</code></td><td>轉成 PDF 開啟。電腦上要有 Microsoft Office 或 LibreOffice。</td></tr>
+          </tbody>
+        </table>
+        <div class="callout callout-safe">
+          <strong class="callout-title">PDF 有一點損壞也能試著開啟</strong>
+          下載不完整或結構輕微損壞時，FoldPDF 會用修復後的副本開啟，再由你另存成新檔。原本的檔案不會被修改。
         </div>
+        </section>
+        <section class="topic" id="screen">
+        <h3>1.4 閱讀與編輯畫面</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:02-reader-workspace}}" alt="閱讀與編輯畫面" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 1-2：閱讀與編輯畫面</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>編輯工具列：選取、改字、文字框、畫線、圖片、截圖與簽名。按住頂端的 ⋮⋮ 可拖到畫面的左、右、上、下。</span></li>
+              <li><span class="num-dot">2</span><span>縮圖與書籤：瀏覽頁面、勾選多頁，或用書籤跳頁。</span></li>
+              <li><span class="num-dot">3</span><span>上方工具列：跳頁、縮放、雙頁閱讀、分割檢視、旋轉、插入頁面、歷史紀錄與儲存。</span></li>
+              <li><span class="num-dot">4</span><span>右側工具列：合併、拆分、浮水印、掃描檔修正等工具。按 ⇔ 可切換成圖示或完整名稱。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <p>畫面最下方會顯示目前頁次、縮放比例、紙張尺寸與檔案大小，右下角會標示「已儲存」或「尚未儲存」。</p>
+        </section>
+        <section class="topic" id="tools">
+        <h3>1.5 所有工具與自訂工具列</h3>
+        <p>按上方的「工具」可以看到所有工具與簡短說明。長按卡片可以拖曳調整位置。</p>
+        <figure class="figure-card">
+          <img src="{{IMG:12-tools-hub}}" alt="所有工具頁面" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 1-3：「工具」頁</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>「工具」頁：不確定圖示代表什麼時，從這裡找最清楚。</span></li>
+              <li><span class="num-dot">2</span><span>點選卡片後，設定會出現在畫面右側。面板上方的「處理文件」可以選擇要處理哪一份 PDF。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <p>右側工具列也可以依自己的習慣調整。按最下方的「自訂工具列」：</p>
+        <figure class="figure-card">
+          <img src="{{IMG:25-customize}}" alt="自訂右側工具列視窗" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 1-4：自訂右側工具列</div>
+          </figcaption>
+        </figure>
+        <ul class="points">
+          <li><span>取消勾選可隱藏用不到的工具，需要時仍可從「工具」頁開啟。</span></li>
+          <li><span>按 ☆ 把常用的工具固定在最上面。</span></li>
+          <li><span>拖曳左側的 ⠿ 調整順序，拖到清單邊緣會自動捲動。按「還原預設」可恢復原本的排列。</span></li>
+          <li><span>在右側工具列長按工具也可以直接上下移動。最愛的工具只和其他最愛換位置，不會因此取消最愛。</span></li>
+        </ul>
+        </section>
       </article>
 
-      <!-- Chapter 2 -->
       <article class="chapter" id="ch2">
         <div class="chapter-head">
           <span class="chapter-tag">第 2 章</span>
-          <h2>日常閱讀、多分頁與頁面整理</h2>
+          <h2>閱讀文件</h2>
         </div>
-
-        <figure class="figure-card">
-          <img src="{{IMG:02-reader-workspace}}" alt="FoldPDF 閱讀器主工作區標號圖解" />
-          <figcaption class="figure-caption">
-            <div class="figure-title">圖 2-1：閱讀與整理工作區四大區塊</div>
-            <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>編輯工具列</strong>：選取、改字、文字框、螢光筆、筆刷、形狀、圖片、截圖與簽名；<strong>長按頂端握把（⋮⋮）可拖曳停靠至左、右、上、下四邊</strong>。畫好的線條與圖形按「選取」或 <kbd>Esc</kbd> 後，拖曳控制點可調整大小，也可在出現的設定列更改顏色、線寬、不透明度與虛線。按住 <kbd>Ctrl</kbd> 拖曳可直接複製，也可用 <kbd>Ctrl+C</kbd>、<kbd>Ctrl+V</kbd> 貼到其他頁或另一份文件。擷取畫面或複製圖片後，按 <kbd>Ctrl+V</kbd> 或在頁面按右鍵選「貼上」，可直接貼到頁面。按「截圖」後在頁面上框選範圍，可複製、存成圖片或離線辨識文字。</span></li>
-              <li><span class="num-dot">2</span><span><strong>左側縮圖與書籤面板</strong>：勾選多頁批次旋轉／刪除／拖曳排序，或切換至「書籤」直接跳轉與編輯目錄。</span></li>
-              <li><span class="num-dot">3</span><span><strong>縮放與檢視方式</strong>：用拉條縮放，或選擇適合頁寬／整頁。同一列還有跳頁、<strong>雙頁閱讀（含封面單頁）</strong>、<strong>兩份不同 PDF 左右並排同時編輯</strong>、左右旋轉、插入空白頁、開啟歷史時間軸與「組織頁面」。</span></li>
-              <li><span class="num-dot">4</span><span><strong>右側工具列</strong>：所有進階工具集中於此；<strong>長按任一圖示可上下拖曳自訂排序</strong>，按頂端 ⇔ 可展開完整名稱與搜尋。從首頁或「工具」頁開啟工具時，面板上方的「處理文件」會標示並可選擇要處理的 PDF。「改字」與「組織頁面」選好文件後會直接開始。</span></li>
-            </ul>
-          </figcaption>
-        </figure>
-
-        <h3 id="ch2-organize">2.1 分頁、縮放、跨檔案複製與書籤</h3>
+        <section class="topic" id="tabs">
+        <h3>2.1 分頁</h3>
+        <p>每份文件會開成一個分頁。檔名前的橘色圓點代表有尚未儲存的內容。</p>
+        <table class="info-table cols-2">
+          <thead><tr><th>想做的事</th><th>操作方式</th></tr></thead>
+          <tbody>
+            <tr><td>切換分頁</td><td>點選分頁，或按 <kbd>Ctrl+Tab</kbd>、<kbd>Ctrl+Shift+Tab</kbd></td></tr>
+            <tr><td>調整順序</td><td>左右拖曳分頁</td></tr>
+            <tr><td>關閉分頁</td><td>按 ✕、滑鼠中鍵或 <kbd>Ctrl+W</kbd></td></tr>
+            <tr><td>重新開啟剛才關閉的分頁</td><td><kbd>Ctrl+Shift+T</kbd>（沒有儲存的修改無法找回）</td></tr>
+            <tr><td>開很多份時找檔案</td><td><kbd>Ctrl+Shift+A</kbd>，輸入部分檔名</td></tr>
+            <tr><td>關閉其他分頁、放進分割畫面</td><td>在分頁上按右鍵</td></tr>
+          </tbody>
+        </table>
+        </section>
+        <section class="topic" id="zoom">
+        <h3>2.2 翻頁、縮放與雙頁閱讀</h3>
+        <ul class="points">
+          <li><span><strong>翻頁</strong>：滑鼠滾輪、<kbd>←</kbd> <kbd>→</kbd>、<kbd>PageUp</kbd> <kbd>PageDown</kbd>，或在上方輸入頁碼後按 <kbd>Enter</kbd>。</span></li>
+          <li><span><strong>縮放</strong>：拖曳上方的拉條，或按住 <kbd>Ctrl</kbd> 轉動滾輪。也可以選「適合頁寬」、「適合整頁」或固定比例。</span></li>
+          <li><span><strong>雙頁閱讀</strong>：像翻開的書一樣左右各一頁。打開「封面單頁」後，第 1 頁會單獨顯示。這個設定只影響目前的文件。</span></li>
+        </ul>
+        </section>
+        <section class="topic" id="search">
+        <h3>2.3 搜尋與複製文字</h3>
         <ol class="steps">
-          <li><strong>多分頁管理</strong>：拖曳分頁可重新排序，按滑鼠中鍵關閉，按 <kbd>Ctrl+Shift+A</kbd> 搜尋已開啟的分頁。檔名前的<strong>橘色圓點</strong>代表尚未儲存。還沒動過的空白文件，會直接被下一個開啟的檔案取代，不會多出空白分頁。</li>
-          <li><strong>縮放頁面</strong>：拖曳上方的縮放拉條，或按 <kbd>Ctrl+滾輪</kbd>，每次調整到下一個整十的比例。右邊選單會顯示實際比例，也可選「適合頁寬」或「適合整頁」。</li>
-          <li><strong>雙頁閱讀</strong>：按工具列的雙頁按鈕，像翻開書本一樣左右顯示兩頁，也可讓封面單獨一頁。這個設定只套用在目前的文件，其他分頁與新開的文件維持單頁。</li>
-          <li><strong>頁面拖曳排序與跨檔複製</strong>：展開左側「縮圖」或按上方「組織頁面」，即可勾選多頁進行左轉／右轉／刪除／擷取另存為新分頁；拖曳縮圖可調整頁序，插入線會標示放開後的位置；組織頁面上方可調整<strong>縮圖顯示比例（60%–200%，支援 Ctrl + 滾輪）</strong>，雙擊縮圖或點右下角眼睛圖示即可檢視該頁；將選取的頁面<strong>直接拖到頂部另一個分頁標題上</strong>，就能依原頁序複製到該文件末端。</li>
-          <li><strong>極簡書籤目錄管理</strong>：切換至左側「書籤」頁籤，點「＋ 新增書籤」輸入名稱與頁碼即可建立書籤，長按拖曳即可調整順序，不需複雜操作。</li>
+          <li><span>按 <kbd>Ctrl+F</kbd>，輸入要找的文字。</span></li>
+          <li><span>按 <kbd>Enter</kbd> 或 <kbd>F3</kbd> 到下一筆，按 <kbd>Shift+Enter</kbd> 到上一筆，按 <kbd>Esc</kbd> 關閉。</span></li>
+          <li><span>要複製文字時，先按左側「選取」，拖曳選取文字後按 <kbd>Ctrl+C</kbd>。</span></li>
         </ol>
-
-        <h3 id="ch2-split">2.2 分割檢視：兩份 PDF 並排編輯</h3>
-        <p>對照合約、報價單或新舊版本時，可以把兩份 PDF 放在同一個視窗。兩側都能直接改字、批註、蓋章與分別存檔。</p>
-
-        <figure class="figure-card">
-          <img src="{{IMG:08-split-view}}" alt="FoldPDF 分割檢視，左右各顯示一份 PDF" />
-          <figcaption class="figure-caption">
-            <div class="figure-title">圖 2-2：分割檢視，目前操作的是右側（青綠色外框）</div>
-            <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>成對的分頁</strong>：兩份文件會併成一組。切換到其他分頁後，點這一組就能回到分割畫面。可以同時保留好幾組。</span></li>
-              <li><span class="num-dot">2</span><span><strong>各自的頁次</strong>：左右兩側都有上一頁、下一頁與頁碼輸入，互不影響。</span></li>
-              <li><span class="num-dot">3</span><span><strong>關閉該側（✕）</strong>：關閉這一側的文件並保留分割，空出來的位置可再放入另一份 PDF。</span></li>
-              <li><span class="num-dot">4</span><span><strong>共用工具列</strong>：縮放、復原、列印與儲存都作用在目前操作的一側，儲存按鈕會標示「儲存左側 PDF」或「儲存右側 PDF」。</span></li>
-              <li><span class="num-dot">5</span><span><strong>分隔線</strong>：左右拖曳調整寬度，點兩下恢復各半。</span></li>
-              <li><span class="num-dot">6</span><span><strong>分割按鈕</strong>：進入分割。已分割時會開啟選單，可更換右側文件、左右互換、同步捲動、新增一組或解除分割。</span></li>
-            </ul>
-          </figcaption>
-        </figure>
-
-        <ol class="steps">
-          <li><strong>開始分割</strong>：按上方的分割按鈕，目前的文件會放在左側，再到右側選擇檔案，或點選下方已開啟的 PDF。也可以在首頁按「雙文件並排編輯…」，再選擇或拖入兩份 PDF，或把上方的分頁拖到畫面左側或右側。</li>
-          <li><strong>先點要操作的一側</strong>：青綠色外框標示目前的一側。上方工具列、左側縮圖與書籤、右側工具、快捷鍵與「檔案」選單，都會處理這一側的文件。</li>
-          <li><strong>編輯工具</strong>：選取「改字」、「螢光筆」等工具後，格式選項會出現在該側的頁次旁。較少用的選項收在 <kbd>⋯</kbd>。</li>
-          <li><strong>同時整理兩份頁面</strong>：分割時按「組織頁面」，左側文件在上、右側文件在下，可分別旋轉、排序、刪除與擷取。中間的分隔線可上下拖曳。把縮圖拖到另一份文件，會複製或移動到插入線標示的位置。</li>
-          <li><strong>同時保留多組分割</strong>：在分頁上按右鍵選「用這份文件開新的分割」，或從分割按鈕的選單選「新增一組分割」。原本的分割會留在分頁列，點一下就能切換，未儲存的編輯也會保留。一份文件只屬於一組，放進另一組時，原本那一側會空出來。</li>
-          <li><strong>其他文件不會自動併入</strong>：從檔案總管、最近開啟或「開啟檔案」開啟的 PDF，以及「＋」新增的空白頁，都是獨立分頁。分割頁會留在分頁列，點一下就能切回，空著的一側也會保留。</li>
-        </ol>
-
         <div class="callout callout-tip">
-          <strong class="callout-title">💡 把頁面複製或移動到另一份文件</strong>
-          分割時按「組織頁面」，勾選一頁或多頁，直接拖到另一份文件的兩頁之間。分隔線左側可選<strong>複製</strong>（原文件保留頁面）或<strong>移動</strong>（原文件移除頁面），拖曳時按住 <kbd>Ctrl</kbd> 或 <kbd>Shift</kbd> 可暫時改為複製或移動。放錯時按 <kbd>Ctrl+Z</kbd> 復原，移動會同時復原兩份文件。沒有分割時，也可以把縮圖拖到另一份文件的分頁標題上，頁面會複製到該文件末端。
+          <strong class="callout-title">掃描檔搜尋不到文字</strong>
+          掃描檔的每一頁其實是一張圖片。先用 <a class="ref" href="#ocr">7.2 文字辨識（OCR）</a> 加上文字層，就可以搜尋與複製。只需要一小段文字時，用 <a class="ref" href="#capture">5.8 截圖：取出頁面的一部分</a> 的「辨識文字」比較快。
         </div>
-
-        <h3 id="ch2-print">2.3 全文搜尋、右鍵快捷操作、頁面裁切與列印</h3>
-        <ol class="steps">
-          <li><strong>搜尋與複製文字</strong>：按 <kbd>Ctrl+F</kbd> 進行全文搜尋（<kbd>Enter</kbd> 下一筆、<kbd>Shift+Enter</kbd> 上一筆）；拖選頁面文字後按 <kbd>Ctrl+C</kbd> 或右鍵「複製文字」即可精準複製，在內嵌圖片上按右鍵亦可單獨複製或另存為 PNG／JPG。</li>
-          <li><strong>頁面裁切與統一尺寸</strong>：於右側開啟「裁切與頁面尺寸」，可拖曳四邊邊界裁切掃描黑邊（隨時提供「還原裁切」回復），或將不同大小頁面統一縮放為 A4／A3／Letter／16:9。</li>
-          <li><strong>一步直達系統列印</strong>：按 <kbd>Ctrl+P</kbd> 直接呼叫 Windows 系統列印視窗並即時同步直向／橫向預覽；若需自訂奇偶頁或指定頁碼區間，請改選「檔案 → 進階列印選項…」。</li>
-        </ol>
+        </section>
+        <section class="topic" id="context">
+        <h3>2.4 頁面右鍵選單</h3>
+        <p>在頁面上按右鍵，可以直接處理這一頁：</p>
+        <figure class="figure-card">
+          <img src="{{IMG:13-context-menu}}" alt="頁面右鍵選單" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 2-1：頁面右鍵選單</div>
+          </figcaption>
+        </figure>
+        <ul class="points">
+          <li><span><strong>文字</strong>：複製選取的文字，或複製整頁文字。</span></li>
+          <li><span><strong>貼上</strong>：貼上截圖、圖片，或在 FoldPDF 複製的物件。</span></li>
+          <li><span><strong>原始圖片</strong>：在頁面內的圖片上按右鍵，可以複製或另存成 PNG、JPG。</span></li>
+          <li><span><strong>頁面</strong>：旋轉、在前後插入空白頁或檔案、擷取成新分頁、另存成 PDF 或 PNG、列印、刪除。</span></li>
+        </ul>
+        <div class="callout callout-warn">
+          <strong class="callout-title">分享原始圖片前先檢查</strong>
+          PDF 裡的圖片可能比畫面上看到的更完整，被裁掉或蓋住的部分也會一起存出來。
+        </div>
+        </section>
       </article>
 
-      <!-- Chapter 3 -->
       <article class="chapter" id="ch3">
         <div class="chapter-head">
           <span class="chapter-tag">第 3 章</span>
-          <h2>行內改字、批註、公司章與手寫簽名</h2>
+          <h2>整理頁面</h2>
         </div>
-
+        <section class="topic" id="organize">
+        <h3>3.1 組織頁面</h3>
+        <p>按上方的「組織頁面」，可以看到所有頁面的縮圖。</p>
         <figure class="figure-card">
-          <img src="{{IMG:03-edit-stamp-sign}}" alt="FoldPDF 行內改字與印章簽核工作區" />
+          <img src="{{IMG:14-organize}}" alt="組織頁面畫面" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 3-1：改字工具列、手寫簽名與公司章／職章面板</div>
+            <div class="figure-title">圖 3-1：組織頁面</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>行內改字</strong>：點選後單擊頁面任一行文字即可直接原地修改，上方隨即展開字型（含 4 套免費繁中字型與電腦本機字型）、字級、對齊與格式刷。</span></li>
-              <li><span class="num-dot">2</span><span><strong>快速插入圖片與手寫簽名</strong>：從左側編輯列一鍵開啟手寫簽名板或匯入圖檔放置於頁面任意位置。</span></li>
-              <li><span class="num-dot">3</span><span><strong>印章與簽核面板</strong>：內建核准／機密／已審核／副本／已收件／作廢章，支援民國／西元日期自訂，並可將自訂樣式存為「常用章」重複蓋印。</span></li>
+              <li><span class="num-dot">1</span><span>調整縮圖大小，也可以按住 <kbd>Ctrl</kbd> 轉動滾輪。</span></li>
+              <li><span class="num-dot">2</span><span>全選。旁邊的「取消選取」會清除所有勾選。</span></li>
+              <li><span class="num-dot">3</span><span>旋轉選取的頁面。</span></li>
+              <li><span class="num-dot">4</span><span>插入空白頁，或插入其他 PDF、圖片與 Office 檔。</span></li>
+              <li><span class="num-dot">5</span><span>把選取的頁面擷取成新分頁，原本的文件不變。</span></li>
+              <li><span class="num-dot">6</span><span>選取的頁面會顯示青綠色外框，拖曳可調整順序。</span></li>
             </ul>
           </figcaption>
         </figure>
-
-        <h3 id="ch3-textedit">3.1 行內改字、格式刷與文字框操作技巧</h3>
+        <table class="info-table cols-3">
+          <thead><tr><th>想做的事</th><th>滑鼠</th><th>鍵盤</th></tr></thead>
+          <tbody>
+            <tr><td>選取一頁</td><td>點一下縮圖</td><td><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+            <tr><td>選取不連續的頁面</td><td>按住 <kbd>Ctrl</kbd> 點選，或直接勾選</td><td><kbd>空白鍵</kbd></td></tr>
+            <tr><td>選取連續的頁面</td><td>點第一頁，再按住 <kbd>Shift</kbd> 點最後一頁</td><td><kbd>Shift+方向鍵</kbd></td></tr>
+            <tr><td>全選</td><td>「全選」</td><td><kbd>Ctrl+A</kbd></td></tr>
+            <tr><td>旋轉</td><td>「左轉」、「右轉」</td><td><kbd>Ctrl+←</kbd>、<kbd>Ctrl+→</kbd></td></tr>
+            <tr><td>往前或往後移一頁</td><td>拖曳到新位置</td><td><kbd>Alt+←</kbd>、<kbd>Alt+→</kbd></td></tr>
+            <tr><td>刪除</td><td>「刪除選取」</td><td><kbd>Delete</kbd></td></tr>
+            <tr><td>放大檢視某一頁</td><td>點兩下，或按眼睛圖示</td><td><kbd>Enter</kbd></td></tr>
+          </tbody>
+        </table>
+        <p>左側的「縮圖」也可以勾選與拖曳排序，適合只調整一兩頁的時候。</p>
+        </section>
+        <section class="topic" id="insert">
+        <h3>3.2 插入空白頁或其他檔案</h3>
         <ol class="steps">
-          <li><strong>原地改字與字級微調</strong>：點左側「改字」後單擊要修改的文字行，直接修改內容按 <kbd>Enter</kbd> 確認。拖曳改字框右下角小方塊可即時調整字級（上下）與字寬（左右），滑鼠移到框上按 <kbd>Ctrl+滾輪</kbd> 可每次微調 <code>0.5 pt</code>。</li>
-          <li><strong>格式刷與整頁統一換字型</strong>：點選來源文字行 → 按工具列「格式刷」→ 點目標行即可複製字型、字級、顏色與粗斜體（按住 <kbd>Ctrl</kbd> 可連續刷多行）。按住 <kbd>Ctrl</kbd> 點選多段或按 <kbd>Ctrl+A</kbd> 全選本頁，可一次統一更換字型。</li>
-          <li><strong>搜尋取代（Ctrl+H）</strong>：按 <kbd>Ctrl+H</kbd> 輸入尋找與替代文字，預覽確認後可逐筆或一次全部取代，支援 <kbd>Ctrl+Z</kbd> 復原。</li>
-          <li><strong>文字框（先拉框再打字）</strong>：選取左側「文字框」後，先在頁面上拖曳拉出文字框範圍，放開後直接原地輸入文字並設定字型顏色，點框外或按 <kbd>Ctrl+Enter</kbd> 完成。</li>
+          <li><span>按上方工具列的插入空白頁或插入檔案按鈕，也可以在頁面上按右鍵。</span></li>
+          <li><span>選擇要放在第幾頁的「之前」或「之後」。</span></li>
+          <li><span>插入的檔案可以是 PDF、圖片或 Office 檔。</span></li>
         </ol>
-
+        </section>
+        <section class="topic" id="bookmarks">
+        <h3>3.3 書籤</h3>
+        <p>書籤就像文件的目錄，會記住名稱和它指向的頁碼。切換到左側的「書籤」就能使用。</p>
+        <ol class="steps">
+          <li><span>翻到想標記的頁面，按「＋ 新增書籤」，輸入名稱後按「加入」。</span></li>
+          <li><span>點選書籤可以直接跳到那一頁。</span></li>
+          <li><span>在書籤上按右鍵，可以重新命名、指定目標頁碼、上移、下移或刪除。</span></li>
+          <li><span>選「設為子書籤」可以放到上一個書籤底下，選「移回上層」則放回外層。</span></li>
+        </ol>
+        <p>書籤也能用來拆分文件，請看 <a class="ref" href="#split">3.5 拆分與抽取</a>。</p>
+        </section>
+        <section class="topic" id="merge">
+        <h3>3.4 合併檔案</h3>
+        <h4>從檔案總管合併</h4>
+        <ol class="steps">
+          <li><span>選取兩個以上的檔案，PDF、圖片與 Office 檔可以混在一起。</span></li>
+          <li><span>按右鍵，選「在 FoldPDF 中合併檔案…」。Windows 11 可能要先按「顯示其他選項」。</span></li>
+          <li><span>在合併畫面確認每個檔案的內容與順序，再按右上角的「合併」。</span></li>
+        </ol>
+        <figure class="figure-card">
+          <img src="{{IMG:26-merge-page}}" alt="合併檔案畫面" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 3-2：合併前先確認內容與順序</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>新增檔案或資料夾、移除選取的檔案，也可以把檔案拖進來。</span></li>
+              <li><span class="num-dot">2</span><span>切換縮圖或清單，並可依檔名或時間排序。</span></li>
+              <li><span class="num-dot">3</span><span>每個檔案的第一頁。左右拖曳調整順序，點兩下可以放大並翻頁檢視。</span></li>
+              <li><span class="num-dot">4</span><span>設定檔名、圖片轉頁方式與書籤，也可以略過打不開的檔案。</span></li>
+              <li><span class="num-dot">5</span><span>合併，或關閉並清空清單。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <table class="info-table cols-2">
+          <thead><tr><th>想做的事</th><th>操作方式</th></tr></thead>
+          <tbody>
+            <tr><td>一次移動多個檔案</td><td>按住 <kbd>Ctrl</kbd> 或 <kbd>Shift</kbd> 選取後一起拖曳，或按 <kbd>Alt+←</kbd>、<kbd>Alt+→</kbd></td></tr>
+            <tr><td>移除檔案</td><td>按 <kbd>Delete</kbd>，移錯時按 <kbd>Ctrl+Z</kbd> 復原。原始檔案不會被刪除</td></tr>
+            <tr><td>調整縮圖大小</td><td>上方的拉條，或按住 <kbd>Ctrl</kbd> 轉動滾輪</td></tr>
+            <tr><td>更多操作</td><td>在檔案上按右鍵</td></tr>
+          </tbody>
+        </table>
+        <ul class="points">
+          <li><span>對資料夾按右鍵，選「在 FoldPDF 中合併資料夾內檔案…」，可以合併整個資料夾。</span></li>
+          <li><span>選取超過 15 個檔案時，Windows 不會顯示這個右鍵項目，請改選「傳送到 → FoldPDF 合併成 PDF」。</span></li>
+          <li><span>還想再加檔案時，按左下方的「先保留清單」，下次右鍵合併的檔案會接在後面。否則每次合併都是新的清單。</span></li>
+        </ul>
+        <h4>在 FoldPDF 裡合併</h4>
+        <p>從右側工具列開啟「合併檔案」，適合一邊看文件一邊加入檔案。按「以縮圖檢視與排序」會開啟上面的合併畫面。</p>
+        <figure class="figure-card">
+          <img src="{{IMG:15-merge}}" alt="合併檔案面板" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 3-3：右側「合併檔案」</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>加入檔案或整個資料夾，也可以直接拖進來。可依檔名或時間排序。</span></li>
+              <li><span class="num-dot">2</span><span>用箭頭調整順序，按 ✕ 移除。</span></li>
+              <li><span class="num-dot">3</span><span>圖片轉頁方式：放進 A4 頁面置中，或依照圖片原本的尺寸。</span></li>
+              <li><span class="num-dot">4</span><span>合併並開啟預覽。確認後可以另存、調整順序重新合併，或直接繼續編輯。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <ul class="points">
+          <li><span><strong>自動以檔名建立書籤</strong>：合併後用書籤就能跳到每個檔案的第一頁，之後也能照書籤拆回來。</span></li>
+          <li><span><strong>略過異常檔案繼續合併</strong>：遇到打不開的檔案時跳過，不會整批停下來。</span></li>
+          <li><span>合併後的檔名可以自己填，留空會用第一個檔名加上時間。</span></li>
+        </ul>
+        </section>
+        <section class="topic" id="split">
+        <h3>3.5 拆分與抽取</h3>
+        <p>開啟右側「拆分與抽取」，先選「要做什麼」。</p>
+        <figure class="figure-card">
+          <img src="{{IMG:16-split}}" alt="依書籤拆分" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 3-4：依書籤拆成多份</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>左側的書籤，就是每一份開始的頁面。</span></li>
+              <li><span class="num-dot">2</span><span>拆成多份：把文件分成幾個檔案。抽取成一份：只取出需要的頁面。</span></li>
+              <li><span class="num-dot">3</span><span>怎麼拆：依頁數、依書籤或依範圍。</span></li>
+              <li><span class="num-dot">4</span><span>拆分結果：存檔前先確認每一份的檔名與頁碼。</span></li>
+              <li><span class="num-dot">5</span><span>存成個別 PDF，或打包成 ZIP。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <h4>三種拆法</h4>
+        <table class="info-table cols-3">
+          <thead><tr><th>拆法</th><th>怎麼設定</th><th>例子</th></tr></thead>
+          <tbody>
+            <tr><td>依頁數</td><td>填入每份幾頁</td><td>12 頁的文件，每份 4 頁，會得到 3 份。</td></tr>
+            <tr><td>依書籤</td><td>不用輸入頁碼，每個書籤會拆到下一個書籤的前一頁</td><td>第 1 頁的書籤是「報價單」，第 4 頁是「合約」，會得到第 1 到 3 頁的報價單，以及第 4 頁到最後的合約。</td></tr>
+            <tr><td>依範圍</td><td>用逗號分成不同份，用 + 合在同一份</td><td><code>1-3, 4-8</code> 會得到兩份。<code>1-3+7, 4-6</code> 的第一份是第 1、2、3、7 頁。</td></tr>
+          </tbody>
+        </table>
+        <h4>抽取成一份</h4>
+        <ol class="steps">
+          <li><span>選「抽取成一份」，輸入頁碼，例如 <code>1-3, 5</code>，或按「全選」。下方會顯示選了幾頁。</span></li>
+          <li><span>按「抽取至新分頁繼續編輯」，或按「直接另存成 PDF」。</span></li>
+        </ol>
+        <h4>存檔方式</h4>
+        <ul class="points">
+          <li><span><strong>直接存成個別 PDF</strong>：選擇存放位置後，每一份各存成一個檔案。可以勾選「新建資料夾存放個別 PDF」並自訂名稱，同名的資料夾會自動加上編號。</span></li>
+          <li><span><strong>打包成 ZIP</strong>：全部放進一個壓縮檔，適合寄出。</span></li>
+          <li><span><strong>檔名</strong>：可選書籤名、頁碼或編號。</span></li>
+        </ul>
         <div class="callout callout-tip">
-          <strong class="callout-title">💡 掃描檔改字若抓錯字，善用「重新辨識此行」</strong>
-          開啟掃描 PDF 改字時，若偵測文字與畫面不同，可按編輯列上的「重新辨識此行」，FoldPDF 會使用本機離線 OCR 重新辨識原圖，核對後一鍵套用。
+          <strong class="callout-title">文件還沒有書籤</strong>
+          按「到左側新增書籤」，在每一份的第一頁各加一個書籤，再回到右側查看拆分結果。有些頁面沒有包含在內時，面板也會提醒。
         </div>
-
-        <h3 id="ch3-stamp">3.2 公司章／職章、常用章、手寫簽名與表單填寫</h3>
-        <ol class="steps">
-          <li><strong>客製公司章與常用章</strong>：展開右側「印章與簽核」，選擇「今天／自訂日期／不顯示日期」與民國／西元格式，輸入自訂文字與章型（方章／圓章／橢圓章）後按「放置印章」點選頁面即可蓋上；按「儲存目前設定」可存成常用章，下次一鍵套用。</li>
-          <li><strong>手寫簽名管理</strong>：按左側「簽名」開啟簽名板直接手寫或匯入簽名圖檔，最多可儲存 12 組常用簽名於本機，並可隨時於面板內重新命名或刪除。</li>
-          <li><strong>互動式 PDF 表單填寫</strong>：點右側「表單填寫」，FoldPDF 會自動偵測文件中的文字欄、勾選框、單選鈕與下拉選單，完整支援繁體中文填寫；對外寄出前可勾選<strong>「平面化表單」</strong>鎖定內容防止遭到竄改。</li>
-        </ol>
+        </section>
+        <section class="topic" id="crop">
+        <h3>3.6 裁切與統一頁面尺寸</h3>
+        <p>開啟右側「裁切與頁面尺寸」，兩個功能分開使用：</p>
+        <ul class="points">
+          <li><span><strong>統一尺寸</strong>：把大小不同的頁面等比例放到 A4、A3、Letter、A5 或 Legal，內容置中，文字仍然清晰。可以選擇方向與留白。</span></li>
+          <li><span><strong>裁切邊距</strong>：分別輸入上、下、左、右要裁掉的公釐數，或直接選四邊 5、10、15 mm。</span></li>
+        </ul>
+        <p>兩者都可以套用到全部頁面、目前頁面或指定頁碼。不滿意時按「還原裁切／尺寸變更」。</p>
+        <div class="callout callout-warn">
+          <strong class="callout-title">裁切只是隱藏，不是刪除</strong>
+          被裁掉的內容可能還留在檔案裡。要移除機密內容，請用 <a class="ref" href="#redact">8.1 永久塗黑敏感資料</a>。
+        </div>
+        </section>
       </article>
 
-      <!-- Chapter 4 -->
       <article class="chapter" id="ch4">
         <div class="chapter-head">
           <span class="chapter-tag">第 4 章</span>
-          <h2>資安防護：永久塗黑、一鍵清除個資與加密</h2>
+          <h2>分割檢視：同時處理兩份文件</h2>
         </div>
-
-        <h3 id="ch4-redact">4.1 重要觀念：「改字遮蓋」與「永久塗黑」的差異</h3>
-        <table class="info-table">
-          <thead>
-            <tr>
-              <th style="width:24%;">功能</th>
-              <th style="width:38%;">運作原理</th>
-              <th style="width:38%;">適用情境</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>改字／文字框遮蓋</strong></td>
-              <td>於原文上方覆蓋白底與新文字，底層原始文字結構仍可能被搜尋或複製。</td>
-              <td>一般文字修正、排版微調、報表數字更新等非機密用途。</td>
-            </tr>
-            <tr>
-              <td><strong>敏感資料塗黑（Redaction）</strong></td>
-              <td>徹底重繪受影響頁面並<strong>永久移除底層文字與原始物件</strong>，確保無法反查或複製。</td>
-              <td>遮蔽身分證字號、電話、住址、薪資、個資與合約機密條款。</td>
-            </tr>
-          </tbody>
-        </table>
-
-        <ol class="steps">
-          <li>開啟右側<strong>「敏感資料塗黑」</strong>，可點「在頁面上框選塗黑區域」手動框選，或在下方輸入敏感關鍵字按<strong>「搜尋全文件並加入塗黑清單」</strong>一次批次標記。</li>
-          <li>確認待塗黑清單無誤後，按<strong>「永久執行塗黑（清除底層文字）」</strong>並於確認視窗核可，最後另存新檔即可安全對外提供。</li>
-        </ol>
-
+        <section class="topic" id="split-view">
+        <h3>4.1 開始分割</h3>
+        <p>兩份 PDF 可以左右並排，兩側都能改字、批註、蓋章，並分別儲存。</p>
         <figure class="figure-card">
-          <img src="{{IMG:04-security-pii}}" alt="FoldPDF Ctrl+D 文件資訊與一鍵清除個資視窗" />
+          <img src="{{IMG:08-split-view}}" alt="左右並排的兩份文件" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 4-1：對外分享前的隱私健檢（Ctrl+D 文件資訊與屬性）</div>
+            <div class="figure-title">圖 4-1：分割檢視，目前操作的是右側</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>隱藏 XMP 個資偵測標籤</strong>：自動掃描檔案是否夾帶隱藏的 XMP 中繼資料（常含公司內部帳號與編修歷程）。</span></li>
-              <li><span class="num-dot">2</span><span><strong>六項可編輯文件屬性</strong>：可直接檢視或改寫標題、作者、主旨、關鍵字、建立工具（Creator）與產生器（Producer）。</span></li>
-              <li><span class="num-dot">3</span><span><strong>一鍵清除全部個資</strong>：一次徹底清空所有 DocInfo 屬性與隱藏 XMP 串流（可復原，按儲存時才寫入檔案）。</span></li>
+              <li><span class="num-dot">1</span><span>兩份文件在分頁列會併成一組，點一下就能回到分割畫面。</span></li>
+              <li><span class="num-dot">2</span><span>左右兩側有各自的頁次。</span></li>
+              <li><span class="num-dot">3</span><span>關閉這一側的文件，分割畫面會保留，可以再放入另一份。</span></li>
+              <li><span class="num-dot">4</span><span>上方工具列處理目前操作的一側，儲存按鈕會標示左側或右側。</span></li>
+              <li><span class="num-dot">5</span><span>拖曳分隔線調整寬度，點兩下恢復各半。</span></li>
+              <li><span class="num-dot">6</span><span>分割按鈕：開始分割，或開啟分割選單。</span></li>
             </ul>
           </figcaption>
         </figure>
-
-        <h3 id="ch4-pii">4.2 分享前清除個資（Ctrl+D）與 AES-256 密碼保護</h3>
+        <p>開始分割的方式有四種：</p>
+        <ul class="points">
+          <li><span>按上方的分割按鈕。目前的文件會放在左側，再選擇右側的文件。</span></li>
+          <li><span>在首頁按「雙文件並排編輯…」，再選擇或拖入兩份 PDF。</span></li>
+          <li><span>把分頁拖到畫面的左半邊或右半邊。</span></li>
+          <li><span>在分頁上按右鍵，選「與目前文件並排（放在右側）」。</span></li>
+        </ul>
+        </section>
+        <section class="topic" id="split-use">
+        <h3>4.2 操作哪一側</h3>
+        <p>先點一下要處理的那一側，青綠色外框就是目前操作的文件。工具列、縮圖、書籤、右側工具、快捷鍵與「檔案」選單都會處理這一側。</p>
+        <p>分割選單裡的其他功能：</p>
+        <table class="info-table cols-2">
+          <thead><tr><th>功能</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td>右側檢視文件</td><td>換成另一份已開啟的文件</td></tr>
+            <tr><td>左右互換畫面</td><td>兩側的文件對調</td></tr>
+            <tr><td>同步上下捲動兩份文件</td><td>一起捲動，適合對照新舊版本</td></tr>
+            <tr><td>新增一組分割</td><td>保留目前這一組，再開另一組</td></tr>
+            <tr><td>解除分割</td><td>恢復成兩個獨立的分頁</td></tr>
+          </tbody>
+        </table>
+        </section>
+        <section class="topic" id="split-more">
+        <h3>4.3 同時保留多組分割</h3>
+        <p>在分頁上按右鍵，選「用這份文件開新的分割」，就能再開一組。每一組都留在分頁列，未儲存的內容也會保留。一份文件只能放在一組裡。</p>
+        <p>分割時從檔案總管或「開啟檔案」開啟的 PDF 會成為獨立分頁，不會取代分割中的文件。</p>
+        </section>
+        <section class="topic" id="split-pages">
+        <h3>4.4 在兩份文件之間複製或移動頁面</h3>
         <ol class="steps">
-          <li><strong>一鍵清除個資</strong>：按 <kbd>Ctrl+D</kbd>（或「檔案 → 文件資訊」），查看右側狀態標籤是否出現橘色「含隱藏 XMP 中繼資料」提示；若要匿名寄出文件，直接按左下角<strong>「一鍵清除全部個資」</strong>，確認標籤變成綠色「已清空個資與中繼資料」後存檔即可。</li>
-          <li><strong>AES-256 加密與權限控管</strong>：開啟右側「保護與解密」，設定開啟密碼（輸入密碼時 Windows 桌面版會自動優先切為英數輸入）與列印／複製／修改權限，產出加密 PDF。</li>
-          <li><strong>開啟受密碼保護的檔案</strong>：從檔案總管雙擊或右鍵開啟加密 PDF，FoldPDF 會提示檔名並要求輸入開啟密碼；密碼僅於開啟當下使用，絕不寫入磁碟或復原草稿。</li>
+          <li><span>分割時按「組織頁面」，左側文件的縮圖在上方，右側文件在下方。</span></li>
+          <li><span>在中間選擇「複製」（原文件保留頁面）或「移動」（原文件移除頁面）。</span></li>
+          <li><span>勾選一頁或多頁，拖到另一份文件的兩頁之間，放開後會放在插入線的位置。</span></li>
         </ol>
+        <p>拖曳時按住 <kbd>Ctrl</kbd> 可暫時改為複製，按住 <kbd>Shift</kbd> 可暫時改為移動。放錯時按 <kbd>Ctrl+Z</kbd>，移動會同時復原兩份文件。</p>
+        <p>沒有分割時，也可以把縮圖拖到另一個分頁的標題上，頁面會複製到那份文件的最後。</p>
+        </section>
       </article>
 
-      <!-- Chapter 5 -->
       <article class="chapter" id="ch5">
         <div class="chapter-head">
           <span class="chapter-tag">第 5 章</span>
-          <h2>重度效率神器：多檔批次處理、並排比對與離線 OCR</h2>
+          <h2>改字、批註與截圖</h2>
         </div>
-
+        <p>左側的工具都在頁面上直接操作。畫好的內容在儲存之前都可以移動、修改或刪除。</p>
+        <div class="callout callout-warn">
+          <strong class="callout-title">儲存後就會成為 PDF 的一部分</strong>
+          文字框、線條、圖片、印章與簽名會在儲存時寫入 PDF，之後不能再單獨拖動或刪除。還可能要調整時，請保留一份原稿，或等全部確認後再儲存。
+        </div>
+        <section class="topic" id="edit-text">
+        <h3>5.1 改字</h3>
         <figure class="figure-card">
-          <img src="{{IMG:05-batch-center}}" alt="FoldPDF 多檔批次處理中心 9 步驟手風琴與常用範本" />
+          <img src="{{IMG:03-edit-stamp-sign}}" alt="改字與印章面板" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 5-1：多檔批次處理中心（9 步驟依序串接 ＋ 即時疊加預覽 ＋ 常用範本）</div>
+            <div class="figure-title">圖 5-1：改字、簽名與印章</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>批次檔案清單</strong>：一次加入多個 PDF、圖片或整個資料夾（支援包含子資料夾與拖曳加入）。只處理勾選的檔案，上方可全選或取消全選；點選任一檔案可即時切換中央預覽。</span></li>
-              <li><span class="num-dot">2</span><span><strong>中央即時預覽與成品檢查</strong>：可用滑鼠滾輪、右側捲動條或鍵盤 <kbd>↑</kbd> <kbd>↓</kbd> 翻頁，放大後用方向鍵移動頁面，並直接拖曳調整文字／圖片浮水印位置，處理完成後可切至「成品」逐頁檢視實際輸出結果。</span></li>
-              <li><span class="num-dot">3</span><span><strong>批次常用範本</strong>：將常用的多步驟設定與公司 Logo 圖片存成範本（最多 20 組），下次一鍵套用；<strong>基於資安考量永不儲存密碼</strong>。</span></li>
-              <li><span class="num-dot">4</span><span><strong>9 步驟手風琴勾選清單</strong>：依序自動串接（解除密碼 → 掃描檔修正 → 統一尺寸 → 浮水印 → 頁碼 → 灰階／黑白 → 壓縮 → 加密 → 轉存圖片），其他已勾選項目自動收合並顯示單行摘要。</span></li>
+              <li><span class="num-dot">1</span><span>改字：點一行文字就能直接修改，上方會出現字型、字級與顏色設定。</span></li>
+              <li><span class="num-dot">2</span><span>圖片與手寫簽名：從左側開啟。</span></li>
+              <li><span class="num-dot">3</span><span>印章與簽核：請看 <a class="ref" href="#stamp">6.1 公司章與職章</a>。</span></li>
             </ul>
           </figcaption>
         </figure>
-
-        <h3 id="ch5-batch">5.1 實戰範例：一次處理整包客戶報價單並存為範本</h3>
         <ol class="steps">
-          <li>點右側「批次處理中心」（或「檔案 → 多檔批次處理中心…」），按「＋ 選擇資料夾」匯入整包 PDF，或直接把資料夾拖進來，加密檔案也可以加入。需要時先勾選「包含子資料夾」與「包含圖片」。只有勾選的檔案會處理。</li>
-          <li>依需求勾選多個步驟（例如：先勾<strong>「1 解除密碼」</strong>填入開啟密碼 → 再勾<strong>「3 統一紙張尺寸（A4）」</strong> → 勾<strong>「4 浮水印」</strong>填入文字或選擇公司 Logo → 勾<strong>「7 壓縮最佳化（辦公均衡）」</strong>）。圖片浮水印採頁面短邊等比例計算，直向與橫向頁面皆維持一致大小。</li>
-          <li>點上方「存範本」命名為「公司報價單對外流程」保存；下次只需選擇範本按「套用」即可瞬間還原全部步驟（密碼欄位會自動留空，保障資安）。</li>
-          <li>按下方的<strong>開始</strong>按鈕執行，上方會顯示進度，轉灰階／黑白時也會標示目前頁數。某個檔案發生錯誤時，其他檔案會繼續處理。想停下來請按<strong>「中止」</strong>，已完成的檔案會保留。</li>
-          <li>完成後按<strong>「存到資料夾…」</strong>，會在您選的位置建立一個新資料夾放入所有結果，不必解壓縮。也可以下載 ZIP，或在開始前先「指定輸出資料夾…」。</li>
+          <li><span>按左側「改字」，點一下要修改的那一行。</span></li>
+          <li><span>直接修改內容，按 <kbd>Enter</kbd> 確認，按 <kbd>Esc</kbd> 取消。</span></li>
+          <li><span>從上方調整字型、字級、粗體、斜體、底線、顏色與對齊。畫面較窄時，部分選項會收在 ⋯ 裡。</span></li>
         </ol>
-
-        <figure class="figure-card">
-          <img src="{{IMG:10-batch-result}}" alt="FoldPDF 批次處理完成後的畫面" />
-          <figcaption class="figure-caption">
-            <div class="figure-title">圖 5-2：批次完成後檢查與存放結果</div>
-            <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>處理結果</strong>：顯示成功的份數與檔案大小變化。執行中則顯示目前的檔案與頁數。</span></li>
-              <li><span class="num-dot">2</span><span><strong>存到資料夾…</strong>：直接存成一般資料夾。左邊可改為下載 ZIP。</span></li>
-              <li><span class="num-dot">3</span><span><strong>子資料夾會保留</strong>：清單會標示檔案來自哪個子資料夾，輸出後維持相同的資料夾。</span></li>
-              <li><span class="num-dot">4</span><span><strong>原稿／預覽／成品</strong>：切換到「成品」可逐頁檢查實際輸出的檔案。</span></li>
-            </ul>
-          </figcaption>
-        </figure>
-
-        <div class="callout callout-safe">
-          <strong class="callout-title">✅ 絕不覆蓋原檔保證</strong>
-          批次處理會自動為每份輸出加上檔名後綴（如 <code>_對外版</code>）並偵測同名防碰撞，原始資料夾內的 PDF 永遠維持原封不動。
-        </div>
-
-        <h3 id="ch5-mono">5.2 轉灰階／黑白，文字保持清晰</h3>
-
-        <figure class="figure-card">
-          <img src="{{IMG:09-mono}}" alt="FoldPDF 轉灰階／黑白面板與轉換後的頁面" />
-          <figcaption class="figure-caption">
-            <div class="figure-title">圖 5-3：右側「轉灰階／黑白」面板</div>
-            <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>轉換方式</strong>：選擇灰階或黑白，差別請看下表。</span></li>
-              <li><span class="num-dot">2</span><span><strong>黑白選項</strong>：調整文字濃度。含照片的文件可勾選網點，保留深淺層次。</span></li>
-              <li><span class="num-dot">3</span><span><strong>轉換並載入預覽</strong>：轉換目前的文件，頁數多時會顯示進度。按 <kbd>Ctrl+Z</kbd> 可復原，儲存後才寫入檔案。</span></li>
-              <li><span class="num-dot">4</span><span><strong>改用批次轉換多份檔案</strong>：開啟批次處理並勾選這個項目，可同時處理 PDF 與圖片。</span></li>
-            </ul>
-          </figcaption>
-        </figure>
-
-        <table class="info-table">
-          <thead>
-            <tr>
-              <th style="width:14%;">方式</th>
-              <th style="width:43%;">效果</th>
-              <th style="width:43%;">適合用在</th>
-            </tr>
-          </thead>
+        <table class="info-table cols-2">
+          <thead><tr><th>想做的事</th><th>操作方式</th></tr></thead>
           <tbody>
-            <tr>
-              <td><strong>灰階</strong></td>
-              <td>文字與線條保持向量，圖片維持原解析度，放大仍然清晰。</td>
-              <td>有圖表、照片或淡色格線的文件。掃描檔可勾選「加深文字、去除掃描底色」。</td>
-            </tr>
-            <tr>
-              <td><strong>黑白</strong></td>
-              <td>以 600 DPI 轉為純黑純白，仍可搜尋與複製文字。表單與註解會併入頁面。</td>
-              <td>送印、傳真與掃描的文字文件。掃描檔建議 200 DPI 以上，效果最好。</td>
-            </tr>
+            <tr><td>調整字級與字寬</td><td>拖曳文字框右下角的小方塊：上下改變字級，左右改變寬度。按住 <kbd>Shift</kbd> 等比例縮放。</td></tr>
+            <tr><td>微調字級</td><td>滑鼠移到文字框上，按住 <kbd>Ctrl</kbd> 轉動滾輪，每次 0.5 pt</td></tr>
+            <tr><td>一次換掉多行的字型</td><td>按住 <kbd>Ctrl</kbd> 點選多行，或按 <kbd>Ctrl+A</kbd> 選取整頁，再選字型</td></tr>
+            <tr><td>套用另一行的樣式</td><td>點選來源那一行，按「格式刷」，再點要套用的那一行。按住 <kbd>Ctrl</kbd> 可以連續套用，按 <kbd>Esc</kbd> 結束</td></tr>
+            <tr><td>整塊換掉</td><td>按「區域遮蓋」，框選範圍後輸入新的文字</td></tr>
+            <tr><td>看不出哪裡能點</td><td>按「顯示框線」，標出所有可以編輯的文字</td></tr>
           </tbody>
         </table>
-
-        <div class="callout callout-tip">
-          <strong class="callout-title">💡 淡色文字或細格線不見了？</strong>
-          黑白只有兩種顏色，很淡的線條會變成白色。請先復原，把「文字濃度」改為<strong>「濃（保留淡色文字與細線）」</strong>再轉換，或改用灰階。
+        <h4>其它字會保持原樣</h4>
+        <p>只改文字時，FoldPDF 只更動有改到的字，同一行其它字的字型、粗細、顏色與背景都不變。字數不同時，後面的字會跟著移動，空間不夠才會稍微壓縮字寬。文件內嵌的字型沒有新字時，會改用最接近的字型。底線、框線等圖形不會跟著移動。</p>
+        <h4>掃描檔怎麼改字</h4>
+        <p>掃描檔沒有真正的文字，請先按「辨識本頁文字」，再點選要修改的那一行。辨識結果與畫面不同時，按「重新辨識此行」，核對後按「套用到編輯框」。</p>
+        <div class="callout callout-warn">
+          <strong class="callout-title">改字不等於刪除機密資料</strong>
+          掃描檔與部分 PDF 是用底色蓋住原文，再寫上新的文字，原文仍可能被搜尋或複製。機密資料請用 <a class="ref" href="#redact">8.1 永久塗黑敏感資料</a>。
         </div>
-
-        <h3 id="ch5-scan">5.3 掃描檔修正：轉正、去黑邊與黑點、紙張變白</h3>
-
+        </section>
+        <section class="topic" id="replace">
+        <h3>5.2 搜尋取代</h3>
         <figure class="figure-card">
-          <img src="{{IMG:11-scan}}" alt="FoldPDF 掃描檔修正面板與修正後預覽" />
+          <img src="{{IMG:19-replace}}" alt="搜尋取代列" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 5-4：右側「掃描檔修正」面板</div>
+            <div class="figure-title">圖 5-2：把「報價」換成「估價」</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>校正傾斜</strong>：依文字行與表格線自動偵測每一頁的角度，表格線也會恢復垂直。偵測不理想時改選「自己調整」，對照頁面上的水平線轉動。</span></li>
-              <li><span class="num-dot">2</span><span><strong>清除黑邊、紙張變白、去除黑點雜訊</strong>：黑邊會補上旁邊紙張的顏色。發黃、發灰的紙會變白，印章與簽名的顏色保留。黑點則依旁邊文字的大小與位置分辨標點，表格內的也會清除。「加強」清得較多，但可能誤刪很小的標點。</span></li>
-              <li><span class="num-dot">3</span><span><strong>預覽</strong>：第一次使用時四項都會勾選，之後沿用上次的選擇，也可按「全選／取消全選」。勾選後，看得到的每一頁都會顯示修正後的樣子，並說明目前這一頁歪了幾度、會清除多少黑點。取消勾選可對照原本的畫面。切換分頁或收起工具都會保留，只有取消勾選才會還原。畫線、文字框、印章與截圖可直接用在修正後的畫面上。儲存、列印、改字或使用其他工具時會先套用修正，未儲存就關閉則會詢問。</span></li>
-              <li><span class="num-dot">4</span><span><strong>套用與批次</strong>：可套用到整份、目前頁面或勾選的頁面，按 <kbd>Ctrl+Z</kbd> 復原。下方的「改用批次修正多份檔案」可一次處理多份 PDF 或圖片，批次處理的選項與這裡相同，也會顯示每一頁的偵測結果。</span></li>
+              <li><span class="num-dot">1</span><span>要尋找的文字。</span></li>
+              <li><span class="num-dot">2</span><span>要換成的文字。留空會清除找到的文字。</span></li>
+              <li><span class="num-dot">3</span><span>取代目前這一筆。右邊的「全部取代」會處理整份文件。</span></li>
             </ul>
           </figcaption>
         </figure>
-
-        <div class="callout callout-tip">
-          <strong class="callout-title">💡 哪些情況無法修正？</strong>
-          校正傾斜處理的是整頁歪斜，不會降低掃描畫質。手機拍照造成的梯形，以及書頁彎曲的線條無法拉直，建議重新掃描。要製作可搜尋的檔案時，先轉正再辨識文字，結果通常會比較好。
-        </div>
-
+        <p>按 <kbd>Ctrl+H</kbd> 開啟，按上一筆、下一筆逐一確認。按「取代這筆」後會停在原處，用外框標出新的文字，看過結果再按「下一筆」繼續。直排文字與沒有文字層的掃描頁無法取代。只有被取代的字會改變，同一行其它字維持原樣。取代後可以按 <kbd>Ctrl+Z</kbd> 復原。</p>
+        </section>
+        <section class="topic" id="textbox">
+        <h3>5.3 文字框與便利貼</h3>
+        <ul class="points">
+          <li><span><strong>文字框</strong>：在頁面上拖曳拉出範圍，放開後直接輸入。按 <kbd>Ctrl+Enter</kbd> 或點一下框外完成。點兩下可以再次編輯。</span></li>
+          <li><span><strong>便利貼</strong>：點一下頁面，輸入內容後會貼上一張黃色便利貼，可以移動、縮放與更換顏色。</span></li>
+        </ul>
+        </section>
+        <section class="topic" id="shapes">
+        <h3>5.4 螢光筆、線條與圖形</h3>
         <figure class="figure-card">
-          <img src="{{IMG:06-compare-diff}}" alt="FoldPDF 兩份 PDF 並排差異比對畫面" />
+          <img src="{{IMG:17-shapes}}" alt="畫線與圖形" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 5-5：兩份 PDF 並排比對差異與 HTML 報告匯出</div>
+            <div class="figure-title">圖 5-3：用圖形標示重點</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>左右並排同步捲動與高亮標示</strong>：自動比對文字增刪改與印章／影像視覺變動，滑鼠滾輪可連續上下翻頁對照。</span></li>
-              <li><span class="num-dot">2</span><span><strong>差異清單一鍵跳轉</strong>：點選右側任一差異項目，畫面立即定位至對應頁碼與修改段落。</span></li>
-              <li><span class="num-dot">3</span><span><strong>匯出 HTML 差異報告</strong>：一鍵匯出離線差異報告供主管審閱或專案存查，結束時可按「清空兩個比對檔案」快速切換下一組文件。</span></li>
+              <li><span class="num-dot">1</span><span>繪圖工具：選一個工具後，在頁面上拖曳。</span></li>
+              <li><span class="num-dot">2</span><span>設定列：顏色、線寬（0.8 到 18 pt）、不透明度與實線或虛線。</span></li>
+              <li><span class="num-dot">3</span><span>選取畫好的圖形後，拖曳控制點可以調整大小。直線與箭頭中間的節點可以拉出弧度。</span></li>
+              <li><span class="num-dot">4</span><span>橡皮擦：清除這次新增的筆畫。</span></li>
             </ul>
           </figcaption>
         </figure>
-
-        <h3 id="ch5-compare">5.4 掃描檔離線繁中 OCR 與匯出 Word（.docx）</h3>
+        <table class="info-table cols-3">
+          <thead><tr><th>工具</th><th>用途</th><th>小技巧</th></tr></thead>
+          <tbody>
+            <tr><td>螢光筆</td><td>拖曳框出範圍，加上半透明的底色</td><td>拖過一行文字的高度就能標示整行</td></tr>
+            <tr><td>筆刷</td><td>手繪線條</td><td>按住 <kbd>Shift</kbd> 畫水平線</td></tr>
+            <tr><td>底線</td><td>固定水平的線</td><td>不會畫歪，適合標示文字</td></tr>
+            <tr><td>直線、箭頭</td><td>連結或指出重點</td><td>拖曳中間的圓形節點可以彎曲，點兩下恢復直線。按住 <kbd>Shift</kbd> 拖曳端點，可對齊水平、垂直或 45 度</td></tr>
+            <tr><td>矩形、橢圓</td><td>圈出範圍</td><td>畫好後拖曳控制點時按住 <kbd>Shift</kbd>，可維持比例</td></tr>
+          </tbody>
+        </table>
+        <p>剛畫好的圖形外框還在時，直接在設定列切換實線、虛線、顏色或線寬，就會套用到這個圖形。</p>
+        <h4>畫好之後再修改</h4>
         <ol class="steps">
-          <li><strong>掃描檔離線 OCR</strong>：開啟純圖片掃描 PDF 後點右側「掃描檔 OCR」（可選 150／180／220 DPI 與頁碼範圍），FoldPDF 使用內建 RapidOCR 在本機辨識繁體中文與英文，結果會於<strong>新分頁</strong>開啟，完整保留原畫面並加上可搜尋、可複製的透明文字層。辨識時會顯示目前頁數，也可以按「中止」。</li>
-          <li><strong>匯出為 Word（.docx）</strong>：點選「檔案 → 匯出為 → Word 文件（.docx）」，無須安裝 Microsoft Office 即可將文字段落轉為可編輯 Word，或選擇以原頁圖片保留複雜版面，亦可指定只匯出部分頁碼。</li>
+          <li><span>按「選取」或 <kbd>Esc</kbd>，再點一下圖形。</span></li>
+          <li><span>拖曳圖形可以移動，拖曳控制點可以縮放。用方向鍵每次移動一小步，加按 <kbd>Shift</kbd> 移動較多。</span></li>
+          <li><span>在出現的設定列更改顏色、線寬、不透明度或線條樣式。</span></li>
+          <li><span>按 <kbd>Delete</kbd> 或右上角的 ✕ 刪除。</span></li>
         </ol>
-
-        <h3 id="ch5-split">5.5 拆分與抽取頁面</h3>
+        <h4>複製物件</h4>
+        <ul class="points">
+          <li><span>按住 <kbd>Ctrl</kbd> 拖曳，可以直接拉出一份。</span></li>
+          <li><span>按 <kbd>Ctrl+C</kbd>、<kbd>Ctrl+V</kbd>，可以貼到其他頁面或另一份文件。<kbd>Ctrl+X</kbd> 是剪下。</span></li>
+        </ul>
+        </section>
+        <section class="topic" id="eraser">
+        <h3>5.5 橡皮擦</h3>
+        <p>按住滑鼠拖過筆畫就能清除，游標的圓圈就是清除範圍。圖片、印章與簽名請點一下，避免拖曳時不小心刪除。</p>
+        <p>橡皮擦只能清除這次新增、還沒有儲存的內容，不會擦掉 PDF 原本的文字和圖片。</p>
+        </section>
+        <section class="topic" id="picture">
+        <h3>5.6 插入圖片</h3>
+        <p>按左側「圖片」，選擇檔案後點一下頁面放上去。拖曳可以移動，拖曳控制點可以縮放。去背的 PNG 會保留透明背景。</p>
+        </section>
+        <section class="topic" id="paste">
+        <h3>5.7 貼上截圖或圖片</h3>
         <ol class="steps">
-          <li><strong>要做什麼</strong>：「拆成多份」把文件分成幾個檔案。「抽取成一份」只取出需要的頁面，可在新分頁繼續編輯，也可直接另存。</li>
-          <li><strong>頁碼範圍</strong>：輸入頁碼（例如 <code>1-3, 5</code>）或按「全選」，下方會顯示選了幾頁。</li>
-          <li><strong>怎麼拆</strong>：「依頁數」每固定幾頁一份。「依範圍」用逗號分成不同份，例如 <code>1-3, 4-8</code>，要合在同一份時用「+」，例如 <code>1-3+7</code>。</li>
-          <li><strong>依書籤</strong>：書籤標出每一份從哪一頁開始，會拆到下一個書籤的前一頁，檔名就是書籤名稱。例如在第 1 頁加上「報價單」、第 4 頁加上「合約」，就會得到第 1 到 3 頁的「報價單」，以及第 4 頁到最後的「合約」。FoldPDF 合併的文件會自動建立書籤，可照原本的檔案拆回。還沒有書籤時，按「到左側新增書籤」。</li>
-          <li><strong>確認結果與存檔</strong>：面板會先列出每一份的檔名與頁碼，沒有包含在內的頁面也會提示。「直接存成個別 PDF」不經過壓縮檔，可新建資料夾並自訂名稱，同名時會自動加上編號。也可「打包成 ZIP」。</li>
+          <li><span>用 Windows 的 <kbd>Win+Shift+S</kbd> 截圖，或在其他程式複製圖片。</span></li>
+          <li><span>回到 FoldPDF，按 <kbd>Ctrl+V</kbd>，或在頁面上按右鍵選「貼上截圖、圖片或物件」。</span></li>
+          <li><span>貼上後可以移動、縮放，或用橡皮擦點一下移除。</span></li>
         </ol>
+        </section>
+        <section class="topic" id="capture">
+        <h3>5.8 截圖：取出頁面的一部分</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:18-capture}}" alt="頁面內截圖" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 5-4：框選範圍後的截圖工具</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>按左側「截圖」。</span></li>
+              <li><span class="num-dot">2</span><span>在頁面上拖曳框出範圍，也可以拖曳邊框調整。</span></li>
+              <li><span class="num-dot">3</span><span>選擇要複製、存成圖片，或辨識文字。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <ul class="points">
+          <li><span><strong>複製</strong>：貼到 Word、LINE、Outlook 或其他程式。也可以直接按 <kbd>Enter</kbd> 或 <kbd>Ctrl+C</kbd>。</span></li>
+          <li><span><strong>存成圖片</strong>：另存成 PNG。</span></li>
+          <li><span><strong>辨識文字</strong>：在電腦上辨識框選的內容，核對後按「複製文字」。</span></li>
+        </ul>
+        <p>按 <kbd>Esc</kbd> 可以取消。還沒儲存的批註也會一起截下來。</p>
+        </section>
       </article>
 
-      <!-- Chapter 6 -->
       <article class="chapter" id="ch6">
         <div class="chapter-head">
           <span class="chapter-tag">第 6 章</span>
-          <h2>快捷鍵速查表、效能維護與常見問題（FAQ）</h2>
+          <h2>印章、簽名、表單與浮水印</h2>
         </div>
-
+        <section class="topic" id="stamp">
+        <h3>6.1 公司章與職章</h3>
+        <ol class="steps">
+          <li><span>開啟右側「印章與簽核」。</span></li>
+          <li><span>選擇印章日期：今天、自訂日期或不顯示日期。日期格式可以選西元或民國。</span></li>
+          <li><span>按現成的印章（核准、機密、已審核、副本、已收件、作廢），或輸入自訂文字，選擇方章或圓章與顏色，再按「放置印章」。</span></li>
+          <li><span>點一下頁面蓋上去，之後可以移動與縮放。</span></li>
+        </ol>
+        <ul class="points">
+          <li><span><strong>常用章</strong>：設定好後按「儲存設定」，下次從清單選取，按「套用」就能蓋。最多可以存 24 個。</span></li>
+          <li><span><strong>匯入印章圖</strong>：已經有印章圖檔時使用，建議用去背的 PNG。</span></li>
+        </ul>
+        <p>已經蓋好的印章會保留當時的日期，不會因為改天開啟而改變。</p>
+        </section>
+        <section class="topic" id="signature">
+        <h3>6.2 手寫簽名</h3>
+        <ol class="steps">
+          <li><span>按左側「簽名」，用滑鼠、觸控筆或手指簽名。可以選黑、藍、紅三色與筆觸粗細。</span></li>
+          <li><span>寫得不滿意時按「清除重寫」。</span></li>
+          <li><span>按「使用此簽名並點擊頁面放置」，再點一下頁面。</span></li>
+        </ol>
+        <p>勾選「儲存此簽名於本機」後，下次可以從「印章與簽核」面板直接使用，最多 12 組，也能改名或刪除。共用電腦請不要勾選。</p>
+        <div class="callout callout-safe">
+          <strong class="callout-title">這是手寫簽名的圖案，不是電子憑證簽章</strong>
+          FoldPDF 的簽名是把筆跡放到頁面上，不含憑證，也無法驗證簽署人的身分。對方要求電子憑證簽章時，請使用指定的簽章工具。已經有簽名圖檔時，用左側「圖片」插入。
+        </div>
+        </section>
+        <section class="topic" id="forms">
+        <h3>6.3 填寫 PDF 表單</h3>
         <figure class="figure-card">
-          <img src="{{IMG:07-advanced-maintenance}}" alt="FoldPDF 檔案進階選項與殘留暫存即時維護視窗" />
+          <img src="{{IMG:20-forms}}" alt="表單填寫面板" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 6-1：Office 風格「檔案 → 進階…」效能、記憶體與暫存維護中心</div>
+            <div class="figure-title">圖 6-1：填寫表單</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span><strong>即時資源儀表板</strong>：一目了然掌握頁面預覽快取、離線 OCR 引擎載入狀態與本機復原草稿空間。</span></li>
-              <li><span class="num-dot">2</span><span><strong>殘留系統暫存監控</strong>：FoldPDF 每次啟動會在背景自動安全清理異常中斷遺留的系統暫存資料夾，不影響執行中的視窗與復原草稿。</span></li>
-              <li><span class="num-dot">3</span><span><strong>一鍵釋放記憶體與清理暫存</strong>：處理完上百頁大檔或 OCR 後，點一下即可立即卸載 OCR 模型、清空快取並回收殘留暫存。</span></li>
+              <li><span class="num-dot">1</span><span>自動列出文件裡的文字欄、核取方塊、單選鈕與下拉選單，填寫時頁面會標示對應的欄位。</span></li>
+              <li><span class="num-dot">2</span><span>平面化表單：填好的內容會變成頁面的一部分，不能再修改。</span></li>
+              <li><span class="num-dot">3</span><span>套用表單內容，之後再儲存文件。</span></li>
             </ul>
           </figcaption>
         </figure>
+        <p>面板沒有列出欄位時，表示這份 PDF 只是畫了格線，沒有可以填寫的欄位。請改用 <a class="ref" href="#textbox">5.3 文字框與便利貼</a> 填寫。</p>
+        </section>
+        <section class="topic" id="watermark">
+        <h3>6.4 浮水印</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:21-watermark}}" alt="浮水印面板" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 6-2：文字浮水印</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>輸入文字，再選擇字型、顏色、字級、角度與不透明度。</span></li>
+              <li><span class="num-dot">2</span><span>用九宮格選位置，也可以直接在頁面上點選或拖曳。</span></li>
+              <li><span class="num-dot">3</span><span>套用到文件。套用後可以按「復原」。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <ul class="points">
+          <li><span><strong>圖片浮水印</strong>：切換到「圖片」，選擇 PNG 或 JPG，例如公司 Logo。大小依頁面短邊的比例計算，直向與橫向的頁面看起來一致。</span></li>
+          <li><span><strong>同時使用文字與圖片</strong>：勾選「同時套用文字與圖片」，兩者可以分別調整位置與角度。</span></li>
+          <li><span><strong>更多選項</strong>：指定頁碼、微調位置，或用「全頁平鋪浮水印」鋪滿整頁。</span></li>
+        </ul>
+        </section>
+        <section class="topic" id="header">
+        <h3>6.5 頁碼與頁首頁尾</h3>
+        <p>開啟右側「頁碼與頁首頁尾」。頁首和頁尾各有左、中、右三個位置，可以分別填寫。</p>
+        <ul class="points">
+          <li><span>按現成的格式，例如「第 n / total 頁」，最快完成。</span></li>
+          <li><span>自己輸入時，<code>{n}</code> 會換成目前頁碼，<code>{total}</code> 會換成總頁數。例如「第 {n} 頁，共 {total} 頁」。</span></li>
+          <li><span>展開更多選項，可以設定字型、字級、顏色、邊距、起始頁碼與要套用的頁碼。封面不要頁碼時，套用頁碼填 <code>2-10</code> 這樣的範圍。</span></li>
+        </ul>
+        </section>
+      </article>
 
-        <h3 id="ch6-maintenance">6.1 歷史時間軸、當機草稿復原與手動更新</h3>
+      <article class="chapter" id="ch7">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 7 章</span>
+          <h2>掃描檔、灰階與壓縮</h2>
+        </div>
+        <section class="topic" id="scan">
+        <h3>7.1 掃描檔修正</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:11-scan}}" alt="掃描檔修正面板" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 7-1：掃描檔修正</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>校正傾斜：依照文字行與表格線判斷每一頁的角度。結果不理想時選「自己調整」。</span></li>
+              <li><span class="num-dot">2</span><span>清除黑邊、紙張變白、去除黑點雜訊，可以依需要勾選。</span></li>
+              <li><span class="num-dot">3</span><span>預覽：頁面會直接顯示修正後的樣子，並說明目前這一頁的偵測結果。</span></li>
+              <li><span class="num-dot">4</span><span>選擇套用範圍後修正，或改用批次處理多份檔案。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <table class="info-table cols-3">
+          <thead><tr><th>項目</th><th>作用</th><th>注意</th></tr></thead>
+          <tbody>
+            <tr><td>校正傾斜</td><td>把歪掉的頁面轉正，表格線也恢復水平與垂直</td><td>不能修正拍照的梯形變形與彎曲的書頁</td></tr>
+            <tr><td>清除黑邊</td><td>移除四周的黑色邊條與陰影，補上紙張的顏色</td><td>表格或圖片緊貼紙邊時，先從預覽確認沒有清到內容</td></tr>
+            <tr><td>紙張變白</td><td>把發黃、發灰的紙變成白色</td><td>印章、簽名與表格底色會保留</td></tr>
+            <tr><td>去除黑點雜訊</td><td>清除散落的小黑點</td><td>「加強」清得較多，但可能誤刪很小的標點</td></tr>
+          </tbody>
+        </table>
+        <h4>預覽與套用</h4>
         <ol class="steps">
-          <li><strong>編輯歷史時間軸</strong>：點選工具列時鐘圖示（歷史紀錄），可清楚看見每次插頁、刪頁、旋轉、改字與壓縮的時間點，點選任一紀錄即可快速回復至當時狀態。</li>
-          <li><strong>意外當機自動復原</strong>：編輯未加密的本機 PDF 時，FoldPDF 會於本機安全備份復原草稿；若不幸斷電或異常關閉，下次重開時首頁頂端會出現「可復原的編輯草稿」，按「復原」即可救回進度。</li>
-          <li><strong>手動檢查更新（絕不背景偷連網）</strong>：按 <kbd>F1</kbd> 開啟說明視窗並點選「檢查更新」，確認有新版後可一鍵下載、自動通過 SHA-256 安全驗證，由您決定何時重新啟動套用。IT 部門亦可於「設定」或系統環境變數停用線上更新。</li>
+          <li><span>第一次使用時四項都會勾選，之後會記住上次的選擇。可以按「全選」或「取消全選」。</span></li>
+          <li><span>取消勾選「在頁面上預覽修正後的樣子」，可以和原本的畫面對照。</span></li>
+          <li><span>確認後按「修正掃描頁」。直接儲存、列印或改字時，也會先套用修正。</span></li>
         </ol>
+        <p>在預覽狀態下可以直接畫線、蓋章與截圖，不必先套用。切換分頁後設定也會保留。</p>
+        <div class="callout callout-tip">
+          <strong class="callout-title">掃描時的建議</strong>
+          掃描解析度 200 到 300 DPI 的效果較好。要做成可以搜尋的檔案時，先修正歪斜與雜訊，再做文字辨識，結果通常會比較準確。
+        </div>
+        </section>
+        <section class="topic" id="ocr">
+        <h3>7.2 文字辨識（OCR）</h3>
+        <ol class="steps">
+          <li><span>開啟掃描檔，再開啟右側「掃描檔 OCR」。</span></li>
+          <li><span>選擇解析度，一般用 180 DPI，字很小時用 220 DPI。頁數很多時可以填頁碼範圍，分次處理。</span></li>
+          <li><span>按「開始離線 OCR 辨識」。處理時會顯示頁數，也可以按「中止」。</span></li>
+          <li><span>結果會開在新分頁。畫面和原本一樣，但可以搜尋與複製文字。確認後另存新檔。</span></li>
+        </ol>
+        <p>辨識支援繁體中文與英文，全部在電腦上完成。勾選「自動略過原本已有文字層的頁面」可以節省時間。</p>
+        <div class="callout callout-warn">
+          <strong class="callout-title">重要內容請核對</strong>
+          數字、姓名與地址可能辨識錯誤，正式使用前請和原稿核對。
+        </div>
+        </section>
+        <section class="topic" id="mono">
+        <h3>7.3 轉灰階或黑白</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:09-mono}}" alt="轉灰階與黑白面板" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 7-2：轉灰階／黑白</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>選擇灰階或黑白。</span></li>
+              <li><span class="num-dot">2</span><span>黑白可以調整文字濃度，有照片時可以加上網點。</span></li>
+              <li><span class="num-dot">3</span><span>轉換並預覽，按 <kbd>Ctrl+Z</kbd> 可以復原。</span></li>
+              <li><span class="num-dot">4</span><span>改用批次轉換多份檔案。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <table class="info-table cols-3">
+          <thead><tr><th>方式</th><th>效果</th><th>適合</th></tr></thead>
+          <tbody>
+            <tr><td>灰階</td><td>文字與線條維持清晰，圖片保留深淺</td><td>有圖表或照片的文件。掃描檔可以勾選「加深文字、去除掃描底色」</td></tr>
+            <tr><td>黑白</td><td>每一頁轉成 600 DPI 的純黑與純白，仍可搜尋文字</td><td>傳真、送印與純文字的掃描檔</td></tr>
+          </tbody>
+        </table>
+        <p>淡色的文字或細線不見時，先復原，把「文字濃度」改成「濃」再轉一次，或改用灰階。</p>
+        </section>
+        <section class="topic" id="compress">
+        <h3>7.4 壓縮檔案</h3>
+        <p>開啟右側「壓縮最佳化」，選擇方案後按「壓縮並載入預覽」，會顯示壓縮前後的大小。</p>
+        <table class="info-table cols-3">
+          <thead><tr><th>方案</th><th>圖片處理</th><th>適合</th></tr></thead>
+          <tbody>
+            <tr><td>無損最佳化</td><td>不降低畫質，只清理多餘的資料</td><td>要保存或送印的文件</td></tr>
+            <tr><td>辦公均衡（建議）</td><td>150 DPI，品質 76%</td><td>一般使用與內部傳閱</td></tr>
+            <tr><td>Email 精簡</td><td>120 DPI，品質 62%，並清除文件資訊</td><td>寄送附件</td></tr>
+            <tr><td>極致掃描瘦身</td><td>100 DPI，灰階，整頁重繪</td><td>只需要在螢幕上看的掃描檔</td></tr>
+            <tr><td>自訂進階設定</td><td>自己選擇解析度、品質與色彩</td><td>需要控制在特定大小時</td></tr>
+          </tbody>
+        </table>
+        <div class="callout callout-warn">
+          <strong class="callout-title">整頁重繪會失去文字</strong>
+          「極致掃描瘦身」和「強力全頁重繪壓縮」會把文字變成圖片，之後無法搜尋、複製或改字。壓縮後請先檢查畫面，再另存新檔。
+        </div>
+        </section>
+      </article>
 
-        <h3 id="ch6-shortcuts">6.2 完整快捷鍵速查表</h3>
+      <article class="chapter" id="ch8">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 8 章</span>
+          <h2>保護資料與安全分享</h2>
+        </div>
+        <section class="topic" id="redact">
+        <h3>8.1 永久塗黑敏感資料</h3>
+        <table class="info-table cols-3">
+          <thead><tr><th>做法</th><th>底層的文字</th><th>適合</th></tr></thead>
+          <tbody>
+            <tr><td>改字、文字框、畫一個黑色矩形</td><td>還在檔案裡，可能被搜尋或複製</td><td>修正錯字、更新數字</td></tr>
+            <tr><td><strong>敏感資料塗黑</strong></td><td>從檔案中移除</td><td>身分證字號、電話、地址、薪資與合約機密</td></tr>
+          </tbody>
+        </table>
+        <figure class="figure-card">
+          <img src="{{IMG:22-redact}}" alt="敏感資料塗黑面板" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 8-1：標記並永久塗黑</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>在頁面上框選要塗黑的範圍。</span></li>
+              <li><span class="num-dot">2</span><span>輸入文字，搜尋整份文件並加入清單。</span></li>
+              <li><span class="num-dot">3</span><span>待塗黑清單。按 ✕ 可以移除標錯的項目。</span></li>
+              <li><span class="num-dot">4</span><span>永久執行塗黑。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <ol class="steps">
+          <li><span>框選範圍，或輸入關鍵字後按「搜尋全文件並加入塗黑清單」。</span></li>
+          <li><span>逐一檢查清單。需要時可以更改塗黑的顏色，或加上「已塗黑」之類的標籤。</span></li>
+          <li><span>按「永久執行塗黑」並確認。</span></li>
+          <li><span>另存新檔，再用 <kbd>Ctrl+F</kbd> 搜尋原本的文字，確認其他頁面沒有遺漏。</span></li>
+        </ol>
+        <div class="callout callout-safe">
+          <strong class="callout-title">塗黑過的頁面會變成圖片</strong>
+          為了確實移除底層資料，有塗黑的那一頁會重新繪製成圖片，頁面上其他文字也無法再搜尋或複製。需要搜尋時，可以在塗黑後再做一次 <a class="ref" href="#ocr">7.2 文字辨識（OCR）</a>。沒有塗黑的頁面不受影響。
+        </div>
+        <div class="callout callout-warn">
+          <strong class="callout-title">掃描檔要用框選</strong>
+          關鍵字搜尋只能找到文字層裡的文字。掃描檔、圖片裡的文字、頁首的圖示與簽名都要自己框選，並逐頁檢查。
+        </div>
+        </section>
+        <section class="topic" id="pii">
+        <h3>8.2 清除作者等隱藏資訊</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:04-security-pii}}" alt="文件資訊視窗" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 8-2：文件資訊</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>標示文件是否含有隱藏的 XMP 資料。</span></li>
+              <li><span class="num-dot">2</span><span>可以檢視或修改標題、作者、主旨、關鍵字與製作工具。</span></li>
+              <li><span class="num-dot">3</span><span>一次清除以上全部資訊。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <p>按 <kbd>Ctrl+D</kbd> 開啟，按「一鍵清除全部個資」後儲存。這裡清除的是檔案的附加資訊，頁面上看得到的個資要用 <a class="ref" href="#redact">8.1 永久塗黑敏感資料</a>。</p>
+        </section>
+        <section class="topic" id="password">
+        <h3>8.3 加上或移除密碼</h3>
+        <h4>加上密碼</h4>
+        <ol class="steps">
+          <li><span>開啟右側「保護與解密」，輸入開啟密碼。</span></li>
+          <li><span>需要限制列印、複製或修改時，再填寫權限密碼並調整勾選項目。</span></li>
+          <li><span>按「產生加密 PDF」，再按「另存加密檔」。目前開啟的文件不會改變。</span></li>
+        </ol>
+        <h4>移除密碼</h4>
+        <ol class="steps">
+          <li><span>選擇加密的 PDF，或使用目前開啟的文件，輸入原本的密碼。</span></li>
+          <li><span>按「解除密碼並載入預覽」，再另存成沒有密碼的檔案。</span></li>
+        </ol>
+        <div class="callout callout-warn">
+          <strong class="callout-title">密碼忘記就無法找回</strong>
+          FoldPDF 不會儲存你的密碼，也無法破解密碼。限制列印或複製需要閱讀軟體配合，真正能防止別人開啟的是「開啟密碼」。
+        </div>
+        </section>
+        <section class="topic" id="check">
+        <h3>8.4 寄出前的檢查順序</h3>
+        <ol class="steps">
+          <li><span>塗黑敏感內容，並搜尋確認已經移除。</span></li>
+          <li><span>按 <kbd>Ctrl+D</kbd> 清除文件資訊。</span></li>
+          <li><span>表單已經填好時，勾選「平面化表單」再套用。</span></li>
+          <li><span>需要時壓縮檔案。</span></li>
+          <li><span>最後才加上密碼。</span></li>
+          <li><span>用另存的檔名重新開啟，檢查每一頁。</span></li>
+        </ol>
+        </section>
+      </article>
+
+      <article class="chapter" id="ch9">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 9 章</span>
+          <h2>儲存、匯出與列印</h2>
+        </div>
+        <section class="topic" id="save">
+        <h3>9.1 儲存</h3>
+        <table class="info-table cols-3">
+          <thead><tr><th>操作</th><th>快捷鍵</th><th>會發生什麼</th></tr></thead>
+          <tbody>
+            <tr><td>儲存</td><td><kbd>Ctrl+S</kbd></td><td>第一次會詢問要存在哪裡，之後存到同一個檔案。</td></tr>
+            <tr><td>另存新檔</td><td><kbd>Ctrl+Shift+S</kbd></td><td>每次都可以選新的位置與檔名。</td></tr>
+            <tr><td>儲存所有文件</td><td><kbd>Ctrl+Alt+S</kbd></td><td>依序儲存所有有變更的分頁。</td></tr>
+          </tbody>
+        </table>
+        <p>第一次儲存時，選新的檔名就能保留原稿。選擇原本的檔案並同意取代時，原稿會被覆蓋。</p>
+        <p>關閉有變更的文件時，會詢問要儲存並關閉，還是放棄變更。結束程式時，也會列出所有還沒儲存的文件。</p>
+        </section>
+        <section class="topic" id="export">
+        <h3>9.2 匯出為 Word、圖片與其他格式</h3>
+        <h4>匯出為 Word</h4>
+        <figure class="figure-card">
+          <img src="{{IMG:23-word}}" alt="匯出為 Word 視窗" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 9-1：匯出為 Word</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>選擇全部、目前、已選取或自訂頁碼。</span></li>
+              <li><span class="num-dot">2</span><span>可編輯文字與表格：內容可以修改，複雜的版面可能改變。</span></li>
+              <li><span class="num-dot">3</span><span>保留原版面：每一頁變成一張圖片，文字無法直接修改。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <p>按「檔案 → 匯出為 → Word 文件」開啟，電腦上不需要安裝 Office。沒有文字的掃描頁可以勾選「使用離線 OCR 辨識」。</p>
+        <h4>匯出為圖片</h4>
+        <p>開啟右側「轉存為圖片」，選擇 PNG 或 JPG 與解析度（150、200 或 300 DPI），也可以指定頁碼，結果會放在一個 ZIP 裡。只需要一頁時，在頁面上按右鍵選「另存為高畫質 PNG」比較快。</p>
+        <h4>其他</h4>
+        <p>「檔案 → 匯出為」裡還有可搜尋 PDF（OCR）、壓縮 PDF，以及擷取指定頁面為 PDF。</p>
+        </section>
+        <section class="topic" id="print">
+        <h3>9.3 列印</h3>
+        <ul class="points">
+          <li><span>按 <kbd>Ctrl+P</kbd>，直接開啟 Windows 的列印視窗。</span></li>
+          <li><span>只想印部分頁面、奇數頁或偶數頁時，選「檔案 → 進階列印選項…」。</span></li>
+        </ul>
+        <figure class="figure-card">
+          <img src="{{IMG:24-print}}" alt="進階列印選項" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 9-2：進階列印選項</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>列印範圍：全部、目前、已選取或自訂頁碼。</span></li>
+              <li><span class="num-dot">2</span><span>只印奇數頁或偶數頁，適合手動雙面列印。</span></li>
+              <li><span class="num-dot">3</span><span>符合 A4、符合 Letter，或維持原始大小。</span></li>
+              <li><span class="num-dot">4</span><span>包含還沒儲存的批註與簽名。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        </section>
+      </article>
+
+      <article class="chapter" id="ch10">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 10 章</span>
+          <h2>批次處理多份檔案</h2>
+        </div>
+        <section class="topic" id="batch">
+        <h3>10.1 批次處理中心</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:05-batch-center}}" alt="批次處理中心" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 10-1：批次處理中心</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>檔案清單。只處理勾選的檔案，點一下可以切換預覽。</span></li>
+              <li><span class="num-dot">2</span><span>預覽。用滾輪、捲動條或 <kbd>↑</kbd> <kbd>↓</kbd> 翻頁，浮水印可以直接拖曳。</span></li>
+              <li><span class="num-dot">3</span><span>常用範本，把整組設定存起來重複使用。</span></li>
+              <li><span class="num-dot">4</span><span>處理項目，勾選後會由上到下依序執行。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <ol class="steps">
+          <li><span>開啟右側「批次處理中心」，加入 PDF、圖片或整個資料夾。需要時勾選「包含子資料夾」與「包含圖片」。</span></li>
+          <li><span>勾選要做的項目並填寫設定，可以同時選好幾項。</span></li>
+          <li><span>在中間切換「原稿」與「預覽」，確認效果。</span></li>
+          <li><span>設定輸出的檔名後綴，按最下方的開始按鈕。</span></li>
+          <li><span>完成後切換到「成品」檢查，再按「存到資料夾…」。</span></li>
+        </ol>
+        <table class="info-table cols-3">
+          <thead><tr><th>順序</th><th>項目</th><th>說明</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td>解除密碼</td><td>整批檔案使用同一組密碼時，先移除密碼再做後面的項目</td></tr>
+            <tr><td>2</td><td>掃描檔修正</td><td>選項與 <a class="ref" href="#scan">7.1 掃描檔修正</a> 相同</td></tr>
+            <tr><td>3</td><td>統一紙張尺寸</td><td>A4、A3、Letter、B5 或 16:9</td></tr>
+            <tr><td>4</td><td>浮水印</td><td>文字、圖片，或兩者一起</td></tr>
+            <tr><td>5</td><td>頁碼／頁首頁尾</td><td>每份檔案各自計算頁碼</td></tr>
+            <tr><td>6</td><td>轉灰階／黑白</td><td>選項與 <a class="ref" href="#mono">7.3 轉灰階或黑白</a> 相同</td></tr>
+            <tr><td>7</td><td>壓縮最佳化</td><td>方案與 <a class="ref" href="#compress">7.4 壓縮檔案</a> 相同，沒有自訂</td></tr>
+            <tr><td>8</td><td>密碼保護</td><td>每份檔案加上相同的密碼</td></tr>
+            <tr><td>9</td><td>轉存圖片</td><td>每一頁輸出成 PNG 或 JPG</td></tr>
+          </tbody>
+        </table>
+        <div class="callout callout-safe">
+          <strong class="callout-title">圖片檔的輸出格式</strong>
+          只勾選「掃描檔修正」或「轉灰階／黑白」時，圖片處理後仍是圖片。加上其他項目後會輸出成 PDF。
+        </div>
+        </section>
+        <section class="topic" id="batch-result">
+        <h3>10.2 查看與存放結果</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:10-batch-result}}" alt="批次處理完成畫面" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 10-2：批次處理完成</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>成功的份數與檔案大小變化。</span></li>
+              <li><span class="num-dot">2</span><span>存到資料夾，不必解壓縮。旁邊也可以下載 ZIP。</span></li>
+              <li><span class="num-dot">3</span><span>子資料夾的結構會保留。</span></li>
+              <li><span class="num-dot">4</span><span>切換到「成品」逐頁檢查。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <ul class="points">
+          <li><span>結果會另外存成新檔案，原始檔案不會被修改。</span></li>
+          <li><span>某個檔案失敗時，其他檔案會繼續處理。</span></li>
+          <li><span>按「中止」後，已完成的檔案會保留。</span></li>
+          <li><span>想固定存到同一個地方時，先按「指定輸出資料夾…」。</span></li>
+        </ul>
+        </section>
+        <section class="topic" id="preset">
+        <h3>10.3 常用範本</h3>
+        <p>設定好各項目後按「存範本」，下次選取後按「套用」。最多可以存 20 組，圖片浮水印也會一起保存。密碼不會存進範本，每次都要重新輸入。</p>
+        </section>
+      </article>
+
+      <article class="chapter" id="ch11">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 11 章</span>
+          <h2>比對兩份 PDF</h2>
+        </div>
+        <section class="topic" id="compare">
+        <h3>11.1 找出新舊版本的差異</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:06-compare-diff}}" alt="並排比對畫面" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 11-1：比對結果</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>舊版在左，新版在右，差異會標上顏色，並可同步捲動。</span></li>
+              <li><span class="num-dot">2</span><span>差異清單，點一下跳到對應的位置。</span></li>
+              <li><span class="num-dot">3</span><span>匯出 HTML 報告，可以用瀏覽器開啟。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <ol class="steps">
+          <li><span>開啟右側「比對 PDF 差異」，分別選擇舊版與新版，可以是已開啟的文件或電腦裡的檔案。</span></li>
+          <li><span>依需要勾選「忽略空白與換行差異」和「同時偵測影像／印章視覺差異」。</span></li>
+          <li><span>按「開始離線並排比對」，再用「上個差異」、「下個差異」逐一確認。</span></li>
+          <li><span>要換另一組文件時，按「清空檔案」。結束時按「結束比對」。</span></li>
+        </ol>
+        <div class="callout callout-tip">
+          <strong class="callout-title">比對與分割檢視的差別</strong>
+          比對會自動找出不同的地方，但不能編輯。分割檢視不會標示差異，但兩側都可以編輯。兩份掃描檔沒有文字層時，先做 <a class="ref" href="#ocr">7.2 文字辨識（OCR）</a> 才能比對文字。
+        </div>
+        </section>
+      </article>
+
+      <article class="chapter" id="ch12">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 12 章</span>
+          <h2>復原、設定與維護</h2>
+        </div>
+        <section class="topic" id="undo">
+        <h3>12.1 復原與歷史紀錄</h3>
+        <p>按 <kbd>Ctrl+Z</kbd> 復原，按 <kbd>Ctrl+Y</kbd> 重做。按上方的時鐘圖示可以看到每一步的時間與內容，點一下就能回到那個狀態。</p>
+        <p>預設保留 40 步，可以在「檔案 → 進階…」改成 10 步或 1 步。關閉分頁後，紀錄會自動清除。</p>
+        </section>
+        <section class="topic" id="recover">
+        <h3>12.2 找回沒有儲存的內容</h3>
+        <p>編輯沒有密碼的 PDF 時，FoldPDF 會在電腦上自動保留草稿。停電或程式意外關閉後，再次開啟時首頁會出現「可復原的草稿」，按「復原」會開成新分頁，原始檔案不變。</p>
+        <div class="callout callout-safe">
+          <strong class="callout-title">草稿也是文件的副本</strong>
+          草稿可能含有還沒塗黑的內容。儲存或放棄編輯後會自動移除。共用電腦可以在設定中關閉「自動保留本機復原草稿」。有密碼的文件不會建立草稿。
+        </div>
+        </section>
+        <section class="topic" id="settings">
+        <h3>12.3 設定</h3>
+        <p>按右上角的齒輪開啟。</p>
+        <table class="info-table cols-2">
+          <thead><tr><th>設定</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td>自訂工具列與我的最愛</td><td>選擇右側要顯示的工具與順序</td></tr>
+            <tr><td>編輯工具列位置</td><td>放在左側、右側、上方或下方</td></tr>
+            <tr><td>記住最近開啟的本機檔案</td><td>關閉後首頁不會留下紀錄</td></tr>
+            <tr><td>自動保留本機復原草稿</td><td>意外關閉時可以找回內容</td></tr>
+            <tr><td>色彩主題</td><td>跟隨系統、淺色或深色</td></tr>
+            <tr><td>關閉未變更的分頁時也顯示提醒</td><td>預設只在有變更時提醒</td></tr>
+            <tr><td>減少動態效果</td><td>適合遠端桌面或較舊的電腦</td></tr>
+            <tr><td>預設 PDF 開啟與預覽程式</td><td>開啟 Windows 的設定頁，把 FoldPDF 設為預設</td></tr>
+            <tr><td>檔案總管右鍵選單、傳送到</td><td>啟用或移除</td></tr>
+          </tbody>
+        </table>
+        </section>
+        <section class="topic" id="advanced">
+        <h3>12.4 進階設定與釋放記憶體</h3>
+        <figure class="figure-card">
+          <img src="{{IMG:07-advanced-maintenance}}" alt="進階選項視窗" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 12-1：檔案 → 進階…</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>目前使用的預覽快取、OCR 引擎與草稿空間。</span></li>
+              <li><span class="num-dot">2</span><span>之前異常關閉時留下的暫存檔。</span></li>
+              <li><span class="num-dot">3</span><span>立即釋放記憶體並清理暫存。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <p>電腦記憶體較少，或要開啟上百頁的文件時，可以調整：</p>
+        <ul class="points">
+          <li><span><strong>省記憶體預覽模式</strong>：保留較少的頁面影像。</span></li>
+          <li><span><strong>停用左側縮圖預覽</strong>：改成只顯示頁碼。</span></li>
+          <li><span><strong>停用離線 OCR 辨識引擎</strong>：不使用文字辨識時，可以省下約 150 到 300 MB 記憶體。</span></li>
+        </ul>
+        </section>
+        <section class="topic" id="update">
+        <h3>12.5 更新</h3>
+        <p>FoldPDF 不會自動連線檢查更新。按右上角的「說明」，選「檢查更新…」，有新版時按「下載更新」。下載後會核對檔案是否完整，再由你決定何時重新啟動。</p>
+        <p>同一個視窗下方的「本次更新項目」會列出目前版本改了什麼。</p>
+        </section>
+      </article>
+
+      <article class="chapter" id="ch13">
+        <div class="chapter-head">
+          <span class="chapter-tag">第 13 章</span>
+          <h2>快捷鍵與常見問題</h2>
+        </div>
+        <section class="topic" id="shortcuts">
+        <h3>13.1 快捷鍵</h3>
         <div class="shortcut-grid">
           <div class="shortcut-box">
             <h4>檔案與存檔</h4>
@@ -1065,11 +2018,14 @@
             <h4>分頁與瀏覽</h4>
             <div class="shortcut-row"><span>全文搜尋</span><kbd>Ctrl+F</kbd></div>
             <div class="shortcut-row"><span>搜尋取代</span><kbd>Ctrl+H</kbd></div>
+            <div class="shortcut-row"><span>下一筆／上一筆結果</span><kbd>Enter / Shift+Enter</kbd></div>
+            <div class="shortcut-row"><span>上一頁／下一頁</span><kbd>← / →</kbd></div>
             <div class="shortcut-row"><span>搜尋已開分頁</span><kbd>Ctrl+Shift+A</kbd></div>
             <div class="shortcut-row"><span>切換下個分頁</span><kbd>Ctrl+Tab</kbd></div>
             <div class="shortcut-row"><span>切換上個分頁</span><kbd>Ctrl+Shift+Tab</kbd></div>
             <div class="shortcut-row"><span>關閉目前分頁</span><kbd>Ctrl+W</kbd></div>
-            <div class="shortcut-row"><span>重開已關分頁</span><kbd>Ctrl+Shift+T</kbd></div>
+            <div class="shortcut-row"><span>關閉所有分頁</span><kbd>Ctrl+Shift+W</kbd></div>
+            <div class="shortcut-row"><span>重開關閉的分頁</span><kbd>Ctrl+Shift+T</kbd></div>
             <div class="shortcut-row"><span>縮放頁面／字級</span><kbd>Ctrl+滾輪</kbd></div>
           </div>
           <div class="shortcut-box">
@@ -1094,55 +2050,89 @@
             <div class="shortcut-row"><span>直接拉出一份物件</span><kbd>Ctrl+拖曳</kbd></div>
             <div class="shortcut-row"><span>畫完後調整物件</span><kbd>Esc</kbd></div>
             <div class="shortcut-row"><span>微調物件位置</span><kbd>← → ↑ ↓</kbd></div>
+            <div class="shortcut-row"><span>移動較多距離</span><kbd>Shift+方向鍵</kbd></div>
             <div class="shortcut-row"><span>刪除物件</span><kbd>Delete</kbd></div>
             <div class="shortcut-row"><span>全選本頁段落</span><kbd>Ctrl+A</kbd></div>
             <div class="shortcut-row"><span>確認改字／完成框</span><kbd>Enter / Ctrl+Enter</kbd></div>
             <div class="shortcut-row"><span>取消目前工具</span><kbd>Esc</kbd></div>
-            <div class="shortcut-row"><span>開啟說明與更新</span><kbd>F1</kbd></div>
+            <div class="shortcut-row"><span>使用手冊</span><kbd>F1</kbd></div>
+            <div class="shortcut-row"><span>快捷鍵與常用操作</span><kbd>Shift+F1</kbd></div>
           </div>
         </div>
-
-        <h3>6.3 常見問題（FAQ）與 IT 導入資訊</h3>
+        </section>
+        <section class="topic" id="trouble">
+        <h3>13.2 遇到問題時</h3>
+        <table class="info-table cols-2">
+          <thead><tr><th>狀況</th><th>可能的原因與做法</th></tr></thead>
+          <tbody>
+            <tr><td>點文字沒有反應，無法改字</td><td>可能是掃描檔。先按「辨識本頁文字」，或用「區域遮蓋」。</td></tr>
+            <tr><td>找不到明明看得到的文字</td><td>該頁是圖片，請先做 OCR。</td></tr>
+            <tr><td>畫好的線條無法選取</td><td>先按「選取」或 <kbd>Esc</kbd>。已經儲存過的內容不能再單獨編輯。</td></tr>
+            <tr><td>Word 或 Excel 檔無法開啟</td><td>電腦上需要安裝 Microsoft Office 或 LibreOffice。</td></tr>
+            <tr><td>右鍵選單沒有 FoldPDF</td><td>到設定啟用「檔案總管右鍵選單」。Windows 11 請先按「顯示其他選項」。選取超過 15 個檔案時改用「傳送到」。</td></tr>
+            <tr><td>右側找不到某個工具</td><td>可能在「自訂工具列」被隱藏，也可以從「工具」頁開啟。</td></tr>
+            <tr><td>儲存時出現錯誤</td><td>檔案可能正被其他程式開啟，或資料夾沒有寫入權限。請關閉其他程式，或另存到別的位置。</td></tr>
+            <tr><td>開啟大型檔案時變慢</td><td>在「檔案 → 進階…」開啟省記憶體模式，或停用縮圖。</td></tr>
+          </tbody>
+        </table>
+        </section>
+        <section class="topic" id="faq">
+        <h3>13.3 常見問題</h3>
         <div class="faq-item">
-          <div class="faq-q">Q1：FoldPDF 會上傳我的 PDF 或資料到網際網路嗎？</div>
-          <p class="faq-a">不會。所有閱讀、改字、OCR 辨識、合併、比對、壓縮與塗黑皆 100% 在本機執行；只有當您主動按下「F1 → 檢查更新」時才會向 GitHub 查詢是否有新版，且絕不傳送任何文件或檔名。</p>
+          <div class="faq-q">FoldPDF 會把檔案傳到網路上嗎？</div>
+          <p class="faq-a">不會。閱讀、編輯、文字辨識與轉檔都在電腦上完成。只有按下「檢查更新」時才會連線到 GitHub，不會傳送文件或檔名。</p>
         </div>
         <div class="faq-item">
-          <div class="faq-q">Q2：公司電腦沒有系統管理員權限，可以安裝並使用右鍵選單嗎？</div>
-          <p class="faq-a">可以！安裝版預設以目前使用者模式安裝，不需管理員密碼即可完成安裝並寫入個人帳戶的檔案總管右鍵選單與「傳送到」捷徑。</p>
+          <div class="faq-q">原本的檔案會被改掉嗎？</div>
+          <p class="faq-a">開啟、轉檔與批次處理都不會修改原檔。只有儲存時選擇原本的檔案並同意取代，原檔才會被覆蓋。</p>
         </div>
         <div class="faq-item">
-          <div class="faq-q">Q3：電腦記憶體較小（4 GB～8 GB）或需要遠端桌面（RDP）操作，怎麼調整最流暢？</div>
-          <p class="faq-a">請開啟「檔案 → 進階…」，勾選<strong>「省記憶體預覽模式」</strong>、<strong>「減少動畫效果」</strong>與<strong>「跳過啟動展開動畫」</strong>，並可將編輯歷史步數改為 10 步；平時沒用 OCR 時也可關閉離線 OCR 引擎以節省約 150～300 MB 記憶體。</p>
+          <div class="faq-q">沒有系統管理員權限，可以安裝嗎？</div>
+          <p class="faq-a">可以。安裝版只安裝給目前的使用者，右鍵選單也只影響自己的帳號。</p>
         </div>
         <div class="faq-item">
-          <div class="faq-q">Q4：如果遇到部分損壞或下載不完整的 PDF 打得開嗎？</div>
-          <p class="faq-a">若 PDF 結構輕微受損或尾端截斷，FoldPDF 開檔時會自動以修復後的工作副本供您閱讀與另存成完全正常的檔案，且不會修改您原本的受損檔案。</p>
+          <div class="faq-q">轉成黑白後，檔案為什麼變大？</div>
+          <p class="faq-a">黑白會把每一頁轉成 600 DPI 的畫面，原本只有文字的檔案會因此變大。希望檔案小一點時，請改用灰階。</p>
         </div>
         <div class="faq-item">
-          <div class="faq-q">Q5：轉成黑白後，檔案為什麼反而變大？</div>
-          <p class="faq-a">黑白會把每一頁轉成 600 DPI 的高解析度畫面。原本只有文字的 PDF 很小，轉換後變大是正常的。如果想保持檔案較小，請改用灰階。「壓縮最佳化」裡的灰階以縮小檔案為主，圖片會較不清晰。</p>
+          <div class="faq-q">合併後可以恢復成原本的檔案嗎？</div>
+          <p class="faq-a">合併時有勾選「自動以檔名建立書籤」的話，可以用「拆分與抽取」的「依書籤」拆回來。原始檔案也都還在原本的位置。</p>
         </div>
         <div class="faq-item">
-          <div class="faq-q">Q6：批次處理後，檔案存在哪裡？</div>
-          <p class="faq-a">沒有事先指定輸出資料夾時，完成後請按「存到資料夾…」或「下載 ZIP 壓縮檔」，結果才會存到您選的位置。原始檔案不會被修改。</p>
+          <div class="faq-q">文字辨識或批次處理到一半停止，會有影響嗎？</div>
+          <p class="faq-a">不會影響原始檔案。文字辨識中止後不會保留結果，批次處理則會保留已經完成的檔案。</p>
         </div>
         <div class="faq-item">
-          <div class="faq-q">Q7：OCR 或批次處理太久，中途停止會影響原檔嗎？</div>
-          <p class="faq-a">不會。處理時使用的是暫存副本，按「中止」後會在目前這一頁做完時停止，原始檔案與開啟中的文件都維持原樣。OCR 已辨識的頁面不會保留，頁數很多時可先填寫頁碼範圍，分次辨識。批次已完成的檔案會保留，做到一半的檔案會捨棄。</p>
+          <div class="faq-q">圖片直接拖進視窗，和加入批次處理有什麼不同？</div>
+          <p class="faq-a">拖進視窗會開成 PDF，適合批註、蓋章或合併。批次處理時，只做掃描檔修正或灰階／黑白的圖片會維持圖片格式。</p>
         </div>
         <div class="faq-item">
-          <div class="faq-q">Q8：圖片拖進視窗和加入批次處理，有什麼不同？</div>
-          <p class="faq-a">拖進視窗會轉成 PDF 開啟，適合批註、蓋章或合併，儲存時是 PDF。加入批次處理時，只勾選「掃描檔修正」或「轉灰階／黑白」會保留圖片格式，搭配浮水印、頁碼等其他項目則輸出 PDF。兩種方式都不會改變原本的圖檔。開啟圖片後，也可以按上方的「改用批次處理」。</p>
+          <div class="faq-q">其他電腦打開後，字型會不一樣嗎？</div>
+          <p class="faq-a">在 FoldPDF 輸入的文字會連同字型一起存進 PDF。</p>
         </div>
         <div class="faq-item">
-          <div class="faq-q">Q9：遇到問題或有功能建議要怎麼回報？</div>
-          <p class="faq-a">歡迎來信給規劃者 Colo（<code>lookcolo@gmail.com</code>）或於 GitHub 專案頁回報。回報時請附上版本號（按 <kbd>F1</kbd> 可查看）與操作步驟；若附截圖請先遮蔽機密與個人資料。</p>
+          <div class="faq-q">要怎麼回報問題？</div>
+          <p class="faq-a">來信給規劃者 Colo（<code>lookcolo@gmail.com</code>），請附上版本、操作步驟與錯誤訊息。提供截圖前，請先遮蓋機密與個人資料。</p>
         </div>
+        </section>
+        <section class="topic" id="it">
+        <h3>13.4 給 IT 人員的資訊</h3>
+        <table class="info-table cols-2">
+          <thead><tr><th>項目</th><th>說明</th></tr></thead>
+          <tbody>
+            <tr><td>安裝範圍</td><td>目前使用者，不需要系統管理員權限。支援 Windows 10 與 11 的 64 位元版本。</td></tr>
+            <tr><td>網路</td><td>只有手動檢查更新時連線到 GitHub。設定環境變數 <code>FOLDPDF_DISABLE_UPDATES=1</code> 可停用。</td></tr>
+            <tr><td>開啟檔案</td><td><code>FoldPDF.exe --open "檔案.pdf"</code></td></tr>
+            <tr><td>合併檔案</td><td><code>FoldPDF.exe --merge "a.pdf" "b.pdf"</code></td></tr>
+            <tr><td>選用軟體</td><td>轉換 Office 檔需要 Microsoft Office 或 LibreOffice，其他功能不需要。</td></tr>
+            <tr><td>授權</td><td>MIT、Apache-2.0、BSD、MPL-2.0 與 SIL OFL，不含 GPL 或 AGPL。</td></tr>
+          </tbody>
+        </table>
+        </section>
       </article>
 
       <footer class="manual-footer">
-        FoldPDF v{{VERSION}} 離線使用手冊 · 本手冊所有示範畫面皆使用虛構範例文件產生 · 最後建置日期：{{BUILD_DATE}}
+        FoldPDF v{{VERSION}} 使用手冊 · 示範畫面使用虛構的範例文件 · 更新日期：{{BUILD_DATE}}
       </footer>
     </main>
   </div>
@@ -1157,13 +2147,28 @@
           const q = search.value.trim().toLowerCase();
           let visible = 0;
           chapters.forEach((ch) => {
-            const hit = !q || ch.textContent.toLowerCase().includes(q);
-            ch.classList.toggle("is-filtered-out", !hit);
-            if (hit) visible += 1;
+            // A chapter found by its title is shown whole, otherwise only the sections with the word.
+            const whole = !q || ch.querySelector("h2").textContent.toLowerCase().includes(q);
+            let shown = 0;
+            ch.querySelectorAll(".topic").forEach((topic) => {
+              const hit = whole || topic.textContent.toLowerCase().includes(q);
+              topic.classList.toggle("is-filtered-out", !hit);
+              if (hit) shown += 1;
+            });
+            ch.classList.toggle("is-filtered-out", !shown);
+            visible += shown;
           });
           if (emptyBox) emptyBox.style.display = visible === 0 ? "block" : "none";
         });
       }
+
+      // A link to a section hidden by the search shows everything again first.
+      document.addEventListener("click", (ev) => {
+        const id = ev.target.closest("a[href^='#']")?.getAttribute("href").slice(1);
+        if (!id || !search?.value || !document.getElementById(id)?.closest(".is-filtered-out")) return;
+        search.value = "";
+        search.dispatchEvent(new Event("input"));
+      });
 
       // Highlight current chapter in left TOC while scrolling
       const links = Array.from(document.querySelectorAll(".toc-link"));

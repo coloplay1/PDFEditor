@@ -267,8 +267,22 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
             loc = page.locator
             expect(loc("html")).to_have_attribute("data-theme", "dark")
             expect(loc("#select-theme-mode")).to_have_value("dark")
+            # The help button opens a menu, and each entry its own window.
+            menu, dialog, contact = loc("#help-menu"), loc("#about-dialog"), loc("#contact-dialog")
             page.click("#btn-help")
-            dialog = loc("#about-dialog")
+            expect(menu.locator("button")).to_have_count(6)
+            box = menu.bounding_box()
+            assert box["x"] + box["width"] <= 1285 and box["y"] + box["height"] <= 845
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "help.png")
+            page.keyboard.press("ArrowUp")
+            expect(loc("#help-contact")).to_be_focused()
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(loc("#btn-help")).to_be_focused()
+            page.click("#btn-help")
+            page.click("#help-about")
+            expect(menu).to_be_hidden()
             expect(dialog).to_be_visible()
             expect(dialog).to_contain_text("委託 AI 開發")
             expect(dialog).to_contain_text("Colo")
@@ -276,16 +290,24 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
             expect(card).to_be_visible()
             for text in ["環境與授權合規", APP_VERSION, "繁中字型", "離線 OCR", "MS Office", "LibreOffice", "SIL OFL"]:
                 expect(card).to_contain_text(text)
+            page.click("#about-close")
+            page.click("#btn-help")
+            page.click("#help-update")
+            expect(loc("#whats-new")).to_be_visible()
+            assert loc("#whats-new").get_attribute("data-version") == APP_VERSION
+            expect(loc("#whats-new")).to_contain_text("v" + APP_VERSION)
+            page.keyboard.press("Escape")
+            page.click("#btn-help")
+            page.click("#help-contact")
+            expect(contact).to_be_visible()
             assert loc("#compose-email").get_attribute("href").startswith("mailto:lookcolo@gmail.com?subject=FoldPDF")
             assert APP_VERSION in loc("#compose-email").get_attribute("href")
-            if os.environ.get("FOLDPDF_UI_SHOTS"):
-                page.screenshot(path="test-results/about-dark.png")
             page.context.grant_permissions(["clipboard-read", "clipboard-write"])
             page.click("#copy-email")
             expect(loc("#copy-feedback")).to_have_text("已複製信箱")
             assert page.evaluate("navigator.clipboard.readText()") == "lookcolo@gmail.com"
             page.keyboard.press("Escape")
-            expect(dialog).to_be_hidden()
+            expect(contact).to_be_hidden()
             page.click("#btn-open-settings")
             expect(loc("#select-theme-mode")).to_be_visible()
             expect(loc("#drawer-settings #environment-card")).to_have_count(0)  # In the help only
@@ -294,6 +316,10 @@ def test_theme_restart_and_about(tmp_path: Path, monkeypatch):
             page.reload()
             expect(loc("#select-theme-mode")).to_have_value("light")
             page.keyboard.press("F1")
+            expect(loc("#manual-dialog")).to_be_visible()
+            page.click("#btn-manual-close")
+            page.click("#btn-help")
+            page.click("#help-about")
             expect(dialog).to_be_visible()
             if os.environ.get("FOLDPDF_UI_SHOTS"):
                 page.screenshot(path="test-results/about-light.png")
@@ -1634,7 +1660,7 @@ def test_literal_replace_across_pages_and_undo(tmp_path):
             loc("#replace-one").click()
             drafts = loc(".source-edit")
             expect(drafts).to_have_text("聯絡使用者和帳號")
-            expect(loc("#find-count")).to_have_text("1 / 2")
+            expect(loc("#find-count")).to_have_text("已取代，剩 2 筆")
             value.fill("帳戶")
             loc("#replace-all").click()
             expect(loc("#app-confirm-dialog")).to_be_visible()
@@ -3818,19 +3844,21 @@ def test_metadata_sanitizer_batch_unlock_presets_shortcuts_and_temp_stats(tmp_pa
             page.click('#doc-info form[method="dialog"] button')
             expect(loc("#doc-info")).to_be_hidden()
 
-            # 2. F1 About/Help dialog displays 3-column keyboard shortcuts quick reference + offline manual viewer & PDF
+            # 2. Shift+F1 lists the shortcuts, F1 opens the offline manual, which can become a PDF tab
+            page.keyboard.press("Shift+F1")
+            expect(loc("#shortcuts-dialog")).to_be_visible()
+            expect(loc("#shortcuts-dialog .about-shortcut-group")).to_have_count(8)
+            expect(loc("#shortcuts-dialog")).to_contain_text("Ctrl+D")
+            page.click("#shortcuts-close")
             page.keyboard.press("F1")
-            expect(loc("#about-dialog")).to_be_visible()
-            expect(loc("#about-shortcuts-details")).to_be_visible()
-            expect(loc("#about-shortcuts-details .about-shortcut-group")).to_have_count(4)
-            expect(loc("#about-shortcuts-details")).to_contain_text("Ctrl+D")
-            page.click("#btn-open-manual")
             expect(loc("#manual-dialog")).to_be_visible()
             expect(loc("#manual-dialog-frame")).to_have_attribute("src", "/manual.html")
             page.click("#btn-manual-open-pdf")
             expect(loc("#manual-dialog")).to_be_hidden()
             expect(loc(".doc-tab.active")).to_contain_text("FoldPDF-使用手冊.pdf")
-            expect(loc("#bookmark-summary")).to_have_text("7")
+            source = (Path(__file__).resolve().parent.parent / "docs" / "manual.src.html").read_text(encoding="utf-8")
+            sections = len(re.findall(r'class="(?:chapter|topic)"', source))
+            expect(loc("#bookmark-summary")).to_have_text(str(sections + 1))
 
             # 3. Advanced dialog displays 4th card (#adv-stat-temp)
             page.click("#file-button")
@@ -6831,6 +6859,8 @@ def test_replace_marks_cover_the_whole_word(tmp_path):
     """Marks were placed as if all letters had the same width, so opening 取代 moved them off the word."""
     from playwright.sync_api import expect, sync_playwright
 
+    from foldpdf.editor_ops import apply_annotations, search_pdf_text
+
     c = Canvas(str(tmp_path / "a.pdf"))
     c.setFont("Helvetica", 24)
     c.drawString(60, 760, "Search target: ORANGE")
@@ -6848,7 +6878,7 @@ def test_replace_marks_cover_the_whole_word(tmp_path):
             loc = page.locator
 
             def marks():
-                return sorted([round(b["y"]), b["x"], b["width"]] for b in (m.bounding_box() for m in loc(".find-hit").all()))
+                return sorted([round(b["y"]), b["x"], b["width"]] for b in (m.bounding_box() for m in loc(".find-hit:not(.replace-done)").all()))
 
             expect(loc("#splash-overlay")).to_be_hidden()
             page.keyboard.press("Control+f")
@@ -6860,28 +6890,35 @@ def test_replace_marks_cover_the_whole_word(tmp_path):
             for (_, x, width), (_, x2, width2) in zip(found, marks()):
                 assert abs(x - x2) <= 4 and abs(width - width2) <= 8, (found, marks())
 
-            # Both rows start at the same place, and nothing below them is wider.
+            # With room for it everything is on one row, so the page is not pushed down.
+            box = lambda selector: loc(selector).bounding_box()
+            assert box("#find-query")["y"] == box("#replace-value")["y"] and box("#find-bar")["height"] < 75
+            assert box("#find-close")["x"] > box("#replace-all")["x"]
+            page.set_viewport_size({"width": 900, "height": 860})
+
+            # Otherwise both rows start at the same place, and nothing below them is wider.
             boxes = [loc(s).bounding_box() for s in ("#find-query", "#replace-value", "#replace-preview", "#replace-panel small")]
             assert max(b["x"] for b in boxes) - min(b["x"] for b in boxes) <= 1
             assert abs(boxes[0]["width"] - boxes[1]["width"]) <= 1
             right = [loc(s).bounding_box() for s in ("#find-close", "#replace-all")]
             assert abs(right[0]["x"] + right[0]["width"] - right[1]["x"] - right[1]["width"]) <= 1
+            page.set_viewport_size({"width": 1300, "height": 860})
 
             # After one replacement the other mark on that line follows the new text, also when it is squeezed.
             for value in ("I", "A MUCH LONGER REPLACEMENT TEXT THAN BEFORE"):
                 loc("#replace-value").fill(value)
-                page.click("#find-next")
+                if value == "I":
+                    page.click("#find-next")  # Undoing stays at this match.
                 page.click("#replace-one")
                 expect(loc(".source-edit")).to_have_text(f"ill {value} will ORANGE MMM")
                 page.wait_for_timeout(500)
-                word = page.evaluate("""() => {
-                    const text = document.querySelector('.source-edit .line-preview').firstChild;
-                    const range = document.createRange(), at = text.data.indexOf('ORANGE');
-                    range.setStart(text, at);
-                    range.setEnd(text, at + 6);
-                    const box = range.getBoundingClientRect();
-                    return [box.left, box.width];
-                }""")
+                # Where the word is in the file that would be saved now
+                apply_annotations(tmp_path / "a.pdf", tmp_path / "out.pdf", page.evaluate("() => FoldPDFEditor.annotationPayload()"))
+                hit = next(b for b in search_pdf_text(tmp_path / "out.pdf", "ORANGE", editable_lines=True) if value in b["text"])
+                at = hit["text"].index("ORANGE")
+                sheet = loc(".preview-canvas-wrap").first.bounding_box()
+                left, right = (hit["edges"][at][0], hit["edges"][at + 5][1])
+                word = [sheet["x"] + left * sheet["width"], (right - left) * sheet["width"]]
                 mark = marks()[1]
                 assert abs(mark[1] - word[0]) <= 2 and abs(mark[2] - word[1]) <= 2, (value, mark, word)
                 page.click("#btn-undo")
@@ -7292,12 +7329,12 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             send(paths[4:])
             expect(loc("#merge-prep-modal")).to_be_visible()
             expect(loc("#merge-kept-text")).to_contain_text("其中 1 個是上次")
-            expect(loc("#merge-prep-list .merge-row", has_text="a.pdf")).to_contain_text("上次保留")
-            expect(loc("#merge-prep-list .merge-row", has_text="c.pdf")).not_to_contain_text("上次保留")
+            expect(loc("#merge-prep-list .merge-card", has_text="a.pdf")).to_contain_text("上次保留")
+            expect(loc("#merge-prep-list .merge-card", has_text="c.pdf")).not_to_contain_text("上次保留")
             if os.environ.get("FOLDPDF_SHOT"):
                 page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "kept.png")
             page.click("#btn-merge-drop-kept")
-            expect(loc("#merge-prep-list .merge-row")).to_have_count(2)
+            expect(loc("#merge-prep-list .merge-card")).to_have_count(2)
             expect(loc("#merge-kept-note")).to_be_hidden()
             assert "a.pdf" not in names()
             assert not errors, errors
@@ -7544,10 +7581,9 @@ def test_organize_view_works_from_the_keyboard(tmp_path):
             key("Enter")
             expect(loc("#stage-reader")).to_be_visible()
             expect(loc("#input-page-jump")).to_have_value("3")
-            key("F1")
-            expect(loc("#about-shortcuts-details")).to_contain_text("往前／往後移一頁")
+            key("Shift+F1")
+            expect(loc("#shortcuts-dialog")).to_contain_text("往前／往後移一頁")
             if os.environ.get("FOLDPDF_SHOT"):
-                loc("#about-shortcuts-details").scroll_into_view_if_needed()
                 page.wait_for_timeout(300)
                 page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "keys.png")
             assert not errors, errors
@@ -7739,7 +7775,7 @@ def test_drawn_lines_and_shapes_can_be_resized(tmp_path):
             def draw(tool, start, end):
                 loc(f'#edit-rail [data-canvas-tool="{tool}"]').click()
                 drag(at(*start), at(*end))
-                expect(loc(".shape-grip")).to_have_count(0)  # The next line may start at the end of this one
+                expect(loc(".shape-grip:not([data-grip=\"bend\"])")).to_have_count(0)  # The next line may start at the end of this one
                 key("Escape")
 
             near = lambda got, want, by=1.5: all(abs(a - b) <= by for a, b in zip(got, want))
@@ -7771,7 +7807,7 @@ def test_drawn_lines_and_shapes_can_be_resized(tmp_path):
 
             # A line and an arrow: each end goes where it is dragged, and Shift keeps a clean direction.
             draw("line", (100, 300), (200, 300))
-            expect(loc(".shape-grip")).to_have_count(2)
+            expect(loc(".shape-grip")).to_have_count(3)  # Both ends, and the node to bend it
             grip("end", (300, 380))
             assert near(ends(last()), (100, 300, 300, 380))
             grip("start", (80, 370), ["Shift"])
@@ -8439,6 +8475,622 @@ def test_a_long_recent_list_scrolls(tmp_path):
             # A short list takes no more room than it needs.
             loc("#home-recent-search").fill("file19")
             expect(loc("#recent-list .home-recent-row:visible")).to_have_count(1)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="set FOLDPDF_BROWSER_TEST=1 to run browser workflow")
+def test_a_mark_over_one_word_stays_readable(tmp_path):
+    """The label of a mark ran out of a short word and over the lines around it."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    canvas = Canvas(str(tmp_path / "page.pdf"), pagesize=(500, 700))
+    canvas.setFont("Helvetica", 14)
+    canvas.drawString(60, 600, "USD 1200")
+    canvas.showPage()
+    canvas.save()
+    server.app_state.open_in_new_tab(tmp_path / "page.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 900})
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            page.click('#tool-rail-list [data-open-drawer="redact"]')
+            page.fill("#redact-search-input", "USD")
+            page.click("#btn-redact-search")
+            mark = loc(".kind-redact")
+            expect(mark).to_have_count(1)
+            expect(mark).to_have_attribute("title", "待永久塗黑")
+            expect(mark).not_to_contain_text("待永久塗黑")
+
+            page.click("#btn-start-redact-draw")
+            box = loc(".page-overlay-layer").first.bounding_box()
+            page.mouse.move(box["x"] + 60, box["y"] + 300)
+            page.mouse.down()
+            page.mouse.move(box["x"] + 300, box["y"] + 360, steps=3)
+            page.mouse.up()
+            expect(mark).to_have_count(2)
+            expect(mark.last).to_contain_text("待永久塗黑")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="set FOLDPDF_BROWSER_TEST=1 to run browser workflow")
+def test_what_was_just_drawn_follows_the_settings_of_its_tool(tmp_path):
+    """With the frame still around it, a change of the line pattern did nothing until the tool was put down."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    canvas = Canvas(str(tmp_path / "page.pdf"), pagesize=(500, 700))
+    canvas.showPage()
+    canvas.save()
+    server.app_state.open_in_new_tab(tmp_path / "page.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 1000})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            items = lambda: page.evaluate("FoldPDFEditor.annotationPayload()")
+
+            def draw(y):
+                box = loc(".page-overlay-layer").first.bounding_box()
+                page.mouse.move(box["x"] + 60, box["y"] + y)
+                page.mouse.down()
+                page.mouse.move(box["x"] + 300, box["y"] + y + 30, steps=4)
+                page.mouse.up()
+
+            for i, tool in enumerate(("ink", "underline", "line", "arrow", "rect", "ellipse")):
+                button = loc(f'#edit-rail [data-canvas-tool="{tool}"]')
+                button.click()
+                loc("#brush-pattern").select_option("solid")
+                draw(60 + i * 70)
+                assert len(items()) == i + 1 and not items()[-1]["dashed"]
+                before = items()
+                loc("#brush-pattern").select_option("dash")
+                assert items()[-1]["dashed"], tool
+                loc("#brush-width").fill("5")
+                loc("#ann-color").fill("#1255aa")
+                assert (items()[-1]["stroke_width"], items()[-1]["color"]) == (5, "#1255aa")
+                loc("#brush-pattern").select_option("solid")
+                assert not items()[-1]["dashed"] and items()[:-1] == before[:-1]
+                loc("#brush-width").fill("2")
+                expect(button).to_have_class(re.compile("active"))
+
+            # Picking a tool up leaves what is there alone, and the next line has the chosen pattern.
+            before = items()
+            loc('#edit-rail [data-canvas-tool="line"]').click()
+            loc("#brush-pattern").select_option("dash")
+            assert items() == before
+            draw(520)
+            assert items()[-1]["dashed"]
+
+            # One change is one step back.
+            loc("#brush-pattern").select_option("solid")
+            assert not items()[-1]["dashed"]
+            page.keyboard.press("Control+z")
+            assert len(items()) == 7 and items()[-1]["dashed"]
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="set FOLDPDF_BROWSER_TEST=1 to run browser workflow")
+def test_lines_and_arrows_bend_at_the_node_in_their_middle(tmp_path):
+    import math
+
+    import numpy as np
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.mono_ops import _Renderer
+
+    server = FoldPDFServer()
+    canvas = Canvas(str(tmp_path / "page.pdf"), pagesize=(500, 700))
+    canvas.showPage()
+    canvas.save()
+    server.app_state.open_in_new_tab(tmp_path / "page.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            context = browser.new_context(viewport={"width": 1400, "height": 1300})
+            context.grant_permissions(["clipboard-read", "clipboard-write"])
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            expect(loc(".reader-page-item img").first).to_be_visible()
+            layer = loc(".page-overlay-layer").first
+            grip = lambda name: loc(f'.shape-grip[data-grip="{name}"]')
+
+            def items():
+                return [{**item, "points": [(x * 500, y * 700) for x, y in item["points"]],
+                         "bend": item.get("bend") and (item["bend"][0] * 500, item["bend"][1] * 700)}
+                        for item in page.evaluate("FoldPDFEditor.annotationPayload()")]
+
+            def at(x, y):
+                box = layer.bounding_box()
+                return box["x"] + x / 500 * box["width"], box["y"] + y / 700 * box["height"]
+
+            def drag(start, end):
+                page.mouse.move(*start)
+                page.mouse.down()
+                page.mouse.move((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
+                page.mouse.move(*end)
+                page.mouse.up()
+
+            def pull(name, x, y):
+                box = grip(name).bounding_box()
+                drag((box["x"] + box["width"] / 2, box["y"] + box["height"] / 2), at(x, y))
+
+            near = lambda a, b, by=2: math.dist(a, b) <= by
+
+            # Right after drawing, with the tool still in hand, only the node is offered.
+            loc('#edit-rail [data-canvas-tool="arrow"]').click()
+            drag(at(100, 300), at(400, 300))
+            expect(grip("bend")).to_be_visible()
+            expect(grip("end")).to_have_count(0)
+            straight = items()[0]["points"]
+            pull("bend", 250, 200)
+            assert len(items()) == 1
+            arrow = items()[0]
+            middle = arrow["points"][16]
+            assert near(arrow["bend"], (250, 200)) and near(middle, (250, 200))
+            assert near(arrow["points"][0], (100, 300)) and near(arrow["points"][-2], (400, 300))
+            # The head follows the curve: it now comes from above.
+            wings = [arrow["points"][-3], arrow["points"][-1]]
+            assert max(y for _, y in wings) < 299 and max(y for _, y in straight[2:]) > 302
+
+            # Color, width and pattern keep the curve.
+            loc("#brush-pattern").select_option("dash")
+            loc("#brush-width").fill("4")
+            assert items()[0]["dashed"] and near(items()[0]["points"][16], middle, .1)
+            loc("#brush-pattern").select_option("solid")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "bend.png")
+
+            # The next one can start at the end of the first.
+            drag(at(400, 300), at(400, 450))
+            assert len(items()) == 2 and items()[1]["bend"] is None
+            key("Control+z")
+            assert len(items()) == 1
+
+            # An end that moves takes the curve along, and moving everything keeps it.
+            key("Escape")
+            expect(loc('#edit-rail [data-canvas-tool="arrow"]')).not_to_have_class(re.compile("active"))
+            page.mouse.click(*at(250, 200))
+            expect(grip("end")).to_be_visible()
+            pull("end", 250, 300)
+            half = items()[0]
+            assert near(half["points"][-2], (250, 300)) and near(half["bend"], (175, 250))
+            key("Shift+ArrowDown")
+            moved = items()[0]
+            assert near(moved["bend"], (half["bend"][0], half["bend"][1] + 10), .5)
+            assert near(moved["points"][16], moved["bend"], .5)
+            key("Control+c")
+            key("Control+v")
+            expect(loc(".shape-hit")).to_have_count(2)
+            copy = items()[1]
+            assert near(copy["points"][16], copy["bend"], .5)
+            key("Delete")
+
+            # Out of the page it goes no further than its edge.
+            page.mouse.click(*at(*moved["points"][16]))
+            pull("bend", 170, -200)
+            assert min(y for _, y in items()[0]["points"][:-3]) >= -.01
+            assert min(y for _, y in items()[0]["points"][:-3]) < 20
+
+            # Two clicks make it straight again, so does pulling it back to the line.
+            grip("bend").dblclick()
+            assert items()[0]["bend"] is None and len(items()[0]["points"]) == 5
+            key("Control+z")
+            assert items()[0]["bend"]
+            page.mouse.click(*at(*items()[0]["points"][8]))
+            start, end = items()[0]["points"][0], items()[0]["points"][-2]
+            pull("bend", (start[0] + end[0]) / 2, (start[1] + end[1]) / 2 + 1)
+            assert items()[0]["bend"] is None
+
+            # A line bends the same way, an underline stays level. What is saved is what was shown.
+            loc('#edit-rail [data-canvas-tool="underline"]').click()
+            drag(at(100, 400), at(300, 400))
+            expect(grip("bend")).to_have_count(0)
+            key("Escape")
+            expect(grip("end")).to_be_visible()
+            expect(grip("bend")).to_have_count(0)
+            loc('#edit-rail [data-canvas-tool="line"]').click()
+            drag(at(100, 450), at(400, 450))
+            pull("bend", 250, 500)
+            line = items()[-1]
+            assert len(line["points"]) == 33 and near(line["points"][16], (250, 500))
+            session = server.app_state.session
+            with page.expect_download():
+                key("Control+s")
+            expect(loc(".doc-tab.is-dirty")).to_have_count(0)
+            renderer = _Renderer(session.materialize_temp_pdf().read_bytes())
+            try:
+                gray = np.asarray(renderer.draw(0, dpi=144).convert("RGB")).min(axis=2)
+            finally:
+                renderer.close()
+            assert gray[990:1010, 490:510].min() < 200 and gray[890:910, 490:510].min() > 240
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="set FOLDPDF_BROWSER_TEST=1 to run browser workflow")
+def test_files_from_explorer_are_seen_and_put_in_order_before_merging(tmp_path):
+    from PIL import Image
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    paths = []
+    for name, pages in (("a", 1), ("b", 3), ("c", 1), ("d", 2)):
+        canvas = Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(300, 400))
+        for number in range(pages):
+            canvas.drawString(60, 200, f"{name}{number + 1}")
+            canvas.showPage()
+        canvas.save()
+        paths.append(tmp_path / f"{name}.pdf")
+    Image.new("RGB", (600, 300), "red").save(tmp_path / "e.png")
+    (tmp_path / "f.docx").write_bytes(b"PK")  # Shown by its kind, since it is only converted when merging
+    paths += [tmp_path / "e.png", tmp_path / "f.docx"]
+    server.app_state.open_in_new_tab(paths[1])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 800})
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc, key = page.locator, page.keyboard.press
+            expect(loc("#splash-overlay")).to_be_hidden()
+            sheet, cards = loc("#merge-prep-modal"), loc("#merge-prep-list .merge-card")
+            order = lambda: "".join(name[0] for name in cards.locator(".merge-name").all_inner_texts())
+            card = lambda name: cards.filter(has_text=name + ".")
+
+            def settled(want):
+                expect(cards.locator(".merge-name")).to_have_text([re.compile("^" + letter) for letter in want])
+
+            queue = server.app_state.merge_queue.add_paths(paths, from_external=True)
+            server.app_state.emit_event("merge", {"count": queue["count"], "incoming_seq": queue["incoming_seq"]})
+            expect(sheet).to_be_visible()
+            settled("abcdef")
+            expect(loc("#merge-prep-subtitle")).to_contain_text("6 個檔案")
+            expect(cards.locator("img")).to_have_count(5)
+            page.wait_for_function("[...document.querySelectorAll('.merge-card img')].every((i) => i.naturalWidth > 0)")
+            expect(card("f")).to_contain_text("DOCX")
+            # The tabs stay in reach above it.
+            assert sheet.bounding_box()["y"] >= loc(".tabstrip").bounding_box()["height"] - 1
+
+            # By mouse: one, then several together to the end.
+            card("d").drag_to(card("a"), target_position={"x": 10, "y": 100})
+            settled("dabcef")
+            card("a").click()
+            card("c").click(modifiers=["Control"])
+            expect(loc(".merge-card.selected")).to_have_count(2)
+            card("a").drag_to(card("f"), target_position={"x": card("f").bounding_box()["width"] - 8, "y": 100})
+            settled("dbefac")
+
+            # Undone step by step, by key and by button.
+            key("Control+z")
+            settled("dabcef")
+            page.click("#btn-prep-undo")
+            settled("abcdef")
+            expect(loc("#btn-prep-undo")).to_be_disabled()
+
+            # By key: choose, move, remove.
+            card("a").click()
+            key("ArrowRight")
+            expect(card("b")).to_have_class(re.compile("selected"))
+            key("Alt+ArrowRight")
+            settled("acbdef")
+            key("Alt+ArrowLeft")
+            settled("abcdef")
+            key("Shift+ArrowRight")
+            expect(loc(".merge-card.selected")).to_have_count(2)
+            key("Delete")
+            settled("adef")
+            key("Control+z")
+            settled("abcdef")
+
+            # A closer look turns the pages of a file. The page behind does not move.
+            card("b").dblclick()
+            expect(loc("#merge-preview")).to_be_visible()
+            expect(loc("#merge-preview-page")).to_have_text("1 / 3")
+            key("ArrowRight")
+            expect(loc("#merge-preview-page")).to_have_text("2 / 3")
+            page.wait_for_function("document.getElementById('merge-preview-image').naturalWidth > 900")
+            key("Escape")
+            expect(loc("#merge-preview")).to_be_hidden()
+            expect(sheet).to_be_visible()
+            expect(loc("#input-page-jump")).to_have_value("1")
+            assert not server.app_state.session.dirty
+
+            # The menu, sorting, a list instead of thumbnails, and their size.
+            card("c").click(button="right")
+            loc("#pdf-context-menu").get_by_text("移到最前面").click()
+            settled("cabdef")
+            loc("#merge-sort").select_option("name:down")
+            settled("fedcba")
+            loc("#merge-sort").select_option("turn")
+            settled("abcdef")
+            wide = card("a").locator("img").bounding_box()["width"]
+            # The size of the pictures is set at the top, and nothing there is cut off in a small window.
+            box = lambda selector: loc(selector).bounding_box()
+            window = page.viewport_size
+            for width in (1300, 1000, 860):
+                page.set_viewport_size({"width": width, "height": window["height"]})
+                bar, size, title = box(".merge-page-bar"), box("#merge-size"), box("#merge-prep-title")
+                assert bar["y"] < size["y"] < bar["y"] + bar["height"] and size["width"] >= 60
+                if size["y"] < title["y"] + title["height"]:
+                    assert title["x"] + title["width"] <= box("#btn-prep-add-files")["x"]
+            page.set_viewport_size(window)
+            page.click("#btn-merge-larger")
+            assert card("a").locator("img").bounding_box()["width"] > wide + 20
+            page.click("#btn-merge-as-list")
+            card("a").drag_to(card("c"), target_position={"x": 300, "y": 50})
+            settled("bcadef")
+            page.click("#btn-merge-as-grid")
+
+            # Leaving for a tab keeps the list. Merging follows the order shown.
+            loc(".doc-tab", has_text="b.pdf").first.click()
+            expect(sheet).to_be_hidden()
+            page.click("#btn-merge-open-page")
+            expect(sheet).to_be_visible()
+            settled("bcadef")
+            card("f").hover()
+            card("f").locator(".btn-del").click()
+            settled("bcade")
+            loc("#prep-merge-filename").fill("成果")
+            key("Delete")  # In a text field it belongs to the text
+            settled("bcade")
+            page.click("#btn-prep-run")
+            expect(loc("#merge-confirm-modal")).to_be_visible()
+            document = server.app_state.session.get_state()
+            assert document["doc_name"] == "成果.pdf" and document["page_count"] == 8
+            assert [mark["title"] for mark in document["bookmarks"]] == ["b", "c", "a", "d", "e"]
+            page.click("#btn-merge-modal-preview")
+
+            # Closing empties the list, so the next merge starts anew. A file that cannot be read says so.
+            (tmp_path / "b.png").write_bytes(b"no picture")
+            queue = server.app_state.merge_queue.add_paths([paths[0], tmp_path / "b.png"], from_external=True)
+            server.app_state.emit_event("merge", {"count": queue["count"], "incoming_seq": queue["incoming_seq"]})
+            expect(sheet).to_be_visible()
+            settled("ab")
+            expect(card("b")).to_contain_text("無法讀取")
+            page.click("#btn-prep-cancel")
+            expect(sheet).to_be_hidden()
+            assert server.app_state.merge_queue.get_state()["count"] == 0
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+@pytest.mark.parametrize("native", [False, True])
+def test_several_files_dropped_on_home_get_a_tab_each(tmp_path, native):
+    """With their paths, they are opened from where they are."""
+    import base64
+    from unittest.mock import Mock
+
+    import pikepdf
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.main import _bind_desktop_drop
+
+    paths = []
+    for name in ("one", "two", "locked"):
+        path = tmp_path / f"{name}.pdf"
+        c = Canvas(str(path), pagesize=(300, 400))
+        c.drawString(40, 300, name)
+        c.showPage()
+        c.save()
+        paths.append(path)
+    with pikepdf.open(paths[2], allow_overwriting_input=True) as pdf:
+        pdf.save(paths[2], encryption=pikepdf.Encryption(user="open", owner="own"))
+    server = FoldPDFServer()
+    url = server.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1200, "height": 760})
+            page.set_default_timeout(8000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(url)
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            if native:
+                win = Mock()
+                win.get_current_url.return_value = url
+                win.run_js.side_effect = lambda script: page.evaluate("() => { " + script + " }")
+                _bind_desktop_drop(win, url)
+                on_drop = win.dom.body.on.call_args.args[1]
+
+            def drop(files, target):
+                ident = page.evaluate("""([files, target]) => {
+                    const dt = new DataTransfer();
+                    for (const [name, data] of files)
+                        dt.items.add(new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))], name));
+                    const ev = new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true });
+                    document.querySelector(target).dispatchEvent(ev);
+                    return ev.foldpdfDropId || null;
+                }""", [[[p.name, base64.b64encode(p.read_bytes()).decode()] for p in files], target])
+                assert bool(ident) == (native and target == "#stage-home")
+                if ident:
+                    on_drop({"foldpdfDropId": ident, "dataTransfer": {"files": [
+                        {"name": p.name, "size": p.stat().st_size, "pywebviewFullPath": str(p)} for p in files]}})
+
+            page.click("#tab-home")
+            drop([paths[0], paths[2], paths[1]], "#stage-home")
+            titles = loc("#doc-tabs-strip .doc-tab-title")
+            expect(loc("#password-file")).to_contain_text("locked.pdf")
+            expect(titles).to_have_text(["one.pdf", "two.pdf"])
+            expect(loc(".doc-tab.active")).to_contain_text("one.pdf")
+            page.fill("#modal-password-input", "wrong")
+            page.click("#btn-pw-submit")
+            expect(loc("#modal-password-input")).to_have_value("")
+            page.fill("#modal-password-input", "open")
+            page.click("#btn-pw-submit")
+            expect(titles).to_have_count(3)
+            assert sorted(titles.all_inner_texts()) == ["locked.pdf", "one.pdf", "two.pdf"]
+            expect(loc("#merge-prep-modal")).to_be_hidden()
+            assert server.app_state.merge_queue.items == []
+            expect(loc("#password-modal")).to_be_hidden()
+            origins = {t.get_state()["origin_path"] for t in server.app_state.tabs.values()}
+            assert origins == ({str(p) for p in paths} if native else {None} if None in origins else {""})
+
+            # Next to a document the list still opens at its side.
+            drop(paths[:2], "#reader-scroll")
+            expect(loc("#drawer-merge .merge-row")).to_have_count(2)
+            expect(loc("#merge-prep-modal")).to_be_hidden()
+            assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_dragging_a_tool_never_changes_the_favorites(tmp_path):
+    """A favorite that was pulled below the others lost its star."""
+    from playwright.sync_api import expect, sync_playwright
+
+    c = Canvas(str(tmp_path / "a.pdf"))
+    c.drawString(60, 700, "a")
+    c.save()
+    server = FoldPDFServer()
+    prefs = server.app_state.workspace
+    stars = ["ocr", "split", "compress"]
+    prefs.preferences({"favorites": stars})
+    server.app_state.open_in_new_tab(tmp_path / "a.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 1000})
+            page.set_default_timeout(8000)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            tool = lambda key: loc(f'#tool-rail-list .rail-item[data-open-drawer="{key}"]')
+            keys = lambda: loc("#tool-rail-list .rail-item").evaluate_all(
+                "els => els.map(e => e.dataset.openDrawer || e.dataset.action)")
+            favorites = lambda: loc("#tool-rail-list .rail-item.favorite").evaluate_all("els => els.map(e => e.dataset.openDrawer)")
+
+            def drag(key, y):
+                box = tool(key).bounding_box()
+                page.mouse.move(box["x"] + 20, box["y"] + box["height"] / 2)
+                page.mouse.down()
+                expect(tool(key)).to_have_class(re.compile("rail-dragging"))
+                page.mouse.move(box["x"] + 20, y, steps=5)
+                page.mouse.up()
+                expect(tool(key)).not_to_have_class(re.compile("rail-dragging"))
+
+            first = favorites()
+            assert sorted(first) == sorted(stars) and keys()[:3] == first
+            others = keys()[3:]
+
+            # Far below the favorites it becomes the last of them.
+            drag(first[0], 800)
+            assert keys()[:3] == favorites() == [first[1], first[2], first[0]]
+            # Among them it goes where it is put.
+            drag(first[0], tool(first[1]).bounding_box()["y"] + 3)
+            assert keys()[:3] == favorites() == first
+
+            # One of the others stops below the favorites.
+            drag(others[2], tool(first[0]).bounding_box()["y"] + 3)
+            assert favorites() == first
+            assert keys()[3:] == [others[2], others[0], others[1], *others[3:]]
+
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            assert favorites() == first and keys()[3] == others[2]
+            assert sorted(prefs.prefs["favorites"]) == sorted(stars)
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_tools_can_be_dragged_past_the_edge_of_their_window(tmp_path):
+    """The list did not scroll while a tool was dragged, so those below could not be reached."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    server.app_state.workspace.preferences({"favorites": ["split"]})
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1200, "height": 640})
+            page.set_default_timeout(8000)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click("#btn-open-settings")
+            page.click("#customize-tools")
+            box = loc("#custom-tools-list")
+            keys = lambda: box.locator(".work-row").evaluate_all("els => els.map(e => e.dataset.key)")
+            grip = lambda key: box.locator(f'.work-row[data-key="{key}"] .tool-grip')
+            expect(box.get_by_text("↑")).to_have_count(0)
+            before = keys()
+            assert before[0] == "split"  # Favorites come first, as in the tool list.
+            assert box.evaluate("e => e.scrollHeight - e.clientHeight") > 200
+
+            def hold(key, y):
+                spot = grip(key).bounding_box()
+                page.mouse.move(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2)
+                page.mouse.down()
+                page.mouse.move(spot["x"] + spot["width"] / 2, y, steps=6)
+
+            frame = box.bounding_box()
+            moved = before[1]
+            hold(moved, frame["y"] + frame["height"] - 5)
+            page.wait_for_function("() => { const e = document.getElementById('custom-tools-list'); return e.scrollTop + e.clientHeight >= e.scrollHeight - 1; }")
+            page.mouse.up()
+            assert keys() == ["split", *before[2:], moved]
+            expect(grip(moved)).to_be_in_viewport()
+            assert box.locator(f'.work-row[data-key="{moved}"] input').is_checked()
+
+            # And all the way up again, where it stops below the favorites.
+            hold(moved, frame["y"] - 60)
+            page.wait_for_function("() => document.getElementById('custom-tools-list').scrollTop === 0")
+            page.mouse.up()
+            assert keys() == before
+
+            # Esc puts it back and leaves the window open. The keys work too.
+            hold(moved, frame["y"] + frame["height"] / 2)
+            page.keyboard.press("Escape")
+            page.mouse.up()
+            expect(loc("#tools-dialog")).to_be_visible()
+            assert keys() == before
+            grip(moved).press("ArrowDown")
+            assert keys() == ["split", before[2], moved, *before[3:]]
+            expect(grip(moved)).to_be_focused()
+            page.keyboard.press("ArrowUp")
+            page.keyboard.press("ArrowUp")
+            assert keys() == before
+            page.keyboard.press("ArrowDown")
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "drag-tools.png")
+            page.click("#tools-save")
+            shown = loc("#tool-rail-list .rail-item").evaluate_all("els => els.map(e => e.dataset.openDrawer || e.dataset.action)")
+            assert shown == ["split", before[2], moved, *before[3:]]
+            assert not errors
             browser.close()
     finally:
         server.stop()

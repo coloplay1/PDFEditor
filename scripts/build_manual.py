@@ -8,7 +8,7 @@ Inputs:
 Outputs:
   - foldpdf/web/manual.html     (bundled inside FoldPDF desktop app for 100% offline access)
   - docs/index.html             (self-contained single-file HTML for GitHub Pages)
-  - docs/FoldPDF-使用手冊.pdf    (print-quality A4 PDF with clickable chapter bookmarks)
+  - docs/FoldPDF-使用手冊.pdf    (print-quality A4 PDF with page numbers in the contents and bookmarks for every section)
 """
 
 from __future__ import annotations
@@ -33,17 +33,6 @@ OUT_WEB_MANUAL = ROOT / "foldpdf" / "web" / "manual.html"
 OUT_PAGES_HTML = ROOT / "docs" / "index.html"
 OUT_MANUAL_PDF = ROOT / "docs" / "FoldPDF-使用手冊.pdf"
 
-CHAPTER_BOOKMARKS = [
-    ("封面與快速導覽", "cover"),
-    ("第 1 章｜3 分鐘快速上手：安裝、首頁與右鍵合併", "ch1"),
-    ("第 2 章｜日常閱讀、多分頁與頁面整理", "ch2"),
-    ("第 3 章｜行內改字、批註、公司章與手寫簽名", "ch3"),
-    ("第 4 章｜資安防護：永久塗黑、一鍵清除個資與加密", "ch4"),
-    ("第 5 章｜重度效率神器：多檔批次處理、並排比對與離線 OCR", "ch5"),
-    ("第 6 章｜快捷鍵速查表、效能維護與常見問題（FAQ）", "ch6"),
-]
-
-
 def _inline_assets(template: str) -> str:
     today = datetime.date.today().strftime("%Y-%m-%d")
     logo_svg = LOGO_SVG.read_text(encoding="utf-8").strip() if LOGO_SVG.is_file() else ""
@@ -61,50 +50,58 @@ def _inline_assets(template: str) -> str:
     return re.sub(r"\{\{IMG:([^}]+)\}\}", _replace_img, html)
 
 
-def _add_pdf_bookmarks_and_metadata(pdf_path: Path) -> None:
-    import pikepdf
+def _read_headings(pdf_path: Path) -> list[tuple[int, str, int]]:
+    """Level, title and page number of every heading, from the outline Chrome wrote."""
     import pypdf
 
-    # Detect exact 0-based page index where each chapter heading lands in the generated PDF
     reader = pypdf.PdfReader(str(pdf_path))
-    page_texts = [(p.extract_text() or "") for p in reader.pages]
-    chapter_markers = {
-        "cover": 0,
-        "ch1": "第 1 章",
-        "ch2": "第 2 章",
-        "ch3": "第 3 章",
-        "ch4": "第 4 章",
-        "ch5": "第 5 章",
-        "ch6": "第 6 章",
-    }
-    resolved_pages: dict[str, int] = {"cover": 0}
-    last_page = 0
-    for key in ("ch1", "ch2", "ch3", "ch4", "ch5", "ch6"):
-        marker = chapter_markers[key]
-        found = None
-        for idx in range(last_page, len(page_texts)):
-            if marker in page_texts[idx]:
-                found = idx
+    found: list[tuple[int, str, int]] = []
+
+    def walk(items, level: int) -> None:
+        for item in items:
+            if isinstance(item, list):
+                walk(item, level + 1)
+            else:
+                found.append((level, str(item.title), (reader.get_destination_page_number(item) or 0) + 1))
+
+    walk(reader.outline, 0)
+    return found
+
+
+def _match_pages(sections: list[dict[str, str]], headings: list[tuple[int, str, int]]) -> dict[str, int]:
+    """Page number by section id. Both lists are in reading order."""
+    pages: dict[str, int] = {}
+    start = 0
+    for section in sections:
+        wanted = "".join(section["title"].split())
+        for index in range(start, len(headings)):
+            if "".join(headings[index][1].split()) == wanted:
+                pages[section["id"]] = headings[index][2]
+                start = index + 1
                 break
-        if found is None:
-            # Fallback: compact marker without spaces
-            compact = marker.replace(" ", "")
-            for idx in range(last_page, len(page_texts)):
-                if compact in page_texts[idx].replace(" ", ""):
-                    found = idx
-                    break
-        resolved_pages[key] = found if found is not None else last_page
-        last_page = resolved_pages[key]
+        else:
+            raise RuntimeError(f"Heading not found in the PDF: {section['title']}")
+    return pages
+
+
+def _add_pdf_bookmarks_and_metadata(pdf_path: Path, sections: list[dict[str, str]], pages: dict[str, int]) -> None:
+    import pikepdf
 
     with pikepdf.open(str(pdf_path), allow_overwriting_input=True) as pdf:
-        pdf.docinfo["/Title"] = f"FoldPDF v{APP_VERSION} 完整使用手冊"
+        pdf.docinfo["/Title"] = f"FoldPDF v{APP_VERSION} 使用手冊"
         pdf.docinfo["/Author"] = "FoldPDF"
-        pdf.docinfo["/Subject"] = "FoldPDF 離線 PDF 編輯與資料夾批次合併工具使用指南"
+        pdf.docinfo["/Subject"] = "FoldPDF 離線 PDF 編輯工具使用說明"
         pdf.docinfo["/Creator"] = f"FoldPDF v{APP_VERSION}"
         with pdf.open_outline() as outline:
             outline.root.clear()
-            for title, key in CHAPTER_BOOKMARKS:
-                outline.root.append(pikepdf.OutlineItem(title, resolved_pages.get(key, 0)))
+            outline.root.append(pikepdf.OutlineItem("封面與目錄", 0))
+            for section in sections:
+                item = pikepdf.OutlineItem(section["label"], pages[section["id"]] - 1)
+                if section["level"] == "chapter":
+                    item.is_closed = True
+                    outline.root.append(item)
+                else:
+                    outline.root[-1].children.append(item)
         pdf.save(str(pdf_path))
 
 
@@ -115,13 +112,12 @@ def _render_pdf(html_path: Path, pdf_path: Path) -> None:
     header_tpl = (
         '<div style="width:100%;font-size:8px;color:#64748B;padding:0 14mm;'
         'display:flex;justify-content:space-between;font-family:sans-serif;">'
-        f'<span>FoldPDF v{APP_VERSION} 完整使用手冊</span>'
-        '<span>100% 離線 PDF 編輯與批次處理工具</span></div>'
+        f'<span>FoldPDF v{APP_VERSION} 使用手冊</span></div>'
     )
     footer_tpl = (
         '<div style="width:100%;font-size:8px;color:#64748B;padding:0 14mm;'
         'display:flex;justify-content:space-between;font-family:sans-serif;">'
-        '<span>FoldPDF Offline Manual</span>'
+        '<span></span>'
         '<span>第 <span class="pageNumber"></span> / <span class="totalPages"></span> 頁</span></div>'
     )
 
@@ -130,18 +126,36 @@ def _render_pdf(html_path: Path, pdf_path: Path) -> None:
         page = browser.new_page(viewport={"width": 1200, "height": 900})
         page.goto(html_path.resolve().as_uri(), wait_until="networkidle")
         page.emulate_media(media="print")
-        page.pdf(
-            path=str(pdf_path),
-            format="A4",
-            print_background=True,
-            display_header_footer=True,
-            header_template=header_tpl,
-            footer_template=footer_tpl,
-            margin={"top": "16mm", "bottom": "16mm", "left": "13mm", "right": "13mm"},
+        sections = page.evaluate(
+            """() => [...document.querySelectorAll(".chapter, .topic")].map((el) => {
+                const chapter = el.matches(".chapter");
+                const title = el.querySelector(chapter ? "h2" : "h3").textContent.trim();
+                return { id: el.id, title, level: chapter ? "chapter" : "topic",
+                    label: chapter ? `${el.querySelector(".chapter-tag").textContent}｜${title}` : title };
+            })"""
         )
+        # Printed twice: the first run tells on which page each section starts.
+        for _ in range(2):
+            page.pdf(
+                path=str(pdf_path),
+                format="A4",
+                print_background=True,
+                display_header_footer=True,
+                header_template=header_tpl,
+                footer_template=footer_tpl,
+                margin={"top": "16mm", "bottom": "16mm", "left": "13mm", "right": "13mm"},
+                outline=True,
+                tagged=True,
+            )
+            pages = _match_pages(sections, _read_headings(pdf_path))
+            page.evaluate(
+                """(pages) => document.querySelectorAll("[data-page]")
+                    .forEach((el) => { el.textContent = pages[el.dataset.page]; })""",
+                pages,
+            )
         browser.close()
 
-    _add_pdf_bookmarks_and_metadata(pdf_path)
+    _add_pdf_bookmarks_and_metadata(pdf_path, sections, pages)
 
 
 def build_manual(*, skip_pdf: bool = False) -> None:

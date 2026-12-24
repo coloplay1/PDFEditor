@@ -124,10 +124,9 @@ def test_manual_update_and_unsaved_document(monkeypatch, tmp_path, choice):
             expect(loc(".doc-tab.active")).to_contain_text("未命名")
             page.click("#btn-rotate-right")
             expect(loc("#status-save")).to_have_text("尚未儲存")
-            page.keyboard.press("F1")
-            expect(loc("#check-update")).to_be_visible()
+            page.click("#btn-help")
             fetch.assert_not_called()
-            page.click("#check-update")
+            page.click("#help-update")
             expect(loc("#update-title")).to_contain_text(NEXT_TAG)
             expect(loc("#update-notes div")).to_have_text("<b>Release</b>")
             page.click("#get-update")
@@ -149,6 +148,7 @@ def test_manual_update_and_unsaved_document(monkeypatch, tmp_path, choice):
                 page.click("#btn-close-tab-confirm")
                 expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(0)
             page.click("#btn-help")
+            page.click("#help-update")  # What was downloaded is still there
             if choice != "clean":
                 page.click("#get-update")
                 expect(loc("#exit-dialog")).to_be_visible()

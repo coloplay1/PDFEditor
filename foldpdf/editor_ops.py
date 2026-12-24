@@ -16,13 +16,16 @@ import base64
 import ctypes
 import gc
 import io
+import logging
 import math
 import re
 import statistics
 import threading
+import uuid
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional, Sequence
 
+import numpy as np
 import pikepdf
 import pypdf
 import pypdfium2 as pdfium
@@ -32,7 +35,8 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .fonts import draw_font_runs, font_runs, get_cjk_font_name, resolve_font_name, text_width
+from .fonts import draw_font_runs, font_runs, get_cjk_font_name, match_font, resolve_font_name, text_width
+from .line_edit import Fonts, Ink, PageText, Unsupported, change_line, lend, new_letters
 from .pdf_engine import (
     _PDFIUM_LOCK,
     PDFEngineError,
@@ -205,8 +209,11 @@ def _source_style(textpage, index):
     return style
 
 
-def _visual_lines(textpage, page, *, reader=False, edges=False) -> list[dict[str, Any]]:
-    """Join adjacent horizontal glyphs even when each has its own PDF text object."""
+def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> list[dict[str, Any]]:
+    """Join adjacent horizontal glyphs even when each has its own PDF text object.
+
+    With spots, every line also lists where its letters stand on the unrotated page.
+    """
     pw, ph = page.get_size()
     left, bottom, right, top = page.get_bbox()
     rotation = page.get_rotation()
@@ -282,6 +289,14 @@ def _visual_lines(textpage, page, *, reader=False, edges=False) -> list[dict[str
                 spots += [[round(a / pw, 5), round(b / pw, 5)]] * (2 if ord(ch) > 0xFFFF else 1)
         return spots
 
+    def _letter_spots(glyphs: list[_Glyph]) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        for g in glyphs:
+            for ch in g.text:
+                found.append(dict(text=ch, x=g.origin + left, y=top - g.baseline, right=g.right + left,
+                                  size=g.size, index=g.index))
+        return found
+
     def flush():
         if not run:
             return
@@ -294,6 +309,7 @@ def _visual_lines(textpage, page, *, reader=False, edges=False) -> list[dict[str
         baseline = statistics.median(g.baseline for g in run)
         index = run[0].index
         segs = _build_reader_segments(run, size) if reader else _letter_edges(run) if edges else None
+        letters = _letter_spots(run) if spots and not rotation else []
         run.clear()
         if not text or x1 <= x0 or y1 <= y0 or re.fullmatch(r"[.．·…⋯ ]{3,}", text):
             return
@@ -306,7 +322,7 @@ def _visual_lines(textpage, page, *, reader=False, edges=False) -> list[dict[str
                     and min(x1, c) - max(x0, a) > 0.65 * min(x1 - x0, c - a)):
                 del lines[i]
                 break
-        lines.append((x0, y0, x1, y1, size, baseline, text, index, segs))
+        lines.append((x0, y0, x1, y1, size, baseline, text, index, segs, letters))
 
     for i in range(count):
         code = pdfium.raw.FPDFText_GetUnicode(textpage, i)
@@ -353,10 +369,31 @@ def _visual_lines(textpage, page, *, reader=False, edges=False) -> list[dict[str
     return [
         dict(text=text, nx=x / pw, ny=y / ph, nw=(r - x) / pw, nh=(b - y) / ph,
              font_size=round(size, 3), baseline=(base - y) / ph,
-             **({"edges": segs} if edges else {}),
+             **({"edges": segs} if edges else {}), **({"spots": letters} if spots else {}),
              **({"segs": segs} if reader and segs else ({} if reader else _source_style(textpage, index))))
-        for x, y, r, b, size, base, text, index, segs in sorted(lines, key=lambda row: (row[1], row[0]))
+        for x, y, r, b, size, base, text, index, segs, letters in sorted(lines, key=lambda row: (row[1], row[0]))
     ]
+
+
+def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password: Optional[str] = None) -> None:
+    """Add the closest font there is to every line of a page. Takes the spots away again."""
+    spots = [line.pop("spots", None) for line in lines]
+    if any(at and line.get("font_name") == "" for line, at in zip(lines, spots)):
+        # PDFium keeps quiet about fonts whose letters are drawings, which browsers often write.
+        try:
+            with _open_pikepdf(pdf_path, password=password) as pdf:
+                content = PageText(pdf, pdf.pages[page_index])
+                for line, at in zip(lines, spots):
+                    if at and line.get("font_name") == "":
+                        found = content.near(at[0]["x"], at[0]["y"], 0.3)
+                        if found:
+                            line.update(found[-1].show.font.look())
+        except Exception:
+            logging.debug("The fonts of page %d could not be read", page_index + 1, exc_info=True)
+    for line in lines:
+        serif = line.pop("serif", False)
+        if "font_name" in line:
+            line["font_id"] = match_font(line["font_name"], serif=serif)[0]
 
 
 def recognize_line(pdf_path: str | Path, page_index: int, region: str) -> str:
@@ -493,7 +530,8 @@ def extract_page_text_blocks(
                 ph = max(1.0, float(ph))
                 textpage = page.get_textpage()
                 try:
-                    blocks = _visual_lines(textpage, page)
+                    blocks = _visual_lines(textpage, page, spots=True)
+                    _name_fonts(pdf_path, page_index, blocks, password)
                 finally:
                     textpage.close()
                 image = None
@@ -633,11 +671,16 @@ def search_pdf_text(
                             content = textpage.get_text_bounded().replace("\u200b", "").replace("\ufeff", "")
                             if compact_needle not in "".join(content.lower().split()):
                                 continue
-                            for i, block in enumerate(_visual_lines(textpage, page, edges=True)):
-                                if needle.lower() in block["text"].lower():
-                                    matches.append(dict(block, id=f"tb_{p_idx}_{i}", page_index=p_idx))
-                                    if limit is not None and len(matches) >= limit:
-                                        return matches
+                            found_lines = [
+                                dict(block, id=f"tb_{p_idx}_{i}", page_index=p_idx)
+                                for i, block in enumerate(_visual_lines(textpage, page, edges=True, spots=True))
+                                if needle.lower() in block["text"].lower()]
+                            if limit is not None:
+                                found_lines = found_lines[:limit - len(matches)]
+                            _name_fonts(pdf_path, src_idx, found_lines, password)
+                            matches += found_lines
+                            if limit is not None and len(matches) >= limit:
+                                return matches
                             continue
                         if reader_pages is not None:
                             x0, y0, x1, y1 = page.get_bbox()
@@ -1034,6 +1077,232 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
         c.restoreState()
 
 
+def _letters_of_font(fonts: Fonts, name: str, letters: set[str], keep: list) -> dict[str, Any]:
+    """Letters of an installed font, cut out and ready to go into the document."""
+    buffer = io.BytesIO()
+    c = rl_canvas.Canvas(buffer)
+    draw_font_runs(c, "".join(sorted(letters | {" "})), 0, 0, name, 12)
+    c.save()
+    buffer.seek(0)
+    source = pikepdf.open(buffer)
+    keep.append(source)  # Its fonts are read when the document is saved.
+    return lend(fonts, source.pages[0])
+
+
+def change_lines(input_path: str | Path, output_path: str | Path, edits: Sequence[dict[str, Any]], *,
+                 password: Optional[str] = None) -> set[int]:
+    """Change words of lines and keep every other letter in its own font.
+
+    Returns the edits that worked, by their position. The file is written only when there are any.
+    """
+    by_page: dict[int, list[int]] = {}
+    letters: set[str] = set()
+    for i, edit in enumerate(edits):
+        if edit.get("type") == "text_edit" and isinstance(edit.get("in_place"), str):
+            by_page.setdefault(int(edit.get("page_index", 0)), []).append(i)
+            letters |= new_letters(edit["in_place"], str(edit.get("text") or ""))
+    done: set[int] = set()
+    if not by_page:
+        return done
+    keep: list[pikepdf.Pdf] = []
+    with _open_pikepdf(input_path, password=password) as pdf:
+        fonts, installed = Fonts(pdf), {}
+        with _PDFIUM_LOCK:
+            doc = pdfium.PdfDocument(str(input_path), password=password or None)
+        try:
+            for number, wanted in by_page.items():
+                if not 0 <= number < len(pdf.pages):
+                    continue
+                try:
+                    lines, styles, width, left = _lines_to_change(doc, number, [edits[i] for i in wanted])
+                    content = PageText(pdf, pdf.pages[number], fonts)
+                except Exception:
+                    logging.debug("Page %d cannot be edited in place", number + 1, exc_info=True)
+                    continue
+
+                def borrow(look, spot):
+                    style = {**look, **{k: v for k, v in styles.get(spot, {}).items() if v}}
+                    font_id, real = match_font(style["font_name"], bold=style["bold"], serif=look["serif"])
+                    if font_id not in installed:
+                        installed[font_id] = _letters_of_font(fonts, resolve_font_name(font_id), letters, keep)
+                    ink = style.get("ink_color") or "#202124"
+                    return Ink(installed[font_id], style["bold"] and not real, style["italic"],
+                               tuple(int(ink[k:k + 2], 16) / 255 for k in (1, 3, 5)))
+
+                changed, sheet = False, None
+                for i in wanted:
+                    line = _same_line(lines, edits[i])
+                    if line is None:
+                        continue
+                    try:
+                        text = str(edits[i].get("text") or "")
+                        if sheet is None and len(text) != len(line["text"]):
+                            sheet = _gray_page(doc, number)
+                        limits = _line_limits(lines, line, width, left, sheet)
+                        change_line(content, line["spots"], text, borrow=borrow, limits=limits,
+                                    align=_line_align(lines, line, (limits[2] - left) / width, (limits[1] - left) / width))
+                    except Unsupported as reason:
+                        logging.debug("A line on page %d is written again: %s", number + 1, reason)
+                        continue
+                    done.add(i)
+                    changed = True
+                if changed:
+                    content.write()
+        finally:
+            with _PDFIUM_LOCK:
+                doc.close()
+        if done:
+            pdf.save(str(output_path))
+    for source in keep:
+        source.close()
+    return done
+
+
+def show_changed_lines(input_path: str | Path, folder: Path, edits: Sequence[dict[str, Any]],
+                       scale: float) -> list[Optional[dict[str, Any]]]:
+    """Pictures of changed lines, as they will be in the saved file. None where a line has to be written again."""
+    changed = Path(folder) / f"lines_{uuid.uuid4().hex[:10]}.pdf"
+    shown: list[Optional[dict[str, Any]]] = [None] * len(edits)
+    try:
+        done = change_lines(input_path, changed, edits)
+        for number in sorted({int(edits[i].get("page_index", 0)) for i in done}):
+            with _PDFIUM_LOCK:
+                doc = pdfium.PdfDocument(str(changed))
+                try:
+                    page = doc[number]
+                    textpage = page.get_textpage()
+                    try:
+                        width, height = page.get_size()
+                        lines = _visual_lines(textpage, page, edges=True)
+                    finally:
+                        textpage.close()
+                        page.close()
+                finally:
+                    doc.close()
+            with Image.open(io.BytesIO(render_page_png(changed, number, scale=scale))) as opened:
+                picture = opened.convert("RGB")
+            for i in done:
+                edit = edits[i]
+                if int(edit.get("page_index", 0)) != number:
+                    continue
+                x, y, w, h = (float(edit[key]) for key in ("nx", "ny", "nw", "nh"))
+                text = str(edit.get("text") or "").strip()
+                # The old line, and the new one if it got longer
+                parts = [o for o in lines if abs(o["ny"] + o["baseline"] - y - float(edit["baseline"])) < 0.2 * h
+                         and o["nx"] >= x - 0.002 and o["text"] in text]
+                right = max([x + w] + [o["nx"] + o["nw"] for o in parts])
+                pad = 0.12 * h
+                box = (math.floor(max(0, x - pad * height / width) * picture.width),
+                       math.floor(max(0, y - pad) * picture.height),
+                       math.ceil(min(1, right + pad * height / width) * picture.width),
+                       math.ceil(min(1, y + h + pad) * picture.height))
+                data = io.BytesIO()
+                picture.crop(box).save(data, "PNG")
+                whole = next((o for o in parts if o["text"] == text), None)
+                shown[i] = dict(image="data:image/png;base64," + base64.b64encode(data.getvalue()).decode(),
+                                nx=box[0] / picture.width, ny=box[1] / picture.height,
+                                nw=(box[2] - box[0]) / picture.width, nh=(box[3] - box[1]) / picture.height,
+                                edges=whole["edges"] if whole else None)
+    finally:
+        changed.unlink(missing_ok=True)
+    return shown
+
+
+def _lines_to_change(doc, number: int, edits: list[dict[str, Any]]):
+    with _PDFIUM_LOCK:
+        page = doc[number]
+        try:
+            textpage = page.get_textpage()
+            try:
+                lines = _visual_lines(textpage, page, spots=True)
+                styles = {spot["index"]: _source_style(textpage, spot["index"])
+                          for line in (_same_line(lines, edit) for edit in edits) if line for spot in line["spots"]}
+                return lines, styles, page.get_size()[0], page.get_bbox()[0]
+            finally:
+                textpage.close()
+        finally:
+            page.close()
+
+
+def _gray_page(doc, number: int) -> np.ndarray:
+    with _PDFIUM_LOCK:
+        page = doc[number]
+        try:
+            bitmap = page.render(scale=min(2, 4000 / max(page.get_size())), grayscale=True)
+            try:
+                return np.array(bitmap.to_pil().convert("L"), dtype=np.int16)
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+
+
+def _same_line(lines: list[dict[str, Any]], edit: dict[str, Any]) -> Optional[dict[str, Any]]:
+    for line in lines:
+        if line["text"] == edit["in_place"] and line["spots"] and all(
+                abs(line[key] - float(edit.get(key, -1))) < 0.002 for key in ("nx", "ny", "nw", "nh")):
+            return line
+    return None
+
+
+def _line_align(lines: list[dict[str, Any]], line: dict[str, Any], before: float, free: float) -> float:
+    """Which part of a line stays in place when its length changes. Told by the lines around it."""
+    def same(value, key):
+        return any(abs(key(o) - value) < 0.001 for o in lines if o is not line)
+
+    start, end = line["nx"], line["nx"] + line["nw"]
+    at_start, at_end = same(start, lambda o: o["nx"]), same(end, lambda o: o["nx"] + o["nw"])
+    if at_start != at_end:
+        return float(at_end)
+    middle = (start + end) / 2
+    if not at_start and line["nw"] < 0.75 and (abs(middle - 0.5) < 0.002 or same(middle, lambda o: o["nx"] + o["nw"] / 2)):
+        return 0.5
+    # At the right end of its table cell, like most numbers
+    return 1.0 if free - end < 0.5 * (start - before) and free - end < 1.5 * line["nh"] else 0.0
+
+
+def _line_limits(lines: list[dict[str, Any]], line: dict[str, Any], width: float, left: float,
+                 sheet=None) -> tuple[float, float, float]:
+    """The right edge of its column, and both ends of the free space around it."""
+    start, end = line["nx"], line["nx"] + line["nw"]
+    gap, margin = 0.4 * line["font_size"] / width, 18 / width
+    row = [o for o in lines if o is not line
+           and min(o["ny"] + o["nh"], line["ny"] + line["nh"]) - max(o["ny"], line["ny"]) > 0.3 * min(o["nh"], line["nh"])]
+    free = min([1 - margin] + [o["nx"] - gap for o in row if o["nx"] >= end - 0.002])
+    before = max([margin] + [o["nx"] + o["nw"] + gap for o in row if o["nx"] + o["nw"] <= start + 0.002])
+    if sheet is not None:
+        # The border of a table or card
+        free = _until_border(sheet, line, end, free, 2 / width)
+        before = _until_border(sheet, line, start, before, 2 / width)
+    column = max(o["nx"] + o["nw"] for o in lines if o["nx"] < end and o["nx"] + o["nw"] > start)
+    free, before = max(free, end), min(before, start)
+    return left + max(end, min(column, free)) * width, left + free * width, left + before * width
+
+
+def _until_border(sheet, line: dict[str, Any], at: float, to: float, space: float) -> float:
+    """How far one can go from the end of a line before an upright line or another background starts."""
+    height, width = sheet.shape
+    pad = 0.05 * line["nh"]
+    band = sheet[max(0, round((line["ny"] - pad) * height)):round((line["ny"] + line["nh"] + pad) * height)]
+    a, b = sorted((round(at * width), round(to * width)))
+    if to > at:
+        a += 2
+        band = band[:, a:b]
+    else:
+        b -= 2
+        band = band[:, a:b][:, ::-1]
+    if band.shape[1] < 3 or not band.shape[0]:
+        return to
+    tone = np.median(band, axis=0)
+    plain = (np.abs(band - tone) < 14).mean(axis=0) > 0.8
+    jump = np.abs(np.diff(tone)) > 14
+    found = np.flatnonzero(jump & plain[1:] & plain[:-1])
+    if not len(found):
+        return to
+    step = (int(found[0]) + 1) / width
+    return a / width + step - space if to > at else b / width - step + space
+
+
 def apply_annotations(
     input_path: str | Path,
     output_path: str | Path,
@@ -1045,15 +1314,21 @@ def apply_annotations(
     if not annotations:
         raise PDFEngineError("目前沒有待套用的批註或文字修改項目。")
 
+    # Words that changed inside a line go into the page itself. The rest is drawn on top.
+    changed_path = Path(output_path).with_suffix(f".{uuid.uuid4().hex[:8]}.lines.pdf")
+    changed_path.parent.mkdir(parents=True, exist_ok=True)
+    done = change_lines(input_path, changed_path, annotations, password=password)
+
     by_page: dict[int, list[dict[str, Any]]] = {}
-    for ann in annotations:
-        p_idx = int(ann.get("page_index", 0))
-        by_page.setdefault(p_idx, []).append(ann)
+    modified = {int(ann.get("page_index", 0)) for ann in annotations}
+    for i, ann in enumerate(annotations):
+        if i not in done:
+            by_page.setdefault(int(ann.get("page_index", 0)), []).append(ann)
 
     font_name = get_cjk_font_name()
 
     def builder(idx: int, total: int, w: float, h: float) -> Optional[bytes]:
-        items = by_page.get(idx)
+        items = by_page.get(idx, [])
         if not items:
             return None
         buf = io.BytesIO()
@@ -1064,15 +1339,22 @@ def apply_annotations(
         c.save()
         return buf.getvalue()
 
-    res = _merge_overlay_onto_pdf(input_path, output_path, builder, password=password)
+    try:
+        res = (_merge_overlay_onto_pdf(changed_path, output_path, builder) if done else
+               _merge_overlay_onto_pdf(input_path, output_path, builder, password=password))
+    finally:
+        changed_path.unlink(missing_ok=True)
     res["annotation_count"] = len(annotations)
-    res["pages_modified"] = len(by_page)
+    res["pages_modified"] = len(modified)
     return res
 
 
 # ---------------------------------------------------------------------------
 # 3. True Permanent Redaction (Destroys Underlying Text & Pixels!)
 # ---------------------------------------------------------------------------
+
+
+MAX_REDACT_PIXELS = 80_000_000  # More than A0 at 220 DPI
 
 
 def apply_redactions(
@@ -1126,13 +1408,15 @@ def apply_redactions(
                     finally:
                         fdoc.close()
 
-                # Render affected page to crisp RGB bitmap and paint solid opaque masks directly on pixels
-                png_bytes = render_page_png(input_path, p_idx, scale=scale, password=password)
+                # Render affected page to crisp RGB bitmap and paint solid opaque masks directly on pixels.
+                # A drawing of several meters is rendered less finely, so that it fits in memory.
+                fit = min(scale, math.sqrt(MAX_REDACT_PIXELS / max(1.0, vis_w * vis_h)))
+                png_bytes = render_page_png(input_path, p_idx, scale=fit, password=password)
                 with Image.open(io.BytesIO(png_bytes)) as im:
                     rgb = im.convert("RGB")
                     iw, ih = rgb.size
                     draw = ImageDraw.Draw(rgb)
-                    bleed_px = max(2, int(round(scale * 1.2)))
+                    bleed_px = max(2, int(round(fit * 1.2)))
                     for rect in page_rects:
                         nx = max(0.0, min(1.0, float(rect.get("nx", 0.0))))
                         ny = max(0.0, min(1.0, float(rect.get("ny", 0.0))))
@@ -1364,7 +1648,7 @@ def fill_form_fields(
     """Fill PDF AcroForm fields (with crisp Noto Sans TC visual support & optional flattening)."""
     fields = inspect_form_fields(input_path, password=password)
     if not fields:
-        raise PDFEngineError("此 PDF 不包含互動式表單欄位；您可直接用「批註與簽核 → 文字方塊／手寫簽名」填寫靜態表單。")
+        raise PDFEngineError("此 PDF 不包含互動式表單欄位；請改用左側的「文字框」與「簽名」填寫。")
 
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
