@@ -570,6 +570,8 @@ def test_batch_takes_restricted_and_damaged_files(tmp_path: Path, operation, opt
         result = process_batch_pipeline_file(
             tmp_path / f"{name}.pdf", tmp_path / "out", steps=[(operation, options)], suffix="_x",
             display_stem=name, scratch_dir=tmp_path / "scratch")
-        assert Path(result["output_path"]).stat().st_size > 0
+        made = Path(result["output_path"])  # Pictures come in a folder
+        assert all(file.stat().st_size > 0 for file in ([made] if made.is_file() else [*made.iterdir()] or [made]))
+        assert made.is_file() or len(list(made.iterdir())) == 2
         assert (tmp_path / f"{name}.pdf").read_bytes() == before
     assert not list((tmp_path / "scratch").iterdir())
