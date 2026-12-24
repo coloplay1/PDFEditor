@@ -389,7 +389,7 @@
               </button>
               <button class="quick-card" data-open-drawer="split">
                 <span class="quick-card-head"><span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg></span><strong>拆分與抽取</strong></span>
-                <span class="quick-card-desc">抽取指定頁碼預覽，或依固定頁數批次拆成 ZIP</span>
+                <span class="quick-card-desc">抽取指定頁碼，或依固定頁數拆成多份 PDF</span>
               </button>
               <button class="quick-card" data-open-drawer="crop-resize">
                 <span class="quick-card-head"><span class="rail-ico ri-teal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg></span><strong>裁切與頁面尺寸</strong></span>
@@ -928,20 +928,78 @@
             <!-- Drawer: Split & Extract -->
             <div class="drawer-section" id="drawer-split">
               <div class="sub-card">
-                <h4>抽取指定頁碼（開新分頁編輯）</h4>
                 <div class="form-field">
-                  <label for="split-ranges">頁碼範圍（例如 1-3, 5）</label>
-                  <input type="text" id="split-ranges" placeholder="例如：1-3, 5" />
+                  <div class="segment-label" id="split-task-label">要做什麼</div>
+                  <div class="segmented" id="split-task" role="radiogroup" aria-labelledby="split-task-label">
+                    <label><input type="radio" name="split-task" value="split" checked /><span>拆成多份</span></label>
+                    <label><input type="radio" name="split-task" value="extract" /><span>抽取成一份</span></label>
+                  </div>
                 </div>
-                <button class="btn btn-primary btn-block" id="btn-run-extract">抽取至新分頁繼續編輯</button>
-              </div>
-              <div class="sub-card">
-                <h4>依固定頁數批次拆成多檔（ZIP）</h4>
-                <div class="form-field">
+                <div class="form-field" data-split-for="split">
+                  <div class="segment-label" id="split-mode-label">怎麼拆</div>
+                  <div class="segmented" id="split-mode" role="radiogroup" aria-labelledby="split-mode-label">
+                    <label><input type="radio" name="split-mode" value="every" checked data-hint="每固定幾頁存成一份。" /><span>依頁數</span></label>
+                    <label><input type="radio" name="split-mode" value="bookmarks" data-hint="書籤標出每一份從哪一頁開始，拆到下一個書籤的前一頁。" /><span>依書籤</span></label>
+                    <label><input type="radio" name="split-mode" value="ranges" data-hint="自己寫出每一份要哪幾頁。" /><span>依範圍</span></label>
+                  </div>
+                  <div class="segment-hint" id="split-mode-hint">每固定幾頁存成一份。</div>
+                </div>
+                <div class="form-field" data-split-for="every">
                   <label for="split-every-n">每份頁數</label>
                   <input type="number" id="split-every-n" min="1" value="1" />
                 </div>
-                <button class="btn btn-secondary btn-block" id="btn-run-split-n">產生拆分 ZIP</button>
+                <div class="form-field" data-split-for="every extract">
+                  <div class="label-with-action"><label for="split-ranges">頁碼範圍</label><button type="button" class="btn btn-secondary btn-xs" id="btn-split-all">全選</button></div>
+                  <input type="text" id="split-ranges" placeholder="例如：1-3, 5" aria-describedby="split-pages-hint" />
+                  <div class="segment-hint" id="split-pages-hint" role="status"></div>
+                </div>
+                <div data-split-for="bookmarks">
+                  <div class="split-marks">
+                    <span id="split-marks-info"></span>
+                    <button type="button" class="btn btn-secondary btn-xs" id="btn-split-marks">查看或新增書籤</button>
+                  </div>
+                  <div class="form-field" id="split-level-field">
+                    <div class="segment-label" id="split-level-label">書籤層級</div>
+                    <div class="segmented" id="split-level" role="radiogroup" aria-labelledby="split-level-label">
+                      <label><input type="radio" name="split-level" value="top" checked /><span>只看最上層</span></label>
+                      <label><input type="radio" name="split-level" value="all" /><span>所有層級</span></label>
+                    </div>
+                  </div>
+                </div>
+                <div class="form-field" data-split-for="ranges">
+                  <label for="split-own-ranges">每一份的頁碼</label>
+                  <input type="text" id="split-own-ranges" placeholder="例如：1-3, 4-8, 9-12" />
+                  <div class="segment-hint">逗號分成不同份。要合在同一份時用「+」，例如 1-3+7。</div>
+                </div>
+                <div class="btn-stack" data-split-for="extract">
+                  <button class="btn btn-primary btn-block" id="btn-run-extract">抽取至新分頁繼續編輯</button>
+                  <button class="btn btn-secondary btn-block other-way" id="btn-save-extract">直接另存成 PDF</button>
+                </div>
+              </div>
+              <div class="sub-card" data-split-for="split">
+                <h4>拆分結果</h4>
+                <div class="form-field">
+                  <div class="segment-label" id="split-naming-label">檔名</div>
+                  <div class="segmented" id="split-naming" role="radiogroup" aria-labelledby="split-naming-label">
+                    <label><input type="radio" name="split-naming" value="title" /><span>書籤名</span></label>
+                    <label><input type="radio" name="split-naming" value="pages" checked /><span>頁碼</span></label>
+                    <label><input type="radio" name="split-naming" value="number" /><span>編號</span></label>
+                  </div>
+                </div>
+                <div class="scan-note" id="split-plan" role="status"></div>
+                <ol class="split-plan-files hidden" id="split-plan-files" tabindex="0" aria-label="拆分後的檔案"></ol>
+              </div>
+              <div class="sub-card" data-split-for="split">
+                <h4>存檔</h4>
+                <div id="split-folder-options">
+                  <label class="check-row"><input type="checkbox" id="split-new-folder" checked /> 新建資料夾存放個別 PDF</label>
+                  <div class="form-field" id="split-folder-field">
+                    <label for="split-folder-name">資料夾名稱（選填）</label>
+                    <input type="text" id="split-folder-name" maxlength="120" placeholder="留空則使用「檔名_拆分結果」" />
+                  </div>
+                </div>
+                <button class="btn btn-primary btn-block" id="btn-run-split-files" title="選擇存放位置後，每一份各存成一個 PDF">直接存成個別 PDF</button>
+                <button class="btn btn-secondary btn-block other-way" id="btn-run-split-n">打包成 ZIP</button>
               </div>
               <div class="result-box hidden" id="split-result-box"></div>
             </div>
@@ -2797,6 +2855,7 @@
   <script src="/file_menu.js"></script>
   <script src="/reader.js"></script>
   <script src="/scan_fix.js"></script>
+  <script src="/split_tool.js"></script>
   <script src="/batch_preview.js"></script>
   <script src="/batch_center.js"></script>
   <script src="/app.js"></script>

@@ -78,7 +78,7 @@ def main() -> int:
 
     # Verify brand SVG, favicon, animations & Phase 2/3 editor script
     for asset in ("/brand/Logo.svg", "/favicon.ico", "/brand-tokens.css", "/animations.js", "/editor_tools.js",
-                  "/workspace.js", "/file_menu.js", "/scan_fix.js", "/batch_preview.js", "/batch_center.js", "/app.js"):
+                  "/workspace.js", "/file_menu.js", "/scan_fix.js", "/split_tool.js", "/batch_preview.js", "/batch_center.js", "/app.js"):
         with urllib.request.urlopen(f"{base}{asset}", timeout=5) as resp:
             if resp.status != 200 or len(resp.read()) == 0:
                 print(f"ERROR: failed to serve {asset}", file=sys.stderr)

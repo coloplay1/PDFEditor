@@ -390,7 +390,7 @@ def test_temporary_tool_inputs_and_streamed_results(monkeypatch):
 
         monkeypatch.setattr(Path, "read_bytes", guard_read)
         assert _req(base + "/api/doc/inline.pdf", app.token)[1].startswith(b"%PDF")
-        for tool, body in [("split_every_n", {"every_n": 1}), ("to_images", {"dpi": 72})]:
+        for tool, body in [("split", {"every_n": 1}), ("to_images", {"dpi": 72})]:
             result = json.loads(_req(base + "/api/tools/" + tool, app.token, body)[1])
             data = _req(base + result["download_url"])[1]
             with ZipFile(io.BytesIO(data)) as archive:
@@ -1231,3 +1231,64 @@ def test_windows_clipboard_picture(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(ImageGrab, "grabclipboard", busy)
     with pytest.raises(module.PDFEngineError, match="剪貼簿"):
         module.clipboard_picture()
+
+
+def test_split_into_separate_files_without_a_zip(tmp_path: Path):
+    import io
+
+    import pikepdf
+
+    source, out = tmp_path / "report.pdf", tmp_path / "out"
+    out.mkdir()
+    source.write_bytes(_make_pdf_bytes(5))
+    state = FoldPDFAppState()
+    state.open_in_new_tab(source)
+    server = FoldPDFServer(port=0, app_state=state)
+    base = server.start().rstrip("/")
+    split = lambda **body: json.loads(_req(base + "/api/tools/split", state.token, {"every_n": 2, "separate": True, **body})[1])
+    names = ["report_第1-2頁.pdf", "report_第3-4頁.pdf", "report_第5頁.pdf"]
+    pages = lambda data: len(pikepdf.open(io.BytesIO(data)).pages)
+    try:
+        # A browser gets each file as a download of its own.
+        result = split()
+        assert result["summary"]["files"] == names and [d["filename"] for d in result["downloads"]] == names
+        assert [pages(_req(base + d["download_url"])[1]) for d in result["downloads"]] == [2, 2, 1]
+        state.DOWNLOAD_LIMIT = 4
+        with pytest.raises(urllib.error.HTTPError) as error:
+            split()
+        assert "ZIP" in json.loads(error.value.read())["error"]
+
+        # The program asks for a place and makes a folder there. Nothing that exists is replaced.
+        exports = set(state.export_dir.iterdir())
+        state.native_dialogs["open_folder"] = lambda: ""
+        assert split() == {"cancelled": True}
+        assert not list(out.iterdir())
+        state.native_dialogs["open_folder"] = lambda: str(out)
+        for folder in ("report_拆分結果", "report_拆分結果 (2)"):
+            result = split()
+            assert Path(result["saved_path"]) == out / folder and "downloads" not in result
+            assert sorted(p.name for p in (out / folder).iterdir()) == names
+            assert [pages((out / folder / name).read_bytes()) for name in names] == [2, 2, 1]
+        # The folder can have a name of its own, or none is made. Only the pages asked for are split.
+        result = split(folder_name=' a/b: "x". ')
+        assert Path(result["saved_path"]) == out / "a_b_ _x_"
+        plain = tmp_path / "plain"
+        plain.mkdir()
+        (plain / names[0]).write_text("mine")
+        state.native_dialogs["open_folder"] = lambda: str(plain)
+        assert Path(split(new_folder=False)["saved_path"]) == plain
+        assert (plain / names[0]).read_text() == "mine"
+        assert sorted(p.name for p in plain.iterdir()) == sorted([*names, "report_第1-2頁 (2).pdf"])
+        result = split(ranges="1, 3-5", folder_name="some")
+        assert result["summary"]["files"] == ["report_第1+3頁.pdf", "report_第4-5頁.pdf"]
+        with pytest.raises(urllib.error.HTTPError):
+            split(ranges="9")
+        state.native_dialogs["open_folder"] = lambda: pytest.fail("asked for a place first")
+        with pytest.raises(urllib.error.HTTPError):
+            split(every_n=0)
+        state.native_dialogs["open_folder"] = lambda: str(tmp_path / "gone")
+        with pytest.raises(urllib.error.HTTPError):
+            split()
+        assert set(state.export_dir.iterdir()) == exports and not state.session.dirty
+    finally:
+        server.stop()

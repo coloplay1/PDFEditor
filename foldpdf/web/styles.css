@@ -3913,9 +3913,19 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border);
 }
+.home-recent-head,
+.home-recent-cols {
+  flex: none;
+}
+/* The names scroll and the headings stay. Both keep room for the scroll bar, so the columns line up. */
+.home-recent-cols,
 .home-recent-rows {
-  display: flex;
-  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.home-recent-rows {
+  flex: 0 1 auto;
+  min-height: 0;
 }
 .home-recent-row {
   display: grid;
@@ -4298,6 +4308,13 @@ body:has(#stage-batch.active) .right-pane.drawer-open:not(.collapsed) { max-widt
   background: repeating-linear-gradient(transparent 0 39px, rgba(0, 150, 200, .45) 39px 40px);
 }
 .other-way { margin-top: 8px; }
+.split-marks { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; margin-bottom: 10px; font-size: 12px; line-height: 1.5; }
+.split-plan-files { max-height: 168px; overflow-y: auto; margin: 0 0 10px; padding: 4px 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-subtle); font-size: 12px; }
+.split-plan-files li { display: flex; justify-content: space-between; gap: 10px; padding: 3px 9px; overflow-wrap: anywhere; }
+.split-plan-files li span { flex-shrink: 0; color: var(--muted); }
+#split-result-box { overflow-wrap: anywhere; }
+.label-with-action { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+.label-with-action label { margin: 0; }
 /* Lines end after a phrase, not inside a word. */
 .scan-note { word-break: keep-all; overflow-wrap: anywhere; margin: 4px 0 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .scan-note strong { color: var(--text); }

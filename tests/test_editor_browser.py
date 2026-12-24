@@ -8321,3 +8321,124 @@ def test_eraser_takes_what_its_circle_touches(tmp_path):
             browser.close()
     finally:
         server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_split_and_extract_save_without_a_zip(tmp_path):
+    import pikepdf
+    from playwright.sync_api import expect, sync_playwright
+
+    canvas = Canvas(str(tmp_path / "report.pdf"), pagesize=(500, 700))
+    for number in range(3):
+        canvas.drawString(60, 600, f"Page {number + 1}")
+        canvas.showPage()
+    canvas.save()
+    server = FoldPDFServer()
+    server.app_state.open_in_new_tab(tmp_path / "report.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_context(viewport={"width": 1300, "height": 900}, accept_downloads=True).new_page()
+            errors, saved = [], []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("download", saved.append)
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click("#tab-tools")
+            page.click('#tools-hub-grid [data-open-drawer="split"]')
+
+            # Without the dialogs of Windows: one download for each file.
+            loc("#split-task").get_by_text("抽取成一份").click()
+            expect(loc("#btn-save-extract")).to_be_disabled()
+            loc("#split-ranges").fill("1, 3")
+            with page.expect_download() as extracted:
+                page.click("#btn-save-extract")
+            assert extracted.value.suggested_filename == "report_抽取頁面.pdf"
+            assert len(pikepdf.open(extracted.value.path()).pages) == 2
+            expect(loc("#doc-tabs-strip .doc-tab")).to_have_count(1)
+            loc("#split-task").get_by_text("拆成多份").click()
+            loc("#btn-split-all").click()
+            expect(loc("#split-ranges")).to_have_value("1-3")
+            expect(loc("#split-folder-options")).to_be_hidden()
+            saved.clear()
+            page.click("#btn-run-split-files")
+            expect(loc("#split-result-box")).to_have_text("已拆分為 3 份 PDF，已開始下載。")
+            page.wait_for_timeout(1500)
+            assert [d.suggested_filename for d in saved] == [f"report_第{n}頁.pdf" for n in (1, 2, 3)]
+
+            # In the program: into a folder, which can be opened from here.
+            (tmp_path / "out").mkdir()
+            server.app_state.native_dialogs["open_folder"] = lambda: str(tmp_path / "out")
+            page.reload()
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click("#tab-tools")
+            page.click('#tools-hub-grid [data-open-drawer="split"]')
+            loc("#split-every-n").fill("2")
+            page.click("#btn-run-split-files")
+            expect(loc("#split-result-box")).to_contain_text("已拆分為 2 份 PDF，存到：")
+            assert len(list((tmp_path / "out" / "report_拆分結果").iterdir())) == 2
+            with page.expect_response("**/api/batch/open_output_dir") as opened:
+                page.click("#btn-open-split-folder")
+            assert opened.value.ok
+            loc("#split-ranges").fill("2-3")
+            loc("#split-folder-name").fill("給客戶")
+            page.click("#btn-run-split-files")
+            expect(loc("#split-result-box")).to_contain_text("給客戶")
+            assert [p.name for p in (tmp_path / "out" / "給客戶").iterdir()] == ["report_第2-3頁.pdf"]
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "split.png")
+            loc("#split-new-folder").uncheck()
+            expect(loc("#split-folder-field")).to_be_hidden()
+            page.click("#btn-run-split-files")
+            expect(loc("#split-result-box")).not_to_contain_text("給客戶")
+            assert (tmp_path / "out" / "report_第2-3頁.pdf").is_file()
+            page.click("#btn-run-split-n")
+            expect(loc("#btn-save-split-zip")).to_be_visible()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_a_long_recent_list_scrolls(tmp_path):
+    """The end of the list was cut off, without a scroll bar."""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    workspace = server.app_state.workspace
+    for number in range(20):
+        path = tmp_path / f"file{number:02d}.pdf"
+        path.write_bytes(b"%PDF-1.4")
+        workspace.remember(str(path))
+        workspace.update_recent("pin", workspace.recent[0]["id"]) if number < 10 else None
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1100, "height": 600})
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            rows = loc("#recent-list .home-recent-row")
+            assert rows.count() >= 12
+            heading, box = loc("#home-recent-cols"), loc("#recent-section").bounding_box()
+            top = heading.bounding_box()
+            assert rows.last.bounding_box()["y"] > box["y"] + box["height"]
+            page.mouse.move(500, 400)
+            page.mouse.wheel(0, 5000)
+            page.wait_for_timeout(400)
+            last = rows.last.bounding_box()
+            assert last["y"] + last["height"] <= box["y"] + box["height"] + 1
+            assert heading.bounding_box() == top
+            ends = "(el) => el.lastElementChild.getBoundingClientRect().right"
+            assert abs(heading.evaluate(ends) - rows.last.evaluate(ends)) < 1
+            if os.environ.get("FOLDPDF_SHOT"):
+                page.screenshot(path=os.environ["FOLDPDF_SHOT"] + "home.png")
+
+            # A short list takes no more room than it needs.
+            loc("#home-recent-search").fill("file19")
+            expect(loc("#recent-list .home-recent-row:visible")).to_have_count(1)
+            browser.close()
+    finally:
+        server.stop()

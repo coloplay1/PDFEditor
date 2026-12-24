@@ -25,7 +25,6 @@ from foldpdf.pdf_engine import (
     pdf_to_images,
     protect_pdf,
     render_page_png,
-    split_pdf_every_n,
     split_pdf_extract,
     unprotect_pdf,
 )
@@ -105,6 +104,8 @@ def test_merge_mixed_pdf_and_images_with_bookmarks(tmp_path: Path):
 
 
 def test_split_extract_and_every_n(tmp_path: Path):
+    from foldpdf.split_ops import plan_split, write_split
+
     src = _make_sample_pdf(tmp_path / "five.pdf", num_pages=5)
     extracted = tmp_path / "extracted.pdf"
     res = split_pdf_extract(src, [0, 2, 4], extracted)
@@ -112,8 +113,8 @@ def test_split_extract_and_every_n(tmp_path: Path):
     assert inspect_pdf(extracted)["page_count"] == 3
 
     zip_out = tmp_path / "chunks.zip"
-    split_res = split_pdf_every_n(src, 2, tmp_path / "parts", base_name="five", zip_output=zip_out)
-    assert split_res["count"] == 3  # 2, 2, 1
+    parts = write_split(src, plan_split(5, "five", {"every_n": 2}), tmp_path / "parts", zip_output=zip_out)
+    assert len(parts) == 3  # 2, 2, 1
     assert zip_out.is_file()
     with zipfile.ZipFile(zip_out) as zf:
         assert len(zf.namelist()) == 3
