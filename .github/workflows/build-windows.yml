@@ -24,11 +24,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-win.txt -r requirements-dev.txt
 
-      - name: Download open-source Traditional Chinese fonts (4 SIL OFL)
-        run: python scripts/download_fonts.py --strict
-
       - name: Pull tabs out into real windows
         run: python scripts/smoke_windows.py
+
+      - name: Download open-source Traditional Chinese fonts (4 SIL OFL)
+        run: python scripts/download_fonts.py --strict
 
       - name: Run Windows test suite
         run: pytest -v
