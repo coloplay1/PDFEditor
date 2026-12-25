@@ -8,7 +8,7 @@
   let themeMode = window.__FOLDPDF_BOOTSTRAP__?.themeMode || "system";
   let motion = window.__FOLDPDF_BOOTSTRAP__?.preferences?.motion;
   let skipSplash = Boolean(window.__FOLDPDF_BOOTSTRAP__?.preferences?.skipSplash);
-  // A tab that was pulled out should be there at once.
+  // A tab that was pulled out should be there as soon as it is loaded, without showing the home page first.
   const pulledOut = Boolean(window.__FOLDPDF_BOOTSTRAP__?.handoff);
 
   const FEEDBACK_SVGS = {
@@ -112,7 +112,7 @@
       setTimeout(() => overlay.classList.add("hidden"), isReducedMotion() ? 20 : 200);
     };
 
-    if (skipSplash || pulledOut) {
+    if (skipSplash) {
       finish(true);
       return;
     }
@@ -123,8 +123,8 @@
     Promise.resolve(readyPromise)
       .catch(() => {})
       .finally(() => {
-        if (isReducedMotion() || skipSplash) {
-          finish(skipSplash);
+        if (isReducedMotion() || skipSplash || pulledOut) {
+          finish(skipSplash || pulledOut);
           return;
         }
         // Keep total splash within 800-1200ms without adding unnecessary delay if init took longer

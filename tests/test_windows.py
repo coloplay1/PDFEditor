@@ -258,6 +258,12 @@ def tab_of(page, name):
     return page.locator("#doc-tabs-strip .doc-tab", has_text=f"{name}.pdf")
 
 
+def shows(page, *names):
+    from playwright.sync_api import expect
+
+    expect(page.locator("#doc-tabs-strip .doc-tab-title")).to_have_text([f"{name}.pdf" for name in names])
+
+
 def titles(page):
     return [t.strip() for t in page.locator("#doc-tabs-strip .doc-tab-title").all_inner_texts()]
 
@@ -317,7 +323,7 @@ def test_a_tab_pulled_down_a_little_is_a_window_with_its_edits(app, tmp_path):
         expect(page.locator(".tab-ghost")).to_have_count(0)
         assert page.evaluate("FoldPDFEditor.pending().edits") == 0
 
-        assert titles(new) == ["c.pdf"]
+        shows(new, "c")
         expect(new.locator(".doc-tab .dirty-dot")).to_be_visible()
         assert new.evaluate("FoldPDFEditor.pending().edits") == 1
         new.keyboard.press("Control+y")
@@ -436,7 +442,7 @@ def test_the_last_document_can_leave_an_empty_split_behind(app, tmp_path):
         pull(page, tab_of(page, "a"))
         new = pages.new()
         page.mouse.up()
-        assert titles(new) == ["a.pdf"]
+        shows(new, "a")
         expect(page.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(["＋ 選擇左側…", "＋ 選擇右側…"])
         assert not pages.errors, pages.errors
         pages.browser.close()
@@ -469,7 +475,7 @@ def test_a_tab_goes_into_the_split_on_the_screen_or_out_of_the_window(app, tmp_p
         page.mouse.move(1500, 500, steps=5)
         new = pages.new()
         page.mouse.up()
-        assert titles(new) == ["d.pdf"]
+        shows(new, "d")
         expect(shown).to_have_text(["a.pdf", "c.pdf"])
         expect(page.locator("body")).not_to_have_class("is-split-dragging")
         assert not pages.errors, pages.errors
