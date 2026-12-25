@@ -50,7 +50,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.4) 已由 [PR #46](https://github.com/coloplay1/PDFEditor/pull/46) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51483499347)與回下載驗證。
 - [v1.1.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.5) 已由 [PR #47](https://github.com/coloplay1/PDFEditor/pull/47) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51500548497)與回下載驗證。依檔案大小拆分僅為建議，尚未核定。
 - [v1.1.6](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.6) 已由 [PR #48](https://github.com/coloplay1/PDFEditor/pull/48) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)與回下載驗證。
-- 本輪準備 **[v1.1.7](releases/RELEASE-1.1.7.md)**：使用者要求像 Chrome 一樣把分頁拉到視窗外成為新視窗，並補充分頁右鍵可加入分割畫面、分割頁也能往外拉。行為表已先列給使用者同意。第一版不含「拖回另一個視窗」，列為第二步。給使用者試用 Windows 測試版後才發布。
+- 本輪準備 **[v1.1.7](releases/RELEASE-1.1.7.md)**：使用者要求像 Chrome 一樣把分頁拉到視窗外成為新視窗，並補充分頁右鍵可加入分割畫面、分割頁也能往外拉。行為表已先列給使用者同意。第一版不含「拖回另一個視窗」，列為第二步。使用者試用第一個測試版後回報：往下拉變成分割、視窗外出現禁止符號、只有一側文件的分割會散開、空白分割拉不出去，並要求往下拉一點就出現新視窗，第二個測試版已修改。給使用者試用後才發布。
 
 ## 接下來怎麼做
 
@@ -83,13 +83,16 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **移動分頁**：`FoldPDFAppState.detach()` 把 `DocumentSession` 物件移到新視窗的 `tabs`，復原紀錄、暫存資料夾與復原草稿都不變。視窗開不起來時放回原位。頁面端的未儲存編輯、復原步驟、閱讀位置、雙頁與掃描修正選項由 `handoff` 帶過去（`detachTab()`、`receiveTabs()`），圖片只傳一份（`packWork()`）。
 - **第一個視窗**：檔案總管只認得它的伺服器（`instance.json`），所以視窗關閉後伺服器仍要留到最後（`window_closed()`）。收到的檔案由 `window_for()` 轉給最後使用、或已開啟該檔的視窗。
 - **重複開檔**：檔案已在另一個視窗時丟出 `OpenInOtherWindow`，並把那個視窗帶到前面，避免兩邊互相覆蓋。
-- **拖到外面**：`dragend` 且沒有放到任何位置時，由 `/api/window/pointer` 詢問 Windows 游標位置、是否在視窗外，以及滑鼠鍵是否仍按著（按 `Esc` 取消時會按著）。拖曳資料不再含 `text/plain`，否則其他程式會接受。
-- **新視窗位置**：`window_place()` 使用原視窗還原後的大小，並限制在放開處的螢幕工作區內。
+- **拉出分頁**（使用者試用第一個測試版後要求）：分頁改用 pointer 事件（`bindTabDrag()`），不再是 HTML 拖放，所以視窗外不會出現禁止符號，也能在按鍵放開前就開視窗。離開分頁列 24 px 即呼叫 `/api/window/detach`（`follow`）。新視窗由 `follow_pointer()` 移動，直到放開滑鼠左鍵。GitHub 的 Windows 環境約 0.3 秒出現視窗，內容稍後載入。
+- **只剩一個分頁**：`/api/window/move` 讓整個視窗跟著滑鼠，最大化時先還原。
+- **分割**：`split` 記錄左右兩側，空著的一側也會帶過去。兩側都空時沒有任何分頁，由頁面以 `split_stays` 告訴伺服器原視窗還有空白分割。
+- **拖進分割**：只在畫面上有分割時保留（左右放入區）。沒有分割時拖到頁面不再變成分割，因為使用者認為往下拉就應該是新視窗。
+- **新視窗位置**：`window_place()` 使用原視窗還原後的大小，並限制在滑鼠所在螢幕的工作區內。拖曳不使用 Windows 的標題列移動，因此拉出時沒有貼齊半邊的效果，放開後拖標題列才有。
 - **設定同步**：其他視窗的 `/api/state` 會多出 `settings` 計數，頁面再以 `/api/window/shared` 取得設定並發出 `foldpdf-settings`。合併清單在視窗取得焦點時更新。
 - **分割兩側的復原**：`exportTabDraft()`／`importTabDraft()` 一併帶著未套用編輯的復原步驟，換邊與放進分割後仍可復原。
 - **瀏覽器模式**：沒有 pywebview 時不提供新視窗（`BOOT.moreWindows`）。
 - **暫存清理**：`is_pid_alive()` 原本讀到先前呼叫留下的錯誤碼 5，會把已結束的程式當成還在執行。改用 `use_last_error=True`，在 Windows 建置時的測試發現。
-- **驗證**：`tests/test_windows.py`（伺服器與 Chrome 實際拖曳），以及 `scripts/smoke_windows.py`：在 GitHub 的 Windows 環境開真的視窗，用滑鼠把分頁拉出、從選單移動、關閉第一個視窗後再由 IPC 開檔。多螢幕、不同顯示比例與實際拖曳手感待使用者確認。
+- **驗證**：`tests/test_windows.py`（伺服器與 Chrome 實際拖曳），以及 `scripts/smoke_windows.py`：在 GitHub 的 Windows 環境開真的視窗，用滑鼠把分頁拉出並確認視窗跟著移動、只有一個分頁時移動視窗、從選單移動、關閉第一個視窗後再由 IPC 開檔。多螢幕、不同顯示比例與實際拖曳手感待使用者確認。
 
 ## v1.1.6 詳細版使用手冊
 
