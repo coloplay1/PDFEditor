@@ -50,11 +50,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.4) 已由 [PR #46](https://github.com/coloplay1/PDFEditor/pull/46) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51483499347)與回下載驗證。
 - [v1.1.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.5) 已由 [PR #47](https://github.com/coloplay1/PDFEditor/pull/47) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51500548497)與回下載驗證。依檔案大小拆分僅為建議，尚未核定。
 - [v1.1.6](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.6) 已由 [PR #48](https://github.com/coloplay1/PDFEditor/pull/48) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)與回下載驗證。
-- 本輪準備 **[v1.1.7](releases/RELEASE-1.1.7.md)**：使用者要求像 Chrome 一樣把分頁拉到視窗外成為新視窗，並補充分頁右鍵可加入分割畫面、分割頁也能往外拉。行為表已先列給使用者同意。第一版不含「拖回另一個視窗」，列為第二步。使用者試用第一個測試版後回報：往下拉變成分割、視窗外出現禁止符號、只有一側文件的分割會散開、空白分割拉不出去，並要求往下拉一點就出現新視窗，第二個測試版已修改。給使用者試用後才發布。
+- 本輪準備 **[v1.1.7](releases/RELEASE-1.1.7.md)**：使用者要求像 Chrome 一樣把分頁拉到視窗外成為新視窗，並補充分頁右鍵可加入分割畫面、分割頁也能往外拉。行為表已先列給使用者同意。「拖回另一個視窗」已在第三個測試版加入。使用者試用第一個測試版後回報：往下拉變成分割、視窗外出現禁止符號、只有一側文件的分割會散開、空白分割拉不出去，並要求往下拉一點就出現新視窗，第二個測試版已修改。給使用者試用後才發布。
 
 ## 接下來怎麼做
 
-1. `v1.1.7` 測試版待使用者在 Windows 試用：拉出分頁與分割、兩個螢幕、關閉其中一個視窗、從檔案總管開檔、右鍵加入分割畫面。同意後才發布，之後再做第二步「拖回另一個視窗」。
+1. `v1.1.7` 第三個測試版待使用者在 Windows 試用：拉出與放回分頁、分割、兩個螢幕、解除分割後的分頁位置。同意後才發布。
    `v1.1.6` 已發布（[PR #48](https://github.com/coloplay1/PDFEditor/pull/48)、[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)），三份下載檔案已回下載核對。使用者已在 Windows 確認首頁拖入多個 PDF 與彎曲箭頭存檔。`v1.1.5` 尚待確認的項目：拆分時選擇資料夾並直接存成個別 PDF，試新建資料夾與不新建兩種；以合併過的文件依書籤拆分。`v1.1.4` 尚待確認的項目：重新啟動後掃描檔修正沿用上次的選擇；多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試存成圖片與辨識文字（使用者已於 2026-12-24 確認複製後可貼到 Word 與 LINE）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
@@ -84,6 +84,8 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **第一個視窗**：檔案總管只認得它的伺服器（`instance.json`），所以視窗關閉後伺服器仍要留到最後（`window_closed()`）。收到的檔案由 `window_for()` 轉給最後使用、或已開啟該檔的視窗。
 - **重複開檔**：檔案已在另一個視窗時丟出 `OpenInOtherWindow`，並把那個視窗帶到前面，避免兩邊互相覆蓋。
 - **拉出分頁**（使用者試用第一個測試版後要求）：分頁改用 pointer 事件（`bindTabDrag()`），不再是 HTML 拖放，所以視窗外不會出現禁止符號，也能在按鍵放開前就開視窗。離開分頁列 24 px 即呼叫 `/api/window/detach`（`follow`）。新視窗由 `follow_pointer()` 移動，直到放開滑鼠左鍵。GitHub 的 Windows 環境約 0.3 秒出現視窗，內容稍後載入。
+- **放回另一個視窗**（使用者要求）：拖曳中的 `follow_pointer()` 以 `_tab_bar_below()` 尋找正下方的 FoldPDF 視窗，只有滑鼠在標題列或分頁列時才算，中間有其他程式的視窗則不算。可以放回時視窗變半透明。放開後由 `let_go()` 記錄目標，頁面收到 `dock` 後以 `dockTabs()` 送出未套用的編輯，`dock_tabs()` 移動 `DocumentSession`。目標視窗的 `/api/state` 出現 `arrivals`，由 `takeArrivals()` 接手並依放開的位置排列。頁面還沒載入就放回時，直接轉交原本的 `handoff`，新視窗先隱藏，等 WebView2 載入後才關閉。
+- **解除分割**（使用者回報只剩左邊的分頁）：以隨機操作沒有重現文件遺失。右側文件原本會回到舊的排列位置，分頁多時會捲到看不見的地方，畫面也固定顯示左側。`dissolvePair()` 改為兩份排在一起，並停在使用中的那一份。只有右側有文件時不再回到首頁。
 - **只剩一個分頁**：`/api/window/move` 讓整個視窗跟著滑鼠，最大化時先還原。
 - **分割**：`split` 記錄左右兩側，空著的一側也會帶過去。兩側都空時沒有任何分頁，由頁面以 `split_stays` 告訴伺服器原視窗還有空白分割。
 - **拖進分割**：只在畫面上有分割時保留（左右放入區）。沒有分割時拖到頁面不再變成分割，因為使用者認為往下拉就應該是新視窗。

@@ -4151,7 +4151,9 @@ def test_dual_pane_split_live_editing(tmp_path):
             page.click("#btn-split-view")
             expect(loc("#split-view-menu")).to_be_visible()
             page.click("#btn-split-close")
-            expect(loc("#stage-home")).to_have_class(re.compile(r"\bactive\b"))
+            # The document that was on the right stays on the screen.
+            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("alpha_contract.pdf")
+            expect(loc("#stage-reader")).to_have_class(re.compile(r"\bactive\b"))
             browser.close()
     finally:
         blank_server.stop()

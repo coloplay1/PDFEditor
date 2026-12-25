@@ -1725,6 +1725,7 @@
   async function dissolvePair(pair, used = "") {
     const live = isLivePair(pair), ids = [pair.left, pair.right].filter(Boolean);
     const show = used || pair[state.splitFocusedSide] || ids[0];
+    const mode = Editor.getMode(), placement = mode && Editor.placement();
     if (live) closeSplitView({ stayInReader: ids.length > 0, skipRender: ids.length > 0 });
     else forgetPair(pair);
     if (ids.length > 1) {
@@ -1733,7 +1734,11 @@
       try { await apiPost("/api/tabs/reorder", { order: rest }); }
       catch (err) { toast(err.message, "error"); }
     }
-    if (live && show && show !== state.activeTabId) return switchDocTab(show, { solo: true });
+    if (live && show && show !== state.activeTabId) {
+      await switchDocTab(show, { solo: true });
+      if (mode && state.activeTabId === show) Editor.mirrorMode(mode, placement);  // The tool stays in the hand.
+      return;
+    }
     renderDocTabs();
     if (live && ids.length) {
       syncSharedActionBar();

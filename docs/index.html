@@ -699,7 +699,7 @@
         <a class="toc-sub" href="#split-view">開始分割</a>
         <a class="toc-sub" href="#split-use">操作哪一側</a>
         <a class="toc-sub" href="#split-more">同時保留多組分割</a>
-        <a class="toc-sub" href="#windows">拉到新視窗</a>
+        <a class="toc-sub" href="#windows">拉到新視窗與放回</a>
         <a class="toc-sub" href="#split-pages">在兩份文件之間複製或移動頁面</a>
         <a class="toc-link" href="#ch5"><span class="toc-num">5</span>改字、批註與截圖</a>
         <a class="toc-sub" href="#edit-text">改字</a>
@@ -774,7 +774,7 @@
         <div class="cover-pills">
           <span class="cover-pill">適用 Windows 10／11</span>
           <span class="cover-pill">文件都在電腦上處理</span>
-          <span class="cover-pill">更新日期：2026-12-25</span>
+          <span class="cover-pill">更新日期：2026-12-26</span>
         </div>
       </header>
 
@@ -832,7 +832,7 @@
               <li><a href="#split-view"><span>4.1 開始分割</span><span data-page="split-view"></span></a></li>
               <li><a href="#split-use"><span>4.2 操作哪一側</span><span data-page="split-use"></span></a></li>
               <li><a href="#split-more"><span>4.3 同時保留多組分割</span><span data-page="split-more"></span></a></li>
-              <li><a href="#windows"><span>4.4 拉到新視窗</span><span data-page="windows"></span></a></li>
+              <li><a href="#windows"><span>4.4 拉到新視窗與放回</span><span data-page="windows"></span></a></li>
               <li><a href="#split-pages"><span>4.5 在兩份文件之間複製或移動頁面</span><span data-page="split-pages"></span></a></li>
             </ol></li>
           <li><a class="contents-chapter" href="#ch5"><span>第 5 章　改字、批註與截圖</span><span data-page="ch5"></span></a>
@@ -919,7 +919,7 @@
             <tr><td>刪頁、換順序、轉方向</td><td>組織頁面</td><td><a class="ref" href="#organize">3.1 組織頁面</a></td></tr>
             <tr><td>把 A 文件的幾頁放進 B 文件</td><td>分割檢視加上組織頁面</td><td><a class="ref" href="#split-pages">4.5 在兩份文件之間複製或移動頁面</a></td></tr>
             <tr><td>兩份文件對照著看，或同時編輯</td><td>分割檢視</td><td><a class="ref" href="#split-view">4.1 開始分割</a></td></tr>
-            <tr><td>把文件放到另一個螢幕</td><td>把分頁往下拉成新視窗</td><td><a class="ref" href="#windows">4.4 拉到新視窗</a></td></tr>
+            <tr><td>把文件放到另一個螢幕</td><td>把分頁往下拉成新視窗</td><td><a class="ref" href="#windows">4.4 拉到新視窗與放回</a></td></tr>
             <tr><td>找出新舊兩版哪裡不同</td><td>比對兩份 PDF</td><td><a class="ref" href="#compare">11.1 找出新舊版本的差異</a></td></tr>
             <tr><td>修正錯字、日期或金額</td><td>改字</td><td><a class="ref" href="#edit-text">5.1 改字</a></td></tr>
             <tr><td>同一個詞整份換掉</td><td>搜尋取代</td><td><a class="ref" href="#replace">5.2 搜尋取代</a></td></tr>
@@ -1358,7 +1358,7 @@
             <tr><td>左右互換畫面</td><td>兩側的文件對調</td></tr>
             <tr><td>同步上下捲動兩份文件</td><td>一起捲動，適合對照新舊版本</td></tr>
             <tr><td>新增一組分割</td><td>保留目前這一組，再開另一組</td></tr>
-            <tr><td>解除分割</td><td>恢復成兩個獨立的分頁</td></tr>
+            <tr><td>解除分割</td><td>恢復成兩個相鄰的獨立分頁</td></tr>
           </tbody>
         </table>
         </section>
@@ -1369,7 +1369,7 @@
         <p>分割時從檔案總管或「開啟檔案」開啟的 PDF 會成為獨立分頁，不會取代分割中的文件。</p>
         </section>
         <section class="topic" id="windows">
-        <h3>4.4 拉到新視窗</h3>
+        <h3>4.4 拉到新視窗與放回</h3>
         <p>有兩個螢幕，或想把文件分開放時，可以讓分頁成為另一個 FoldPDF 視窗：</p>
         <ul class="points">
           <li><span>按住分頁往下拉一點，就會變成新視窗並跟著滑鼠移動，放開後留在那個位置。</span></li>
@@ -1388,10 +1388,12 @@
             <tr><td>更新 FoldPDF</td><td>先關閉其他視窗再更新</td></tr>
           </tbody>
         </table>
-        <div class="callout callout-safe">
-          <strong class="callout-title">目前不能拖回去</strong>
-          分頁移到新視窗後，還不能拖回原本的視窗。需要時請先儲存並關閉，再到另一個視窗開啟檔案。
-        </div>
+        <h4>放回另一個視窗</h4>
+        <ol class="steps">
+          <li><span>按住分頁，拖到另一個 FoldPDF 視窗最上方的分頁列。</span></li>
+          <li><span>拖曳中的視窗變成半透明時放開，分頁就會放進那個視窗。</span></li>
+        </ol>
+        <p>左右移動可以決定分頁排在哪裡。未儲存的修改與復原紀錄都會保留，分割會整組放回。視窗裡沒有其他分頁時會自動關閉。</p>
         </section>
         <section class="topic" id="split-pages">
         <h3>4.5 在兩份文件之間複製或移動頁面</h3>
@@ -2175,7 +2177,7 @@
       </article>
 
       <footer class="manual-footer">
-        FoldPDF v1.1.7 使用手冊 · 示範畫面使用虛構的範例文件 · 更新日期：2026-12-25
+        FoldPDF v1.1.7 使用手冊 · 示範畫面使用虛構的範例文件 · 更新日期：2026-12-26
       </footer>
     </main>
   </div>
