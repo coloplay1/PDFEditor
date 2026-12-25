@@ -1069,8 +1069,8 @@
   function splitEntries(tab) {
     const id = tab.tab_id, entries = [];
     const nameOf = (other) => {
-      const name = state.tabs.find((t) => t.tab_id === other)?.doc_name || "";
-      return name.length > 18 ? name.slice(0, 17) + "…" : name;
+      const name = (state.tabs.find((t) => t.tab_id === other)?.doc_name || "").replace(/\.pdf$/i, "");
+      return name.length > 11 ? name.slice(0, 10) + "…" : name;
     };
     for (const pair of splitGroups()) {
       const free = ["left", "right"].find((side) => !pair[side]);

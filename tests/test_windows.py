@@ -343,7 +343,7 @@ def test_a_split_pulled_out_stays_a_split(app, tmp_path, monkeypatch):
         page = pages.first
         tab_of(page, "a").click()
         tab_of(page, "b").click(button="right")
-        page.locator(".ctx-item", has_text="加入分割畫面（與「a.pdf」並排）").click()
+        page.locator(".ctx-item", has_text="加入分割畫面（與「a」並排）").click()
         right = page.frame_locator("#split-pane-frame")
         expect(right.locator(".preview-canvas-wrap").first).to_be_visible()
         draw(page, page.locator("#reader-main-col .preview-canvas-wrap").first)
@@ -392,7 +392,7 @@ def test_the_tab_menu_puts_a_document_into_any_split(app, tmp_path, monkeypatch)
         # A split with room is offered, on the screen or waiting in the tab bar.
         tab_of(page, "a").click()
         expect(page.locator(".doc-tab.active")).to_contain_text("a.pdf")
-        assert menu("b")[:2] == ["加入分割畫面（與「d.pdf」並排）", "加入分割畫面（與「a.pdf」並排）"]
+        assert menu("b")[:2] == ["加入分割畫面（與「d」並排）", "加入分割畫面（與「a」並排）"]
         page.locator(".ctx-item").first.click()
         expect(shown).to_have_text(["d.pdf", "b.pdf"])
         assert menu("c")[:2] == ["加入目前的分割畫面，放在左側", "加入目前的分割畫面，放在右側"]

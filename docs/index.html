@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>FoldPDF v1.1.6 使用手冊</title>
+  <title>FoldPDF v1.1.7 使用手冊</title>
   <style>
     :root {
       --brand-dark: #0B2239;
@@ -667,7 +667,7 @@
 </svg></div>
         <div>
           <div class="toc-brand-title">FoldPDF 使用手冊</div>
-          <div class="toc-brand-sub">v1.1.6</div>
+          <div class="toc-brand-sub">v1.1.7</div>
         </div>
       </div>
 
@@ -699,6 +699,7 @@
         <a class="toc-sub" href="#split-view">開始分割</a>
         <a class="toc-sub" href="#split-use">操作哪一側</a>
         <a class="toc-sub" href="#split-more">同時保留多組分割</a>
+        <a class="toc-sub" href="#windows">拉到新視窗</a>
         <a class="toc-sub" href="#split-pages">在兩份文件之間複製或移動頁面</a>
         <a class="toc-link" href="#ch5"><span class="toc-num">5</span>改字、批註與截圖</a>
         <a class="toc-sub" href="#edit-text">改字</a>
@@ -764,7 +765,7 @@
     <polygon points="58.5,43.15 60,44 61.5,43.15 60.25,103.85 59.75,103.85" fill="#FFFFFF"/>
   </g>
 </svg></div>
-          <span class="cover-badge">FoldPDF v1.1.6</span>
+          <span class="cover-badge">FoldPDF v1.1.7</span>
         </div>
         <h1>FoldPDF 使用手冊</h1>
         <p class="cover-lead">
@@ -773,7 +774,7 @@
         <div class="cover-pills">
           <span class="cover-pill">適用 Windows 10／11</span>
           <span class="cover-pill">文件都在電腦上處理</span>
-          <span class="cover-pill">更新日期：2026-12-24</span>
+          <span class="cover-pill">更新日期：2026-12-25</span>
         </div>
       </header>
 
@@ -831,7 +832,8 @@
               <li><a href="#split-view"><span>4.1 開始分割</span><span data-page="split-view"></span></a></li>
               <li><a href="#split-use"><span>4.2 操作哪一側</span><span data-page="split-use"></span></a></li>
               <li><a href="#split-more"><span>4.3 同時保留多組分割</span><span data-page="split-more"></span></a></li>
-              <li><a href="#split-pages"><span>4.4 在兩份文件之間複製或移動頁面</span><span data-page="split-pages"></span></a></li>
+              <li><a href="#windows"><span>4.4 拉到新視窗</span><span data-page="windows"></span></a></li>
+              <li><a href="#split-pages"><span>4.5 在兩份文件之間複製或移動頁面</span><span data-page="split-pages"></span></a></li>
             </ol></li>
           <li><a class="contents-chapter" href="#ch5"><span>第 5 章　改字、批註與截圖</span><span data-page="ch5"></span></a>
             <ol>
@@ -915,8 +917,9 @@
             <tr><td>把一份 PDF 拆成好幾個檔案</td><td>拆分與抽取</td><td><a class="ref" href="#split">3.5 拆分與抽取</a></td></tr>
             <tr><td>只要其中幾頁</td><td>拆分與抽取的「抽取成一份」</td><td><a class="ref" href="#split">3.5 拆分與抽取</a></td></tr>
             <tr><td>刪頁、換順序、轉方向</td><td>組織頁面</td><td><a class="ref" href="#organize">3.1 組織頁面</a></td></tr>
-            <tr><td>把 A 文件的幾頁放進 B 文件</td><td>分割檢視加上組織頁面</td><td><a class="ref" href="#split-pages">4.4 在兩份文件之間複製或移動頁面</a></td></tr>
+            <tr><td>把 A 文件的幾頁放進 B 文件</td><td>分割檢視加上組織頁面</td><td><a class="ref" href="#split-pages">4.5 在兩份文件之間複製或移動頁面</a></td></tr>
             <tr><td>兩份文件對照著看，或同時編輯</td><td>分割檢視</td><td><a class="ref" href="#split-view">4.1 開始分割</a></td></tr>
+            <tr><td>把文件放到另一個螢幕</td><td>把分頁拖到視窗外</td><td><a class="ref" href="#windows">4.4 拉到新視窗</a></td></tr>
             <tr><td>找出新舊兩版哪裡不同</td><td>比對兩份 PDF</td><td><a class="ref" href="#compare">11.1 找出新舊版本的差異</a></td></tr>
             <tr><td>修正錯字、日期或金額</td><td>改字</td><td><a class="ref" href="#edit-text">5.1 改字</a></td></tr>
             <tr><td>同一個詞整份換掉</td><td>搜尋取代</td><td><a class="ref" href="#replace">5.2 搜尋取代</a></td></tr>
@@ -1101,7 +1104,7 @@
             <tr><td>關閉分頁</td><td>按 ✕、滑鼠中鍵或 <kbd>Ctrl+W</kbd></td></tr>
             <tr><td>重新開啟剛才關閉的分頁</td><td><kbd>Ctrl+Shift+T</kbd>（沒有儲存的修改無法找回）</td></tr>
             <tr><td>開很多份時找檔案</td><td><kbd>Ctrl+Shift+A</kbd>，輸入部分檔名</td></tr>
-            <tr><td>關閉其他分頁、放進分割畫面</td><td>在分頁上按右鍵</td></tr>
+            <tr><td>關閉其他分頁、加入分割畫面、移到新視窗</td><td>在分頁上按右鍵</td></tr>
           </tbody>
         </table>
         </section>
@@ -1341,7 +1344,7 @@
           <li><span>按上方的分割按鈕。目前的文件會放在左側，再選擇右側的文件。</span></li>
           <li><span>在首頁按「雙文件並排編輯…」，再選擇或拖入兩份 PDF。</span></li>
           <li><span>把分頁拖到畫面的左半邊或右半邊。</span></li>
-          <li><span>在分頁上按右鍵，選「與目前文件並排（放在右側）」。</span></li>
+          <li><span>在分頁上按右鍵，選「加入分割畫面」。選單會寫出要與哪一份文件並排。</span></li>
         </ul>
         </section>
         <section class="topic" id="split-use">
@@ -1362,10 +1365,34 @@
         <section class="topic" id="split-more">
         <h3>4.3 同時保留多組分割</h3>
         <p>在分頁上按右鍵，選「用這份文件開新的分割」，就能再開一組。每一組都留在分頁列，未儲存的內容也會保留。一份文件只能放在一組裡。</p>
+        <p>有一側空著的分割，會出現在其他分頁的右鍵選單裡，可以直接加入。</p>
         <p>分割時從檔案總管或「開啟檔案」開啟的 PDF 會成為獨立分頁，不會取代分割中的文件。</p>
         </section>
+        <section class="topic" id="windows">
+        <h3>4.4 拉到新視窗</h3>
+        <p>有兩個螢幕，或想把文件分開放時，可以讓分頁成為另一個 FoldPDF 視窗：</p>
+        <ul class="points">
+          <li><span>按住分頁，拖到視窗外面再放開。新視窗會開在放開的位置。拖曳途中按 <kbd>Esc</kbd> 可以取消。</span></li>
+          <li><span>或在分頁上按右鍵，選「移到新視窗」。</span></li>
+        </ul>
+        <p>未儲存的修改、復原紀錄與閱讀位置都會跟著過去。分割中的分頁會整組移動，到新視窗後仍是左右並排。視窗裡只有一個分頁時不會另開視窗。</p>
+        <table class="info-table cols-2">
+          <thead><tr><th>情況</th><th>結果</th></tr></thead>
+          <tbody>
+            <tr><td>關閉其中一個視窗</td><td>只詢問這個視窗未儲存的文件，其他視窗照常使用</td></tr>
+            <tr><td>從檔案總管開啟 PDF</td><td>開在最後使用的視窗</td></tr>
+            <tr><td>開啟已在另一個視窗的檔案</td><td>切換到那個視窗，不會重複開啟</td></tr>
+            <tr><td>設定、合併清單與批次處理</td><td>所有視窗共用</td></tr>
+            <tr><td>更新 FoldPDF</td><td>先關閉其他視窗再更新</td></tr>
+          </tbody>
+        </table>
+        <div class="callout callout-safe">
+          <strong class="callout-title">目前不能拖回去</strong>
+          分頁移到新視窗後，還不能拖回原本的視窗。需要時請先儲存並關閉，再到另一個視窗開啟檔案。
+        </div>
+        </section>
         <section class="topic" id="split-pages">
-        <h3>4.4 在兩份文件之間複製或移動頁面</h3>
+        <h3>4.5 在兩份文件之間複製或移動頁面</h3>
         <ol class="steps">
           <li><span>分割時按「組織頁面」，左側文件的縮圖在上方，右側文件在下方。</span></li>
           <li><span>在中間選擇「複製」（原文件保留頁面）或「移動」（原文件移除頁面）。</span></li>
@@ -2146,7 +2173,7 @@
       </article>
 
       <footer class="manual-footer">
-        FoldPDF v1.1.6 使用手冊 · 示範畫面使用虛構的範例文件 · 更新日期：2026-12-24
+        FoldPDF v1.1.7 使用手冊 · 示範畫面使用虛構的範例文件 · 更新日期：2026-12-25
       </footer>
     </main>
   </div>

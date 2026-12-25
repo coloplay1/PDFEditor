@@ -8,6 +8,8 @@
   let themeMode = window.__FOLDPDF_BOOTSTRAP__?.themeMode || "system";
   let motion = window.__FOLDPDF_BOOTSTRAP__?.preferences?.motion;
   let skipSplash = Boolean(window.__FOLDPDF_BOOTSTRAP__?.preferences?.skipSplash);
+  // A tab that was pulled out should be there at once.
+  const pulledOut = Boolean(window.__FOLDPDF_BOOTSTRAP__?.handoff);
 
   const FEEDBACK_SVGS = {
     open: `
@@ -110,7 +112,7 @@
       setTimeout(() => overlay.classList.add("hidden"), isReducedMotion() ? 20 : 200);
     };
 
-    if (skipSplash) {
+    if (skipSplash || pulledOut) {
       finish(true);
       return;
     }

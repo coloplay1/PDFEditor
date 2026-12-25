@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-24（台灣）。前一版為 [v1.1.5](releases/RELEASE-1.1.5.md)，本次版本為 **[v1.1.6](releases/RELEASE-1.1.6.md)**（使用者已於 2026-12-24 同意發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-25（台灣）。前一版為 [v1.1.6](releases/RELEASE-1.1.6.md)，本次版本為 **[v1.1.7](releases/RELEASE-1.1.7.md)**（製作測試版中，**尚未同意發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.6) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.5 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.5) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.7) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.6 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.6) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -49,11 +49,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.3](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.3) 已由 [PR #45](https://github.com/coloplay1/PDFEditor/pull/45) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51371698725)與回下載驗證。使用者回報掃描檔修正後按「截圖」會重新處理整份文件。
 - [v1.1.4](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.4) 已由 [PR #46](https://github.com/coloplay1/PDFEditor/pull/46) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51483499347)與回下載驗證。
 - [v1.1.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.5) 已由 [PR #47](https://github.com/coloplay1/PDFEditor/pull/47) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51500548497)與回下載驗證。依檔案大小拆分僅為建議，尚未核定。
-- 本輪準備 **[v1.1.6](releases/RELEASE-1.1.6.md)**：使用者要求製作詳細版使用手冊、穩定測試，並陸續提出取代列高度、線條樣式切換、箭頭彎曲、說明選單、右鍵合併畫面、取代後字型改變、說明選單重複項目，以及首頁拖入多檔時各開一個分頁（先提議直接進合併畫面，試想後改為分頁）。使用者試用 Windows 測試版後同意發布。合併到 `main` 會同時更新線上手冊與發布新版。
+- [v1.1.6](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.6) 已由 [PR #48](https://github.com/coloplay1/PDFEditor/pull/48) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)與回下載驗證。
+- 本輪準備 **[v1.1.7](releases/RELEASE-1.1.7.md)**：使用者要求像 Chrome 一樣把分頁拉到視窗外成為新視窗，並補充分頁右鍵可加入分割畫面、分割頁也能往外拉。行為表已先列給使用者同意。第一版不含「拖回另一個視窗」，列為第二步。給使用者試用 Windows 測試版後才發布。
 
 ## 接下來怎麼做
 
-1. `v1.1.6` 已發布（[PR #48](https://github.com/coloplay1/PDFEditor/pull/48)、[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)），三份下載檔案已回下載核對。使用者已在 Windows 確認首頁拖入多個 PDF 與彎曲箭頭存檔。`v1.1.5` 尚待確認的項目：拆分時選擇資料夾並直接存成個別 PDF，試新建資料夾與不新建兩種；以合併過的文件依書籤拆分。`v1.1.4` 尚待確認的項目：重新啟動後掃描檔修正沿用上次的選擇；多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試存成圖片與辨識文字（使用者已於 2026-12-24 確認複製後可貼到 Word 與 LINE）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
+1. `v1.1.7` 測試版待使用者在 Windows 試用：拉出分頁與分割、兩個螢幕、關閉其中一個視窗、從檔案總管開檔、右鍵加入分割畫面。同意後才發布，之後再做第二步「拖回另一個視窗」。
+   `v1.1.6` 已發布（[PR #48](https://github.com/coloplay1/PDFEditor/pull/48)、[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)），三份下載檔案已回下載核對。使用者已在 Windows 確認首頁拖入多個 PDF 與彎曲箭頭存檔。`v1.1.5` 尚待確認的項目：拆分時選擇資料夾並直接存成個別 PDF，試新建資料夾與不新建兩種；以合併過的文件依書籤拆分。`v1.1.4` 尚待確認的項目：重新啟動後掃描檔修正沿用上次的選擇；多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試存成圖片與辨識文字（使用者已於 2026-12-24 確認複製後可貼到 Word 與 LINE）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
 4. 暫不處理：分割的「組織頁面」中，從檔案總管拖入檔案會開成獨立分頁並離開分割，與分割閱讀「拖到哪一邊就換哪一邊」不一致。使用者於 2026-12-23 決定先不改，也不新增「取代目前文件」的進階選項。
@@ -73,6 +75,20 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 暫存與匯出 | `foldpdf/temp_cleanup.py`（`make_owned_temp_dir` 於前綴編碼 PID、`scan_orphan_temp_dirs`、`cleanup_orphan_temp_dirs`）於啟動背景與 `檔案 → 進階…` 回收已結束程序殘留的 FoldPDF 暫存目錄；`foldpdf/server.py` 的 `_file_tool` 用個別暫存目錄，`_send_file` 分段傳輸。下載成品與工具輸入分開保存，閒置 24 小時或超過 30 份時清理下載，使用中的傳輸及另存受保護。 |
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
+
+## v1.1.7 多個視窗
+
+- **架構**：同一個程式、一個 pywebview，每個視窗各有一個 `FoldPDFAppState` 與自己的 `FoldPDFServer`（不同連接埠）。頁面因此不需要知道有其他視窗。`foldpdf/windows.py` 的 `WindowGroup` 記錄所有視窗，最後使用的排在最後面。
+- **共用**：以 `sibling=` 建立的視窗沿用同一個 token、鎖、`workspace`、`merge_queue`、`batch_manager`、`updates`、`export_dir` 與下載清單。分頁、事件、列印與關閉旗標各自獨立。
+- **移動分頁**：`FoldPDFAppState.detach()` 把 `DocumentSession` 物件移到新視窗的 `tabs`，復原紀錄、暫存資料夾與復原草稿都不變。視窗開不起來時放回原位。頁面端的未儲存編輯、復原步驟、閱讀位置、雙頁與掃描修正選項由 `handoff` 帶過去（`detachTab()`、`receiveTabs()`），圖片只傳一份（`packWork()`）。
+- **第一個視窗**：檔案總管只認得它的伺服器（`instance.json`），所以視窗關閉後伺服器仍要留到最後（`window_closed()`）。收到的檔案由 `window_for()` 轉給最後使用、或已開啟該檔的視窗。
+- **重複開檔**：檔案已在另一個視窗時丟出 `OpenInOtherWindow`，並把那個視窗帶到前面，避免兩邊互相覆蓋。
+- **拖到外面**：`dragend` 且沒有放到任何位置時，由 `/api/window/pointer` 詢問 Windows 游標位置、是否在視窗外，以及滑鼠鍵是否仍按著（按 `Esc` 取消時會按著）。拖曳資料不再含 `text/plain`，否則其他程式會接受。
+- **新視窗位置**：`window_place()` 使用原視窗還原後的大小，並限制在放開處的螢幕工作區內。
+- **設定同步**：其他視窗的 `/api/state` 會多出 `settings` 計數，頁面再以 `/api/window/shared` 取得設定並發出 `foldpdf-settings`。合併清單在視窗取得焦點時更新。
+- **分割兩側的復原**：`exportTabDraft()`／`importTabDraft()` 一併帶著未套用編輯的復原步驟，換邊與放進分割後仍可復原。
+- **瀏覽器模式**：沒有 pywebview 時不提供新視窗（`BOOT.moreWindows`）。
+- **驗證**：`tests/test_windows.py`（伺服器與 Chrome 實際拖曳），以及 `scripts/smoke_windows.py`：在 GitHub 的 Windows 環境開真的視窗，用滑鼠把分頁拉出、從選單移動、關閉第一個視窗後再由 IPC 開檔。多螢幕、不同顯示比例與實際拖曳手感待使用者確認。
 
 ## v1.1.6 詳細版使用手冊
 
