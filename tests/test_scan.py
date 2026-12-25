@@ -626,6 +626,7 @@ def test_each_split_side_keeps_its_scan_preview(tmp_path):
             loc = page.locator
             expect(loc("#splash-overlay")).to_be_hidden()
             loc(".doc-tab", has_text="left.pdf").first.click()
+            expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             loc(".doc-tab", has_text="right.pdf").first.click(button="right")
             loc(".ctx-item", has_text="加入分割畫面").first.click()
             expect(loc("#split-pane-frame")).to_be_visible()
@@ -742,6 +743,7 @@ def test_a_scan_preview_counts_as_unsaved(tmp_path):
             expect(loc(".scan-preview")).to_be_visible()
 
             # The same for the right side of a split.
+            expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             tab("right.pdf").click(button="right")
             loc(".ctx-item", has_text="加入分割畫面").first.click()
             right = page.frame_locator("#split-pane-frame")
@@ -816,6 +818,7 @@ def test_scan_choices_stay_with_a_split_while_another_tab_is_shown(tmp_path):
             tab("left.pdf").click()
             expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
             page.wait_for_timeout(500)
+            expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             tab("right.pdf").click(button="right")
             loc(".ctx-item", has_text="加入分割畫面").first.click()
             right = page.frame_locator("#split-pane-frame")
@@ -915,6 +918,7 @@ def test_editing_one_split_side_does_not_take_back_the_scan_correction_of_the_ot
             loc(".doc-tab", has_text="left.pdf").first.click()
             expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
             page.wait_for_timeout(500)
+            expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             loc(".doc-tab", has_text="right.pdf").first.click(button="right")
             loc(".ctx-item", has_text="加入分割畫面").first.click()
             right = page.frame_locator("#split-pane-frame")
@@ -1041,6 +1045,7 @@ def test_a_capture_takes_the_scan_preview_and_leaves_the_document_alone(tmp_path
             assert tilt_of_capture(page, "original.png") > 1.8
 
             # The same on the right side of a split
+            expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             loc(".doc-tab", has_text="right.pdf").first.click(button="right")
             loc(".ctx-item", has_text="加入分割畫面").first.click()
             right = page.frame_locator("#split-pane-frame")
@@ -1306,6 +1311,7 @@ def test_scan_tool_starts_with_everything_and_then_with_the_last_choice(tmp_path
             loc(".doc-tab", has_text="one.pdf").first.click()
             expect(loc(".doc-tab.active", has_text="one.pdf")).to_be_visible()
             page.wait_for_timeout(400)
+            expect(loc(".doc-tab.active")).not_to_contain_text("two.pdf")
             loc(".doc-tab", has_text="two.pdf").first.click(button="right")
             loc(".ctx-item", has_text="加入分割畫面").first.click()
             right = page.frame_locator("#split-pane-frame")
