@@ -46,7 +46,7 @@ from .editor_ops import (
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
 from .updates import Updates, UpdateError, disabled as updates_disabled
-from .windows import WindowGroup, pointer_position
+from .windows import WindowGroup
 from .office_converter import detect_office_capabilities
 from .batch_ops import BATCH_OPERATIONS, BatchManager, _sanitize_name, add_to_folder, fill_new_folder
 from .mono_ops import convert_pdf_to_mono
@@ -233,6 +233,7 @@ class FoldPDFAppState:
         self.destroy_window = None
         self.compare_state: Optional[dict[str, Any]] = None
         self.window_handle: Optional[Callable[[], int]] = None
+        self.move_window: Optional[Callable[[], None]] = None  # Along with the mouse while its button is held
         self.handoff: Optional[dict[str, Any]] = None  # What the page of a new window has to take over
         self.settings_changes = 0  # Made in other windows
         if sibling:
@@ -433,36 +434,41 @@ class FoldPDFAppState:
         if self.on_activate_window:
             self.on_activate_window()
 
-    def detach(self, tab_ids: list[str], handoff: dict[str, Any], place: Optional[tuple[int, int]] = None) -> None:
-        """Move tabs with everything that belongs to them into a window of their own."""
+    def detach(self, tab_ids: list[str], handoff: dict[str, Any], *, follow: bool = False,
+               split_stays: bool = False) -> None:
+        """Move tabs with everything that belongs to them into a window of their own.
+
+        A split without documents can move or stay as well. Only the page knows about it.
+        """
         if not self.group.open_native:
             raise PDFEngineError("目前處於瀏覽器模式，無法開啟新視窗。")
         with self._lock:
             order = [tab["tab_id"] for tab in self.get_tabs_state()]
-            if not tab_ids or len(set(tab_ids)) != len(tab_ids) or not set(tab_ids) <= set(order):
+            if len(set(tab_ids)) != len(tab_ids) or not set(tab_ids) <= set(order):
                 raise PDFEngineError("分頁已變更，請再試一次。")
             staying = [tid for tid in order if tid not in tab_ids]
-            if not staying:
+            if not staying and not split_stays:
                 raise PDFEngineError("這個視窗沒有其他文件，不需要移到新視窗。")
             window = FoldPDFAppState(sibling=self)
-            window.tabs.popitem()[1].close()
+            if tab_ids:
+                window.tabs.popitem()[1].close()
+                window.active_tab_id = tab_ids[0]
             for tid in tab_ids:
                 window.tabs[tid] = self.tabs.pop(tid)
-            window.active_tab_id = tab_ids[0]
             window.handoff = handoff
             active = self.active_tab_id
-            if active in tab_ids:
+            if active in tab_ids and staying:
                 before = [tid for tid in order[:order.index(tab_ids[0])] if tid in staying]
                 self._activate_tab(before[-1] if before else staying[0])
         server = None
         try:
             server = FoldPDFServer(app_state=window)
-            self.group.open_native(window, server.start(), self, place)
+            self.group.open_native(window, server.start(), self, follow)
         except Exception as exc:
             logging.exception("無法開啟新視窗。")
             with self._lock:
-                self.tabs.update(window.tabs)
-                window.tabs.clear()
+                for tid in tab_ids:
+                    self.tabs[tid] = window.tabs.pop(tid)
                 for tid in order:
                     self.tabs.move_to_end(tid)
                 if active in tab_ids:
@@ -1374,8 +1380,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
     def _window_request(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         app = self.app_state
-        if path == "/api/window/pointer":
-            return pointer_position(app.window_handle() if app.window_handle else 0)
+        if path == "/api/window/move":
+            if app.move_window:
+                app.move_window()
+            return {"ok": True}
         if path == "/api/window/handoff":
             with app._lock:
                 handoff, app.handoff = app.handoff, None
@@ -1387,12 +1395,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 return {"preferences": app.workspace.prefs, "theme": _read_theme(), "windows": len(app.group.windows),
                         "merge_queue": app.merge_queue.get_state()}
         if path == "/api/window/detach":
-            tabs, handoff, place = body.get("tabs"), body.get("handoff"), body.get("place")
-            if (not isinstance(tabs, list) or not all(isinstance(t, str) for t in tabs) or not isinstance(handoff, dict)
-                    or not (place is None or isinstance(place, list) and len(place) == 2
-                            and all(type(v) is int for v in place))):
+            tabs, handoff = body.get("tabs"), body.get("handoff")
+            if not isinstance(tabs, list) or not all(isinstance(t, str) for t in tabs) or not isinstance(handoff, dict):
                 raise PDFEngineError("分頁已變更，請再試一次。")
-            app.detach(tabs, handoff, tuple(place) if place else None)
+            app.detach(tabs, handoff, follow=body.get("follow") is True, split_stays=body.get("split_stays") is True)
             return {"document": app.session.get_state()}
         raise PDFEngineError("找不到指定的功能。")
 

@@ -7264,7 +7264,8 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             loc(".doc-tab", has_text="left.pdf").first.click()
             expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
             page.wait_for_timeout(500)
-            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            loc(".doc-tab", has_text="right.pdf").first.click(button="right")
+            loc(".ctx-item", has_text="加入分割畫面").first.click()
             expect(page.frame_locator("#split-pane-frame").locator(".reader-page-item img").first).to_be_visible()
 
             names = lambda: loc("#merge-prep-list").inner_text()
@@ -7386,7 +7387,8 @@ def test_a_new_merge_never_replaces_a_document_in_a_split(tmp_path, shown):
                 loc(".doc-tab", has_text="left.pdf").first.click()
                 expect(loc(".doc-tab.active", has_text="left.pdf")).to_be_visible()
                 page.wait_for_timeout(500)
-            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            loc(".doc-tab", has_text="right.pdf").first.click(button="right")
+            loc(".ctx-item", has_text="加入分割畫面").first.click()
             expect(page.frame_locator("#split-pane-frame").locator(".reader-page-item img").first).to_be_visible()
             page.wait_for_timeout(500)
 
@@ -7555,7 +7557,8 @@ def test_organize_view_works_from_the_keyboard(tmp_path):
 
             # In a split the keys belong to the side in use.
             page.click("#org-done")
-            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            loc(".doc-tab", has_text="right.pdf").first.click(button="right")
+            loc(".ctx-item", has_text="加入分割畫面").first.click()
             right = page.frame_locator("#split-pane-frame")
             expect(right.locator(".reader-page-item img").first).to_be_visible()
             page.click("#btn-toggle-organize")
@@ -7702,7 +7705,8 @@ def test_drawn_objects_are_copied_moved_and_deleted_like_in_a_drawing_program(tm
             assert [item["page_index"] for item in items()].count(1) == 1
 
             # In a split it goes to the other document, at the same size on paper.
-            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            loc(".doc-tab", has_text="right.pdf").first.click(button="right")
+            loc(".ctx-item", has_text="加入分割畫面").first.click()
             right = page.frame_locator("#split-pane-frame")
             expect(right.locator(".reader-page-item img").first).to_be_visible()
             page.wait_for_timeout(500)
@@ -8035,7 +8039,8 @@ def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
 
             # In a split it goes to the side in use, also when the keys are pressed in the main window.
             page.evaluate("document.activeElement.blur()")
-            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            loc(".doc-tab", has_text="right.pdf").first.click(button="right")
+            loc(".ctx-item", has_text="加入分割畫面").first.click()
             right = page.frame_locator("#split-pane-frame")
             expect(right.locator(".reader-page-item img").first).to_be_visible()
             page.wait_for_timeout(500)
@@ -8227,7 +8232,8 @@ def test_part_of_a_page_is_captured_as_picture_and_as_text(tmp_path):
             assert "2026" in page.evaluate("navigator.clipboard.readText()")
 
             # The other side of a split has it as well, from the same button.
-            loc(".doc-tab", has_text="right.pdf").first.drag_to(loc("#reader-scroll"), target_position={"x": 700, "y": 300})
+            loc(".doc-tab", has_text="right.pdf").first.click(button="right")
+            loc(".ctx-item", has_text="加入分割畫面").first.click()
             right = page.frame_locator("#split-pane-frame")
             expect(right.locator(".reader-page-item img").first).to_be_visible()
             page.wait_for_timeout(500)

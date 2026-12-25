@@ -3219,6 +3219,15 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 }
 .find-hit.current { background: rgba(255, 144, 22, .56); outline: 2px solid #dd7105; }
 .doc-tab.tab-drop { box-shadow: inset 0 -3px #009889; }
+.doc-tabs-strip { user-select: none; }
+.tab-ghost {
+  position: fixed; left: 0; top: 0; z-index: 9000; pointer-events: none;
+  max-width: 320px; padding: 7px 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--surface); color: var(--text); border: 1px solid var(--brand-primary); border-radius: 8px;
+  box-shadow: 0 6px 20px #0003; font-size: 13px; font-weight: 600;
+}
+body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
+#loading-overlay.quiet { opacity: 0; }
 
 .find-hit.replace-hit { z-index: 6; }
 /* The new word itself stays clear to see. */

@@ -53,20 +53,35 @@ def rect(win):
     return r.left, r.top, r.right, r.bottom
 
 
-def drag(start, stops):
+def glide(start, stops, press=False):
+    """Move the mouse as a hand does. The button stays as it is, or goes down at the start."""
     user32 = ctypes.windll.user32
-    user32.SetCursorPos(*start)
-    time.sleep(0.3)
-    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    if press:
+        user32.SetCursorPos(*start)
+        time.sleep(0.3)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
     x, y = start
     for tx, ty in stops:
         for step in range(1, 16):
             user32.SetCursorPos(round(x + (tx - x) * step / 15), round(y + (ty - y) * step / 15))
-            user32.mouse_event(0x0001, 1, 0, 0, 0)
-            time.sleep(0.03)
+            user32.mouse_event(0x0001, 0, 0, 0, 0)
+            time.sleep(0.02)
         x, y = tx, ty
-    time.sleep(0.4)
-    user32.mouse_event(0x0004, 0, 0, 0, 0)
+
+
+def release():
+    ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)
+    time.sleep(0.5)
+
+
+def tab_point(win):
+    """Where the last tab of a window is on the screen."""
+    box = json.loads(win.evaluate_js(
+        "JSON.stringify((r => [r.left + 40, r.top + r.height / 2, devicePixelRatio])"
+        "([...document.querySelectorAll('#doc-tabs-strip .doc-tab')].at(-1).getBoundingClientRect()))"))
+    origin = ctypes.wintypes.POINT(0, 0)
+    ctypes.windll.user32.ClientToScreen(int(win.native.Handle.ToInt64()), ctypes.byref(origin))
+    return round(origin.x + box[0] * box[2]), round(origin.y + box[1] * box[2])
 
 
 def drive(server, webview):
@@ -82,21 +97,48 @@ def drive(server, webview):
         time.sleep(1.5)
         print("screen", screen, "window", rect(win), flush=True)
 
-        # Exactly what a person does: press on the tab, move out of the window, let go.
-        box = json.loads(win.evaluate_js(
-            "JSON.stringify((r => [r.left + 40, r.top + r.height / 2, devicePixelRatio])"
-            "([...document.querySelectorAll('#doc-tabs-strip .doc-tab')].at(-1).getBoundingClientRect()))"))
-        origin = ctypes.wintypes.POINT(0, 0)
-        user32.ClientToScreen(int(win.native.Handle.ToInt64()), ctypes.byref(origin))
-        start = round(origin.x + box[0] * box[2]), round(origin.y + box[1] * box[2])
-        outside = screen[0] - 15, 200
-        print("drag", start, "->", outside, flush=True)
-        drag(start, [(start[0] + 30, start[1] + 3), (start[0] + 80, start[1] + 150), outside])
-        wait("window from the drag", lambda: len(webview.windows) == 2, 30)
+        # Exactly what a person does: press on the tab and pull it down a little. The button stays down.
+        start = tab_point(win)
+        pulled = start[0] + 10, start[1] + 75
+        began = time.time()
+        glide(start, [pulled], press=True)
+        wait("window while the button is down", lambda: len(webview.windows) == 2 and webview.windows[1].native, 30)
+        print("shown after", round(time.time() - began, 2), "seconds", flush=True)
         second = group.others(first)[0]
+        pulled_out = webview.windows[1]
+        for stop in ((500, 260), (300, 150)):
+            glide(pulled, [stop])
+            pulled = stop
+            time.sleep(0.4)
+            left, top, *_ = rect(pulled_out)
+            assert (left, top) == (stop[0] - 150, stop[1] - 16), ("does not follow", stop, rect(pulled_out))
+        release()
+        glide(pulled, [(700, 500)])
+        time.sleep(0.3)
+        assert rect(pulled_out)[:2] == (150, 134), ("does not stay", rect(pulled_out))
         wait("second page", lambda: second.last_heartbeat)
         assert names(first) == ["a.pdf", "b.pdf"] and names(second) == ["c.pdf"], (names(first), names(second))
-        print("second window", rect(webview.windows[1]), flush=True)
+
+        # The only tab takes its window along, also a maximized one.
+        for maximized in (False, True):
+            time.sleep(1.5)
+            if maximized:
+                pulled_out.maximize()
+                time.sleep(1.5)
+            before, start = rect(pulled_out), tab_point(pulled_out)
+            stop = start[0] + 60, start[1] + 90
+            glide(start, [stop], press=True)
+            time.sleep(0.8)
+            glide(stop, [(stop[0] + 40, stop[1] + 30)])
+            release()
+            after = rect(pulled_out)
+            print("moved", before, after, flush=True)
+            assert after[1] > before[1] + 60 and len(webview.windows) == 2
+            if maximized:
+                assert after[2] - after[0] < before[2] - before[0]
+                assert after[0] <= stop[0] + 40 <= after[2]
+            user32.SetWindowPos(int(pulled_out.native.Handle.ToInt64()), 0, 40, 40, 0, 0, 0x0001 | 0x0004)
+            time.sleep(0.5)
 
         time.sleep(1.5)
         win.evaluate_js(

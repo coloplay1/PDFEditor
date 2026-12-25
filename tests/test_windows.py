@@ -8,7 +8,6 @@ import urllib.request
 import pytest
 from reportlab.pdfgen.canvas import Canvas
 
-from foldpdf import server as server_module
 from foldpdf.server import FoldPDFServer
 from foldpdf.windows import fit_window
 
@@ -44,9 +43,9 @@ def app(tmp_path):
     server.opened = []
     server.shown = []
 
-    def open_native(window, url, source, place):
+    def open_native(window, url, source, follow):
         new = group.servers[id(window)]
-        new.place, new.source = place, source
+        new.follows, new.source = follow, source
         window.on_activate_window = lambda: server.shown.append(window)
         server.opened.append(new)
 
@@ -74,10 +73,10 @@ def test_a_tab_moves_with_its_changes_and_undo(app, tmp_path):
     post(app, "workspace/checkpoint", tab_id=ids["b"], revision=session.revision, drafts=[], redactions=[])
     post(app, "tabs/switch", tab_id=ids["b"])
 
-    left = post(app, "window/detach", tabs=[ids["b"]], handoff={"data": "x"}, place=[700, 40])
+    left = post(app, "window/detach", tabs=[ids["b"]], handoff={"data": "x"}, follow=True)
     assert [t["doc_name"] for t in left["tabs"]] == ["a.pdf", "c.pdf"] and left["active_tab_id"] == ids["a"]
     (new,) = app.opened
-    assert new.place == (700, 40) and new.source is app.app_state
+    assert new.follows and new.source is app.app_state
     assert new.app_state.tabs[ids["b"]] is session and new.app_state.active_tab_id == ids["b"]
     assert post(new, "window/handoff") == {"handoff": {"data": "x"}} and post(new, "window/handoff") == {"handoff": None}
 
@@ -225,12 +224,10 @@ browser_test = pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1",
 
 
 class Pages:
-    """The windows as pages of one browser. `pointer` is what Windows would say about the mouse."""
+    """The windows as pages of one browser."""
 
-    def __init__(self, app, playwright, monkeypatch):
+    def __init__(self, app, playwright):
         self.app = app
-        self.pointer = {"x": 1500, "y": 300, "inside": False, "cancelled": False}
-        monkeypatch.setattr(server_module, "pointer_position", lambda _handle: self.pointer)
         self.browser = playwright.chromium.launch(channel="chrome")
         self.context = self.browser.new_context(viewport={"width": 1400, "height": 820})
         self.errors = []
@@ -246,11 +243,13 @@ class Pages:
         expect(page.locator("#splash-overlay")).to_be_hidden()
         return page
 
-    def new(self):
+    def new(self, follows=True):
         page = self.first
         for _ in range(100):
             if self.app.opened:
-                return self.open(self.app.opened.pop())
+                server = self.app.opened.pop()
+                assert server.follows is follows
+                return self.open(server)
             page.wait_for_timeout(50)
         raise AssertionError("no new window")
 
@@ -273,23 +272,22 @@ def draw(page, canvas, x=60):
     page.click('#edit-rail [data-canvas-tool=""]')
 
 
-def pull_out(page, tab):
+def pull(page, tab, dx=10, dy=70):
+    """Press on a tab and move it. The button stays down."""
     box = tab.bounding_box()
-    page.mouse.move(box["x"] + 30, box["y"] + 10)
+    x, y = box["x"] + 30, box["y"] + 10
+    page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(box["x"] + 60, box["y"] + 14, steps=3)
-    page.mouse.move(700, 400, steps=4)
-    page.mouse.move(1500, 300, steps=2)
-    page.mouse.up()
+    page.mouse.move(x + dx, y + dy, steps=6)
 
 
 @browser_test
-def test_a_tab_pulled_out_of_the_window_opens_with_its_edits(app, tmp_path, monkeypatch):
+def test_a_tab_pulled_down_a_little_is_a_window_with_its_edits(app, tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
     open_files(app, tmp_path, "a", "b", "c")
     with sync_playwright() as pw:
-        pages = Pages(app, pw, monkeypatch)
+        pages = Pages(app, pw)
         page = pages.first
         expect(page.locator("#page-total-label")).to_have_text("2")
         canvas = page.locator(".preview-canvas-wrap").first
@@ -298,20 +296,25 @@ def test_a_tab_pulled_out_of_the_window_opens_with_its_edits(app, tmp_path, monk
         page.keyboard.press("Control+z")
         assert page.evaluate("FoldPDFEditor.pending().edits") == 1
 
-        # Let go inside the window, or called off with Esc: nothing happens.
-        for pointer in ({"inside": True}, {"cancelled": True}):
-            pages.pointer = {"x": 1500, "y": 300, "inside": False, "cancelled": False, **pointer}
-            pull_out(page, tab_of(page, "c"))
-            page.wait_for_timeout(400)
-            assert titles(page) == ["a.pdf", "b.pdf", "c.pdf"]
+        # Still at the tab bar, and called off with Esc: nothing happens.
+        pull(page, tab_of(page, "c"), dy=25)
+        expect(page.locator(".tab-ghost")).to_have_text("c.pdf")
+        page.keyboard.press("Escape")
+        expect(page.locator(".tab-ghost")).to_have_count(0)
+        page.mouse.move(700, 500, steps=4)
+        page.mouse.up()
+        page.wait_for_timeout(300)
+        assert titles(page) == ["a.pdf", "b.pdf", "c.pdf"] and not app.opened
 
-        pages.pointer = {"x": 1500, "y": 300, "inside": False, "cancelled": False}
-        pull_out(page, tab_of(page, "c"))
+        # The window is there while the button is still down. This used to make a split of the document.
+        pull(page, tab_of(page, "c"))
         new = pages.new()
-        assert app.app_state.group.windows[0].handoff is None
         expect(page.locator("#doc-tabs-strip .doc-tab")).to_have_count(2)
+        page.mouse.up()
         expect(page.locator(".doc-tab.active")).to_contain_text("b.pdf")
+        expect(page.locator(".doc-tab-split-group")).to_have_count(0)
         expect(page.locator("#loading-overlay")).to_be_hidden()
+        expect(page.locator(".tab-ghost")).to_have_count(0)
         assert page.evaluate("FoldPDFEditor.pending().edits") == 0
 
         assert titles(new) == ["c.pdf"]
@@ -323,10 +326,13 @@ def test_a_tab_pulled_out_of_the_window_opens_with_its_edits(app, tmp_path, monk
         new.keyboard.press("Control+z")
         assert new.evaluate("FoldPDFEditor.pending().edits") == 0
 
-        # The only document of a window stays where it is.
-        pull_out(new, tab_of(new, "c"))
+        # The only document takes its window along instead of leaving an empty one.
+        moved = []
+        app.app_state.group.windows[-1].move_window = app.app_state.group.windows[0].move_window = lambda: moved.append(1)
+        pull(new, tab_of(new, "c"))
         new.wait_for_timeout(400)
-        assert titles(new) == ["c.pdf"] and len(app.app_state.group.windows) == 2
+        new.mouse.up()
+        assert moved == [1] and titles(new) == ["c.pdf"] and len(app.app_state.group.windows) == 2
         tab_of(new, "c").click(button="right")
         expect(new.locator(".ctx-item", has_text="移到新視窗")).to_be_disabled()
         assert not pages.errors, pages.errors
@@ -334,12 +340,12 @@ def test_a_tab_pulled_out_of_the_window_opens_with_its_edits(app, tmp_path, monk
 
 
 @browser_test
-def test_a_split_pulled_out_stays_a_split(app, tmp_path, monkeypatch):
+def test_a_split_pulled_out_stays_a_split(app, tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
     open_files(app, tmp_path, "a", "b", "c")
     with sync_playwright() as pw:
-        pages = Pages(app, pw, monkeypatch)
+        pages = Pages(app, pw)
         page = pages.first
         tab_of(page, "a").click()
         tab_of(page, "b").click(button="right")
@@ -351,8 +357,9 @@ def test_a_split_pulled_out_stays_a_split(app, tmp_path, monkeypatch):
         child = "document.getElementById('split-pane-frame').contentWindow.FoldPDFEditor.pending().edits"
         assert page.evaluate("FoldPDFEditor.pending().edits") == page.evaluate(child) == 1
 
-        pull_out(page, tab_of(page, "b"))
+        pull(page, tab_of(page, "b"))
         new = pages.new()
+        page.mouse.up()
         expect(page.locator("#doc-tabs-strip .doc-tab")).to_have_count(1)
         expect(page.locator(".doc-tab.active")).to_contain_text("c.pdf")
         expect(page.locator("#split-pane-host")).to_be_hidden()
@@ -371,12 +378,111 @@ def test_a_split_pulled_out_stays_a_split(app, tmp_path, monkeypatch):
 
 
 @browser_test
-def test_the_tab_menu_puts_a_document_into_any_split(app, tmp_path, monkeypatch):
+@pytest.mark.parametrize("side", ["left", "right", "none"])
+@pytest.mark.parametrize("handle", ["document", "empty side"])
+def test_a_split_with_an_empty_side_is_pulled_out_as_it_is(app, tmp_path, side, handle):
+    """Only the document went along before, and a split without documents could not be pulled out at all."""
+    from playwright.sync_api import expect, sync_playwright
+
+    if side == "none" and handle == "document":
+        pytest.skip("There is none")
+    open_files(app, tmp_path, "a", "b")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw)
+        page = pages.first
+        expect(page.locator(".doc-tab.active")).to_contain_text("b.pdf")
+        page.click("#tab-home")
+        page.locator("text=雙文件並排編輯").first.click()
+        shown = page.locator(".doc-tab-split-group.active .doc-tab-title")
+        expect(shown).to_have_text(["＋ 選擇左側…", "＋ 選擇右側…"])
+        names = ["＋ 選擇左側…", "＋ 選擇右側…"]
+        if side != "none":
+            page.locator(f"#split-{side}-tabs button", has_text="b.pdf").click()
+            names[side == "right"] = "b.pdf"
+            expect(shown).to_have_text(names)
+        if side == "right":
+            expect(page.frame_locator("#split-pane-frame").locator(".preview-canvas-wrap").first).to_be_visible()
+        pull(page, tab_of(page, "b") if handle == "document" else page.locator(".doc-tab.is-placeholder").first)
+        new = pages.new()
+        page.mouse.up()
+        expect(page.locator(".doc-tab-split-group")).to_have_count(0)
+        left = ["a.pdf"] if side != "none" else ["a.pdf", "b.pdf"]
+        expect(page.locator("#doc-tabs-strip .doc-tab-title")).to_have_text(left)
+        expect(page.locator(".doc-tab.active")).to_contain_text(left[-1])
+        expect(page.locator("#page-total-label")).to_have_text("2")
+
+        expect(new.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(names)
+        for part, box in (("left", "#split-left-empty"), ("right", "#split-empty-state")):
+            expect(new.locator(box)).to_be_hidden() if part == side else expect(new.locator(box)).to_be_visible()
+        if side == "right":
+            expect(new.frame_locator("#split-pane-frame").locator(".preview-canvas-wrap").first).to_be_visible()
+        assert not pages.errors, pages.errors
+        pages.browser.close()
+
+
+@browser_test
+def test_the_last_document_can_leave_an_empty_split_behind(app, tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, "a")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw)
+        page = pages.first
+        page.click("#tab-home")
+        page.locator("text=雙文件並排編輯").first.click()
+        expect(page.locator(".doc-tab-split-group.active")).to_have_count(1)
+        tab_of(page, "a").click()
+        expect(page.locator(".doc-tab.active")).to_contain_text("a.pdf")
+        pull(page, tab_of(page, "a"))
+        new = pages.new()
+        page.mouse.up()
+        assert titles(new) == ["a.pdf"]
+        expect(page.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(["＋ 選擇左側…", "＋ 選擇右側…"])
+        assert not pages.errors, pages.errors
+        pages.browser.close()
+
+
+@browser_test
+def test_a_tab_goes_into_the_split_on_the_screen_or_out_of_the_window(app, tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
     open_files(app, tmp_path, "a", "b", "c", "d")
     with sync_playwright() as pw:
-        pages = Pages(app, pw, monkeypatch)
+        pages = Pages(app, pw)
+        page = pages.first
+        shown = page.locator(".doc-tab-split-group.active .doc-tab-title")
+        tab_of(page, "a").click()
+        tab_of(page, "b").click(button="right")
+        page.locator(".ctx-item", has_text="加入分割畫面").first.click()
+        expect(shown).to_have_text(["a.pdf", "b.pdf"])
+
+        pull(page, tab_of(page, "c"))
+        page.mouse.move(1100, 500, steps=5)
+        expect(page.locator("#split-drop-right")).to_have_class("split-drop-shield is-over")
+        assert not app.opened
+        page.mouse.up()
+        expect(shown).to_have_text(["a.pdf", "c.pdf"])
+
+        pull(page, tab_of(page, "d"))
+        page.mouse.move(700, 500, steps=5)
+        assert not app.opened
+        page.mouse.move(1500, 500, steps=5)
+        new = pages.new()
+        page.mouse.up()
+        assert titles(new) == ["d.pdf"]
+        expect(shown).to_have_text(["a.pdf", "c.pdf"])
+        expect(page.locator("body")).not_to_have_class("is-split-dragging")
+        assert not pages.errors, pages.errors
+        pages.browser.close()
+
+
+@browser_test
+def test_the_tab_menu_puts_a_document_into_any_split(app, tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, "a", "b", "c", "d")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw)
         page = pages.first
         shown = page.locator(".doc-tab-split-group.active .doc-tab-title")
 
@@ -400,7 +506,7 @@ def test_the_tab_menu_puts_a_document_into_any_split(app, tmp_path, monkeypatch)
         expect(shown).to_have_text(["c.pdf", "b.pdf"])
         assert "將這組分割移到新視窗" in menu("b")
         page.locator(".ctx-item", has_text="移到新視窗").click()
-        new = pages.new()
+        new = pages.new(follows=False)
         expect(new.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(["c.pdf", "b.pdf"])
         expect(page.locator("#doc-tabs-strip .doc-tab")).to_have_count(2)
 

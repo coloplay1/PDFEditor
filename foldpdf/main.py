@@ -415,7 +415,13 @@ def _create_window(webview, url: str, app_state: FoldPDFAppState, place: Optiona
     if sys.platform == "win32":
         from .password_input import PasswordInput
 
+        from .windows import follow_pointer
+
+        def move_window(grab=None):
+            threading.Thread(target=follow_pointer, args=(app_state.window_handle(), grab), daemon=True).start()
+
         app_state.window_handle = lambda: int(win.native.Handle.ToInt64())
+        app_state.move_window = move_window
         app_state.native_dialogs["password_focus"] = PasswordInput(app_state.window_handle)
 
     # Never wait for JS or a file dialog on the native UI thread. The regular
@@ -461,11 +467,13 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
 
     group = app_state.group
 
-    def open_native(window: FoldPDFAppState, address: str, source: FoldPDFAppState, point) -> None:
-        from .windows import window_place
+    def open_native(window: FoldPDFAppState, address: str, source: FoldPDFAppState, follow: bool) -> None:
+        from .windows import GRAB, pointer, window_place
 
-        place = window_place(source.window_handle(), point) if source.window_handle else None
+        place = window_place(source.window_handle(), pointer() if follow else None) if source.window_handle else None
         _create_window(webview, address, window, place)
+        if follow and window.move_window:
+            window.move_window(GRAB)
 
     group.open_native = open_native
     _create_window(webview, url, app_state)

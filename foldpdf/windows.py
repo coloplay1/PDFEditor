@@ -21,7 +21,7 @@ class WindowGroup:
         self.first = first  # Its server also receives files from Explorer, even after its window has closed.
         self.windows: list[FoldPDFAppState] = [first]
         self.servers: dict[int, FoldPDFServer] = {}
-        # Set by the desktop program: (window, address, the window it comes from, where it was dropped)
+        # Set by the desktop program: (window, address, the window it comes from, whether it follows the mouse)
         self.open_native: Optional[Callable[..., None]] = None
 
     def current(self) -> "FoldPDFAppState":
@@ -39,33 +39,81 @@ class WindowGroup:
         return [session for window in self.windows for session in window.tabs.values()]
 
 
-def pointer_position(handle: int) -> dict[str, Any]:
-    """Where the mouse is, whether that is over this window, and whether a drag was called off.
-
-    The page cannot tell these: it does not see keys during a drag, and other windows may lie over this one.
-    After Esc the mouse button is still held down, after a drop it is not.
-    """
-    if sys.platform != "win32":
-        return {}
+def _user32():
     import ctypes
     from ctypes import wintypes
 
     user32 = ctypes.WinDLL("user32")
-    user32.WindowFromPoint.argtypes = [wintypes.POINT]
-    user32.WindowFromPoint.restype = wintypes.HWND
-    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
-    user32.GetAncestor.restype = wintypes.HWND
     user32.GetAsyncKeyState.restype = ctypes.c_short
+    user32.IsZoomed.argtypes = [wintypes.HWND]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT]
+    return user32
+
+
+def pointer() -> Optional[tuple[int, int]]:
+    """Where the mouse is on the screen."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
     point = wintypes.POINT()
-    if not user32.GetCursorPos(ctypes.byref(point)):
-        return {}
-    root = user32.GetAncestor(user32.WindowFromPoint(point), 2)  # GA_ROOT
-    return {"x": point.x, "y": point.y, "inside": bool(handle) and int(root or 0) == int(handle),
-            "cancelled": any(user32.GetAsyncKeyState(key) & 0x8000 for key in (0x01, 0x02, 0x1B))}
+    return (point.x, point.y) if _user32().GetCursorPos(ctypes.byref(point)) else None
+
+
+def follow_pointer(handle: int, grab: Optional[tuple[int, int]] = None) -> None:
+    """Move a window with the mouse until the button is released, as if its title bar was held.
+
+    `grab` is the place in the window that stays under the mouse. Without it that is the place where the mouse is.
+    """
+    import ctypes
+    import time
+    from ctypes import wintypes
+
+    user32 = _user32()
+    button = 2 if user32.GetSystemMetrics(23) else 1  # The left one, also when the buttons are swapped
+
+    def held() -> bool:
+        return bool(user32.GetAsyncKeyState(button) & 0x8000)
+
+    def rect() -> tuple[int, int, int, int]:
+        r = wintypes.RECT()
+        user32.GetWindowRect(handle, ctypes.byref(r))
+        return r.left, r.top, r.right, r.bottom
+
+    start = pointer()
+    if not start or not held():
+        return
+    left, top, right, _bottom = rect()
+    if grab is None:
+        grab = (start[0] - left, start[1] - top)
+        if user32.IsZoomed(handle):
+            # A maximized window gets its normal size back and stays under the mouse.
+            share = grab[0] / max(1, right - left)
+            user32.ShowWindowAsync(handle, 9)
+            for _ in range(50):
+                if not user32.IsZoomed(handle):
+                    break
+                time.sleep(0.01)
+            left, _top, right, _bottom = rect()
+            grab = (round((right - left) * share), grab[1])
+    shown = None
+    while held():
+        point = pointer()
+        if point and point != shown:
+            shown = point
+            # Same size and order, not activated, and without waiting for a page that is still loading
+            user32.SetWindowPos(handle, None, point[0] - grab[0], point[1] - grab[1], 0, 0, 0x0001 | 0x0004 | 0x0010 | 0x4000)
+        time.sleep(0.008)
+
+
+GRAB = (150, 16)  # The place in a new window that is under the mouse: its title bar
 
 
 def fit_window(point: Optional[tuple[int, int]], size: tuple[int, int], area: tuple[int, int, int, int],
-               grab: tuple[int, int] = (150, 16)) -> tuple[int, int, int, int]:
+               grab: tuple[int, int] = GRAB) -> tuple[int, int, int, int]:
     """Left, top, width and height of a window that has its first tab under the mouse and stays on its screen."""
     left, top, right, bottom = area
     width, height = min(size[0], right - left), min(size[1], bottom - top)
@@ -100,7 +148,7 @@ def window_place(handle: int, point: Optional[tuple[int, int]]) -> Optional[tupl
     old = placement.rcNormalPosition
     if point is None:
         # From the menu: a little below the window it comes from
-        point = (old.left + 40 + 150, old.top + 40 + 16)
+        point = (old.left + 40 + GRAB[0], old.top + 40 + GRAB[1])
     info = MonitorInfo(cbSize=ctypes.sizeof(MonitorInfo))
     if not user32.GetMonitorInfoW(user32.MonitorFromPoint(wintypes.POINT(*point), 2), ctypes.byref(info)):
         return None
