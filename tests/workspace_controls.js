@@ -15,7 +15,7 @@ const $ = key => {
   if (!controls.has(key)) controls.set(key, element());
   return controls.get(key);
 };
-const windowStub = {};
+const windowStub = {addEventListener() {}};
 let backup;
 new Function("window", "document", "setInterval", src)(windowStub,
   {getElementById: $, createElement: element}, fn => { backup = fn; });
