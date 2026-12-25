@@ -650,7 +650,8 @@ def test_documents_of_a_former_split_stay_together(app, tmp_path):
         def split():
             tab_of(page, "a").click()
             expect(page.locator(".doc-tab.active")).to_contain_text("a.pdf")
-            tab_of(page, "h").evaluate("e => e.scrollIntoView()")
+            tab_of(page, "h").scroll_into_view_if_needed()
+            page.wait_for_timeout(500)
             tab_of(page, "h").click(button="right")
             page.locator(".ctx-item", has_text="加入分割畫面").first.click()
             expect(page.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(["a.pdf", "h.pdf"])
@@ -666,6 +667,8 @@ def test_documents_of_a_former_split_stay_together(app, tmp_path):
 
         for half in ("a", "h"):
             split()
+            tab_of(page, half).scroll_into_view_if_needed()
+            page.wait_for_timeout(500)
             tab_of(page, half).click(button="right")
             page.locator(".ctx-item", has_text="解除分割").click()
             apart(half)
@@ -681,6 +684,8 @@ def test_documents_of_a_former_split_stay_together(app, tmp_path):
         page.locator("text=雙文件並排編輯").first.click()
         page.locator("#split-right-tabs button", has_text="d.pdf").click()
         expect(page.frame_locator("#split-pane-frame").locator(".preview-canvas-wrap").first).to_be_visible()
+        # Scrolling closes the menu, also when the test scrolls to reach the tab.
+        tab_of(page, "d").scroll_into_view_if_needed()
         page.wait_for_timeout(500)
         tab_of(page, "d").click(button="right")
         page.locator(".ctx-item", has_text="解除分割").click()
