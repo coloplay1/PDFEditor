@@ -49,7 +49,53 @@ def _user32():
     user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT]
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.IsWindowVisible.argtypes = user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+    user32.SetLayeredWindowAttributes.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_ubyte, wintypes.DWORD]
     return user32
+
+
+def _see_through(user32: Any, handle: int, on: bool) -> None:
+    """Shows the tab bar below the window that is being dragged, as a sign that letting go puts the tab in there."""
+    style, layered = user32.GetWindowLongW(handle, -20), 0x80000
+    if on:
+        user32.SetWindowLongW(handle, -20, style | layered)
+        user32.SetLayeredWindowAttributes(handle, 0, 150, 2)
+    else:
+        user32.SetLayeredWindowAttributes(handle, 0, 255, 2)
+        user32.SetWindowLongW(handle, -20, style & ~layered)
+
+
+TAB_BAR = 46  # Height of the tab bar of the page with a little room, at 96 dpi
+
+
+def _tab_bar_below(user32: Any, handle: int, point: tuple[int, int], windows: dict[int, Any]) -> Optional[tuple[Any, int]]:
+    """The window whose tab bar or title bar is at this point, right below the one that is being dragged."""
+    import ctypes
+    from ctypes import wintypes
+
+    below = user32.GetWindow(handle, 2)  # GW_HWNDNEXT: the next one further back
+    while below:
+        area, cloaked = wintypes.RECT(), wintypes.DWORD()
+        user32.GetWindowRect(below, ctypes.byref(area))
+        if (area.left <= point[0] < area.right and area.top <= point[1] < area.bottom
+                and user32.IsWindowVisible(below) and not user32.IsIconic(below)):
+            # Suspended store apps count as visible.
+            ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(below), 14, ctypes.byref(cloaked), 4)
+            if not cloaked.value:
+                if int(below) not in windows:
+                    return None
+                origin = wintypes.POINT(0, 0)
+                user32.ClientToScreen(below, ctypes.byref(origin))
+                if point[1] >= origin.y + TAB_BAR * user32.GetDpiForSystem() / 96:
+                    return None
+                return windows[int(below)], point[0] - origin.x
+        below = user32.GetWindow(below, 2)
+    return None
 
 
 def pointer() -> Optional[tuple[int, int]]:
@@ -63,10 +109,12 @@ def pointer() -> Optional[tuple[int, int]]:
     return (point.x, point.y) if _user32().GetCursorPos(ctypes.byref(point)) else None
 
 
-def follow_pointer(handle: int, grab: Optional[tuple[int, int]] = None) -> None:
+def follow_pointer(handle: int, grab: Optional[tuple[int, int]] = None,
+                   windows: Optional[dict[int, Any]] = None) -> Optional[tuple[Any, int]]:
     """Move a window with the mouse until the button is released, as if its title bar was held.
 
     `grab` is the place in the window that stays under the mouse. Without it that is the place where the mouse is.
+    Returns which of the other `windows` it was let go over, and how far from the left of it.
     """
     import ctypes
     import time
@@ -85,7 +133,7 @@ def follow_pointer(handle: int, grab: Optional[tuple[int, int]] = None) -> None:
 
     start = pointer()
     if not start or not held():
-        return
+        return None
     left, top, right, _bottom = rect()
     if grab is None:
         grab = (start[0] - left, start[1] - top)
@@ -99,14 +147,20 @@ def follow_pointer(handle: int, grab: Optional[tuple[int, int]] = None) -> None:
                 time.sleep(0.01)
             left, _top, right, _bottom = rect()
             grab = (round((right - left) * share), grab[1])
-    shown = None
+    shown = over = None
     while held():
         point = pointer()
         if point and point != shown:
             shown = point
             # Same size and order, not activated, and without waiting for a page that is still loading
             user32.SetWindowPos(handle, None, point[0] - grab[0], point[1] - grab[1], 0, 0, 0x0001 | 0x0004 | 0x0010 | 0x4000)
+            before, over = over, _tab_bar_below(user32, handle, point, windows or {})
+            if bool(before) != bool(over):
+                _see_through(user32, handle, bool(over))
         time.sleep(0.008)
+    if over:
+        _see_through(user32, handle, False)
+    return over
 
 
 GRAB = (150, 16)  # The place in a new window that is under the mouse: its title bar

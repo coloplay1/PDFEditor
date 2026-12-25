@@ -233,7 +233,10 @@ class FoldPDFAppState:
         self.destroy_window = None
         self.compare_state: Optional[dict[str, Any]] = None
         self.window_handle: Optional[Callable[[], int]] = None
-        self.move_window: Optional[Callable[[], None]] = None  # Along with the mouse while its button is held
+        # Along with the mouse while its button is held. Returns the window it was let go over, and where in it.
+        self.move_window: Optional[Callable[..., Optional[tuple["FoldPDFAppState", int]]]] = None
+        self.dock: Optional[tuple["FoldPDFAppState", int]] = None  # Where the page has to send its tabs
+        self.arrivals: list[dict[str, Any]] = []  # Tabs that came from another window, for the page to show
         self.handoff: Optional[dict[str, Any]] = None  # What the page of a new window has to take over
         self.settings_changes = 0  # Made in other windows
         if sibling:
@@ -478,6 +481,36 @@ class FoldPDFAppState:
             else:
                 window.close_window()
             raise PDFEngineError("無法開啟新視窗，文件仍留在原本的視窗。") from exc
+
+    def let_go(self, target: "FoldPDFAppState", x: int) -> bool:
+        """This window was dragged onto the tab bar of another one."""
+        with self._lock:
+            if target is self or target not in self.group.windows:
+                return False
+            self.dock = (target, x)
+            if self.handoff is None:
+                return True  # The page adds what is not in the documents yet, see dock_tabs.
+            # A tab that was pulled out and put back before its page has loaded
+            handoff, self.handoff = self.handoff, None
+            self.dock_tabs([tab["tab_id"] for tab in self.get_tabs_state()], handoff)
+            return False
+
+    def dock_tabs(self, tab_ids: list[str], handoff: dict[str, Any]) -> None:
+        with self._lock:
+            (target, x), self.dock = self.dock or (None, 0), None
+            if target not in self.group.windows:
+                raise PDFEngineError("另一個視窗已關閉，文件仍留在這個視窗。")
+            if sorted(tab_ids) != sorted(tab["tab_id"] for tab in self.get_tabs_state()):
+                raise PDFEngineError("分頁已變更，請再試一次。")
+            for tid in tab_ids:
+                target.tabs[tid] = self.tabs.pop(tid)
+            target.arrivals.append({"tabs": tab_ids, "handoff": handoff, "x": x})
+            self.group.used(target)
+            self.exit_allowed.set()
+        if target.on_activate_window:
+            target.on_activate_window()
+        if self.destroy_window:
+            threading.Timer(0.15, self.destroy_window).start()
 
     def close_window(self) -> None:
         """This window has closed while others stay open."""
@@ -985,6 +1018,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 flags = {"close_requested": close_req}
                 if self.app_state.settings_changes:
                     flags["settings"] = self.app_state.settings_changes
+                if self.app_state.dock:
+                    flags["dock"] = True
+                if self.app_state.arrivals:
+                    flags["arrivals"] = True
                 if self.app_state.pending_unlocks:
                     flags["unlock_pending"] = True
                 # Files opened from Explorer arrive without the window, so it reports an unused blank sheet here.
@@ -1381,9 +1418,21 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
     def _window_request(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         app = self.app_state
         if path == "/api/window/move":
-            if app.move_window:
-                app.move_window()
+            over = app.move_window() if app.move_window else None
+            return {"dock": bool(over) and app.let_go(*over)}
+        if path == "/api/window/dock":
+            if body.get("cancel"):
+                app.dock = None
+                return {"ok": True}
+            tabs, handoff = body.get("tabs"), body.get("handoff")
+            if not isinstance(tabs, list) or not all(isinstance(t, str) for t in tabs) or not isinstance(handoff, dict):
+                raise PDFEngineError("分頁已變更，請再試一次。")
+            app.dock_tabs(tabs, handoff)
             return {"ok": True}
+        if path == "/api/window/arrivals":
+            with app._lock:
+                arrivals, app.arrivals = app.arrivals, []
+                return {"arrivals": arrivals, "tabs": app.get_tabs_state(), "active_tab_id": app.active_tab_id}
         if path == "/api/window/handoff":
             with app._lock:
                 handoff, app.handoff = app.handoff, None

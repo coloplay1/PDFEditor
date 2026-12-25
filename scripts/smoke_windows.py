@@ -140,6 +140,49 @@ def drive(server, webview):
             user32.SetWindowPos(int(pulled_out.native.Handle.ToInt64()), 0, 40, 40, 0, 0, 0x0001 | 0x0004)
             time.sleep(0.5)
 
+        # Back onto the tab bar of the first window. Both are seen while the button is down.
+        time.sleep(1.5)
+        bar = tab_point(win)
+        first_tab = bar[0] - 60, bar[1]
+        glide(tab_point(pulled_out), [(500, 400), first_tab], press=True)
+        time.sleep(0.5)
+        handle = int(pulled_out.native.Handle.ToInt64())
+        assert user32.GetWindowLongW(handle, -20) & 0x80000, "no sign that it can be let go here"
+        glide(first_tab, [(500, 400)])
+        time.sleep(0.3)
+        assert not user32.GetWindowLongW(handle, -20) & 0x80000
+        glide((500, 400), [first_tab])
+        release()
+        began = time.time()
+        wait("one window again", lambda: len(webview.windows) == 1, 30)
+        wait("the tab on the page", lambda: not first.arrivals)
+        print("back after", round(time.time() - began, 2), "seconds", flush=True)
+        time.sleep(1)
+        assert sorted(names(first)) == ["a.pdf", "b.pdf", "c.pdf"], names(first)
+        assert group.windows == [first] and len(group.servers) == 1, "the other window has not ended"
+
+        # Pulled out and put back in one go, before the new window has loaded
+        def out(back=False):
+            start = tab_point(win)
+            down = start[0] + 10, start[1] + 75
+            glide(start, [down], press=True)
+            wait("window", lambda: len(webview.windows) == 2 and webview.windows[1].native, 30)
+            if back:
+                glide(down, [start])
+            release()
+
+        for _ in range(3):
+            out(back=True)
+            wait("one window after changing one's mind", lambda: len(webview.windows) == 1 and group.windows == [first], 40)
+            wait("the tab on the page", lambda: not first.arrivals)
+            time.sleep(1)
+            assert sorted(names(first)) == ["a.pdf", "b.pdf", "c.pdf"], names(first)
+        out()
+        second = group.others(first)[0]
+        wait("page of the window for the rest", lambda: second.last_heartbeat)
+        assert len(names(first)) == 2 and len(names(second)) == 1
+        print("put back and pulled out again", names(first), names(second), flush=True)
+
         time.sleep(1.5)
         win.evaluate_js(
             "document.querySelectorAll('#doc-tabs-strip .doc-tab')[1].dispatchEvent("
@@ -148,7 +191,7 @@ def drive(server, webview):
         wait("window from the menu", lambda: len(webview.windows) == 3, 30)
         third = next(w for w in group.windows if w not in (first, second))
         wait("third page", lambda: third.last_heartbeat)
-        assert names(first) == ["a.pdf"] and names(third) == ["b.pdf"]
+        assert len(names(first)) == 1 and len(names(third)) == 1
 
         # The first window goes, and a file from Explorer still finds one.
         post(server, "workspace/exit", {"tabs": first.get_tabs_state()})
@@ -190,7 +233,7 @@ def run():
         server.app_state.open_in_new_tab(folder / f"{name}.pdf")
     url = server.start()
     threading.Thread(target=drive, args=(server, webview), daemon=True).start()
-    threading.Timer(240, lambda: (print("the program did not end", *failures, flush=True), os._exit(2))).start()
+    threading.Timer(400, lambda: (print("the program did not end", *failures, flush=True), os._exit(2))).start()
     opened = desktop._launch_desktop_window(url, server.app_state)
     server.stop()
     print(*failures, sep="\n", flush=True)

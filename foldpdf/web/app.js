@@ -1098,6 +1098,17 @@
   const tabEntries = () => tabGroups().length + splitGroups().filter(isBlank).length;
   const splitWith = (id) => (id && splitGroups().find((p) => p.left === id || p.right === id)) || null;
 
+  // What belongs to these tabs and is only known to this page
+  function packTabs(ids, pair) {
+    const live = isLivePair(pair), tabs = {};
+    for (const tab of ids) {
+      // The document on the right is edited and scrolled in its own page.
+      const own = live && tab === state.splitTabId && getSplitChild()?.tabMemory?.();
+      tabs[tab] = { ...(own || tabMemory(tab)), spread: tabSpreads.get(tab), scan: scanChoices.get(tab) };
+    }
+    return Editor.packWork({ tabs, split: pair && { left: pair.left, right: pair.right, focus: live ? state.splitFocusedSide : "left" } });
+  }
+
   // The tab goes into a window of its own, and a split goes there as a whole, also with an empty side.
   // With `follow` the new window stays at the mouse until its button is released.
   async function detachTab(id, { pair = splitWith(id), follow = false } = {}) {
@@ -1105,13 +1116,7 @@
     if (workspace.isBusy()) return toast("請等目前的工作完成，再移到新視窗。", "info");
     const ids = pair ? [pair.left, pair.right].filter(Boolean) : [id];
     const live = isLivePair(pair), focus = live ? state.splitFocusedSide : "left";
-    const tabs = {};
-    for (const tab of ids) {
-      // The document on the right is edited and scrolled in its own page.
-      const own = live && tab === state.splitTabId && getSplitChild()?.tabMemory?.();
-      tabs[tab] = { ...(own || tabMemory(tab)), spread: tabSpreads.get(tab), scan: scanChoices.get(tab) };
-    }
-    const handoff = Editor.packWork({ tabs, split: pair ? { left: pair.left, right: pair.right, focus } : null });
+    const handoff = packTabs(ids, pair);
     const showing = live || ids.includes(state.activeTabId);
     const reading = ["reader", "organize"].includes(state.centerView);
     if (live) closeSplitView({ preservePair: true, stayInReader: true, skipRender: true });
@@ -1176,7 +1181,7 @@
         stop();
         if (!BOOT.moreWindows) return;
         // The last tab takes its window along.
-        if (tabEntries() < 2) apiPost("/api/window/move").catch(() => {});
+        if (tabEntries() < 2) apiPost("/api/window/move").then((res) => res.dock && dockTabs()).catch(() => {});
         else detachTab(id, { pair, follow: true });
       };
       const key = (ev) => {
@@ -1251,7 +1256,10 @@
   // What came along from the window these tabs were in. Later the page asks for each tab as if it had always been here.
   async function receiveTabs() {
     const { handoff } = await apiPost("/api/window/handoff");
-    if (!handoff) return null;
+    return handoff && unpackTabs(handoff);
+  }
+
+  function unpackTabs(handoff) {
     const { tabs, split } = Editor.unpackWork(handoff);
     for (const [tab, { work, page, view, spread, scan }] of Object.entries(tabs)) {
       if (work) Editor.importTabDraft(tab, work);
@@ -1260,6 +1268,64 @@
       }
     }
     return split;
+  }
+
+  async function showSplit({ focus, ...pair }) {
+    state.splitPairs.push(pair);
+    await restoreSplitPair(focus, pair);
+  }
+
+  // This window was let go over the tab bar of another one. Everything in it goes there, and the window closes.
+  let started = Promise.resolve(), docking = false;
+  async function dockTabs() {
+    if (docking) return;
+    docking = true;
+    try {
+      await started;
+      while (workspace.isBusy()) await new Promise((done) => setTimeout(done, 200));
+      const pair = splitGroups()[0] || null;
+      const ids = tabEntries() !== 1 ? [] : pair ? [pair.left, pair.right].filter(Boolean) : [state.tabs[0].tab_id];
+      if (tabEntries() !== 1) throw new Error("這個視窗已有其他分頁，請拖曳要移動的那個分頁。");
+      const handoff = packTabs(ids, pair);
+      setLoading(true, "正在移到另一個視窗…");
+      await apiPost("/api/window/dock", { tabs: ids, handoff });
+    } catch (err) {
+      setLoading(false);
+      await apiPost("/api/window/dock", { cancel: true }).catch(() => {});
+      toast(err.message, "error");
+    } finally {
+      docking = false;
+    }
+  }
+
+  // Tabs that were let go over the tab bar of this window
+  let receiving = false;
+  async function takeArrivals() {
+    if (receiving || workspace.isBusy() || document.querySelector("dialog[open], .modal-backdrop:not(.hidden)")) return;
+    receiving = true;
+    try {
+      Editor.finishInline();
+      const { arrivals } = await apiPost("/api/window/arrivals");
+      for (const { tabs: ids, handoff, x } of arrivals) {
+        const split = unpackTabs(handoff);
+        // They go to the place in the tab bar where they were let go.
+        const at = x / devicePixelRatio;
+        const next = [...document.querySelectorAll("#doc-tabs-strip > *")].find((el) => {
+          const box = el.getBoundingClientRect();
+          return at < box.left + box.width / 2;
+        });
+        const before = next && (next.dataset.tabId || next.querySelector("[data-tab-id]")?.dataset.tabId);
+        const order = state.tabs.map((t) => t.tab_id).filter((id) => !ids.includes(id));
+        order.splice(before ? order.indexOf(before) : order.length, 0, ...ids);
+        if (ids.length) await apiPost("/api/tabs/reorder", { order });
+        if (split) await showSplit(split);
+        else await switchDocTab(ids[0]);
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      receiving = false;
+    }
   }
 
   // Settings and the merge list belong to all windows.
@@ -1291,7 +1357,7 @@
         if (isLivePair(pair)) items.push(
           { ico: "⇄", label: "左右互換分割畫面", disabled: !state.splitTabId || !state.doc.has_document, action: () => swapSplitPanes() },
         );
-        items.push({ ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => dissolvePair(pair) });
+        items.push({ ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => dissolvePair(pair, id) });
       } else items.push(...splitEntries(tabInfo));
       if (BOOT.moreWindows) items.push(
         { ico: "⧉", label: pair ? "將這組分割移到新視窗" : "移到新視窗", disabled: tabEntries() < 2, action: () => detachTab(id) },
@@ -1654,10 +1720,25 @@
     openSplitView(right, focusSide, pair);
   }
 
-  function dissolvePair(pair) {
-    if (isLivePair(pair)) return closeSplitView();
-    forgetPair(pair);
+  // Both documents go on in tabs next to each other, where the split was. Their old places can be far apart, and then
+  // one of them seemed to be gone. The document that was used last stays on the screen.
+  async function dissolvePair(pair, used = "") {
+    const live = isLivePair(pair), ids = [pair.left, pair.right].filter(Boolean);
+    const show = used || pair[state.splitFocusedSide] || ids[0];
+    if (live) closeSplitView({ stayInReader: ids.length > 0, skipRender: ids.length > 0 });
+    else forgetPair(pair);
+    if (ids.length > 1) {
+      const order = state.tabs.map((t) => t.tab_id), rest = order.filter((id) => !ids.includes(id));
+      rest.splice(Math.min(...ids.map((id) => order.indexOf(id))), 0, ...ids);
+      try { await apiPost("/api/tabs/reorder", { order: rest }); }
+      catch (err) { toast(err.message, "error"); }
+    }
+    if (live && show && show !== state.activeTabId) return switchDocTab(show, { solo: true });
     renderDocTabs();
+    if (live && ids.length) {
+      syncSharedActionBar();
+      if (state.centerView === "reader") renderMainPreview(false, { scrollToCurrent: true });
+    }
   }
 
   // A further split with this document on the left, or an empty one. The split on the screen stays in the tab bar.
@@ -5463,6 +5544,8 @@
         return;
       }
 
+      if (data.dock) dockTabs();
+      if (data.arrivals) takeArrivals();
       if ((data.settings || 0) !== settingsSeen) {
         settingsSeen = data.settings;
         syncWindows(false);
@@ -6981,7 +7064,10 @@
     $("chk-split-sync-scroll")?.addEventListener("change", (ev) => {
       state.splitSyncScroll = Boolean(ev.target.checked);
     });
-    $("btn-split-close")?.addEventListener("click", () => closeSplitView());
+    $("btn-split-close")?.addEventListener("click", () => {
+      closeSplitViewMenu();
+      dissolvePair(state.splitPair);
+    });
     $("btn-split-new")?.addEventListener("click", () => {
       closeSplitViewMenu();
       startSplit();
@@ -8512,13 +8598,10 @@
     const start = async () => {
       const split = BOOT.handoff ? await receiveTabs() : null;
       await syncServerState(true);
-      if (split) {
-        const { focus, ...pair } = split;
-        state.splitPairs.push(pair);
-        await restoreSplitPair(focus, pair);
-      }
+      if (split) await showSplit(split);
     };
-    const initPromise = Promise.all([refreshSystemInfo(), start()]);
+    started = start();
+    const initPromise = Promise.all([refreshSystemInfo(), started]);
     window.addEventListener("focus", () => syncWindows(true));
     if (Anim) Anim.dismissSplashWhenReady(initPromise);
     setInterval(() => syncServerState(false), 450);

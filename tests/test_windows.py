@@ -522,3 +522,167 @@ def test_the_tab_menu_puts_a_document_into_any_split(app, tmp_path):
         expect(page.locator("html")).to_have_attribute("data-theme", theme)
         assert not pages.errors, pages.errors
         pages.browser.close()
+
+
+def test_a_tab_put_back_before_its_window_has_loaded(app, tmp_path):
+    ids = open_files(app, tmp_path, "a", "b")
+    session = app.app_state.tabs[ids["b"]]
+    post(app, "window/detach", tabs=[ids["b"]], handoff={"data": "x"}, follow=True)
+    (new,) = app.opened
+    closed = threading.Event()
+    new.app_state.destroy_window = closed.set
+    assert not new.app_state.let_go(app.app_state, 300)  # Its page has nothing to add.
+    assert closed.wait(5) and new.app_state.exit_allowed.is_set()
+    assert app.app_state.tabs[ids["b"]] is session and app.shown == [app.app_state]
+    assert poll(app)["arrivals"] is True
+    answer = post(app, "window/arrivals")
+    assert answer["arrivals"] == [{"tabs": [ids["b"]], "handoff": {"data": "x"}, "x": 300}] and len(answer["tabs"]) == 2
+    new.window_closed()
+    assert "arrivals" not in poll(app) and session.work_dir.is_dir()
+
+
+def test_a_window_that_has_gone_takes_no_tabs(app, tmp_path):
+    ids = open_files(app, tmp_path, "a", "b", "c")
+    for name in "bc":
+        post(app, "window/detach", tabs=[ids[name]], handoff={})
+    second, third = app.opened
+    post(third, "window/handoff")
+    assert third.app_state.let_go(second.app_state, 0) and poll(third)["dock"] is True
+    second.window_closed()
+    assert "已關閉" in post(third, "window/dock", tabs=[ids["c"]], handoff={})["error"]
+    assert names(third) == ["c"] and "dock" not in poll(third) and not third.app_state.exit_allowed.is_set()
+    assert not third.app_state.let_go(second.app_state, 0) and not third.app_state.let_go(third.app_state, 0)
+
+
+def let_go_over(new_server, target, x):
+    """What Windows would say: the window was let go over the tab bar of `target`."""
+    new_server.app_state.move_window = lambda *_args: (target.app_state, x)
+    closed = threading.Event()
+    new_server.app_state.destroy_window = closed.set
+    return closed
+
+
+@browser_test
+def test_a_window_dragged_onto_a_tab_bar_becomes_a_tab_with_its_edits(app, tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, "a", "b", "c")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw)
+        page = pages.first
+        expect(page.locator(".doc-tab.active")).to_contain_text("c.pdf")
+        pull(page, tab_of(page, "c"))
+        new = pages.new()
+        page.mouse.up()
+        server = next(s for s in app.app_state.group.servers.values() if s is not app)
+        shows(new, "c")
+        draw(new, new.locator(".preview-canvas-wrap").first)
+        draw(new, new.locator(".preview-canvas-wrap").first, 200)
+        new.keyboard.press("Control+z")
+
+        box = tab_of(page, "b").bounding_box()
+        closed = let_go_over(server, app, box["x"] + 5)
+        pull(new, tab_of(new, "c"))
+        new.mouse.up()
+        assert closed.wait(10)
+        shows(page, "a", "c", "b")
+        expect(page.locator(".doc-tab.active")).to_contain_text("c.pdf")
+        page.wait_for_function("FoldPDFEditor.pending().edits === 1")
+        expect(page.locator(".doc-tab.active .dirty-dot")).to_be_visible()
+        page.keyboard.press("Control+y")
+        page.wait_for_function("FoldPDFEditor.pending().edits === 2")
+        server.window_closed()
+        page.wait_for_timeout(300)
+        assert page.evaluate("FoldPDFEditor.pending().edits") == 2
+        assert not pages.errors, pages.errors
+        pages.browser.close()
+
+
+@browser_test
+@pytest.mark.parametrize("kept", ["both", "right", "none"])
+def test_a_split_goes_back_as_a_split(app, tmp_path, kept):
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, "a", "b", "c")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw)
+        page = pages.first
+        page.click("#tab-home")
+        page.locator("text=雙文件並排編輯").first.click()
+        wanted = ["＋ 選擇左側…", "＋ 選擇右側…"]
+        shown = page.locator(".doc-tab-split-group.active .doc-tab-title")
+        for index, side, name in ((1, "right", "b"), (0, "left", "a")):
+            if kept == "both" or kept == side:
+                page.locator(f"#split-{side}-tabs button", has_text=f"{name}.pdf").click()
+                wanted[index] = f"{name}.pdf"
+                expect(shown).to_have_text(wanted)
+        page.locator(".split-half-left").click(button="right")
+        page.locator(".ctx-item", has_text="移到新視窗").click()
+        new = pages.new(follows=False)
+        server = next(s for s in app.app_state.group.servers.values() if s is not app)
+        other = new.locator(".doc-tab-split-group.active .doc-tab-title")
+        expect(other).to_have_text(wanted)
+        expect(page.locator(".doc-tab-split-group")).to_have_count(0)
+        if kept != "none":
+            expect(new.frame_locator("#split-pane-frame").locator(".preview-canvas-wrap").first).to_be_visible()
+
+        # The page can also be told by the server, when the window was pulled out and put back in one go.
+        closed = let_go_over(server, app, 5000)
+        assert server.app_state.let_go(app.app_state, 5000)
+        assert closed.wait(10)
+        expect(shown).to_have_text(wanted)
+        assert sorted(titles(page)) == sorted({"a.pdf", "b.pdf", "c.pdf"} | set(wanted))
+        assert not pages.errors, pages.errors
+        pages.browser.close()
+
+
+@browser_test
+def test_documents_of_a_former_split_stay_together(app, tmp_path):
+    """The right one went back to its old place, maybe out of sight, and only the left one seemed to be left."""
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, *"abcdefgh")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw)
+        page = pages.first
+        page.set_viewport_size({"width": 1000, "height": 700})
+
+        def split():
+            tab_of(page, "a").click()
+            expect(page.locator(".doc-tab.active")).to_contain_text("a.pdf")
+            tab_of(page, "h").evaluate("e => e.scrollIntoView()")
+            tab_of(page, "h").click(button="right")
+            page.locator(".ctx-item", has_text="加入分割畫面").first.click()
+            expect(page.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(["a.pdf", "h.pdf"])
+
+        def apart(shown):
+            shows(page, "a", "h", *"bcdefg")
+            expect(page.locator(".doc-tab-split-group")).to_have_count(0)
+            expect(page.locator(".doc-tab.active")).to_contain_text(f"{shown}.pdf")
+            strip = page.locator("#doc-tabs-strip").bounding_box()
+            for name in "ah":
+                box = tab_of(page, name).bounding_box()
+                assert strip["x"] - 2 <= box["x"] and box["x"] + box["width"] <= strip["x"] + strip["width"] + 2, name
+
+        for half in ("a", "h"):
+            split()
+            tab_of(page, half).click(button="right")
+            page.locator(".ctx-item", has_text="解除分割").click()
+            apart(half)
+        # With the button in the menu of the toolbar the side in use stays.
+        split()
+        page.locator(".split-half-right").click()
+        page.click("#btn-split-view")
+        page.click("#btn-split-close")
+        apart("h")
+
+        # A split with an empty side leaves its document and not the home page.
+        page.click("#tab-home")
+        page.locator("text=雙文件並排編輯").first.click()
+        page.locator("#split-right-tabs button", has_text="d.pdf").click()
+        tab_of(page, "d").click(button="right")
+        page.locator(".ctx-item", has_text="解除分割").click()
+        expect(page.locator(".doc-tab.active")).to_contain_text("d.pdf")
+        expect(page.locator("#reader-scroll .preview-canvas-wrap").first).to_be_visible()
+        assert not pages.errors, pages.errors
+        pages.browser.close()

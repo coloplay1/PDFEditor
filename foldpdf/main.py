@@ -418,7 +418,8 @@ def _create_window(webview, url: str, app_state: FoldPDFAppState, place: Optiona
         from .windows import follow_pointer
 
         def move_window(grab=None):
-            threading.Thread(target=follow_pointer, args=(app_state.window_handle(), grab), daemon=True).start()
+            others = {w.window_handle(): w for w in app_state.group.others(app_state) if w.window_handle}
+            return follow_pointer(app_state.window_handle(), grab, others)
 
         app_state.window_handle = lambda: int(win.native.Handle.ToInt64())
         app_state.move_window = move_window
@@ -436,7 +437,15 @@ def _create_window(webview, url: str, app_state: FoldPDFAppState, place: Optiona
 
     win.events.loaded += lambda: _bind_desktop_drop(win, url)
     win.events.closing += on_closing
-    app_state.destroy_window = win.destroy
+
+    def destroy():
+        # A tab that went back into its window before its own page was there
+        if not win.events.loaded.is_set():
+            win.hide()
+            win.events.loaded.wait(20)
+        win.destroy()
+
+    app_state.destroy_window = destroy
 
     def on_shown():
         # Files from Explorer go to the window used last.
@@ -473,7 +482,12 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         place = window_place(source.window_handle(), pointer() if follow else None) if source.window_handle else None
         _create_window(webview, address, window, place)
         if follow and window.move_window:
-            window.move_window(GRAB)
+            def follow_mouse():
+                over = window.move_window(GRAB)
+                if over:
+                    window.let_go(*over)
+
+            threading.Thread(target=follow_mouse, daemon=True).start()
 
     group.open_native = open_native
     _create_window(webview, url, app_state)
