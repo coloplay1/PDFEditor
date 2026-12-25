@@ -680,6 +680,8 @@ def test_documents_of_a_former_split_stay_together(app, tmp_path):
         page.click("#tab-home")
         page.locator("text=雙文件並排編輯").first.click()
         page.locator("#split-right-tabs button", has_text="d.pdf").click()
+        expect(page.frame_locator("#split-pane-frame").locator(".preview-canvas-wrap").first).to_be_visible()
+        page.wait_for_timeout(500)
         tab_of(page, "d").click(button="right")
         page.locator(".ctx-item", has_text="解除分割").click()
         expect(page.locator(".doc-tab.active")).to_contain_text("d.pdf")

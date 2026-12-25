@@ -7017,6 +7017,7 @@ def test_several_splits_stay_side_by_side_in_the_tab_bar(tmp_path):
             loc("#split-right-tabs button", has_text="e.pdf").click()
             shows("2", "6", "a.pdf", "e.pdf")
             menu("d", "解除分割")
+            expect(loc(".doc-tab-split-group")).to_have_count(1)
             assert groups() == [["a.pdf", "e.pdf"]]
             shows("2", "6", "a.pdf", "e.pdf")
 
