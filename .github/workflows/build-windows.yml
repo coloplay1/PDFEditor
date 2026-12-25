@@ -30,6 +30,9 @@ jobs:
       - name: Run Windows test suite
         run: pytest -v
 
+      - name: Pull tabs out into real windows
+        run: python scripts/smoke_windows.py
+
       - name: Ensure Inno Setup is available
         shell: pwsh
         run: |

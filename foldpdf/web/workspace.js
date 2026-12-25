@@ -220,6 +220,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       if (hubResetBtn) hubResetBtn.classList.toggle("hidden", !isCustomHubOrder());
     };
     layoutHub();
+    window.addEventListener("foldpdf-settings", layoutHub);
 
     if (hubResetBtn?.addEventListener) {
       hubResetBtn.addEventListener("click", () => {
@@ -437,6 +438,11 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     }
   };
   applyEditRailPosition(prefs.editRailPosition || "left");
+  // Changed in another window
+  window.addEventListener("foldpdf-settings", () => {
+    layout();
+    applyEditRailPosition(prefs.editRailPosition || "left");
+  });
 
   const commitEditRailPosition = (mode) => {
     const clean = ["left", "right", "top", "bottom"].includes(mode) ? mode : "left";
@@ -994,6 +1000,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
   for (const [id, key] of [["pref-recent", "remember"], ["pref-recovery", "recovery"]]) {
     const box = $(id);
     box.checked = prefs[key] !== false;
+    window.addEventListener("foldpdf-settings", () => { box.checked = prefs[key] !== false; });
     box.onchange = async () => {
       if (!box.checked) {
         const msg = key === "remember"
@@ -1076,7 +1083,9 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     $("exit-title").textContent = keepTabId ? "關閉其他分頁前要儲存變更嗎？" : update ? "重新啟動並更新前，要儲存變更嗎？" : tabsOnly ? "關閉所有分頁前要儲存變更嗎？" : "要在離開 FoldPDF 前儲存變更嗎？";
     showing = true;
     try {
-      if (!tabsOnly) await send("exit", { cancel: true });
+      if (!tabsOnly && (await send("exit", { cancel: true })).windows > 1) {
+        $("exit-title").textContent = "關閉這個視窗前要儲存變更嗎？";
+      }
       Editor.finishInline();
       window.__foldpdfSyncSplitDrafts?.();
       const tabs = closingDirty();
@@ -1111,5 +1120,5 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
   layout();
   recent();
   recoveries();
-  return { recent, saveAll, savePrefs, requestExit, dirtyTabs, isExiting: () => exiting, syncDocStarButton };
+  return { recent, saveAll, savePrefs, requestExit, dirtyTabs, isExiting: () => exiting, syncDocStarButton, isBusy };
 };

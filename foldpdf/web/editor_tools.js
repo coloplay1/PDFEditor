@@ -246,10 +246,10 @@
     ed.pendingStamp = saved?.stamp || null;
     loadStampForm(saved?.stampForm);
     $("brush-opacity").max = ed.mode === "highlight" ? 85 : 100;
-    $("brush-opacity").value = (saved?.drawing.opacity ?? 1) * 100;
-    $("brush-width").value = saved?.drawing.stroke_width ?? 2;
-    $("brush-pattern").value = saved?.drawing.dashed ? "dash" : "solid";
-    $("ann-color").value = saved?.drawing.color || "#e11d48";
+    $("brush-opacity").value = (saved?.drawing?.opacity ?? 1) * 100;
+    $("brush-width").value = saved?.drawing?.stroke_width ?? 2;
+    $("brush-pattern").value = saved?.drawing?.dashed ? "dash" : "solid";
+    $("ann-color").value = saved?.drawing?.color || "#e11d48";
     $("redact-label").value = saved?.redactLabel || "";
     $("redact-color").value = saved?.redactColor || "#000000";
     $("redact-search-input").value = saved?.redactSearch || "";
@@ -4210,22 +4210,37 @@
     if (sig) sig.classList.add("hidden");
   }
 
+  // A copy for another window. Every undo step names the same pictures again, so each picture is kept once.
+  function packWork(value) {
+    const pool = [], known = new Map();
+    const data = JSON.stringify(value, (_key, part) => {
+      if (typeof part !== "string" || part.length < 500) return part;
+      if (!known.has(part)) known.set(part, pool.push(part) - 1);
+      return { pooled: known.get(part) };
+    });
+    return { data, pool };
+  }
+
+  const unpackWork = ({ data, pool }) => JSON.parse(data, (_key, part) => (part && part.pooled !== undefined ? pool[part.pooled] : part));
+
+  // The edits of a tab that are not in the document yet, with the steps to undo them
   function exportTabDraft(tab = activeTab) {
     if (!tab) return null;
     if (tab === activeTab) finishInline();
-    const snap = recoverySnapshot(tab);
-    if (!snap || (!snap.drafts.length && !snap.redactions.length)) return null;
-    return JSON.parse(JSON.stringify(snap));
+    const steps = tab === activeTab ? { undo, redo, historyOffset } : tabDrafts.get(tab);
+    const work = { ...recoverySnapshot(tab), undo: steps?.undo || [], redo: steps?.redo || [], historyOffset: steps?.historyOffset || 0 };
+    return hasWork(work) ? unpackWork(packWork(work)) : null;
   }
+
+  const hasWork = (work) => ["drafts", "redactions", "undo", "redo"].some((key) => work?.[key]?.length);
 
   function importTabDraft(tab, snap) {
     if (!tab) return;
-    const clean = snap && (snap.drafts?.length || snap.redactions?.length)
-      ? JSON.parse(JSON.stringify(snap))
-      : { drafts: [], redactions: [] };
+    const { drafts = [], redactions = [], ...steps } = hasWork(snap) ? unpackWork(packWork(snap)) : {};
     if (tab === activeTab) {
-      ed.drafts = clean.drafts || [];
-      ed.redactions = clean.redactions || [];
+      ed.drafts = drafts;
+      ed.redactions = redactions;
+      if (steps.undo) ({ undo, redo, historyOffset } = steps);
       ed.selectedId = null;
       ed.selectedBlocks.clear();
       ed.pageElements.forEach((_entry, uid) => renderOverlayForPage(uid));
@@ -4234,12 +4249,8 @@
       return;
     }
     const existing = tabDrafts.get(tab) || {};
-    if (clean.drafts.length || clean.redactions.length) {
-      tabDrafts.set(tab, {
-        ...existing,
-        drafts: clean.drafts,
-        redactions: clean.redactions,
-      });
+    if (hasWork(snap)) {
+      tabDrafts.set(tab, { ...existing, drafts, redactions, ...steps });
     } else {
       tabDrafts.delete(tab);
     }
@@ -4255,7 +4266,7 @@
     objectAction,
     clipboardEvent,
     pasteAt,
-    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

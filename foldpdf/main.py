@@ -10,10 +10,11 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import traceback
 import webbrowser
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from . import APP_NAME, APP_VERSION
 from .ipc import (
@@ -314,14 +315,8 @@ def _bind_desktop_drop(win, url: str) -> None:
         logging.warning("無法啟用原生拖放路徑，改以檔案內容開啟。", exc_info=True)
 
 
-def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
-    """Launch a standalone native Windows Edge WebView2 window via pywebview."""
-    try:
-        import webview  # type: ignore
-    except Exception:
-        logging.exception("匯入 pywebview 失敗。")
-        return False
-
+def _create_window(webview, url: str, app_state: FoldPDFAppState, place: Optional[tuple[int, int, int, int]] = None):
+    """One native window with its dialogs. `place` is left, top, width and height in pixels of the screen."""
     file_dialog_enum = getattr(webview, "FileDialog", None)
     dlg_open = getattr(file_dialog_enum, "OPEN", getattr(webview, "OPEN_DIALOG", 10))
     dlg_folder = getattr(file_dialog_enum, "FOLDER", getattr(webview, "FOLDER_DIALOG", 20))
@@ -391,8 +386,6 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         return res
 
     def activate_window():
-        import threading
-
         win = window_ref.get("win")
         threading.Thread(
             target=_bring_win32_window_to_front,
@@ -410,19 +403,20 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
     }
     app_state.on_activate_window = activate_window
 
-    win = webview.create_window(
-        APP_NAME,
-        url=url,
-        width=1320,
-        height=860,
-        min_size=(960, 620),
-        confirm_close=False,
-    )
+    options: dict[str, Any] = {"width": 1320, "height": 860}
+    if place:
+        # pywebview counts in units of 96 dpi.
+        import ctypes
+
+        scale = ctypes.windll.user32.GetDpiForSystem() / 96
+        options = dict(zip(("x", "y", "width", "height"), (round(value / scale) for value in place)))
+    win = webview.create_window(APP_NAME, url=url, min_size=(960, 620), confirm_close=False, **options)
     window_ref["win"] = win
     if sys.platform == "win32":
         from .password_input import PasswordInput
 
-        app_state.native_dialogs["password_focus"] = PasswordInput(lambda: int(win.native.Handle.ToInt64()))
+        app_state.window_handle = lambda: int(win.native.Handle.ToInt64())
+        app_state.native_dialogs["password_focus"] = PasswordInput(app_state.window_handle)
 
     # Never wait for JS or a file dialog on the native UI thread. The regular
     # state poll delivers the request, then JS explicitly approves a second close.
@@ -437,6 +431,44 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
     win.events.loaded += lambda: _bind_desktop_drop(win, url)
     win.events.closing += on_closing
     app_state.destroy_window = win.destroy
+
+    def on_shown():
+        # Files from Explorer go to the window used last.
+        try:
+            win.native.Activated += lambda _sender, _args: app_state.group.used(app_state)
+        except Exception:
+            logging.debug("無法得知視窗切換。", exc_info=True)
+
+    def on_closed():
+        # Not on the thread that draws the windows: it waits for requests that are still being answered.
+        server = app_state.group.servers.get(id(app_state))
+        if server:
+            threading.Thread(target=server.window_closed, daemon=True).start()
+
+    if sys.platform == "win32":
+        win.events.shown += on_shown
+    win.events.closed += on_closed
+    return win
+
+
+def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
+    """Launch a standalone native Windows Edge WebView2 window via pywebview."""
+    try:
+        import webview  # type: ignore
+    except Exception:
+        logging.exception("匯入 pywebview 失敗。")
+        return False
+
+    group = app_state.group
+
+    def open_native(window: FoldPDFAppState, address: str, source: FoldPDFAppState, point) -> None:
+        from .windows import window_place
+
+        place = window_place(source.window_handle(), point) if source.window_handle else None
+        _create_window(webview, address, window, place)
+
+    group.open_native = open_native
+    _create_window(webview, url, app_state)
     try:
         if sys.platform == "win32":
             webview.start(gui="edgechromium", debug=False)
@@ -447,6 +479,7 @@ def _launch_desktop_window(url: str, app_state: FoldPDFAppState) -> bool:
         logging.exception("WebView2 原生視窗啟動失敗，將嘗試獨立 App 視窗模式。")
         from .win_dialogs import build_native_dialogs
 
+        group.open_native = None
         app_state.destroy_window = None
         app_state.native_dialogs = build_native_dialogs()
         app_state.on_activate_window = lambda: _bring_win32_window_to_front(None, APP_NAME)

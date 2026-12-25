@@ -6965,7 +6965,7 @@ def test_several_splits_stay_side_by_side_in_the_tab_bar(tmp_path):
                 tab(name).click(button="right")
                 loc(".context-menu .ctx-item", has_text=entry).click()
 
-            menu("b", "與目前文件並排")
+            menu("b", "加入分割畫面（與「a.pdf」並排）")
             shows("2", "3", "a.pdf", "b.pdf")
 
             # An unsaved edit in the right document has to survive while other splits are used.

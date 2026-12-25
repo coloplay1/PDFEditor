@@ -46,6 +46,7 @@ from .editor_ops import (
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
 from .updates import Updates, UpdateError, disabled as updates_disabled
+from .windows import WindowGroup, pointer_position
 from .office_converter import detect_office_capabilities
 from .batch_ops import BATCH_OPERATIONS, BatchManager, _sanitize_name, add_to_folder, fill_new_folder
 from .mono_ops import convert_pdf_to_mono
@@ -193,24 +194,27 @@ class FoldPDFAppState:
         token: Optional[str] = None,
         native_dialogs: Optional[dict[str, Callable[..., Any]]] = None,
         on_activate_window: Optional[Callable[[], None]] = None,
+        sibling: Optional["FoldPDFAppState"] = None,
     ) -> None:
-        self.token = token or secrets.token_urlsafe(24)
-        self._lock = threading.RLock()
-        self.workspace = Workspace(get_runtime_dir())
-        self.updates = Updates(self.workspace.root)
+        """One window with its tabs. A sibling is a window that is open already, see windows.py."""
+        self.token = sibling.token if sibling else token or secrets.token_urlsafe(24)
+        self._lock = sibling._lock if sibling else threading.RLock()
+        self.workspace = sibling.workspace if sibling else Workspace(get_runtime_dir())
+        self.updates = sibling.updates if sibling else Updates(self.workspace.root)
         first_id = f"tab_{uuid.uuid4().hex[:8]}"
         self.tabs: OrderedDict[str, DocumentSession] = OrderedDict([(first_id, self.new_session())])
         self.active_tab_id: str = first_id
-        self.merge_queue = MergeQueue()
-        self.export_dir = make_owned_temp_dir("foldpdf_exports_")
+        self.merge_queue = sibling.merge_queue if sibling else MergeQueue()
+        self.export_dir = sibling.export_dir if sibling else make_owned_temp_dir("foldpdf_exports_")
         self.prints = PrintQueue(self.export_dir)
         self.word = word_export.ExportProgress()
         self.tool_progress: dict[str, tuple[float, int]] = {}  # request id -> (finished share, pages)
         self.tool_stops: deque[str] = deque(maxlen=32)  # requests the user wants to stop
         self.scan_results = Recent(400, 60 * 1024 * 1024)  # What the scan preview already found out about a page
-        self.downloads: dict[str, tuple[Path, str, str]] = {}  # id -> (path, filename, mime)
-        self._download_used: OrderedDict[str, float] = OrderedDict()
-        self._download_users: Counter[str] = Counter()
+        # id -> (path, filename, mime)
+        self.downloads: dict[str, tuple[Path, str, str]] = sibling.downloads if sibling else {}
+        self._download_used: OrderedDict[str, float] = sibling._download_used if sibling else OrderedDict()
+        self._download_users: Counter[str] = sibling._download_users if sibling else Counter()
         self.native_dialogs = native_dialogs or {}
         self.on_activate_window = on_activate_window
         # Keep encrypted Explorer requests separate from last_event: a second
@@ -228,6 +232,16 @@ class FoldPDFAppState:
         self.exit_allowed = threading.Event()
         self.destroy_window = None
         self.compare_state: Optional[dict[str, Any]] = None
+        self.window_handle: Optional[Callable[[], int]] = None
+        self.handoff: Optional[dict[str, Any]] = None  # What the page of a new window has to take over
+        self.settings_changes = 0  # Made in other windows
+        if sibling:
+            self.batch_work_dir, self.batch_manager = sibling.batch_work_dir, sibling.batch_manager
+            self.group = sibling.group
+            with self._lock:
+                self.group.windows.append(self)
+            return
+        self.group = WindowGroup(self)
         self.batch_work_dir = make_owned_temp_dir("foldpdf_batch_")
         self.batch_manager = BatchManager(
             work_dir=self.batch_work_dir,
@@ -245,7 +259,7 @@ class FoldPDFAppState:
     def _active_temp_dirs(self) -> list[Path]:
         with self._lock:
             paths = [self.export_dir, self.batch_work_dir, self.merge_queue.staging_dir]
-            for sess in self.tabs.values():
+            for sess in self.group.sessions():
                 paths.append(sess.work_dir)
             return paths
 
@@ -272,7 +286,7 @@ class FoldPDFAppState:
     def apply_performance_prefs(self) -> dict[str, Any]:
         limits = self.session_limits()
         with self._lock:
-            sessions = list(self.tabs.values())
+            sessions = self.group.sessions()
         for sess in sessions:
             sess.apply_limits(**limits)
         if not self.is_ocr_enabled():
@@ -281,7 +295,7 @@ class FoldPDFAppState:
 
     def performance_stats(self) -> dict[str, Any]:
         with self._lock:
-            sessions = list(self.tabs.values())
+            sessions = self.group.sessions()
         cache_items = 0
         cache_bytes = 0
         open_tabs = 0
@@ -309,7 +323,7 @@ class FoldPDFAppState:
 
     def release_memory(self) -> dict[str, Any]:
         with self._lock:
-            sessions = list(self.tabs.values())
+            sessions = self.group.sessions()
         before_bytes = sum(sess.cache_stats()["bytes"] for sess in sessions)
         for sess in sessions:
             sess.release_previews()
@@ -347,7 +361,9 @@ class FoldPDFAppState:
                 reply["other"] = {"tab_id": other[0], "document": getattr(other[1], step)()}
                 reply.update(tabs=self.get_tabs_state(), active_tab_id=tab_id)
             elif mark:
-                reply["left_behind"] = next((s.doc_name for _, s in others if s.has_move(mark)), "")
+                # The other document may be in another window by now.
+                reply["left_behind"] = next((s.doc_name for s in self.group.sessions()
+                                             if s is not session and s.has_move(mark)), "")
             return reply
 
     def get_tabs_state(self) -> list[dict[str, Any]]:
@@ -389,6 +405,85 @@ class FoldPDFAppState:
                 self.pending_unlocks[str(Path(path).resolve())] = None
             return None
 
+    def tab_with(self, path: str | Path) -> Optional[str]:
+        """The tab that shows this file, if there is one."""
+        target_key = os.path.normcase(str(Path(path).resolve()))
+        for tid, sess in self.tabs.items():
+            if not sess.origin_path or not sess.tab_summary()["page_count"]:
+                continue
+            if os.path.normcase(sess.origin_path) == target_key:
+                # Only reuse an unlocked local copy while the source is unchanged.
+                # Replacing a PDF at the same path must still ask for its own password.
+                if sess.private_source and (not sess.origin_stamp or sess.file_stamp(path) != sess.origin_stamp):
+                    continue
+                return tid
+        return None
+
+    def window_for(self, path: str | Path) -> "FoldPDFAppState":
+        """Where a file from outside belongs: the window that has it open, or else the one used last."""
+        with self._lock:
+            return next((w for w in self.group.windows if w.tab_with(path)), None) or self.group.current()
+
+    def show_from_outside(self, tab_id: str) -> None:
+        """Bring a document of this window to the front, asked for by another one."""
+        with self._lock:
+            self._activate_tab(tab_id)
+            self.group.used(self)
+            self.emit_event("open", {"already_open": True})
+        if self.on_activate_window:
+            self.on_activate_window()
+
+    def detach(self, tab_ids: list[str], handoff: dict[str, Any], place: Optional[tuple[int, int]] = None) -> None:
+        """Move tabs with everything that belongs to them into a window of their own."""
+        if not self.group.open_native:
+            raise PDFEngineError("目前處於瀏覽器模式，無法開啟新視窗。")
+        with self._lock:
+            order = [tab["tab_id"] for tab in self.get_tabs_state()]
+            if not tab_ids or len(set(tab_ids)) != len(tab_ids) or not set(tab_ids) <= set(order):
+                raise PDFEngineError("分頁已變更，請再試一次。")
+            staying = [tid for tid in order if tid not in tab_ids]
+            if not staying:
+                raise PDFEngineError("這個視窗沒有其他文件，不需要移到新視窗。")
+            window = FoldPDFAppState(sibling=self)
+            window.tabs.popitem()[1].close()
+            for tid in tab_ids:
+                window.tabs[tid] = self.tabs.pop(tid)
+            window.active_tab_id = tab_ids[0]
+            window.handoff = handoff
+            active = self.active_tab_id
+            if active in tab_ids:
+                before = [tid for tid in order[:order.index(tab_ids[0])] if tid in staying]
+                self._activate_tab(before[-1] if before else staying[0])
+        server = None
+        try:
+            server = FoldPDFServer(app_state=window)
+            self.group.open_native(window, server.start(), self, place)
+        except Exception as exc:
+            logging.exception("無法開啟新視窗。")
+            with self._lock:
+                self.tabs.update(window.tabs)
+                window.tabs.clear()
+                for tid in order:
+                    self.tabs.move_to_end(tid)
+                if active in tab_ids:
+                    self._activate_tab(active)
+            if server:
+                server.stop()
+            else:
+                window.close_window()
+            raise PDFEngineError("無法開啟新視窗，文件仍留在原本的視窗。") from exc
+
+    def close_window(self) -> None:
+        """This window has closed while others stay open."""
+        self.clear_compare()
+        with self._lock:
+            sessions = list(self.tabs.values())
+            self.tabs.clear()
+            if self in self.group.windows:
+                self.group.windows.remove(self)
+        for sess in sessions:
+            sess.close()
+
     def open_in_new_tab(
         self,
         path: str | Path,
@@ -403,28 +498,25 @@ class FoldPDFAppState:
         with self._lock:
             if not display_name and not mark_dirty:
                 resolved = str(Path(path).resolve())
-                target_key = os.path.normcase(resolved)
-                for tid, sess in self.tabs.items():
-                    if not sess.origin_path:
-                        continue
-                    if not sess.tab_summary()["page_count"]:
-                        continue
-                    if os.path.normcase(sess.origin_path) == target_key:
-                        # Only reuse an unlocked local copy while the source is unchanged.
-                        # Replacing a PDF at the same path must still ask for its own password.
-                        if sess.private_source and (not sess.origin_stamp or sess.file_stamp(path) != sess.origin_stamp):
-                            continue
-                        if activate:
-                            self._activate_tab(tid)
-                        if not sess.private_source:
-                            self.workspace.remember(path)
-                        self.pending_unlocks.pop(resolved, None)
-                        st = sess.get_state()
-                        st["tab_id"] = tid
-                        st["resume_page"] = self.resume_page(sess)
-                        st["resume_view"] = self.resume_view(sess)
-                        st["already_open"] = True
-                        return st
+                if tid := self.tab_with(path):
+                    sess = self.tabs[tid]
+                    if activate:
+                        self._activate_tab(tid)
+                    if not sess.private_source:
+                        self.workspace.remember(path)
+                    self.pending_unlocks.pop(resolved, None)
+                    st = sess.get_state()
+                    st["tab_id"] = tid
+                    st["resume_page"] = self.resume_page(sess)
+                    st["resume_view"] = self.resume_view(sess)
+                    st["already_open"] = True
+                    return st
+                # Two copies of one file would overwrite each other's changes.
+                for other in self.group.others(self):
+                    if tid := other.tab_with(path):
+                        name = other.tabs[tid].doc_name
+                        other.show_from_outside(tid)
+                        raise OpenInOtherWindow(f"「{name}」已在另一個視窗開啟，已切換到那份文件。")
             cur = self.session
             if activate and not cur.tab_summary()["page_count"]:
                 st = cur.open_path(path, password=password, display_name=display_name)
@@ -624,6 +716,10 @@ class FoldPDFAppState:
             self.last_event = {"seq": self.event_seq, "kind": kind, "payload": payload or {}}
 
 
+class OpenInOtherWindow(PDFEngineError):
+    """Not a fault. The other window shows the document now."""
+
+
 class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -735,6 +831,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     "nativeExit": bool(self.app_state.destroy_window),
                     "canReveal": sys.platform == "win32",
                     "hasNativeDialogs": bool(self.app_state.native_dialogs),
+                    "moreWindows": bool(self.app_state.group.open_native),
+                    "handoff": bool(self.app_state.handoff),
                 },
                 ensure_ascii=False,
             )
@@ -879,6 +977,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 event = self.app_state.last_event
                 close_req = self.app_state.close_requested.is_set() and not self.app_state.printing_active.is_set()
                 flags = {"close_requested": close_req}
+                if self.app_state.settings_changes:
+                    flags["settings"] = self.app_state.settings_changes
                 if self.app_state.pending_unlocks:
                     flags["unlock_pending"] = True
                 # Files opened from Explorer arrive without the window, so it reports an unused blank sheet here.
@@ -1114,6 +1214,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
         except OperationCancelled as exc:
             self._send_json({"error": str(exc), "code": "CANCELLED"}, status=400)
+        except OpenInOtherWindow as exc:
+            self._send_json({"error": str(exc), "code": "OTHER_WINDOW"}, status=400)
         except (PDFEngineError, MissingGlyphError, UpdateError) as exc:
             self._send_json({"error": str(exc)}, status=400)
         except Exception as exc:
@@ -1264,6 +1366,36 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         finally:
             app.word.finish()
 
+    def _tell_other_windows(self) -> None:
+        app = self.app_state
+        with app._lock:
+            for other in app.group.others(app):
+                other.settings_changes += 1
+
+    def _window_request(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        app = self.app_state
+        if path == "/api/window/pointer":
+            return pointer_position(app.window_handle() if app.window_handle else 0)
+        if path == "/api/window/handoff":
+            with app._lock:
+                handoff, app.handoff = app.handoff, None
+            return {"handoff": handoff}
+        if path == "/api/window/shared":
+            with app._lock:
+                if body.get("focused"):
+                    app.group.used(app)
+                return {"preferences": app.workspace.prefs, "theme": _read_theme(), "windows": len(app.group.windows),
+                        "merge_queue": app.merge_queue.get_state()}
+        if path == "/api/window/detach":
+            tabs, handoff, place = body.get("tabs"), body.get("handoff"), body.get("place")
+            if (not isinstance(tabs, list) or not all(isinstance(t, str) for t in tabs) or not isinstance(handoff, dict)
+                    or not (place is None or isinstance(place, list) and len(place) == 2
+                            and all(type(v) is int for v in place))):
+                raise PDFEngineError("分頁已變更，請再試一次。")
+            app.detach(tabs, handoff, tuple(place) if place else None)
+            return {"document": app.session.get_state()}
+        raise PDFEngineError("找不到指定的功能。")
+
     def _dispatch_post(self, path: str, body: dict[str, Any]) -> dict[str, Any] | bytes:
         req_tab_id, session = _FoldPDFRequestHandler._resolve_tab_and_session(self)
         if body.get("expected_tab_id") and body["expected_tab_id"] != req_tab_id:
@@ -1281,11 +1413,15 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             doc = self.app_state.open_in_new_tab(manual_pdf, display_name="FoldPDF-使用手冊.pdf")
             return {"document": doc}
 
+        if path.startswith("/api/window/"):
+            return self._window_request(path, body)
+
         if path.startswith("/api/workspace/"):
             app = self.app_state
             ws = app.workspace
             if path == "/api/workspace/settings":
                 prefs = ws.preferences(body)
+                self._tell_other_windows()
                 perf = app.apply_performance_prefs()
                 return {"preferences": prefs, "performance": perf}
             if path == "/api/workspace/release_memory":
@@ -1351,13 +1487,15 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/workspace/exit":
                 app.close_requested.clear()
                 if body.get("cancel"):
-                    return {"ok": True}
+                    return {"ok": True, "windows": len(app.group.windows)}
                 with app._lock:
                     if not app.destroy_window or body.get("tabs") != app.get_tabs_state():
                         raise PDFEngineError("文件狀態已變更，請重新確認。")
                     if body.get("discard") is not True and any(s.dirty for s in app.tabs.values()):
                         raise PDFEngineError("還有文件尚未儲存。")
                     if body.get("update"):
+                        if app.group.others(app):
+                            raise PDFEngineError("更新會關閉所有視窗。請先關閉其他 FoldPDF 視窗，再更新。")
                         # A failed launch must keep the window, changes and recovery drafts intact.
                         app.updates.request("apply", body["update"], True)
                     for current in app.tabs.values():
@@ -1375,6 +1513,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 _save_theme(mode)
             except OSError as exc:
                 raise PDFEngineError("無法儲存主題，請檢查本機設定資料夾的寫入權限。") from exc
+            self._tell_other_windows()
             return {"mode": mode}
 
         # --- Keep-alive heartbeat & graceful shutdown for standalone app window ---
@@ -1407,29 +1546,32 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             paths = [p for p in (body.get("paths") or []) if p]
             if not self.app_state.first_time(body.get("request_id")):
                 return {"ok": True, "mode": mode, "repeated": True}
+            # Explorer talks to the first window only.
+            single = mode == "open" and len(paths) == 1 and Path(paths[0]).is_file()
+            window = self.app_state.window_for(paths[0]) if single else self.app_state.group.current()
             if mode == "activate" or not paths:
-                if self.app_state.on_activate_window:
-                    self.app_state.on_activate_window()
+                if window.on_activate_window:
+                    window.on_activate_window()
                 return {"ok": True, "mode": "activate"}
-            if mode == "open" and len(paths) == 1 and Path(paths[0]).is_file():
-                state = self.app_state.open_external_file(paths[0])
+            if single:
+                state = window.open_external_file(paths[0])
                 if state is not None:
-                    self.app_state.emit_event("open", {
+                    window.emit_event("open", {
                         "path": paths[0], "already_open": bool(state.get("already_open")),
                         "replaced_blank": bool(state.get("replaced_blank")),
                     })
-                if self.app_state.on_activate_window:
-                    self.app_state.on_activate_window()
+                if window.on_activate_window:
+                    window.on_activate_window()
                 if state is None:
                     return {"ok": True, "mode": "open", "password_required": True}
                 return {"ok": True, "mode": "open", "document": state}
             q_state = queue.add_paths(paths, recursive=False, from_external=True)
-            self.app_state.emit_event(
+            window.emit_event(
                 "merge",
                 {"count": q_state["count"], "incoming_seq": q_state["incoming_seq"]},
             )
-            if self.app_state.on_activate_window:
-                self.app_state.on_activate_window()
+            if window.on_activate_window:
+                window.on_activate_window()
             return {"ok": True, "mode": "merge", "merge_queue": q_state}
 
         if path == "/api/clipboard/picture":
@@ -2884,6 +3026,7 @@ class FoldPDFServer:
         self.app_state = app_state or FoldPDFAppState()
         self._httpd = ThreadingHTTPServer((host, port), _FoldPDFRequestHandler)
         self._httpd.app_state = self.app_state  # type: ignore[attr-defined]
+        self.app_state.group.servers[id(self.app_state)] = self
         self._httpd.daemon_threads = True
         self.host, self.port = self._httpd.server_address[:2]
         self._thread: Optional[threading.Thread] = None
@@ -2897,9 +3040,26 @@ class FoldPDFServer:
         self._thread.start()
         return self.url
 
+    def window_closed(self) -> None:
+        """The first server goes on receiving files from Explorer until the last window has closed."""
+        if self.app_state.group.first is self.app_state:
+            self.app_state.close_window()
+        else:
+            self.stop()
+
     def stop(self) -> None:
+        group = self.app_state.group
+        group.servers.pop(id(self.app_state), None)
+        first = group.first is self.app_state
+        if first:
+            for server in list(group.servers.values()):
+                server.stop()
         try:
-            self._httpd.shutdown()
+            if self._thread:
+                self._httpd.shutdown()
             self._httpd.server_close()
         finally:
-            self.app_state.close()
+            if first:
+                self.app_state.close()
+            else:
+                self.app_state.close_window()

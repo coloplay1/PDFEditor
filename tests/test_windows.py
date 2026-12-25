@@ -1,0 +1,412 @@
+"""Several windows of one FoldPDF: tabs move with their work, and closing one window leaves the others alone."""
+import json
+import os
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+from reportlab.pdfgen.canvas import Canvas
+
+from foldpdf import server as server_module
+from foldpdf.server import FoldPDFServer
+from foldpdf.windows import fit_window
+
+
+def pdf(path, count=1):
+    c = Canvas(str(path), pagesize=(400, 600))
+    for n in range(count):
+        c.drawString(54, 512, f"{path.stem} {n + 1}")
+        c.showPage()
+    c.save()
+    return path
+
+
+def post(server, route, tab="", /, **body):
+    request = urllib.request.Request(server.url + "api/" + route, json.dumps(body).encode(), {
+        "Content-Type": "application/json", "X-FoldPDF-Token": server.app_state.token, "X-FoldPDF-Tab": tab})
+    try:
+        return json.loads(urllib.request.urlopen(request).read())
+    except urllib.error.HTTPError as error:
+        return json.loads(error.read())
+
+
+def poll(server):
+    url = server.url + f"api/state?since=0&token={server.app_state.token}"
+    return json.loads(urllib.request.urlopen(url).read())
+
+
+@pytest.fixture
+def app(tmp_path):
+    """The first window, with a stand-in for the desktop program that opens the others."""
+    server = FoldPDFServer()
+    group = server.app_state.group
+    server.opened = []
+    server.shown = []
+
+    def open_native(window, url, source, place):
+        new = group.servers[id(window)]
+        new.place, new.source = place, source
+        window.on_activate_window = lambda: server.shown.append(window)
+        server.opened.append(new)
+
+    group.open_native = open_native
+    server.app_state.on_activate_window = lambda: server.shown.append(server.app_state)
+    server.start()
+    yield server
+    server.stop()
+
+
+def open_files(server, tmp_path, *names):
+    for name in names:
+        post(server, "doc/open", path=str(pdf(tmp_path / f"{name}.pdf", 2)), new_tab=True)
+    return {s.doc_name[0]: tab for tab, s in server.app_state.tabs.items()}
+
+
+def names(server):
+    return [tab["doc_name"][0] for tab in server.app_state.get_tabs_state()]
+
+
+def test_a_tab_moves_with_its_changes_and_undo(app, tmp_path):
+    ids = open_files(app, tmp_path, "a", "b", "c")
+    session = app.app_state.tabs[ids["b"]]
+    post(app, "doc/rotate", ids["b"], uids=[session.pages[0]["uid"]], delta=90)
+    post(app, "workspace/checkpoint", tab_id=ids["b"], revision=session.revision, drafts=[], redactions=[])
+    post(app, "tabs/switch", tab_id=ids["b"])
+
+    left = post(app, "window/detach", tabs=[ids["b"]], handoff={"data": "x"}, place=[700, 40])
+    assert [t["doc_name"] for t in left["tabs"]] == ["a.pdf", "c.pdf"] and left["active_tab_id"] == ids["a"]
+    (new,) = app.opened
+    assert new.place == (700, 40) and new.source is app.app_state
+    assert new.app_state.tabs[ids["b"]] is session and new.app_state.active_tab_id == ids["b"]
+    assert post(new, "window/handoff") == {"handoff": {"data": "x"}} and post(new, "window/handoff") == {"handoff": None}
+
+    assert session.dirty and session.pages[0]["rotation"] == 90
+    assert post(new, "doc/undo", ids["b"])["document"]["pages"][0]["rotation"] == 0
+    assert "已關閉" in post(app, "doc/undo", ids["b"])["error"]
+    # The draft belongs to an open document in either window, so neither offers it for recovery.
+    assert post(new, "workspace/recoveries") == post(app, "workspace/recoveries") == {"recoveries": []}
+
+
+def test_a_window_keeps_at_least_one_document(app, tmp_path):
+    ids = open_files(app, tmp_path, "a", "b")
+    assert "error" in post(app, "window/detach", tabs=list(ids.values()), handoff={})
+    assert "error" in post(app, "window/detach", tabs=["gone"], handoff={})
+    assert "error" in post(app, "window/detach", tabs=[ids["a"], ids["a"]], handoff={})
+    assert names(app) == ["a", "b"] and not app.opened
+
+
+def test_a_window_that_does_not_open_gives_its_tab_back(app, tmp_path):
+    ids = open_files(app, tmp_path, "a", "b", "c")
+    post(app, "tabs/switch", tab_id=ids["b"])
+
+    def fail(*_args):
+        raise RuntimeError("no window")
+
+    app.app_state.group.open_native = fail
+    assert "仍留在原本的視窗" in post(app, "window/detach", tabs=[ids["b"]], handoff={})["error"]
+    assert names(app) == ["a", "b", "c"] and app.app_state.active_tab_id == ids["b"]
+    assert app.app_state.group.windows == [app.app_state] and len(app.app_state.group.servers) == 1
+    assert app.app_state.tabs[ids["b"]].work_dir.is_dir()
+
+
+def test_closing_a_window_asks_only_about_its_own_documents(app, tmp_path):
+    ids = open_files(app, tmp_path, "a", "b")
+    for tab in ids.values():
+        post(app, "doc/insert_blank", tab)
+    post(app, "window/detach", tabs=[ids["b"]], handoff={})
+    (new,) = app.opened
+    closed = threading.Event()
+    app.app_state.destroy_window = new.app_state.destroy_window = closed.set
+    kept, gone = app.app_state.tabs[ids["a"]], new.app_state.tabs[ids["b"]]
+
+    assert post(new, "workspace/exit", cancel=True)["windows"] == 2
+    assert "尚未儲存" in post(new, "workspace/exit", tabs=new.app_state.get_tabs_state())["error"]
+    new.app_state.group.used(new.app_state)
+    assert post(new, "workspace/exit", tabs=new.app_state.get_tabs_state(), discard=True) == {"ok": True}
+    assert closed.wait(5) and not app.app_state.exit_allowed.is_set()
+    new.window_closed()
+    assert not gone.work_dir.exists() and kept.work_dir.is_dir() and kept.dirty
+    assert app.app_state.export_dir.is_dir() and app.app_state.merge_queue.staging_dir.is_dir()
+    assert app.app_state.group.current() is app.app_state
+
+
+def test_explorer_still_reaches_the_window_that_is_left(app, tmp_path):
+    """The first window receives files from Explorer, also after it has closed."""
+    ids = open_files(app, tmp_path, "a", "b")
+    post(app, "window/detach", tabs=[ids["b"]], handoff={})
+    (new,) = app.opened
+    first = app.app_state.tabs[ids["a"]]
+    app.window_closed()
+    assert not first.work_dir.exists() and app.app_state.group.windows == [new.app_state]
+
+    extra = pdf(tmp_path / "x.pdf")
+    post(app, "ipc/enqueue", mode="open", paths=[str(extra)])
+    assert names(new) == ["b", "x"] and app.shown == [new.app_state]
+    assert poll(new)["event"]["kind"] == "open"
+    post(app, "ipc/enqueue", mode="merge", paths=[str(extra), str(tmp_path / "a.pdf")])
+    assert poll(new)["event"]["kind"] == "merge" and poll(new)["merge_queue"]["count"] == 2
+    post(app, "ipc/enqueue", mode="activate")
+    assert app.shown == [new.app_state] * 3
+
+
+def test_a_file_from_explorer_goes_to_the_window_used_last_or_the_one_that_has_it(app, tmp_path):
+    ids = open_files(app, tmp_path, "a", "b")
+    post(app, "window/detach", tabs=[ids["b"]], handoff={})
+    (new,) = app.opened
+    post(new, "window/shared", focused=True)
+    post(app, "ipc/enqueue", mode="open", paths=[str(pdf(tmp_path / "x.pdf"))])
+    assert (names(app), names(new)) == (["a"], ["b", "x"])
+    post(app, "ipc/enqueue", mode="open", paths=[str(tmp_path / "a.pdf")])
+    assert (names(app), names(new)) == (["a"], ["b", "x"]) and app.shown[-1] is app.app_state
+    post(app, "window/shared", focused=True)
+    post(app, "ipc/enqueue", mode="open", paths=[str(pdf(tmp_path / "y.pdf"))])
+    assert (names(app), names(new)) == (["a", "y"], ["b", "x"])
+
+
+def test_one_file_is_not_open_in_two_windows(app, tmp_path):
+    """Both copies would be saved to the same place, and the later one would win without a word."""
+    ids = open_files(app, tmp_path, "a", "b", "c")
+    post(app, "window/detach", tabs=[ids["b"], ids["c"]], handoff={})
+    (new,) = app.opened
+    answer = post(app, "doc/open", path=str(tmp_path / "c.pdf"), new_tab=True)
+    assert answer["code"] == "OTHER_WINDOW" and names(app) == ["a"]
+    assert app.shown == [new.app_state] and new.app_state.active_tab_id == ids["c"]
+    assert poll(new)["event"]["payload"] == {"already_open": True}
+
+
+def test_windows_share_settings_merge_list_and_downloads(app, tmp_path):
+    ids = open_files(app, tmp_path, "a", "b")
+    post(app, "window/detach", tabs=[ids["b"]], handoff={})
+    (new,) = app.opened
+    assert "settings" not in poll(new)
+    post(app, "workspace/settings", favorites=["ocr"])
+    post(app, "preferences/theme", mode="dark")
+    assert poll(new)["settings"] == 2 and "settings" not in poll(app)
+    shared = post(new, "window/shared")
+    assert shared["preferences"]["favorites"] == ["ocr"] and shared["theme"] == "dark"
+
+    post(new, "merge/add", paths=[str(tmp_path / "a.pdf")])
+    assert post(app, "window/shared")["merge_queue"]["count"] == 1
+
+    made = post(new, "tools/split", ids["b"], every_n=1)
+    new.window_closed()
+    with urllib.request.urlopen(app.url.rstrip("/") + made["download_url"]) as answer:
+        assert answer.read(2) == b"PK"
+
+
+def test_cleaning_up_spares_the_documents_of_every_window(app, tmp_path):
+    ids = open_files(app, tmp_path, "a", "b")
+    post(app, "window/detach", tabs=[ids["b"]], handoff={})
+    (new,) = app.opened
+    own = {s.work_dir for s in (app.app_state.tabs[ids["a"]], new.app_state.tabs[ids["b"]])}
+    for window in (app.app_state, new.app_state):
+        assert own <= {type(next(iter(own)))(p) for p in window._active_temp_dirs()}
+
+
+def test_an_update_waits_for_the_other_windows(app, tmp_path, monkeypatch):
+    ids = open_files(app, tmp_path, "a", "b")
+    post(app, "window/detach", tabs=[ids["b"]], handoff={})
+    app.app_state.destroy_window = lambda: None
+    monkeypatch.setattr(app.app_state.updates, "request", lambda *a: pytest.fail("updated"))
+    answer = post(app, "workspace/exit", tabs=app.app_state.get_tabs_state(), update="x")
+    assert "先關閉其他" in answer["error"] and not app.app_state.exit_allowed.is_set()
+
+
+def test_a_new_window_stays_on_the_screen_where_the_tab_was_dropped():
+    screen, second = (0, 0, 1920, 1040), (1920, 0, 3840, 1040)
+    assert fit_window((800, 200), (1000, 700), screen) == (650, 184, 1000, 700)
+    assert fit_window((1900, 1030), (1000, 700), screen) == (920, 340, 1000, 700)
+    assert fit_window((1930, 5), (1000, 700), second) == (1920, 0, 1000, 700)
+    assert fit_window((100, 100), (4000, 3000), screen) == (0, 0, 1920, 1040)
+
+
+browser_test = pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+
+
+class Pages:
+    """The windows as pages of one browser. `pointer` is what Windows would say about the mouse."""
+
+    def __init__(self, app, playwright, monkeypatch):
+        self.app = app
+        self.pointer = {"x": 1500, "y": 300, "inside": False, "cancelled": False}
+        monkeypatch.setattr(server_module, "pointer_position", lambda _handle: self.pointer)
+        self.browser = playwright.chromium.launch(channel="chrome")
+        self.context = self.browser.new_context(viewport={"width": 1400, "height": 820})
+        self.errors = []
+        self.first = self.open(app)
+
+    def open(self, server):
+        from playwright.sync_api import expect
+
+        page = self.context.new_page()
+        page.set_default_timeout(12000)
+        page.on("pageerror", lambda err: self.errors.append(str(err)))
+        page.goto(server.url)
+        expect(page.locator("#splash-overlay")).to_be_hidden()
+        return page
+
+    def new(self):
+        page = self.first
+        for _ in range(100):
+            if self.app.opened:
+                return self.open(self.app.opened.pop())
+            page.wait_for_timeout(50)
+        raise AssertionError("no new window")
+
+
+def tab_of(page, name):
+    return page.locator("#doc-tabs-strip .doc-tab", has_text=f"{name}.pdf")
+
+
+def titles(page):
+    return [t.strip() for t in page.locator("#doc-tabs-strip .doc-tab-title").all_inner_texts()]
+
+
+def draw(page, canvas, x=60):
+    page.click('#edit-rail [data-canvas-tool="rect"]')
+    box = canvas.bounding_box()
+    page.mouse.move(box["x"] + x, box["y"] + 60)
+    page.mouse.down()
+    page.mouse.move(box["x"] + x + 80, box["y"] + 120, steps=4)
+    page.mouse.up()
+    page.click('#edit-rail [data-canvas-tool=""]')
+
+
+def pull_out(page, tab):
+    box = tab.bounding_box()
+    page.mouse.move(box["x"] + 30, box["y"] + 10)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 60, box["y"] + 14, steps=3)
+    page.mouse.move(700, 400, steps=4)
+    page.mouse.move(1500, 300, steps=2)
+    page.mouse.up()
+
+
+@browser_test
+def test_a_tab_pulled_out_of_the_window_opens_with_its_edits(app, tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, "a", "b", "c")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw, monkeypatch)
+        page = pages.first
+        expect(page.locator("#page-total-label")).to_have_text("2")
+        canvas = page.locator(".preview-canvas-wrap").first
+        draw(page, canvas)
+        draw(page, canvas, 200)
+        page.keyboard.press("Control+z")
+        assert page.evaluate("FoldPDFEditor.pending().edits") == 1
+
+        # Let go inside the window, or called off with Esc: nothing happens.
+        for pointer in ({"inside": True}, {"cancelled": True}):
+            pages.pointer = {"x": 1500, "y": 300, "inside": False, "cancelled": False, **pointer}
+            pull_out(page, tab_of(page, "c"))
+            page.wait_for_timeout(400)
+            assert titles(page) == ["a.pdf", "b.pdf", "c.pdf"]
+
+        pages.pointer = {"x": 1500, "y": 300, "inside": False, "cancelled": False}
+        pull_out(page, tab_of(page, "c"))
+        new = pages.new()
+        assert app.app_state.group.windows[0].handoff is None
+        expect(page.locator("#doc-tabs-strip .doc-tab")).to_have_count(2)
+        expect(page.locator(".doc-tab.active")).to_contain_text("b.pdf")
+        expect(page.locator("#loading-overlay")).to_be_hidden()
+        assert page.evaluate("FoldPDFEditor.pending().edits") == 0
+
+        assert titles(new) == ["c.pdf"]
+        expect(new.locator(".doc-tab .dirty-dot")).to_be_visible()
+        assert new.evaluate("FoldPDFEditor.pending().edits") == 1
+        new.keyboard.press("Control+y")
+        assert new.evaluate("FoldPDFEditor.pending().edits") == 2
+        new.keyboard.press("Control+z")
+        new.keyboard.press("Control+z")
+        assert new.evaluate("FoldPDFEditor.pending().edits") == 0
+
+        # The only document of a window stays where it is.
+        pull_out(new, tab_of(new, "c"))
+        new.wait_for_timeout(400)
+        assert titles(new) == ["c.pdf"] and len(app.app_state.group.windows) == 2
+        tab_of(new, "c").click(button="right")
+        expect(new.locator(".ctx-item", has_text="移到新視窗")).to_be_disabled()
+        assert not pages.errors, pages.errors
+        pages.browser.close()
+
+
+@browser_test
+def test_a_split_pulled_out_stays_a_split(app, tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, "a", "b", "c")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw, monkeypatch)
+        page = pages.first
+        tab_of(page, "a").click()
+        tab_of(page, "b").click(button="right")
+        page.locator(".ctx-item", has_text="加入分割畫面（與「a.pdf」並排）").click()
+        right = page.frame_locator("#split-pane-frame")
+        expect(right.locator(".preview-canvas-wrap").first).to_be_visible()
+        draw(page, page.locator("#reader-main-col .preview-canvas-wrap").first)
+        draw(page, right.locator(".preview-canvas-wrap").first)
+        child = "document.getElementById('split-pane-frame').contentWindow.FoldPDFEditor.pending().edits"
+        assert page.evaluate("FoldPDFEditor.pending().edits") == page.evaluate(child) == 1
+
+        pull_out(page, tab_of(page, "b"))
+        new = pages.new()
+        expect(page.locator("#doc-tabs-strip .doc-tab")).to_have_count(1)
+        expect(page.locator(".doc-tab.active")).to_contain_text("c.pdf")
+        expect(page.locator("#split-pane-host")).to_be_hidden()
+
+        expect(new.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(["a.pdf", "b.pdf"])
+        expect(new.frame_locator("#split-pane-frame").locator(".preview-canvas-wrap").first).to_be_visible()
+        new.wait_for_function(child + " === 1")
+        assert new.evaluate("FoldPDFEditor.pending().edits") == 1
+        # Undo reaches the drawing on either side.
+        expect(new.locator(".split-half-right")).to_have_class("doc-tab split-half split-half-right is-focused")
+        new.click("#btn-undo")
+        new.wait_for_function(child + " === 0")
+        assert new.evaluate("FoldPDFEditor.pending().edits") == 1
+        assert not pages.errors, pages.errors
+        pages.browser.close()
+
+
+@browser_test
+def test_the_tab_menu_puts_a_document_into_any_split(app, tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, "a", "b", "c", "d")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw, monkeypatch)
+        page = pages.first
+        shown = page.locator(".doc-tab-split-group.active .doc-tab-title")
+
+        def menu(name):
+            page.keyboard.press("Escape")
+            tab_of(page, name).click(button="right")
+            return [t.split("\n")[-1] for t in page.locator(".ctx-item").all_inner_texts()]
+
+        # The tab on the screen can start one as well. This entry used to be greyed out there.
+        assert menu("d")[0] == "加入分割畫面（再選另一份文件）"
+        page.locator(".ctx-item").first.click()
+        expect(shown).to_have_text(["d.pdf", "＋ 選擇右側…"])
+        # A split with room is offered, on the screen or waiting in the tab bar.
+        tab_of(page, "a").click()
+        expect(page.locator(".doc-tab.active")).to_contain_text("a.pdf")
+        assert menu("b")[:2] == ["加入分割畫面（與「d.pdf」並排）", "加入分割畫面（與「a.pdf」並排）"]
+        page.locator(".ctx-item").first.click()
+        expect(shown).to_have_text(["d.pdf", "b.pdf"])
+        assert menu("c")[:2] == ["加入目前的分割畫面，放在左側", "加入目前的分割畫面，放在右側"]
+        page.locator(".ctx-item").first.click()
+        expect(shown).to_have_text(["c.pdf", "b.pdf"])
+        assert "將這組分割移到新視窗" in menu("b")
+        page.locator(".ctx-item", has_text="移到新視窗").click()
+        new = pages.new()
+        expect(new.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(["c.pdf", "b.pdf"])
+        expect(page.locator("#doc-tabs-strip .doc-tab")).to_have_count(2)
+
+        # A theme chosen in one window shows in the other, and so does the merge list once it is used.
+        new.click("#btn-theme-toggle")
+        theme = new.evaluate("document.documentElement.dataset.theme")
+        expect(page.locator("html")).to_have_attribute("data-theme", theme)
+        assert not pages.errors, pages.errors
+        pages.browser.close()

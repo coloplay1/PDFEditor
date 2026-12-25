@@ -143,7 +143,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     ["reopen", "重新開啟已關閉分頁", "Ctrl+Shift+T", reopenTab, canReopen],
     ["close", "關閉目前文件", "Ctrl+W", () => requestCloseDocTab(state.activeTabId), hasDoc],
     ["close-all", "關閉所有文件", "Ctrl+Shift+W", () => workspace.requestExit(true), hasDoc],
-    ["exit", "結束 FoldPDF", "Alt+F4", () => workspace.requestExit(), () => BOOT.nativeExit],
+    ["exit", "關閉視窗", "Alt+F4", () => workspace.requestExit(), () => BOOT.nativeExit],
   ];
   const wordEntry = ["word", "Word 文件（.docx）", "", async () => { if (await settleScan()) openWord(); }, hasDoc];
   const documentCommands = new Set(["save", "save-as", "print", "print-advanced", "info", "reveal", "word", "close"]);
