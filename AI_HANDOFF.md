@@ -88,6 +88,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **設定同步**：其他視窗的 `/api/state` 會多出 `settings` 計數，頁面再以 `/api/window/shared` 取得設定並發出 `foldpdf-settings`。合併清單在視窗取得焦點時更新。
 - **分割兩側的復原**：`exportTabDraft()`／`importTabDraft()` 一併帶著未套用編輯的復原步驟，換邊與放進分割後仍可復原。
 - **瀏覽器模式**：沒有 pywebview 時不提供新視窗（`BOOT.moreWindows`）。
+- **暫存清理**：`is_pid_alive()` 原本讀到先前呼叫留下的錯誤碼 5，會把已結束的程式當成還在執行。改用 `use_last_error=True`，在 Windows 建置時的測試發現。
 - **驗證**：`tests/test_windows.py`（伺服器與 Chrome 實際拖曳），以及 `scripts/smoke_windows.py`：在 GitHub 的 Windows 環境開真的視窗，用滑鼠把分頁拉出、從選單移動、關閉第一個視窗後再由 IPC 開檔。多螢幕、不同顯示比例與實際拖曳手感待使用者確認。
 
 ## v1.1.6 詳細版使用手冊

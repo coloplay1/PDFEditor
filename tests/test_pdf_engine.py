@@ -537,6 +537,10 @@ def test_orphan_temp_cleanup_only_removes_dead_or_old_foldpdf_dirs(tmp_path: Pat
     other_dir.mkdir()
     (other_dir / "keep.txt").write_text("keep", encoding="utf-8")
 
+    if os.name == "nt":
+        import ctypes
+
+        ctypes.set_last_error(5)  # Left behind by something else. It once made every ended program look alive.
     scanned = scan_orphan_temp_dirs(tmp_path, active_paths=[active_dir], min_unmarked_age_seconds=3600)
     scanned_names = {p.name for p in scanned["dirs"]}
     assert scanned_names == {"foldpdf_session_p99999999_dead1", "foldpdf_queue_dead2", "foldpdf_exports_old1"}
