@@ -106,6 +106,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
           });
           fallbackLines.push({ el, targetW: b.nw * width });
         }
+        el.line = b;  // For reading a selection aloud
         layer.append(el);
       });
       const segWidths = segRefs.map(s => s.node.offsetWidth);
@@ -471,5 +472,6 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     reset();
     if (input.value.trim()) timer = setTimeout(() => find(), 300);
   };
-  return { sync, load, unload, paint, handleKey, setTextLayerEnabled };
+  const pageText = async (uid) => scans.get(uid) || apiGet("/api/doc/page/" + encodeURIComponent(uid) + "/reader_text");
+  return { pageText, sync, load, unload, paint, handleKey, setTextLayerEnabled };
 };

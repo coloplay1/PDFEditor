@@ -1329,7 +1329,7 @@
   }
 
   // Settings and the merge list belong to all windows.
-  let settingsSeen = 0;
+  let settingsSeen = 0, quietSeen = 0;
   async function syncWindows(focused) {
     try {
       const { preferences, theme, merge_queue: queue } = await apiPost("/api/window/shared", { focused });
@@ -2178,6 +2178,7 @@
     state.twoPageMode = Boolean(spread);
     state.twoPageCover = Boolean(spread?.cover);
     reader.sync();
+    speech.sync();
     splitTool?.sync();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
@@ -3013,6 +3014,7 @@
     img.dataset.loaded = "1";
     reader.load(img.parentElement);
     reader.paint(img.parentElement);
+    speech.paint(img.parentElement);
     img.dataset.retry = "0";
     img.onerror = async () => {
       if (!img.isConnected || !img.dataset.loaded) return;
@@ -4737,7 +4739,7 @@
       $("btn-top-print").disabled = !hasDoc;
       $("btn-undo").disabled = !(hasDoc && info.canUndo);
       $("btn-redo").disabled = !(hasDoc && info.canRedo);
-      if ($("btn-find")) $("btn-find").disabled = !hasDoc;
+      for (const id of ["btn-find", "btn-speech"]) $(id).disabled = !hasDoc;
       $("btn-prev-page").disabled = !hasDoc || page <= 1;
       $("btn-next-page").disabled = !hasDoc || page >= total;
       $("input-page-jump").disabled = !hasDoc;
@@ -4775,7 +4777,7 @@
     $("btn-top-print").disabled = !hasDoc;
     $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
     $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
-    if ($("btn-find")) $("btn-find").disabled = !hasDoc;
+    for (const id of ["btn-find", "btn-speech"]) $(id).disabled = !hasDoc;
     $("btn-prev-page").disabled = !hasDoc || pageNum <= 1;
     $("btn-next-page").disabled = !hasDoc || pageNum >= state.doc.page_count;
     $("input-page-jump").disabled = !hasDoc;
@@ -4921,7 +4923,7 @@
       (el.tagName === "INPUT" && !["color", "range", "checkbox", "radio"].includes(el.type));
     const key = ev.key.toLowerCase();
     const ctrl = ev.ctrlKey || ev.metaKey;
-    const find = ev.key === "F3" || (ctrl && !ev.shiftKey && ["f", "h"].includes(key));
+    const find = ev.key === "F3" || (ctrl && (ev.shiftKey ? key === "u" : ["f", "h"].includes(key)));
     const edit = ctrl && (["z", "y"].includes(key) || (key === "a" && !ev.shiftKey));
     const move = !ctrl && !ev.shiftKey && ["ArrowLeft", "ArrowRight", "PageUp", "PageDown"].includes(ev.key) &&
       !el.closest?.("#right-pane, [role=menu], .zoom-control");
@@ -5404,6 +5406,7 @@
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
+      quietSpeech: () => speech.quiet(),
       movesPages: () => movesPages,
       tabsWithoutEdits,
       shownTab: () => state.activeTabId,
@@ -5549,6 +5552,11 @@
         return;
       }
 
+      if ((data.quiet || 0) !== quietSeen) {
+        quietSeen = data.quiet;
+        speech.quiet();
+        getSplitChild()?.quietSpeech?.();
+      }
       if (data.dock) dockTabs();
       if (data.arrivals) takeArrivals();
       if ((data.settings || 0) !== settingsSeen) {
@@ -6018,6 +6026,12 @@
           label: `複製第 ${page.page_number} 頁全部文字`,
           disabled: Boolean(page.is_blank),
           action: () => copyPageAllText(pageUid, page.page_number),
+        },
+        selectedText ? { ico: "🔊", label: "朗讀選取文字", action: () => speech.readSelection() } : {
+          ico: "🔊",
+          label: rect ? "從這裡開始朗讀" : `從第 ${page.page_number} 頁開始朗讀`,
+          disabled: Boolean(page.is_blank),
+          action: () => speech.readFrom(pageUid, rect ? (ev.clientX - rect.left) / rect.width : 0, rect ? (ev.clientY - rect.top) / rect.height : 0),
         },
         ...(rect ? [{
           ico: "▣",
@@ -6839,8 +6853,8 @@
     }
 
     // Capture-phase forwarding for Find so shared #btn-find opens Right's find bar when Right is focused
-    $("btn-find")?.addEventListener("click", (ev) => {
-      if (forwardIfRightFocused("find")) {
+    for (const tool of ["find", "speech"]) $("btn-" + tool)?.addEventListener("click", (ev) => {
+      if (forwardIfRightFocused(tool)) {
         ev.preventDefault();
         ev.stopImmediatePropagation();
       }
@@ -8326,7 +8340,7 @@
         if (groups.length > 1 || index < 0) switchDocTab(next[0].tab_id);
         return;
       }
-      if (reader.handleKey(ev) || files.handleKey(ev)) return;
+      if (reader.handleKey(ev) || speech.handleKey(ev) || files.handleKey(ev)) return;
       // An open menu closes first.
       const action = $("pdf-context-menu").classList.contains("hidden") &&
         (organizeAction(ev) || (!isRightPaneActive() && Editor?.objectAction(ev)));
@@ -8421,6 +8435,14 @@
     });
   }
   const reader = window.createReaderTools({ state, Editor, apiGet, apiPost, toast, setCenterView, setActivePageIndicator });
+  // Only one document is read at a time: not two sides of a split, and not two windows.
+  const quietOthers = () => {
+    if (IS_SPLIT_PANE) window.parent.__foldpdfSplitHost?.quietSpeech?.();
+    else getSplitChild()?.quietSpeech?.();
+    apiPost("/api/speech/start").catch(() => {});
+  };
+  const speech = window.createSpeech({ state, BOOT, Editor, apiPost, toast, setCenterView, setActivePageIndicator, quietOthers,
+    savePrefs: (change) => workspace.savePrefs(change), pageText: reader.pageText, parsePages: (...args) => files.parsePages(...args) });
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
       applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
@@ -8517,6 +8539,7 @@
       },
       getMode: () => Editor?.getMode?.() || "",
       save: () => saveCurrentDocument(),
+      quietSpeech: () => speech.quiet(),
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
@@ -8542,8 +8565,8 @@
           if (!$("btn-undo")?.disabled) $("btn-undo")?.click();
         } else if (cmd === "redo") {
           if (!$("btn-redo")?.disabled) $("btn-redo")?.click();
-        } else if (cmd === "find") {
-          $("btn-find")?.click();
+        } else if (cmd === "find" || cmd === "speech") {
+          $("btn-" + cmd)?.click();
         } else if (cmd === "prev") {
           $("btn-prev-page")?.click();
         } else if (cmd === "next") {

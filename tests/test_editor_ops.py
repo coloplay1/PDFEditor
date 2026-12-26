@@ -13,6 +13,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas as rl_canvas
 
 from foldpdf.editor_ops import (
+    reader_text,
     apply_annotations,
     apply_redactions,
     extract_page_text_blocks,
@@ -472,3 +473,14 @@ def test_traditional_ocr_round_trip_without_downloads(tmp_path, monkeypatch):
     export_docx(src, docx, [0], mode="editable", ocr=True, annotations=[], progress=progress)
     text = "".join(p.text for p in Document(docx).paragraphs)
     assert all(line in text for line in lines)
+
+
+def test_hyphens_at_line_ends_are_kept(tmp_path):
+    """PDFium reports them as a control character. Editing such a line lost its hyphen."""
+    path = tmp_path / "a.pdf"
+    canvas = rl_canvas.Canvas(str(path))
+    canvas.drawString(60, 700, "It has a hyphen-")
+    canvas.drawString(60, 682, "ated word")
+    canvas.save()
+    assert [b["text"] for b in extract_page_text_blocks(path, 0)["blocks"]] == ["It has a hyphen-", "ated word"]
+    assert reader_text(path, 0, None, 0)["blocks"][0]["segs"][-1][0].endswith("-")

@@ -373,6 +373,11 @@ html, body {
 .zoom-slider:disabled { cursor: default; opacity: .45; }
 .zoom-control .zoom-select { margin-left: 4px; font-variant-numeric: tabular-nums; }
 @media (max-width: 1180px) { .actionbar .zoom-slider { display: none; } }
+/* The save button stays in sight in a small window. These are also in the zoom list, in the File menu and on the home page. */
+@media (max-width: 1090px) {
+  .actionbar :is(#btn-fit-page, #btn-fit-width, #btn-top-open) { display: none; }
+  .actionbar:has(#btn-cover-page:not(.hidden)) :is(#btn-doc-star, .bar-sep) { display: none; }
+}
 
 /* ============ Buttons ============ */
 .btn {
@@ -3213,6 +3218,21 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
   white-space: pre; transform-origin: left top; user-select: text; cursor: text;
 }
 .reader-text span::selection, .reader-text .rseg::selection { background: rgba(66, 148, 255, .42); color: transparent; }
+#speech-bar { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.speech-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.speech-row > .btn { flex: none; }
+.speech-row > select, .speech-row > #speech-range { width: auto; min-width: 0; flex: 0 1 auto; }
+.speech-row > #speech-range { width: 110px; }
+.speech-row > #speech-voice { max-width: 230px; }
+#speech-play .pause, #speech-play.is-playing .play { display: none; }
+#speech-play.is-playing .pause { display: inline; }
+.speech-rate { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.speech-rate input { width: 90px; accent-color: var(--accent-text); }
+#speech-rate-label { min-width: 32px; font-variant-numeric: tabular-nums; }
+#speech-where { margin-left: auto; font-variant-numeric: tabular-nums; }
+#speech-hint { margin-top: 6px; font-size: 12px; line-height: 1.6; }
+.speech-layer { position: absolute; z-index: 1; transform-origin: top left; pointer-events: none; }
+.speech-layer i { position: absolute; border-radius: 2px; background: rgba(0, 178, 160, .30); outline: 1px solid rgba(0, 140, 126, .35); }
 .find-hit {
   position: absolute; pointer-events: none; z-index: 1; border-radius: 2px;
   background: rgba(255, 215, 6, .45); outline: 1px solid #edbd3266;
