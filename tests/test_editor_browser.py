@@ -9018,6 +9018,19 @@ def test_dragging_a_tool_never_changes_the_favorites(tmp_path):
             assert sorted(first) == sorted(stars) and keys()[:3] == first
             others = keys()[3:]
 
+            # They look like the others. The star and one line below them tell them apart, also while searching.
+            lined = lambda: loc("#tool-rail-list .rail-item").evaluate_all(
+                "els => els.filter(e => getComputedStyle(e, '::before').content !== 'none').map(e => e.dataset.openDrawer || e.dataset.action)")
+            color = lambda key: tool(key).evaluate("e => getComputedStyle(e).backgroundColor")
+            assert color(first[0]) == color(others[0]) and lined() == [others[0]]
+            if not loc("#tool-search-input").is_visible():
+                loc(".rail-compact-btn").first.click()
+            page.fill("#tool-search-input", "頁碼")
+            expect(tool(first[0])).to_be_hidden()
+            assert lined() == []
+            page.fill("#tool-search-input", "")
+            assert lined() == [others[0]]
+
             # Far below the favorites it becomes the last of them.
             drag(first[0], 800)
             assert keys()[:3] == favorites() == [first[1], first[2], first[0]]
