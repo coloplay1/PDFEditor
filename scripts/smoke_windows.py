@@ -84,6 +84,33 @@ def tab_point(win):
     return round(origin.x + box[0] * box[2]), round(origin.y + box[1] * box[2])
 
 
+def situation(webview, group):
+    """What was on the screen when a check failed."""
+    user32 = ctypes.windll.user32
+    point = ctypes.wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(point))
+
+    def title(handle):
+        text, kind = ctypes.create_unicode_buffer(200), ctypes.create_unicode_buffer(200)
+        user32.GetWindowTextW(handle, text, 200)
+        user32.GetClassNameW(handle, kind, 200)
+        return handle, text.value, kind.value
+
+    user32.WindowFromPoint.argtypes = [ctypes.wintypes.POINT]
+    print("mouse", (point.x, point.y), "button down", bool(user32.GetAsyncKeyState(1) & 0x8000), flush=True)
+    print("over", title(user32.WindowFromPoint(point)), "in front", title(user32.GetForegroundWindow()), flush=True)
+    print("windows", len(webview.windows), [names(state) for state in group.windows], flush=True)
+    for win in list(webview.windows):
+        try:
+            print("page", win.evaluate_js(
+                "JSON.stringify({focus: document.hasFocus(), body: document.body.className, "
+                "busy: !document.getElementById('loading-overlay').classList.contains('hidden'), "
+                "toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent.trim()), "
+                "dialogs: [...document.querySelectorAll('dialog[open], .modal:not(.hidden)')].map(d => d.id)})"), flush=True)
+        except Exception as exc:
+            print("page", exc, flush=True)
+
+
 def drive(server, webview):
     first = server.app_state
     group = first.group
@@ -91,6 +118,9 @@ def drive(server, webview):
         wait("first page", lambda: first.last_heartbeat)
         time.sleep(2)
         win = webview.windows[0]
+        voices = win.evaluate_js("speechSynthesis.getVoices().filter(v => v.localService).map(v => v.name).join(', ')")
+        print("voices", voices, flush=True)
+        assert voices, "Windows has voices, but the page does not see them"
         user32 = ctypes.windll.user32
         screen = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
         user32.SetWindowPos(int(win.native.Handle.ToInt64()), 0, 0, 0, min(1100, screen[0] - 60), min(700, screen[1] - 60), 0x0040)
@@ -220,6 +250,10 @@ def drive(server, webview):
         wait("all windows closed", lambda: not webview.windows)
     except BaseException:
         failures.append(traceback.format_exc())
+        try:
+            situation(webview, group)
+        except Exception:
+            traceback.print_exc()
         for state in list(group.windows):
             state.exit_allowed.set()
             try:

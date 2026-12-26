@@ -216,6 +216,7 @@ def test_reading_a_selection_or_from_a_place(tmp_path):
         page.mouse.click(box["x"] + 40, box["y"] + 6, button="right")
         page.locator(".ctx-item", has_text="從這裡開始朗讀").click()
         expect(page.locator("#speech-bar")).to_be_visible()
+        page.wait_for_function("said.length > 0")
         expect(page.locator("#speech-stop")).to_be_disabled()
         assert app.said() == ["第1頁的第3個句子。", "第1頁的第4個句子。"] + [f"第2頁的第{i}個句子。" for i in range(1, 5)]
 
@@ -226,8 +227,84 @@ def test_reading_a_selection_or_from_a_place(tmp_path):
         line.evaluate("e => getSelection().selectAllChildren(e)")
         page.mouse.click(box["x"] + 40, box["y"] + 6, button="right")
         page.locator(".ctx-item", has_text="朗讀選取文字").click()
+        page.wait_for_function("said.length > 0")
         expect(page.locator("#speech-stop")).to_be_disabled()
         assert app.said() == ["第1頁的第3個句子。"]
+
+
+@browser_test
+def test_only_what_the_mouse_has_selected_is_read(tmp_path):
+    """The play button began at the top of the page, whatever was selected."""
+    from playwright.sync_api import expect, sync_playwright
+
+    pages = [[(60, 100 + 30 * i, 14, f"第{p}頁的第{i + 1}個句子，後面還有字。") for i in range(6)] for p in (1, 2)]
+    with sync_playwright() as pw, App(pw, make(tmp_path / "a.pdf", pages)) as app:
+        page = app.page
+        page.click('#edit-rail [data-canvas-tool=""]')
+        spans = page.locator(".reader-page-item").first.locator(".reader-text span")
+
+        def select(first, last, a=0.0, b=1.0):
+            start, end = spans.nth(first).bounding_box(), spans.nth(last).bounding_box()
+            page.mouse.move(start["x"] + start["width"] * a + 1, start["y"] + start["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(end["x"] + end["width"] * b - 1, end["y"] + end["height"] / 2, steps=6)
+            page.mouse.up()
+            page.wait_for_timeout(150)
+
+        def spoken():
+            page.wait_for_function("said.length > 0")
+            expect(page.locator("#speech-stop")).to_be_disabled()
+            said = app.said()
+            page.evaluate("said.length = 0")
+            return said
+
+        # The speaker reads a selection at once.
+        select(2, 3)
+        page.click("#btn-speech")
+        assert spoken() == ["第1頁的第3個句子，後面還有字。", "第1頁的第4個句子，後面還有字。"]
+        expect(page.locator("#speech-scope")).to_have_value("picked")
+        expect(page.locator("#speech-scope option:checked")).to_have_text("選取的文字")
+        # The same again with the play button, although that has been pressed since
+        page.click("#speech-play")
+        assert len(spoken()) == 2
+
+        # A part of a line, marked where it is
+        page.evaluate("window.auto = false")
+        select(4, 4, a=0.5)
+        page.keyboard.press("Control+Shift+U")
+        page.wait_for_function("said.length === 1")
+        (text,) = app.said()
+        assert text.endswith("後面還有字。") and len(text) < 11
+        mark, line = page.locator(".speech-layer i").bounding_box(), spans.nth(4).bounding_box()
+        assert abs(mark["x"] - line["x"] - line["width"] / 2) < 16 and abs(mark["y"] - line["y"]) < 6
+        # Paused, and something else is selected: that is read, and not the rest of the former.
+        page.click("#speech-play")
+        select(0, 0)
+        page.click("#speech-play")
+        page.wait_for_function("said.at(-1)[0] === '第1頁的第1個句子，後面還有字。'")
+        page.click("#speech-stop")
+
+        # Without a selection it is the page again.
+        page.evaluate("window.auto = true; said.length = 0")
+        page.locator(".reader-page-item").first.locator(".preview-canvas-wrap").click(position={"x": 300, "y": 500})
+        expect(page.locator("#speech-scope")).to_have_value("on")
+        page.click("#speech-play")
+        assert len(spoken()) == 12
+
+
+@browser_test
+def test_yating_reads_everything_where_it_is_installed(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    path = make(tmp_path / "a.pdf", [[(60, 100, 14, "這裡有一個句子。"), (60, 160, 14, "This is an English sentence.")]])
+    with sync_playwright() as pw, App(pw, path) as app:
+        app.server.app_state.workspace.preferences({"speechVoice": "Microsoft Hanhan - Chinese (Traditional, Taiwan)"})
+        page = app.page
+        page.evaluate("""speechSynthesis.list.push({ name: "Microsoft Yating - Chinese (Traditional, Taiwan)", lang: "zh-TW",
+          localService: true, voiceURI: "yating" })""")
+        app.read("page")
+        assert [voice for _, voice, _ in page.evaluate("said")] == ["Yating", "Yating"]
+        expect(page.locator("#speech-voice")).to_be_hidden()
 
 
 @browser_test
@@ -325,3 +402,128 @@ def test_what_is_missing_is_explained(tmp_path):
         page.click("#speech-play")
         expect(page.locator("#speech-hint")).to_contain_text("沒有中文語音")
         assert app.said() == []
+
+
+@browser_test
+def test_the_save_button_stays_in_sight_in_the_smallest_window(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw, App(pw, make(tmp_path / "a.pdf", [[(60, 100, 14, "一")], [(60, 100, 14, "二")]])) as app:
+        page = app.page
+        for step in ("one page", "two pages"):
+            if step == "two pages":
+                page.set_viewport_size({"width": 1400, "height": 700})
+                page.click("#btn-two-page")
+            for width in (944, 1000, 1080, 1100, 1200, 1220, 1240):
+                page.set_viewport_size({"width": width, "height": 700})
+                page.wait_for_timeout(100)
+                right = page.evaluate("Math.max(...[...document.querySelectorAll('.actionbar button')].map(b => b.getBoundingClientRect().right))")
+                assert right <= width, (step, width, right)
+                assert page.locator("#btn-speech").is_visible()
+
+
+def boxed(path, draw, size=A4):
+    """A page drawn with frames: draw(text, frame) with positions from the top left"""
+    c = Canvas(str(path), pagesize=size)
+
+    def text(x, y, font, words):
+        c.setFont("MSung-Light", font)
+        c.setFillGray(0)
+        c.drawString(x, size[1] - y, words)
+
+    def frame(x, y, w, h, fill=False):
+        c.setFillGray(.93)
+        c.rect(x, size[1] - y - h, w, h, stroke=1, fill=int(fill))
+
+    draw(text, frame)
+    c.save()
+    return path
+
+
+def in_order(said, *parts):
+    text = "".join(said)
+    places = [text.index(part) for part in parts]
+    assert places == sorted(places), text
+
+
+def cards(text, frame, framed=True):
+    text(60, 90, 20, "三個方案的比較說明")
+    for n, x in enumerate((50, 220, 390)):
+        for row, y in enumerate((120, 330)):
+            name = "甲乙丙丁戊己"[row * 3 + n]
+            if framed:
+                frame(x, y, 155, 190, fill=n % 2)
+            text(x + 10, y + 30, 15, f"{name}方案")
+            for i in range(4):
+                text(x + 10, y + 60 + 18 * i, 11, f"{name}的第{i + 1}行內容")
+    text(60, 560, 12, "以上內容僅供參考，實際情形以現場公告為準。")
+
+
+@browser_test
+@pytest.mark.parametrize("framed", [True, False])
+def test_blocks_side_by_side_are_read_one_after_the_other(tmp_path, framed):
+    """They were read straight across, one line of each block at a time."""
+    from playwright.sync_api import expect, sync_playwright
+
+    path = boxed(tmp_path / "a.pdf", lambda text, frame: cards(text, frame, framed))
+    with sync_playwright() as pw, App(pw, path) as app:
+        said = app.read("page")
+        for name in "甲乙丙丁戊己":
+            in_order(said, "三個方案", f"{name}方案", *[f"{name}的第{i}行" for i in (1, 2, 3, 4)], "以上內容")
+            block = "".join(said)[("".join(said)).index(f"{name}方案"):][:31]
+            assert not set(block) & (set("甲乙丙丁戊己") - {name})
+        in_order(said, *[f"{name}方案" for name in "甲乙丙丁戊己"])
+
+        # One block from the menu, and a selection that does not take the lines beside it
+        page = app.page
+        page.locator("#reader-scroll").evaluate("e => e.scrollTop = 0")
+        page.wait_for_timeout(500)
+        line = page.locator(".reader-text span", has_text="乙的第2行內容").bounding_box()
+        page.evaluate("said.length = 0")
+        page.mouse.click(line["x"] + 20, line["y"] + 5, button="right")
+        page.locator(".ctx-item", has_text="只朗讀這個區塊").click()
+        page.wait_for_function("said.length > 0")
+        expect(page.locator("#speech-stop")).to_be_disabled()
+        assert "".join(app.said()) == "乙方案" + "".join(f"乙的第{i}行內容" for i in (1, 2, 3, 4))
+        page.locator("#reader-scroll").evaluate("e => e.scrollTop = 0")
+        page.wait_for_timeout(500)
+        first, last = (page.locator(".reader-text span", has_text=f"甲的第{i}行內容").bounding_box() for i in (1, 3))
+        page.evaluate("said.length = 0")
+        page.mouse.move(first["x"] + 1, first["y"] + 5)
+        page.mouse.down()
+        page.mouse.move(last["x"] + last["width"] - 1, last["y"] + 5, steps=5)
+        page.mouse.up()
+        page.keyboard.press("Control+Shift+U")
+        page.wait_for_function("said.length > 0")
+        expect(page.locator("#speech-stop")).to_be_disabled()
+        assert "".join(app.said()) == "甲的第1行內容甲的第2行內容甲的第3行內容"
+        assert "乙" not in page.evaluate("getSelection().toString()")
+
+
+@browser_test
+def test_two_blocks_of_details_and_a_framed_table(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    def draw(text, frame):
+        text(60, 90, 18, "企業服務報價單")
+        for i, (a, b) in enumerate([("客戶名稱：星辰實業股份有限公司", "報價單號：第二零二六之八號"), ("聯絡人員：王小明先生（虛構）", "報價日期：十二月二十一日"),
+                                    ("公司地址：範例市範例路一段一號", "有效期限：三十個日曆天內")]):
+            text(60, 130 + 20 * i, 11, a)
+            text(330, 130 + 20 * i, 11, b)
+        frame(55, 210, 480, 100)
+        for r, row in enumerate([("項目", "規格說明", "金額"), ("軟體授權", "桌面版五十席", "六萬元"), ("教育訓練", "兩小時實作", "二萬元"), ("合計", "", "八萬元")]):
+            frame(55, 210 + 25 * r, 480, 25, fill=r == 0)
+            for x, cell in zip((65, 220, 440), row):
+                if cell:
+                    text(x, 227 + 25 * r, 11, cell)
+        text(60, 360, 12, "付款方式：")
+        text(160, 360, 12, "月結三十天，以匯款方式支付，匯款手續費由付款的一方自行負擔，")
+        text(160, 378, 12, "逾期未付款者依合約規定處理。")
+        text(60, 410, 12, "備註：")
+        text(160, 410, 12, "以上金額皆未含稅。")
+
+    with sync_playwright() as pw, App(pw, boxed(tmp_path / "a.pdf", draw)) as app:
+        said = app.read("page")
+        assert "客戶名稱：星辰實業股份有限公司" in said and "聯絡人員：王小明先生（虛構）" in said  # With a pause between them
+        in_order(said, "企業服務", "客戶名稱", "聯絡人員", "公司地址", "報價單號", "報價日期", "有效期限", "項目", "規格說明", "金額",
+                 "軟體授權", "桌面版五十席", "六萬元", "教育訓練", "兩小時實作", "二萬元", "合計", "八萬元", "付款方式", "月結三十天", "逾期未付款", "備註", "以上金額")
