@@ -615,5 +615,5 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     return Boolean(entry && (!entry[4] || entry[4]()));
   };
   const runById = id => run(commandById(id));
-  return { handleKey, canRun, runById, openPrint, printDirect, isPrinting: () => printing || directPrinting };
+  return { parsePages, handleKey, canRun, runById, openPrint, printDirect, isPrinting: () => printing || directPrinting };
 };

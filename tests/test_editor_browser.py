@@ -9018,6 +9018,12 @@ def test_dragging_a_tool_never_changes_the_favorites(tmp_path):
             assert sorted(first) == sorted(stars) and keys()[:3] == first
             others = keys()[3:]
 
+            # Only the mark sets them apart.
+            look = lambda key, part=None: tool(key).evaluate(
+                "(e, part) => { const s = getComputedStyle(e, part); return part ? s.content : s.backgroundColor }", part)
+            assert look(first[0]) == look(others[0])
+            assert look(first[0], "::after") == '"✦"' and look(others[0], "::after") == "none"
+
             # Far below the favorites it becomes the last of them.
             drag(first[0], 800)
             assert keys()[:3] == favorites() == [first[1], first[2], first[0]]

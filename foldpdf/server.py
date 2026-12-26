@@ -239,6 +239,7 @@ class FoldPDFAppState:
         self.arrivals: list[dict[str, Any]] = []  # Tabs that came from another window, for the page to show
         self.handoff: Optional[dict[str, Any]] = None  # What the page of a new window has to take over
         self.settings_changes = 0  # Made in other windows
+        self.speech_elsewhere = 0  # How often another window has begun to read aloud
         if sibling:
             self.batch_work_dir, self.batch_manager = sibling.batch_work_dir, sibling.batch_manager
             self.group = sibling.group
@@ -1031,6 +1032,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 flags = {"close_requested": close_req}
                 if self.app_state.settings_changes:
                     flags["settings"] = self.app_state.settings_changes
+                if self.app_state.speech_elsewhere:
+                    flags["quiet"] = self.app_state.speech_elsewhere
                 if self.app_state.dock:
                     flags["dock"] = True
                 if self.app_state.arrivals:
@@ -1483,6 +1486,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise PDFEngineError("找不到隨附的離線 PDF 使用手冊，請先使用內建網頁版使用手冊。")
             doc = self.app_state.open_in_new_tab(manual_pdf, display_name="FoldPDF-使用手冊.pdf")
             return {"document": doc}
+
+        if path == "/api/speech/start":
+            with self.app_state._lock:
+                for other in self.app_state.group.others(self.app_state):
+                    other.speech_elsewhere += 1
+            return {"ok": True}
+        if path == "/api/speech/settings":
+            if sys.platform != "win32":
+                raise PDFEngineError("目前環境無法開啟 Windows 設定。")
+            os.startfile("ms-settings:speech")
+            return {"ok": True}
 
         if path.startswith("/api/window/"):
             return self._window_request(path, body)

@@ -49,6 +49,10 @@ def _preferences(data):
     if (isinstance(scan, dict) and scan.get("level") in ("light", "normal", "strong")
             and all(type(scan.get(key)) is bool for key in ("straighten", "clean", "edges", "white"))):
         clean["scanChoice"] = {key: scan[key] for key in ("straighten", "clean", "edges", "white", "level")}
+    if type(data.get("speechRate")) in (int, float) and 0.5 <= data["speechRate"] <= 2.5:
+        clean["speechRate"] = round(data["speechRate"], 1)
+    if isinstance(data.get("speechVoice"), str) and len(data["speechVoice"]) <= 200:
+        clean["speechVoice"] = data["speechVoice"]
     if data.get("editRailPosition") in ("left", "right", "top", "bottom"):
         clean["editRailPosition"] = data["editRailPosition"]
     for key, low, high in (("railWidth", 230, 480), ("drawerWidth", 260, 560)):

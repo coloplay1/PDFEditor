@@ -328,11 +328,11 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
         code = pdfium.raw.FPDFText_GetUnicode(textpage, i)
         if not code or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
             continue
-        ch = chr(code)
+        ch = "-" if code == 2 else chr(code)  # PDFium marks a hyphen at the end of a line like this.
         if ch.isspace():
             space = space or ch not in "\r\n"
             continue
-        if code < 32 or ch in "\u200b\ufeff":
+        if ch < " " or ch in "\u200b\ufeff":
             continue
         matrix = pdfium.raw.FS_MATRIX()
         pdfium.raw.FPDFText_GetMatrix(textpage, i, matrix)
@@ -611,6 +611,21 @@ def extract_embedded_image(path, index, password, rotation, nx, ny, fmt):
     return output.getvalue()
 
 
+def _frames(page) -> list[list[float]]:
+    """Frames and shaded areas, normalized from the top left. They show which lines belong together."""
+    left, bottom, right, top = page.get_bbox()
+    width, height = max(1.0, right - left), max(1.0, top - bottom)
+    found: dict[tuple[float, ...], None] = {}
+    for count, obj in enumerate(page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_PATH], max_depth=1)):
+        if count > 4000 or len(found) >= 300:  # A drawing or a map
+            break
+        x0, y0, x1, y1 = obj.get_bounds()
+        box = tuple(round(v, 4) for v in ((x0 - left) / width, (top - y1) / height, (x1 - left) / width, (top - y0) / height))
+        if box[2] - box[0] > 0.06 and box[3] - box[1] > 0.02 and (box[2] - box[0]) * (box[3] - box[1]) < 0.9:
+            found[box] = None
+    return [list(box) for box in found]
+
+
 def reader_text(path, index, password, rotation):
     """Return lines in source orientation. The viewer rotates the entire selection layer."""
     with _PDFIUM_LOCK:
@@ -621,7 +636,7 @@ def reader_text(path, index, password, rotation):
                 textpage = page.get_textpage()
                 try:
                     left, bottom, right, top = page.get_bbox()
-                    return {"blocks": _visual_lines(textpage, page, reader=True),
+                    return {"blocks": _visual_lines(textpage, page, reader=True), "boxes": _frames(page),
                             "rotation": (page.get_rotation() + rotation) % 360,
                             "page_width": max(1.0, float(right - left)),
                             "page_height": max(1.0, float(top - bottom))}
