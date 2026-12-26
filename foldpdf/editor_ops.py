@@ -328,11 +328,11 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
         code = pdfium.raw.FPDFText_GetUnicode(textpage, i)
         if not code or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
             continue
-        ch = chr(code)
+        ch = "-" if code == 2 else chr(code)  # PDFium marks a hyphen at the end of a line like this.
         if ch.isspace():
             space = space or ch not in "\r\n"
             continue
-        if code < 32 or ch in "\u200b\ufeff":
+        if ch < " " or ch in "\u200b\ufeff":
             continue
         matrix = pdfium.raw.FS_MATRIX()
         pdfium.raw.FPDFText_GetMatrix(textpage, i, matrix)

@@ -471,5 +471,6 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     reset();
     if (input.value.trim()) timer = setTimeout(() => find(), 300);
   };
-  return { sync, load, unload, paint, handleKey, setTextLayerEnabled };
+  const pageText = async (uid) => scans.get(uid) || apiGet("/api/doc/page/" + encodeURIComponent(uid) + "/reader_text");
+  return { pageText, sync, load, unload, paint, handleKey, setTextLayerEnabled };
 };
