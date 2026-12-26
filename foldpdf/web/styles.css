@@ -2998,16 +2998,11 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 #custom-tools-list button[aria-pressed] { font-size: 18px; }
 #custom-tools-list button[aria-pressed=true] { color: var(--accent-text); }
 .rail-item { position: relative; }
-.rail-item.favorite::after { content: "★"; position: absolute; top: 50%; right: 8px; transform: translateY(-50%); font-size: 15px; line-height: 1; color: var(--accent-text); }
-.right-pane.compact-rail:not(.drawer-open) .rail-item.favorite::after { top: 1px; right: 1px; transform: none; font-size: 12px; }
+.rail-item.favorite::after { content: "✦"; position: absolute; top: 50%; right: 8px; transform: translateY(-50%); font-size: 18px; line-height: 1; color: var(--accent-text); }
+.right-pane.compact-rail:not(.drawer-open) .rail-item.favorite::after { top: 0; right: 0; transform: none; font-size: 14px; }
 /* The number of waiting files stays clear of the star. */
 .rail-item.favorite .rail-badge { margin-right: 18px; }
 .right-pane.compact-rail:not(.drawer-open) .rail-item.favorite .rail-badge { top: auto; bottom: 1px; margin-right: 0; }
-/* A line below the favorites, above the first of the other tools on the screen */
-.rail-item.favorite:not(.hidden) ~ .rail-item:not(.favorite, .hidden):not(.rail-item:not(.favorite, .hidden) ~ *) { margin-top: 9px; }
-.rail-item.favorite:not(.hidden) ~ .rail-item:not(.favorite, .hidden):not(.rail-item:not(.favorite, .hidden) ~ *)::before {
-  content: ""; position: absolute; left: 6px; right: 6px; top: -7px; border-top: 1px solid var(--border);
-}
 .use-sig { min-width: 0; flex: 1; height: auto; }
 .use-sig span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .saved-sig-item { background: var(--surface-subtle); }
