@@ -8,6 +8,8 @@
   let themeMode = window.__FOLDPDF_BOOTSTRAP__?.themeMode || "system";
   let motion = window.__FOLDPDF_BOOTSTRAP__?.preferences?.motion;
   let skipSplash = Boolean(window.__FOLDPDF_BOOTSTRAP__?.preferences?.skipSplash);
+  // Further windows are there as soon as they are loaded. The program itself is running already.
+  const laterWindow = Boolean(window.__FOLDPDF_BOOTSTRAP__?.laterWindow);
 
   const FEEDBACK_SVGS = {
     open: `
@@ -121,8 +123,8 @@
     Promise.resolve(readyPromise)
       .catch(() => {})
       .finally(() => {
-        if (isReducedMotion() || skipSplash) {
-          finish(skipSplash);
+        if (isReducedMotion() || skipSplash || laterWindow) {
+          finish(skipSplash || laterWindow);
           return;
         }
         // Keep total splash within 800-1200ms without adding unnecessary delay if init took longer

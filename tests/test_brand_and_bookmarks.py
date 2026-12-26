@@ -122,7 +122,7 @@ def test_product_name_appears_once_in_native_title_bar(monkeypatch):
         create_window=create_window, FileDialog=SimpleNamespace(OPEN=1, FOLDER=2, SAVE=3), settings={},
     ))
     with pytest.raises(RuntimeError, match="stop before"):
-        main._launch_desktop_window("http://127.0.0.1:1/", SimpleNamespace())
+        main._launch_desktop_window("http://127.0.0.1:1/", SimpleNamespace(group=SimpleNamespace()))
     assert titles == ["FoldPDF"]
 
     html = (ROOT / "foldpdf" / "web" / "index.html").read_text(encoding="utf-8")

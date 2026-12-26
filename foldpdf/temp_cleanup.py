@@ -64,11 +64,15 @@ def is_pid_alive(pid: int) -> bool:
     if sys.platform == "win32":
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         STILL_ACTIVE = 259
-        kernel32 = ctypes.windll.kernel32
+        # Without use_last_error the code may come from an earlier call, and the folders of ended programs would stay.
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
         handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
             # Error 5 (ACCESS_DENIED) means process exists under another privilege.
-            return ctypes.get_last_error() == 5 or kernel32.GetLastError() == 5
+            return ctypes.get_last_error() == 5
         try:
             code = ctypes.c_ulong(0)
             if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):

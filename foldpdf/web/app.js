@@ -141,6 +141,19 @@
     skipSplash: false,
   };
 
+  function savedAdvanced() {
+    return {
+      ocrEnabled: prefs.ocrEnabled !== false,
+      lowMemoryPreview: Boolean(prefs.lowMemoryPreview),
+      disableThumbnails: Boolean(prefs.disableThumbnails),
+      readerTextLayer: prefs.readerTextLayer !== false,
+      historyLimit: [1, 10, 40].includes(prefs.historyLimit) ? prefs.historyLimit : 40,
+      recovery: prefs.recovery !== false,
+      motion: typeof prefs.motion === "boolean" ? prefs.motion : Boolean(Anim?.isReducedMotion?.()),
+      skipSplash: Boolean(prefs.skipSplash),
+    };
+  }
+
   const state = {
     centerView: "home", // home | tools | reader | organize
     leftOpen: false,    // collapsed by default like Acrobat DC for maximum reading space
@@ -152,16 +165,7 @@
     // Only the batch centre, which fills the window with its own layout, keeps a separate width.
     rightDrawerWidth: Math.max(260, Math.min(560, prefs.drawerWidth || 344)),
     activeDrawer: null, // null -> show vertical tool rail; string -> show drawer
-    advanced: {
-      ocrEnabled: prefs.ocrEnabled !== false,
-      lowMemoryPreview: Boolean(prefs.lowMemoryPreview),
-      disableThumbnails: Boolean(prefs.disableThumbnails),
-      readerTextLayer: prefs.readerTextLayer !== false,
-      historyLimit: [1, 10, 40].includes(prefs.historyLimit) ? prefs.historyLimit : 40,
-      recovery: prefs.recovery !== false,
-      motion: typeof prefs.motion === "boolean" ? prefs.motion : Boolean(Anim?.isReducedMotion?.()),
-      skipSplash: Boolean(prefs.skipSplash),
-    },
+    advanced: savedAdvanced(),
     tabs: [],
     activeTabId: null,
     pendingCloseTabId: null,
@@ -288,9 +292,9 @@
     };
   }
 
-  // Stopping is the user's choice, not a fault.
+  // Stopping is the user's choice, and a file that is open in another window is shown there. Neither is a fault.
   function toastFailure(err) {
-    toast(err.message, err.code === "CANCELLED" ? "info" : "error");
+    toast(err.message, ["CANCELLED", "OTHER_WINDOW"].includes(err.code) ? "info" : "error");
   }
 
   function syncTabsFromPayload(data) {
@@ -370,12 +374,12 @@
         closedTabs.push({ ...source, page: tabPages.get(id) || 1, view: tabViews.get(id) });
         if (closedTabs.length > 10) closedTabs.shift();
       }
-      tabSources.delete(id);
-      scanChoices.delete(id);
-      tabPages.delete(id);
-      tabViews.delete(id);
-      tabSpreads.delete(id);
+      forgetTab(id);
     }
+  }
+
+  function forgetTab(id) {
+    for (const cache of [tabPages, tabViews, tabSources, tabSpreads, scanChoices]) cache.delete(id);
   }
 
   function reopenTab() {
@@ -395,7 +399,7 @@
 
   // The same tab now holds another document. Nothing remembered for the blank sheet may leak into it.
   function forgetReplacedBlank() {
-    for (const cache of [tabPages, tabViews, tabSources, tabSpreads, scanChoices]) cache.delete(state.activeTabId);
+    forgetTab(state.activeTabId);
     clearTimeout(positionTimer);
     pendingPosition = null;
     lastPositionKey = "";
@@ -403,7 +407,7 @@
   }
 
   async function apiPost(path, payload = {}) {
-    if (path.startsWith("/api/tabs/") || payload.new_tab || path === "/api/doc/new" || path === "/api/tools/ocr" ||
+    if (path.startsWith("/api/tabs/") || path === "/api/window/detach" || payload.new_tab || path === "/api/doc/new" || path === "/api/tools/ocr" ||
         path === "/api/workspace/exit") await flushPosition();
     // Operations on the PDF must see what the reader shows. Committing the
     // overlays replaces page IDs, so remap any page references by position.
@@ -1061,9 +1065,288 @@
     finally { setLoading(false); }
   }
 
+  // Every split that this document can go into
+  function splitEntries(tab) {
+    const id = tab.tab_id, entries = [];
+    const nameOf = (other) => {
+      const name = (state.tabs.find((t) => t.tab_id === other)?.doc_name || "").replace(/\.pdf$/i, "");
+      return name.length > 11 ? name.slice(0, 10) + "…" : name;
+    };
+    for (const pair of splitGroups()) {
+      const free = ["left", "right"].find((side) => !pair[side]);
+      if (!free) continue;
+      const beside = nameOf(pair.left || pair.right);
+      entries.push({ ico: "◫", label: beside ? `加入分割畫面（與「${beside}」並排）` : "加入空白的分割畫面", action: async () => {
+        if (!isLivePair(pair)) await restoreSplitPair(free, pair);
+        await handleSplitDropTab(free, id);
+      } });
+    }
+    if (state.splitOpen) {
+      if (state.splitTabId && state.doc.has_document) entries.push(
+        { ico: "◧", label: "加入目前的分割畫面，放在左側", action: () => handleSplitDropTab("left", id) },
+        { ico: "◨", label: "加入目前的分割畫面，放在右側", action: () => handleSplitDropTab("right", id) },
+      );
+    } else if (state.doc.has_document && id !== state.activeTabId && !waitingPair(state.activeTabId)) {
+      entries.push({ ico: "◫", label: `加入分割畫面（與「${nameOf(state.activeTabId)}」並排）`, action: () => openSplitView(id, "right") });
+    }
+    entries.push({ ico: "＋", label: entries.length ? "用這份文件開新的分割" : "加入分割畫面（再選另一份文件）", action: () => startSplit(id) });
+    return entries;
+  }
+
+  const isBlank = (pair) => !pair.left && !pair.right;
+  // What the tab bar holds: single tabs and splits, also those without a document
+  const tabEntries = () => tabGroups().length + splitGroups().filter(isBlank).length;
+  const splitWith = (id) => (id && splitGroups().find((p) => p.left === id || p.right === id)) || null;
+
+  // What belongs to these tabs and is only known to this page
+  function packTabs(ids, pair) {
+    const live = isLivePair(pair), tabs = {};
+    for (const tab of ids) {
+      // The document on the right is edited and scrolled in its own page.
+      const own = live && tab === state.splitTabId && getSplitChild()?.tabMemory?.();
+      tabs[tab] = { ...(own || tabMemory(tab)), spread: tabSpreads.get(tab), scan: scanChoices.get(tab) };
+    }
+    return Editor.packWork({ tabs, split: pair && { left: pair.left, right: pair.right, focus: live ? state.splitFocusedSide : "left" } });
+  }
+
+  // The tab goes into a window of its own, and a split goes there as a whole, also with an empty side.
+  // With `follow` the new window stays at the mouse until its button is released.
+  async function detachTab(id, { pair = splitWith(id), follow = false } = {}) {
+    if (tabEntries() < 2) return;
+    if (workspace.isBusy()) return toast("請等目前的工作完成，再移到新視窗。", "info");
+    const ids = pair ? [pair.left, pair.right].filter(Boolean) : [id];
+    const live = isLivePair(pair), focus = live ? state.splitFocusedSide : "left";
+    const handoff = packTabs(ids, pair);
+    const showing = live || ids.includes(state.activeTabId);
+    const reading = ["reader", "organize"].includes(state.centerView);
+    if (live) closeSplitView({ preservePair: true, stayInReader: true, skipRender: true });
+    $("loading-overlay").classList.toggle("quiet", follow);
+    setLoading(true, "正在開啟新視窗…");
+    try {
+      const res = await apiPost("/api/window/detach", {
+        tabs: ids, handoff, follow, split_stays: state.splitPairs.some((p) => p !== pair && isBlank(p)),
+      });
+      ids.forEach(forgetTab);
+      if (pair) forgetPair(pair);
+      if (!showing) return renderDocTabs();
+      state.selectedUids.clear();
+      state.currentUid = null;
+      state.docFromMerge = false;
+      hidePreviewBanner();
+      applyDocState(res.document, { switchToReader: reading && res.document.has_document });
+      if (!reading) return;
+      if (res.document.has_document) await restoreActivePair();
+      else if (state.tabs.length) await switchDocTab(state.tabs.at(-1).tab_id);
+      else if (state.splitPairs.length) await restoreSplitPair("left", state.splitPairs.at(-1));
+      else setCenterView("home");
+    } catch (err) {
+      toast(err.message, "error");
+      if (live) await restoreSplitPair(focus, pair);
+    } finally {
+      setLoading(false);
+      $("loading-overlay").classList.remove("quiet");
+    }
+  }
+
+  // Tabs follow the pointer instead of being dragged and dropped. A drop would show a "no entry" sign outside the
+  // window, and nothing could happen before the button is released.
+  function bindTabDrag(el, id, strip, ownPair = null) {
+    el.addEventListener("pointerdown", (down) => {
+      if (down.button !== 0 || down.pointerType === "touch" || down.target.closest(".tab-close")) return;
+      const pull = 24;  // How far a tab has to leave the tab bar before it is a window
+      const bar = document.querySelector(".tabstrip");
+      const pair = ownPair || splitWith(id);
+      let ghost = null, over = null, side = "", out = false;
+
+      const mark = (tab, part) => {
+        if (over !== tab) {
+          over?.classList.remove("tab-drop");
+          tab?.classList.add("tab-drop");
+        }
+        for (const name of ["left", "right"]) $(`split-drop-${name}`).classList.toggle("is-over", part === name);
+        over = tab;
+        side = part;
+      };
+      const stop = () => {
+        mark(null, "");
+        ghost?.remove();
+        clearSplitDropState();
+        document.body.classList.remove("is-tab-dragging");
+        for (const [name, run] of [["pointermove", move], ["pointerup", up], ["pointercancel", stop], ["blur", stop]]) {
+          window.removeEventListener(name, run);
+        }
+        window.removeEventListener("keydown", key, true);
+      };
+      const leave = () => {
+        stop();
+        if (!BOOT.moreWindows) return;
+        // The last tab takes its window along.
+        if (tabEntries() < 2) apiPost("/api/window/move").then((res) => res.dock && dockTabs()).catch(() => {});
+        else detachTab(id, { pair, follow: true });
+      };
+      const key = (ev) => {
+        if (ev.key !== "Escape" || !ghost) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        stop();
+      };
+      const move = (ev) => {
+        const { clientX: x, clientY: y } = ev;
+        if (!(ev.buttons & 1)) return stop();
+        if (!ghost) {
+          if (Math.hypot(x - down.clientX, y - down.clientY) < 6) return;
+          Editor.finishInline();
+          strip.setPointerCapture(ev.pointerId);
+          document.body.classList.add("is-tab-dragging");
+          ghost = document.createElement("div");
+          ghost.className = "tab-ghost";
+          ghost.textContent = [...(pair ? el.parentElement : el).querySelectorAll(".doc-tab-title")].map((t) => t.textContent.trim()).join("　｜　");
+          document.body.append(ghost);
+        }
+        ghost.style.transform = `translate(${x + 12}px, ${y + 14}px)`;
+        const band = bar.getBoundingClientRect();
+        const inWindow = x > -pull && y > -pull && x < innerWidth + pull && y < innerHeight + pull;
+        out = !inWindow || y > band.bottom + pull;
+        if (!out) {
+          if (state.splitOpen) document.body.classList.remove("is-split-dragging");
+          const box = strip.getBoundingClientRect();
+          if (x > box.right - 24) strip.scrollLeft += 12;
+          if (x < box.left + 24) strip.scrollLeft -= 12;
+          const tab = document.elementFromPoint(x, box.top + box.height / 2)?.closest(".doc-tab[data-tab-id]");
+          return mark(id && tab && !(pair ? el.parentElement : el).contains(tab) ? tab : null, "");
+        }
+        // Next to a split on the screen the tab can go into one of its sides. Everywhere else it is a window right away.
+        const intoSplit = id && inWindow && state.splitOpen && state.centerView === "reader" && !isLivePair(pair);
+        if (!intoSplit) return leave();
+        document.body.classList.add("is-split-dragging");
+        const body = $("reader-split-body").getBoundingClientRect(), right = $("split-pane-host").getBoundingClientRect();
+        const inside = x >= body.left && x < body.right && y >= body.top && y < body.bottom;
+        mark(null, inside ? (x >= right.left ? "right" : "left") : "");
+      };
+      const up = async () => {
+        const target = over?.dataset.tabId, part = side, dropped = Boolean(ghost), pulled = out;
+        if (dropped && pulled && !part) return leave();
+        stop();
+        if (part) return handleSplitDropTab(part, id);
+        if (target) await reorderTabs(pair ? [pair.left, pair.right].filter(Boolean) : [id], target);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", stop);
+      window.addEventListener("blur", stop);
+      window.addEventListener("keydown", key, true);
+    });
+  }
+
+  async function reorderTabs(ids, target) {
+    const order = state.tabs.map((t) => t.tab_id);
+    const to = order.indexOf(target);
+    if (to < 0) return;
+    const rest = order.filter((id) => !ids.includes(id));
+    // Moved to the right it takes the place after the target, moved to the left the place before it.
+    rest.splice(rest.indexOf(target) + (order.indexOf(ids[0]) < to ? 1 : 0), 0, ...ids);
+    try {
+      await apiPost("/api/tabs/reorder", { order: rest });
+      renderDocTabs();
+    } catch (err) { toast(err.message, "error"); }
+  }
+
+  const tabMemory = (tab) => ({ work: Editor.exportTabDraft(tab), page: tabPages.get(tab), view: tabViews.get(tab) });
+
+  // What came along from the window these tabs were in. Later the page asks for each tab as if it had always been here.
+  async function receiveTabs() {
+    const { handoff } = await apiPost("/api/window/handoff");
+    return handoff && unpackTabs(handoff);
+  }
+
+  function unpackTabs(handoff) {
+    const { tabs, split } = Editor.unpackWork(handoff);
+    for (const [tab, { work, page, view, spread, scan }] of Object.entries(tabs)) {
+      if (work) Editor.importTabDraft(tab, work);
+      for (const [cache, value] of [[tabPages, page], [tabViews, view], [tabSpreads, spread], [scanChoices, scan]]) {
+        if (value) cache.set(tab, value);
+      }
+    }
+    return split;
+  }
+
+  async function showSplit({ focus, ...pair }) {
+    state.splitPairs.push(pair);
+    await restoreSplitPair(focus, pair);
+  }
+
+  // This window was let go over the tab bar of another one. Everything in it goes there, and the window closes.
+  let started = Promise.resolve(), docking = false;
+  async function dockTabs() {
+    if (docking) return;
+    docking = true;
+    try {
+      await started;
+      while (workspace.isBusy()) await new Promise((done) => setTimeout(done, 200));
+      const pair = splitGroups()[0] || null;
+      const ids = tabEntries() !== 1 ? [] : pair ? [pair.left, pair.right].filter(Boolean) : [state.tabs[0].tab_id];
+      if (tabEntries() !== 1) throw new Error("這個視窗已有其他分頁，請拖曳要移動的那個分頁。");
+      const handoff = packTabs(ids, pair);
+      setLoading(true, "正在移到另一個視窗…");
+      await apiPost("/api/window/dock", { tabs: ids, handoff });
+    } catch (err) {
+      setLoading(false);
+      await apiPost("/api/window/dock", { cancel: true }).catch(() => {});
+      toast(err.message, "error");
+    } finally {
+      docking = false;
+    }
+  }
+
+  // Tabs that were let go over the tab bar of this window
+  let receiving = false;
+  async function takeArrivals() {
+    if (receiving || workspace.isBusy() || document.querySelector("dialog[open], .modal-backdrop:not(.hidden)")) return;
+    receiving = true;
+    try {
+      Editor.finishInline();
+      const { arrivals } = await apiPost("/api/window/arrivals");
+      for (const { tabs: ids, handoff, x } of arrivals) {
+        const split = unpackTabs(handoff);
+        // They go to the place in the tab bar where they were let go.
+        const at = x / devicePixelRatio;
+        const next = [...document.querySelectorAll("#doc-tabs-strip > *")].find((el) => {
+          const box = el.getBoundingClientRect();
+          return at < box.left + box.width / 2;
+        });
+        const before = next && (next.dataset.tabId || next.querySelector("[data-tab-id]")?.dataset.tabId);
+        const order = state.tabs.map((t) => t.tab_id).filter((id) => !ids.includes(id));
+        order.splice(before ? order.indexOf(before) : order.length, 0, ...ids);
+        if (ids.length) await apiPost("/api/tabs/reorder", { order });
+        if (split) await showSplit(split);
+        else await switchDocTab(ids[0]);
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      receiving = false;
+    }
+  }
+
+  // Settings and the merge list belong to all windows.
+  let settingsSeen = 0;
+  async function syncWindows(focused) {
+    try {
+      const { preferences, theme, merge_queue: queue } = await apiPost("/api/window/shared", { focused });
+      if (JSON.stringify(queue.items) !== JSON.stringify(state.mergeQueue.items)) applyMergeQueue(queue);
+      if (focused) return;
+      const prev = { ...state.advanced };
+      Object.assign(prefs, preferences);
+      state.advanced = savedAdvanced();
+      applyAdvancedRuntime({ prev });
+      syncCloseConfirmCheckbox();
+      if (theme !== Anim.getStoredThemeMode()) Anim.applyTheme(theme);
+      syncThemeControls();
+      window.dispatchEvent(new Event("foldpdf-settings"));
+    } catch { /* Asked again the next time */ }
+  }
+
   function bindDocTab(el, id, strip) {
-    const type = "application/x-foldpdf-tab";
-    el.draggable = true;
     el.addEventListener("contextmenu", ev => {
       ev.preventDefault();
       Editor.finishInline();
@@ -1074,15 +1357,11 @@
         if (isLivePair(pair)) items.push(
           { ico: "⇄", label: "左右互換分割畫面", disabled: !state.splitTabId || !state.doc.has_document, action: () => swapSplitPanes() },
         );
-        items.push({ ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => dissolvePair(pair) });
-      } else {
-        items.push(
-          { ico: "◫", label: state.splitOpen ? "放到目前分割的右側" : "與目前文件並排（放在右側）",
-            disabled: (!state.splitOpen && (id === state.activeTabId || !state.doc.has_document)) || !tabInfo?.page_count,
-            action: () => (state.splitOpen ? handleSplitDropTab("right", id) : openSplitView(id, "right")) },
-          { ico: "＋", label: "用這份文件開新的分割", disabled: !tabInfo?.page_count, action: () => startSplit(id) },
-        );
-      }
+        items.push({ ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => dissolvePair(pair, id) });
+      } else items.push(...splitEntries(tabInfo));
+      if (BOOT.moreWindows) items.push(
+        { ico: "⧉", label: pair ? "將這組分割移到新視窗" : "移到新視窗", disabled: tabEntries() < 2, action: () => detachTab(id) },
+      );
       items.push(
         { ico: "✕", label: "關閉這個分頁", action: () => requestCloseDocTab(id) },
         { ico: "⊟", label: "關閉其他分頁", disabled: state.tabs.length < 2,
@@ -1100,27 +1379,11 @@
       Editor.finishInline();
       requestCloseDocTab(id);
     });
-    el.addEventListener("dragstart", ev => {
-      ev.dataTransfer.effectAllowed = "copyMove";
-      ev.dataTransfer.setData(type, id);
-      ev.dataTransfer.setData("text/plain", "foldpdf-tab:" + id);
-      state.draggingTabId = id;
-      if (!IS_SPLIT_PANE) {
-        requestAnimationFrame(() => {
-          if (state.draggingTabId === id && state.splitOpen) {
-            document.body.classList.add("is-split-dragging");
-          }
-        });
-      }
-    });
-    el.addEventListener("dragend", () => {
-      state.draggingTabId = "";
-      clearSplitDropState();
-    });
+    bindTabDrag(el, id, strip);
+    // Pages dragged onto a tab are copied into its document.
     el.addEventListener("dragover", ev => {
-      const copying = draggedPages() && ev.dataTransfer.types.includes(pageDragType);
-      if (copying ? id === draggedPages().expected_tab_id : !ev.dataTransfer.types.includes(type)) return;
-      ev.dataTransfer.dropEffect = copying ? "copy" : "move";
+      if (!draggedPages() || !ev.dataTransfer.types.includes(pageDragType) || id === draggedPages().expected_tab_id) return;
+      ev.dataTransfer.dropEffect = "copy";
       ev.preventDefault();
       el.classList.add("tab-drop");
       const box = strip.getBoundingClientRect();
@@ -1130,24 +1393,11 @@
     el.addEventListener("dragleave", () => el.classList.remove("tab-drop"));
     el.addEventListener("drop", async ev => {
       el.classList.remove("tab-drop");
-      if (draggedPages() && ev.dataTransfer.types.includes(pageDragType)) {
-        ev.preventDefault();
-        if (pageDrag) return copyPagesToTab(id, pageDrag);
-        if (Editor.pending(id).total) return toast("請先儲存目標文件的編輯，再複製頁面。", "error");
-        return getSplitChild().copyDraggedPages(id);
-      }
-      const source = ev.dataTransfer.getData(type);
-      if (!source || source === id) return;
+      if (!draggedPages() || !ev.dataTransfer.types.includes(pageDragType)) return;
       ev.preventDefault();
-      const order = state.tabs.map(t => t.tab_id);
-      const from = order.indexOf(source), to = order.indexOf(id);
-      if (from < 0 || to < 0) return;
-      order.splice(from, 1);
-      order.splice(to, 0, source);
-      try {
-        await apiPost("/api/tabs/reorder", { order });
-        renderDocTabs();
-      } catch (err) { toast(err.message, "error"); }
+      if (pageDrag) return copyPagesToTab(id, pageDrag);
+      if (Editor.pending(id).total) return toast("請先儲存目標文件的編輯，再複製頁面。", "error");
+      return getSplitChild().copyDraggedPages(id);
     });
   }
 
@@ -1371,6 +1621,15 @@
           <span class="doc-tab-title">${label}</span>
           <button class="tab-close" type="button" title="關閉分割檢視">✕</button>
         `;
+        bindTabDrag(el, pair.left || pair.right, strip, pair);
+        el.addEventListener("contextmenu", (ev) => {
+          ev.preventDefault();
+          const items = [{ ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => dissolvePair(pair) }];
+          if (BOOT.moreWindows) items.push(
+            { ico: "⧉", label: "將這組分割移到新視窗", disabled: tabEntries() < 2, action: () => detachTab("", { pair }) },
+          );
+          showContextMenu(ev, "分割畫面", items);
+        });
         el.addEventListener("click", (ev) => {
           if (ev.target.classList.contains("tab-close")) return;
           if (!isLivePair(pair)) return restoreSplitPair(side, pair);
@@ -1461,10 +1720,30 @@
     openSplitView(right, focusSide, pair);
   }
 
-  function dissolvePair(pair) {
-    if (isLivePair(pair)) return closeSplitView();
-    forgetPair(pair);
+  // Both documents go on in tabs next to each other, where the split was. Their old places can be far apart, and then
+  // one of them seemed to be gone. The document that was used last stays on the screen.
+  async function dissolvePair(pair, used = "") {
+    const live = isLivePair(pair), ids = [pair.left, pair.right].filter(Boolean);
+    const show = used || pair[state.splitFocusedSide] || ids[0];
+    const mode = Editor.getMode(), placement = mode && Editor.placement();
+    if (live) closeSplitView({ stayInReader: ids.length > 0, skipRender: ids.length > 0 });
+    else forgetPair(pair);
+    if (ids.length > 1) {
+      const order = state.tabs.map((t) => t.tab_id), rest = order.filter((id) => !ids.includes(id));
+      rest.splice(Math.min(...ids.map((id) => order.indexOf(id))), 0, ...ids);
+      try { await apiPost("/api/tabs/reorder", { order: rest }); }
+      catch (err) { toast(err.message, "error"); }
+    }
+    if (live && show && show !== state.activeTabId) {
+      await switchDocTab(show, { solo: true });
+      if (mode && state.activeTabId === show) Editor.mirrorMode(mode, placement);  // The tool stays in the hand.
+      return;
+    }
     renderDocTabs();
+    if (live && ids.length) {
+      syncSharedActionBar();
+      if (state.centerView === "reader") renderMainPreview(false, { scrollToCurrent: true });
+    }
   }
 
   // A further split with this document on the left, or an empty one. The split on the screen stays in the tab bar.
@@ -3149,7 +3428,7 @@
           await open(source);
         } catch (err) {
           if (err.code === "PASSWORD_REQUIRED") locked.push(source);
-          else toast(`${source.name}：${err.message}`, "error");
+          else toastFailure(err.code === "OTHER_WINDOW" ? err : new Error(`${source.name}：${err.message}`));
         }
       }
     } finally {
@@ -3191,7 +3470,7 @@
         askPassword((pw) => openPathWithPassword(filePath, pw, { resume, view, addTab }), filePath);
         return;
       }
-      toast(err.message, "error");
+      toastFailure(err);
     } finally {
       setLoading(false);
     }
@@ -5103,7 +5382,7 @@
         askPassword((pw) => openFileInSplitPane(fileObj, pathOverride, pw), pathOverride || fileObj?.name || "");
         return;
       }
-      toast(err.message || "無法於右側開啟該 PDF。", "error");
+      toastFailure(err);
     } finally {
       setLoading(false);
     }
@@ -5270,6 +5549,12 @@
         return;
       }
 
+      if (data.dock) dockTabs();
+      if (data.arrivals) takeArrivals();
+      if ((data.settings || 0) !== settingsSeen) {
+        settingsSeen = data.settings;
+        syncWindows(false);
+      }
       if (data.close_requested && !files?.isPrinting?.()) workspace.requestExit();
       if (data.event && data.event.seq && data.event.seq > state.lastEventSeq) {
         state.lastEventSeq = data.event.seq;
@@ -6784,7 +7069,10 @@
     $("chk-split-sync-scroll")?.addEventListener("change", (ev) => {
       state.splitSyncScroll = Boolean(ev.target.checked);
     });
-    $("btn-split-close")?.addEventListener("click", () => closeSplitView());
+    $("btn-split-close")?.addEventListener("click", () => {
+      closeSplitViewMenu();
+      dissolvePair(state.splitPair);
+    });
     $("btn-split-new")?.addEventListener("click", () => {
       closeSplitViewMenu();
       startSplit();
@@ -7030,77 +7318,20 @@
     };
     const isInsideMergeDrop = (target) => Boolean(target?.closest?.("#merge-dropzone, #drawer-merge .merge-list, #merge-prep-modal"));
     const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right, #split-empty-state"));
-    const isTabDragEvent = (ev) => {
-      const types = ev.dataTransfer?.types;
-      return Boolean(state.draggingTabId || (types && Array.from(types).includes("application/x-foldpdf-tab")));
-    };
-    const extractDraggedTabId = (ev) => {
-      if (state.draggingTabId) return state.draggingTabId;
-      try {
-        const custom = ev.dataTransfer?.getData("application/x-foldpdf-tab");
-        if (custom) return custom;
-        const plain = ev.dataTransfer?.getData("text/plain") || "";
-        if (plain.startsWith("foldpdf-tab:")) return plain.slice("foldpdf-tab:".length);
-      } catch {}
-      return "";
-    };
-
-    const bindSplitDropTarget = (targetEl, sideOrFn, isShield = false) => {
-      if (!targetEl || IS_SPLIT_PANE) return;
-      targetEl.addEventListener("dragover", (ev) => {
-        const tabDrag = isTabDragEvent(ev);
-        const fileDrag = isExternalFileDrag(ev);
-        if (!tabDrag && !fileDrag) return;
-        if (!isShield && !tabDrag) return;
-        if (!state.splitOpen && (!tabDrag || state.centerView !== "reader")) return;
+    for (const shield of [$("split-drop-left"), $("split-drop-right")]) {
+      if (IS_SPLIT_PANE) break;
+      shield.addEventListener("dragover", (ev) => {
+        if (!isExternalFileDrag(ev) || !state.splitOpen) return;
         ev.preventDefault();
-        if (isShield) ev.stopPropagation();
-        if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
-        if (isShield) targetEl.classList.add("is-over");
-        if (state.splitOpen) document.body.classList.add("is-split-dragging");
+        ev.stopPropagation();
+        ev.dataTransfer.dropEffect = "copy";
+        shield.classList.add("is-over");
       });
-      if (isShield) {
-        targetEl.addEventListener("dragleave", () => targetEl.classList.remove("is-over"));
-      }
-      targetEl.addEventListener("drop", async (ev) => {
-        if (isShield) targetEl.classList.remove("is-over");
-        const tabId = extractDraggedTabId(ev);
-        if (tabId) {
-          const side = typeof sideOrFn === "function" ? sideOrFn(ev, targetEl) : sideOrFn;
-          if (!side) return;
-          ev.preventDefault();
-          ev.stopPropagation();
-          state.draggingTabId = "";
-          clearSplitDropState();
-          await handleSplitDropTab(side, tabId);
-          return;
-        }
-        // Let external file drops bubble to document.body where pywebview native drop IDs are captured.
-      });
-    };
-    bindSplitDropTarget($("split-drop-left"), "left", true);
-    bindSplitDropTarget($("split-drop-right"), "right", true);
-    bindSplitDropTarget($("split-left-empty"), "left", false);
-    bindSplitDropTarget($("split-empty-state"), "right", false);
-    bindSplitDropTarget($("split-pane-host"), "right", false);
-    bindSplitDropTarget($("reader-main-col"), (ev, el) => {
-      if (state.splitOpen) return "left";
-      if (state.centerView !== "reader") return "";
-      const rect = el.getBoundingClientRect();
-      return ev.clientX >= rect.left + rect.width * 0.5 ? "right" : "";
-    }, false);
+      // The drop itself goes on to the body, where pywebview adds the path of the file.
+      for (const name of ["dragleave", "drop"]) shield.addEventListener(name, () => shield.classList.remove("is-over"));
+    }
 
     document.body.addEventListener("dragover", (ev) => {
-      if (isTabDragEvent(ev)) {
-        if (!IS_SPLIT_PANE && state.splitOpen) {
-          document.body.classList.add("is-split-dragging");
-          if (ev.target?.closest?.("#reader-split-body")) {
-            ev.preventDefault();
-            if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
-          }
-        }
-        return;
-      }
       if (!isExternalFileDrag(ev)) return;
       ev.preventDefault();
       if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
@@ -7114,7 +7345,7 @@
     document.body.addEventListener("dragleave", (ev) => {
       if (ev.relatedTarget === null || !document.body.contains(ev.relatedTarget)) {
         stage.classList.remove("drag-active");
-        if (!state.draggingTabId) clearSplitDropState();
+        clearSplitDropState();
       }
     });
     const droppedFolder = (ev) => [...ev.dataTransfer.items].some((item) => item.webkitGetAsEntry?.()?.isDirectory);
@@ -7131,17 +7362,6 @@
     }, true);
     document.body.addEventListener("drop", async (ev) => {
       stage.classList.remove("drag-active");
-      const draggedTab = !IS_SPLIT_PANE ? extractDraggedTabId(ev) : "";
-      if (draggedTab && ev.target?.closest?.("#reader-split-body")) {
-        ev.preventDefault();
-        state.draggingTabId = "";
-        clearSplitDropState();
-        const side = state.splitOpen
-          ? (isInsideRightSplit(ev.target) ? "right" : "left")
-          : "right";
-        await handleSplitDropTab(side, draggedTab);
-        return;
-      }
       const droppedInRight = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target);
       const droppedInLeft = !IS_SPLIT_PANE && state.splitOpen && Boolean(ev.target?.closest?.("#reader-main-col"));
       const droppedInBlankSplit = (droppedInLeft || droppedInRight) && !state.doc.has_document && !state.splitTabId;
@@ -8354,6 +8574,7 @@
           runInsertFileAt();
         }
       },
+      tabMemory: () => tabMemory(splitPinnedTabId),
       exportDraft: () => (splitPinnedTabId ? Editor?.exportTabDraft?.(splitPinnedTabId) || null : null),
       importDraft: (tabId, snap) => {
         if (tabId && Editor?.importTabDraft) Editor.importTabDraft(tabId, snap);
@@ -8379,7 +8600,14 @@
   } else {
     sendHeartbeat();
     setInterval(sendHeartbeat, 3000);
-    const initPromise = Promise.all([refreshSystemInfo(), syncServerState(true)]);
+    const start = async () => {
+      const split = BOOT.handoff ? await receiveTabs() : null;
+      await syncServerState(true);
+      if (split) await showSplit(split);
+    };
+    started = start();
+    const initPromise = Promise.all([refreshSystemInfo(), started]);
+    window.addEventListener("focus", () => syncWindows(true));
     if (Anim) Anim.dismissSplashWhenReady(initPromise);
     setInterval(() => syncServerState(false), 450);
   }

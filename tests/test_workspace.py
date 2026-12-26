@@ -185,7 +185,7 @@ def test_native_window_close_handshake(tmp_path: Path):
             return self
 
     event = Closing()
-    win = SimpleNamespace(events=SimpleNamespace(closing=event, loaded=Closing()), destroy=lambda: None)
+    win = SimpleNamespace(events=SimpleNamespace(closing=event, loaded=Closing(), closed=Closing(), shown=Closing()), destroy=lambda: None)
     webview = SimpleNamespace(create_window=lambda *a, **k: win, start=lambda **k: None)
     with patch("foldpdf.server.get_runtime_dir", return_value=tmp_path), patch.dict("sys.modules", webview=webview):
         app = FoldPDFAppState()
