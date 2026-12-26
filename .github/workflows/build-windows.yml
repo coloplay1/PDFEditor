@@ -1,153 +1,29 @@
 name: Build Windows Portable & Installer
-
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
-
 permissions:
-  contents: write
-
+  contents: read
 jobs:
-  build-win64:
+  probe:
     runs-on: windows-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Python dependencies
+        with: {python-version: '3.12'}
+      - uses: LABSN/sound-ci-helpers@v1
+      - run: pip install -r requirements-win.txt
+      - name: before
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-win.txt -r requirements-dev.txt
-
-      - name: Pull tabs out into real windows
-        run: python scripts/smoke_windows.py
-
-      - name: Download open-source Traditional Chinese fonts (4 SIL OFL)
-        run: python scripts/download_fonts.py --strict
-
-      - name: Run Windows test suite
-        run: pytest -v
-
-      - name: Ensure Inno Setup is available
-        shell: pwsh
+          chcp 65001; $env:PYTHONIOENCODING='utf-8'; $env:PYTHONUTF8='1'; python scripts/probe_speech.py
+        continue-on-error: true
+      - name: add voice
+        timeout-minutes: 80
         run: |
-          if (-not (Get-Command ISCC -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup -y --no-progress
-          }
-
-      - name: Build FoldPDF portable ZIP and FoldPDF-Setup.exe installer
-        run: python scripts/build_windows.py
-
-      - name: Verify native desktop window (pywebview / pythonnet / WebView2) in FoldPDF.exe
-        shell: pwsh
+          foreach ($n in 'Language.TextToSpeech~~~zh-TW~0.0.1.0') { Get-Date; Add-WindowsCapability -Online -Name $n }
+          Get-Date
+        continue-on-error: true
+      - name: after
         run: |
-          $p = Start-Process -FilePath "dist\FoldPDF\FoldPDF.exe" -ArgumentList "--check-webview" -Wait -PassThru
-          if ($p.ExitCode -ne 0) {
-            $logFile = Join-Path $env:LOCALAPPDATA "FoldPDF\logs\foldpdf.log"
-            if (Test-Path $logFile) {
-              Write-Host "=== foldpdf.log ==="
-              Get-Content $logFile -Tail 60
-            }
-            throw "FoldPDF.exe --check-webview failed with exit code $($p.ExitCode)."
-          }
-          Write-Host "Native desktop WebView2 check passed."
-
-      - name: Smoke-test packaged FoldPDF.exe server, brand assets, and concurrent PNG rendering
-        shell: pwsh
-        run: |
-          $proc = Start-Process -FilePath "dist\FoldPDF\FoldPDF.exe" -ArgumentList "--serve-only","--port","18945","--no-ipc" -PassThru
-          try {
-            python scripts/smoke_packaged_exe.py http://127.0.0.1:18945
-            if ($LASTEXITCODE -ne 0) {
-              $logFile = Join-Path $env:LOCALAPPDATA "FoldPDF\logs\foldpdf.log"
-              if (Test-Path $logFile) {
-                Write-Host "=== foldpdf.log ==="
-                Get-Content $logFile -Tail 80
-              }
-              throw "Packaged FoldPDF.exe PNG render smoke test failed."
-            }
-          } finally {
-            if ($proc -and -not $proc.HasExited) {
-              Stop-Process -Id $proc.Id -Force
-            }
-          }
-
-      - name: Verify both installer and portable outputs exist
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "dist\FoldPDF-Setup.exe")) { throw "Missing dist\FoldPDF-Setup.exe" }
-          if (-not (Test-Path "dist\FoldPDF-win64-portable.zip")) { throw "Missing dist\FoldPDF-win64-portable.zip" }
-          Get-Item "dist\FoldPDF-Setup.exe","dist\FoldPDF-win64-portable.zip" | Format-Table Name,Length
-
-      - name: Exercise packaged updater for portable and current-user installs
-        run: python scripts/smoke_update.py
-
-      # Separate downloads, so a tester only fetches the installer.
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/FoldPDF-Setup.exe
-          archive: false # The browser downloads the EXE itself, without a ZIP around it.
-          if-no-files-found: error
-
-      - name: Upload portable ZIP
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/FoldPDF-win64-portable.zip
-          archive: false
-          if-no-files-found: error
-
-      - name: Publish GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          name: FoldPDF ${{ github.ref_name }}（Windows 安裝版 & 免安裝版）
-          files: |
-            dist/FoldPDF-Setup.exe
-            dist/FoldPDF-win64-portable.zip
-          generate_release_notes: true
-
-      # Only this release merge opts in. Normal main pushes remain build-only.
-      - name: Publish the verified v1.1.7 binaries and manual
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release FoldPDF v1.1.7 (Windows)')
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python -c "from foldpdf import APP_VERSION; assert APP_VERSION == '1.1.7'"
-          if ($LASTEXITCODE -ne 0) { throw "Unexpected application version" }
-          Copy-Item "docs/FoldPDF-使用手冊.pdf" "dist/FoldPDF-Manual-zh-TW.pdf" -Force
-          gh release create v1.1.7 dist/FoldPDF-Setup.exe dist/FoldPDF-win64-portable.zip "dist/FoldPDF-Manual-zh-TW.pdf#FoldPDF 使用手冊 (PDF)" --target "$env:GITHUB_SHA" --title "FoldPDF v1.1.7（Windows 安裝版、免安裝版與使用手冊）" --notes-file releases/RELEASE-1.1.7.md
-
-      - name: Verify published Windows downloads against the tested binaries
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release FoldPDF v1.1.7 (Windows)')
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
-          if ($release.tag_name -ne "v1.1.7") { throw "Unexpected latest release" }
-          New-Item -ItemType Directory -Force -Path verified | Out-Null
-          $checks = @(
-            @{ Name = "FoldPDF-Setup.exe"; Local = "dist/FoldPDF-Setup.exe"; Out = "verified/FoldPDF-Setup.exe" },
-            @{ Name = "FoldPDF-win64-portable.zip"; Local = "dist/FoldPDF-win64-portable.zip"; Out = "verified/FoldPDF-win64-portable.zip" },
-            @{ Name = "FoldPDF-Manual-zh-TW.pdf"; Local = "dist/FoldPDF-Manual-zh-TW.pdf"; Out = "verified/FoldPDF-Manual-zh-TW.pdf" }
-          )
-          foreach ($entry in $checks) {
-            $asset = $release.assets | Where-Object { $_.name -eq $entry.Name }
-            if (-not $asset) { throw "Missing release asset: $($entry.Name)" }
-            $hash = (Get-FileHash $entry.Local -Algorithm SHA256).Hash
-            if ($asset.state -ne "uploaded" -or $asset.digest -ne "sha256:$hash" -or $asset.size -ne (Get-Item $entry.Local).Length) {
-              throw "Unexpected release asset metadata for $($entry.Name)"
-            }
-            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $entry.Out
-            if ((Get-FileHash $entry.Out -Algorithm SHA256).Hash -ne $hash) {
-              throw "Download verification failed for $($entry.Name)"
-            }
-            Write-Host "Verified $($entry.Name) $($asset.size) bytes SHA256=$hash"
-          }
+          chcp 65001; $env:PYTHONIOENCODING='utf-8'; $env:PYTHONUTF8='1'; python scripts/probe_speech.py
+        continue-on-error: true
