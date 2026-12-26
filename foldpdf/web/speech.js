@@ -17,6 +17,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
   const right = (l) => l.nx + l.nw, bottom = (l) => l.ny + l.nh;
 
   const BULLET = /^([•●○■□◆◇▪※★]|[(（]?([0-9]{1,2}|[一二三四五六七八九十]{1,3}|[a-zA-Z])[)）.、．](?=\D))/;
+  const LABEL = /^[^\s，,。：:]{1,10}\s?[：:](?!\/\/|\d)/;  // "Name: ..." begins something new.
 
   function paragraphsOf(lines, boxes) {
     const done = [];
@@ -32,7 +33,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
           || Math.max(line.nh, last.nh) > 1.25 * Math.min(line.nh, last.nh)
           || (edgeRight - right(last) > Math.max(3 * em, 0.12 * (edgeRight - edgeLeft)) && !/^[a-z]/.test(line.text))
           || (line.nx - edgeLeft > 1.4 * em && last.nx - edgeLeft < em)
-          || BULLET.test(line.text)));
+          || BULLET.test(line.text) || LABEL.test(line.text)));
         if (starts) done.push(now = { text: "", parts: [], block });
         else if (sameRow && line.nx - right(last) > em) now.text += LETTER.test(now.text.at(-1)) ? "，" : "";
         const before = now.text.at(-1);

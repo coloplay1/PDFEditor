@@ -523,5 +523,7 @@ def test_two_blocks_of_details_and_a_framed_table(tmp_path):
         text(160, 410, 12, "以上金額皆未含稅。")
 
     with sync_playwright() as pw, App(pw, boxed(tmp_path / "a.pdf", draw)) as app:
-        in_order(app.read("page"), "企業服務", "客戶名稱", "聯絡人員", "公司地址", "報價單號", "報價日期", "有效期限", "項目", "規格說明", "金額",
+        said = app.read("page")
+        assert "客戶名稱：星辰實業股份有限公司" in said and "聯絡人員：王小明先生（虛構）" in said  # With a pause between them
+        in_order(said, "企業服務", "客戶名稱", "聯絡人員", "公司地址", "報價單號", "報價日期", "有效期限", "項目", "規格說明", "金額",
                  "軟體授權", "桌面版五十席", "六萬元", "教育訓練", "兩小時實作", "二萬元", "合計", "八萬元", "付款方式", "月結三十天", "逾期未付款", "備註", "以上金額")
