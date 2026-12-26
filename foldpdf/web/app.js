@@ -6027,7 +6027,7 @@
           disabled: Boolean(page.is_blank),
           action: () => copyPageAllText(pageUid, page.page_number),
         },
-        selectedText ? { ico: "🔊", label: "朗讀選取文字", action: () => speech.readText(selectedText) } : {
+        selectedText ? { ico: "🔊", label: "朗讀選取文字", action: () => speech.readSelection() } : {
           ico: "🔊",
           label: rect ? "從這裡開始朗讀" : `從第 ${page.page_number} 頁開始朗讀`,
           disabled: Boolean(page.is_blank),

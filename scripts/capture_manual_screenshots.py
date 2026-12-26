@@ -745,7 +745,7 @@ def capture_details() -> list[Path]:
                 # Reading aloud, with stand-ins for the voices of Windows
                 page.keyboard.press("Escape")
                 page.evaluate("""() => {
-                  speechSynthesis.getVoices = () => [["Hanhan", "zh-TW"], ["Zira", "en-US"]].map(([name, lang]) =>
+                  speechSynthesis.getVoices = () => [["Yating", "zh-TW"]].map(([name, lang]) =>
                     ({ name: "Microsoft " + name + " - " + lang, lang, localService: true, voiceURI: name }));
                   speechSynthesis.speak = (u) => u.onstart?.({});
                   window.SpeechSynthesisUtterance = function () {};
@@ -758,10 +758,10 @@ def capture_details() -> list[Path]:
                     page.wait_for_timeout(250)
                 s = box("#speech-bar")
                 shoot("13-speech", [
-                    {"num": 1, "box": box("#btn-speech"), "pos": "right-center"},
+                    {"num": 1, "box": box("#btn-speech"), "pos": "bottom-center"},
                     {"num": 2, "box": box("#speech-play"), "pos": "bottom-center"},
                     {"num": 3, "box": box("#speech-scope"), "pos": "bottom-center"},
-                    {"num": 4, "box": box("#speech-voice"), "pos": "bottom-center"},
+                    {"num": 4, "box": box(".speech-rate"), "pos": "bottom-center"},
                 ], clip=part(s["x"] - 10, 0, s["width"] + 20, s["y"] + 330))
                 page.click("#speech-close")
 

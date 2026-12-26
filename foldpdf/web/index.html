@@ -116,9 +116,6 @@
         <button class="btn btn-ghost btn-icon" id="btn-find" disabled title="搜尋文件 (Ctrl+F)" aria-label="搜尋文件">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
         </button>
-        <button class="btn btn-ghost btn-icon" id="btn-speech" disabled title="朗讀文件 (Ctrl+Shift+U)" aria-label="朗讀文件">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
-        </button>
       </div>
 
       <!-- Center Navigation & Zoom (Acrobat DC style) -->
@@ -181,6 +178,9 @@
             <button type="button" class="split-menu-item split-menu-danger" id="btn-split-close" role="menuitem">✕ 解除分割（拆回獨立分頁）</button>
           </div>
         </div>
+        <button class="btn btn-ghost btn-icon" id="btn-speech" disabled title="朗讀文件 (Ctrl+Shift+U)" aria-label="朗讀文件">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+        </button>
       </div>
 
       <!-- Right Quick Edit & Primary Export -->
@@ -576,6 +576,7 @@
               <button id="speech-next" class="btn btn-ghost btn-icon" title="下一句" aria-label="下一句" disabled><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l8 6-8 6zM18 6v12"/></svg></button>
               <button id="speech-stop" class="btn btn-ghost btn-icon" title="停止" aria-label="停止" disabled><svg class="ico" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
               <select id="speech-scope" class="tool-search-input" aria-label="朗讀範圍">
+                <option value="picked" hidden disabled>選取的文字</option>
                 <option value="on">從這頁開始</option>
                 <option value="page">只唸這一頁</option>
                 <option value="all">整份文件</option>
@@ -2467,9 +2468,9 @@
         <strong>本次更新項目 <span class="muted">v1.1.8</span></strong>
         <ul>
           <li>按上方的喇叭按鈕或 Ctrl+Shift+U，可以朗讀 PDF。使用 Windows 內建語音，不需要網路。</li>
-          <li>可以朗讀整份文件、指定頁碼或選取的文字，也能從右鍵點的位置開始。</li>
+          <li>拖曳選取文字後按喇叭，只唸選取的部分。也可以唸整份文件、指定頁碼，或從右鍵點的位置開始。</li>
           <li>正在唸的句子會標示出來，並自動翻頁。</li>
-          <li>可以調整速度與聲音，中文與英文會自動換用合適的語音。</li>
+          <li>使用較自然的台灣中文語音 Yating，並可調整速度。</li>
         </ul>
       </div>
     </section>

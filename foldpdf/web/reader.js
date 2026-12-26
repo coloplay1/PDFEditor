@@ -106,6 +106,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
           });
           fallbackLines.push({ el, targetW: b.nw * width });
         }
+        el.line = b;  // For reading a selection aloud
         layer.append(el);
       });
       const segWidths = segRefs.map(s => s.node.offsetWidth);

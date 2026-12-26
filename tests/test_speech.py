@@ -231,6 +231,80 @@ def test_reading_a_selection_or_from_a_place(tmp_path):
 
 
 @browser_test
+def test_only_what_the_mouse_has_selected_is_read(tmp_path):
+    """The play button began at the top of the page, whatever was selected."""
+    from playwright.sync_api import expect, sync_playwright
+
+    pages = [[(60, 100 + 30 * i, 14, f"第{p}頁的第{i + 1}個句子，後面還有字。") for i in range(6)] for p in (1, 2)]
+    with sync_playwright() as pw, App(pw, make(tmp_path / "a.pdf", pages)) as app:
+        page = app.page
+        page.click('#edit-rail [data-canvas-tool=""]')
+        spans = page.locator(".reader-page-item").first.locator(".reader-text span")
+
+        def select(first, last, a=0.0, b=1.0):
+            start, end = spans.nth(first).bounding_box(), spans.nth(last).bounding_box()
+            page.mouse.move(start["x"] + start["width"] * a + 1, start["y"] + start["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(end["x"] + end["width"] * b - 1, end["y"] + end["height"] / 2, steps=6)
+            page.mouse.up()
+            page.wait_for_timeout(150)
+
+        def spoken():
+            expect(page.locator("#speech-stop")).to_be_disabled()
+            said = app.said()
+            page.evaluate("said.length = 0")
+            return said
+
+        # The speaker reads a selection at once.
+        select(2, 3)
+        page.click("#btn-speech")
+        assert spoken() == ["第1頁的第3個句子，後面還有字。", "第1頁的第4個句子，後面還有字。"]
+        expect(page.locator("#speech-scope")).to_have_value("picked")
+        expect(page.locator("#speech-scope option:checked")).to_have_text("選取的文字")
+        # The same again with the play button, although that has been pressed since
+        page.click("#speech-play")
+        assert len(spoken()) == 2
+
+        # A part of a line, marked where it is
+        page.evaluate("window.auto = false")
+        select(4, 4, a=0.5)
+        page.keyboard.press("Control+Shift+U")
+        page.wait_for_function("said.length === 1")
+        (text,) = app.said()
+        assert text.endswith("後面還有字。") and len(text) < 11
+        mark, line = page.locator(".speech-layer i").bounding_box(), spans.nth(4).bounding_box()
+        assert abs(mark["x"] - line["x"] - line["width"] / 2) < 16 and abs(mark["y"] - line["y"]) < 6
+        # Paused, and something else is selected: that is read, and not the rest of the former.
+        page.click("#speech-play")
+        select(0, 0)
+        page.click("#speech-play")
+        page.wait_for_function("said.at(-1)[0] === '第1頁的第1個句子，後面還有字。'")
+        page.click("#speech-stop")
+
+        # Without a selection it is the page again.
+        page.evaluate("window.auto = true; said.length = 0")
+        page.locator(".reader-page-item").first.locator(".preview-canvas-wrap").click(position={"x": 300, "y": 500})
+        expect(page.locator("#speech-scope")).to_have_value("on")
+        page.click("#speech-play")
+        assert len(spoken()) == 12
+
+
+@browser_test
+def test_yating_reads_everything_where_it_is_installed(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    path = make(tmp_path / "a.pdf", [[(60, 100, 14, "這裡有一個句子。"), (60, 160, 14, "This is an English sentence.")]])
+    with sync_playwright() as pw, App(pw, path) as app:
+        app.server.app_state.workspace.preferences({"speechVoice": "Microsoft Hanhan - Chinese (Traditional, Taiwan)"})
+        page = app.page
+        page.evaluate("""speechSynthesis.list.push({ name: "Microsoft Yating - Chinese (Traditional, Taiwan)", lang: "zh-TW",
+          localService: true, voiceURI: "yating" })""")
+        app.read("page")
+        assert [voice for _, voice, _ in page.evaluate("said")] == ["Yating", "Yating"]
+        expect(page.locator("#speech-voice")).to_be_hidden()
+
+
+@browser_test
 def test_a_turned_page_and_unsaved_edits(tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
@@ -325,3 +399,21 @@ def test_what_is_missing_is_explained(tmp_path):
         page.click("#speech-play")
         expect(page.locator("#speech-hint")).to_contain_text("沒有中文語音")
         assert app.said() == []
+
+
+@browser_test
+def test_the_save_button_stays_in_sight_in_the_smallest_window(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw, App(pw, make(tmp_path / "a.pdf", [[(60, 100, 14, "一")], [(60, 100, 14, "二")]])) as app:
+        page = app.page
+        for step in ("one page", "two pages"):
+            if step == "two pages":
+                page.set_viewport_size({"width": 1400, "height": 700})
+                page.click("#btn-two-page")
+            for width in (944, 1000, 1080, 1100, 1190):
+                page.set_viewport_size({"width": width, "height": 700})
+                page.wait_for_timeout(100)
+                right = page.evaluate("Math.max(...[...document.querySelectorAll('.actionbar button')].map(b => b.getBoundingClientRect().right))")
+                assert right <= width, (step, width, right)
+                assert page.locator("#btn-speech").is_visible()

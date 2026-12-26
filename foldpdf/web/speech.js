@@ -7,6 +7,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
   const scope = $("speech-scope"), range = $("speech-range"), voiceBox = $("speech-voice"), rate = $("speech-rate");
   const cache = new Map();  // Page id -> its lines and how the page is turned
   let shape = 1.4;  // Height of the page by its width
+  let picked = null;  // Selected text: [{ uid, lines }]
   let run = null;  // What is being read: { uids, page, list, at, char, paused, utter }
 
   /* ---- From lines on a page to sentences ---- */
@@ -124,13 +125,14 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
   const pattern = (line) => line.text.replace(/\s+/g, "").replace(/\d+/g, "#");
 
   // Unsaved edits are read as they look now.
-  function withEdits(uid, lines) {
+  function withEdits(uid, lines, onlyThese = false) {
     const index = state.doc.pages.findIndex((p) => p.uid === uid);
     const edits = Editor.editedLines().filter((d) => d.page_index === index && d.sourceBlockKey.startsWith(uid + "::"));
     if (!edits.length) return lines;
-    const rest = lines.filter((line) => !edits.some((d) => Math.abs(d.ny + d.nh / 2 - line.ny - line.nh / 2) < line.nh * 0.6
-      && Math.min(d.nx + d.nw, right(line)) - Math.max(d.nx, line.nx) > 0.5 * Math.min(d.nw, line.nw)));
-    return [...rest, ...edits.filter((d) => d.text?.trim()).map((d) => ({ text: d.text.trim(), nx: d.nx, ny: d.ny, nw: d.nw, nh: d.nh }))];
+    const replaces = (d, line) => Math.abs(d.ny + d.nh / 2 - line.ny - line.nh / 2) < line.nh * 0.6
+      && Math.min(d.nx + d.nw, right(line)) - Math.max(d.nx, line.nx) > 0.5 * Math.min(d.nw, line.nw);
+    const rest = lines.filter((line) => !edits.some((d) => replaces(d, line)));
+    return [...rest, ...edits.filter((d) => d.text?.trim() && (!onlyThese || lines.some((line) => replaces(d, line)))).map((d) => ({ text: d.text.trim(), nx: d.nx, ny: d.ny, nw: d.nw, nh: d.nh }))];
   }
 
   function dataOf(uid) {
@@ -144,12 +146,16 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     return cache.get(key);
   }
 
+  function setShape(page, turn) {
+    const { width: w, height: h } = page || {};
+    shape = (turn % 180 ? w / h : h / w) || 1.4;
+  }
+
   async function sentencesOn(uid, alone) {
     const pages = state.doc.pages, index = pages.findIndex((p) => p.uid === uid);
     if (index < 0) return [];
     const { lines: saved, turn } = await dataOf(uid);
-    const [w, h] = turn % 180 ? [pages[index].height, pages[index].width] : [pages[index].width, pages[index].height];
-    shape = h / w || 1.4;
+    setShape(pages[index], turn);
     let lines = withEdits(uid, saved);
     const margins = lines.filter(inMargin);
     if (margins.length && !alone) {
@@ -159,6 +165,59 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
       lines = lines.filter((line) => !inMargin(line) || !(again.has(pattern(line)) || PAGE_NUMBER.test(line.text.trim())));
     }
     return sentencesOf(lines);
+  }
+
+  /* ---- Selected text ---- */
+
+  // The part of a line from one letter to another, with its place on the page
+  function clip(line, a, b) {
+    const text = line.segs?.length ? line.segs.map(([part]) => part).join("") : line.text;
+    const from = edge(line, a), to = edge(line, b), part = text.slice(a, b);
+    return { ...line, text: part, nx: from, nw: to - from, segs: [[part, from, to - from]] };
+  }
+
+  function selection() {
+    const chosen = window.getSelection();
+    if (!chosen?.rangeCount || chosen.isCollapsed) return null;
+    const area = chosen.getRangeAt(0), found = [];
+    if (!area.intersectsNode(stack)) return null;
+    const letters = (el, node, offset) => {
+      const before = document.createRange();
+      before.selectNodeContents(el);
+      before.setEnd(node, offset);
+      return before.toString().length;
+    };
+    for (const layer of stack.querySelectorAll(".reader-text")) {
+      if (!area.intersectsNode(layer)) continue;
+      const lines = [];
+      for (const el of layer.children) {
+        if (!el.line || !area.intersectsNode(el)) continue;
+        const a = el.contains(area.startContainer) ? letters(el, area.startContainer, area.startOffset) : 0;
+        const b = el.contains(area.endContainer) ? letters(el, area.endContainer, area.endOffset) : el.textContent.length;
+        const line = b > a && clip(el.line, a, b);
+        if (line && line.text.trim()) lines.push(line);
+      }
+      if (lines.length) found.push({ uid: layer.closest(".preview-canvas-wrap").dataset.uid, lines,
+        width: layer.offsetWidth, height: layer.offsetHeight });
+    }
+    return found.length ? found : null;
+  }
+
+  // A press on the reading bar may end the selection on the screen. It is still what should be read.
+  let onBar = false, noting = 0;
+  function note() {
+    clearTimeout(noting);
+    noting = 0;
+    const now = selection();
+    if (!now && (onBar || !picked)) return;
+    picked = now;
+    const option = scope.querySelector('[value="picked"]');
+    option.hidden = option.disabled = !picked;
+    if (picked) {
+      if (scope.value !== "picked") scope.dataset.before = scope.value;
+      scope.value = "picked";
+    } else if (scope.value === "picked") scope.value = scope.dataset.before || "on";
+    showScope(false);
   }
 
   /* ---- Voices ---- */
@@ -179,7 +238,12 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     return CJK.test(text) ? "zh" : "en";
   }
 
+  // The most natural voice of Windows for Taiwan. Where it is installed it reads everything, also English words.
+  const yating = () => voices().find((v) => /yating/i.test(v.name));
+
   function voiceFor(text) {
+    const favourite = yating();
+    if (favourite) return (["ja", "ko"].includes(languageOf(text)) && best(languageOf(text))) || favourite;
     const chosen = voices().find((v) => v.voiceURI === voiceBox.value);
     if (chosen) return chosen;
     const language = languageOf(text);
@@ -196,6 +260,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
       try { language = names.of(v.lang.replace("_", "-")); } catch { /* Shown as it is */ }
       return new Option(`${name}（${language}）`, v.voiceURI);
     }));
+    voiceBox.classList.toggle("hidden", Boolean(yating()));
     voiceBox.value = [...voiceBox.options].some((o) => o.value === wanted) ? wanted : "";
     showHint();
   }
@@ -297,19 +362,27 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     showState();
   }
 
-  function begin(uids, { at = 0, alone = false, lists = {} } = {}) {
+  function begin(uids, { at = 0, alone = false, lists = {}, selected = null } = {}) {
     if (!engine) return showHint();
     stop();
     quietOthers();
     show();
     if (best("zh")) $("speech-hint").classList.add("hidden");
-    run = { uids, lists, alone, page: 0, list: [], at: 0, char: 0, paused: false };
+    run = { uids, lists, alone, selected, page: 0, list: [], at: 0, char: 0, paused: false };
     return goTo(0, at);
   }
 
   function start() {
     const pages = state.doc.pages, here = Math.max(0, pages.findIndex((p) => p.uid === state.currentUid));
     let list = pages;
+    if (scope.value === "picked" && picked) {
+      const lists = {};
+      picked.forEach(({ uid, lines, ...size }, i) => {
+        setShape(size, 0);
+        lists[i] = sentencesOf(withEdits(uid, lines, true));
+      });
+      return begin(picked.map((p) => p.uid), { alone: true, lists, selected: picked });
+    }
     if (scope.value === "on") list = pages.slice(here);
     else if (scope.value === "page") list = [pages[here]];
     else if (scope.value === "custom") {
@@ -323,7 +396,9 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
   }
 
   function toggle() {
-    if (!run) return start();
+    if (noting) note();
+    // Something else has been selected in the meantime.
+    if (!run || (run.paused && picked && picked !== run.selected && scope.value === "picked")) return start();
     if (run.busy) return;
     run.paused = !run.paused;
     if (run.paused) {
@@ -423,14 +498,14 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     $("speech-play").setAttribute("aria-label", $("speech-play").title);
     for (const id of ["speech-stop", "speech-prev", "speech-next", "speech-where"]) $(id).disabled = !run;
     const uid = run?.uids[run.page], page = uid && state.doc.pages.find((p) => p.uid === uid);
-    $("speech-where").textContent = page ? `第 ${page.page_number} 頁` : run ? "選取的文字" : "";
+    $("speech-where").textContent = page ? `第 ${page.page_number} 頁` : "";
     scope.disabled = range.disabled = Boolean(run);
     $("btn-speech").classList.toggle("active", !bar.classList.contains("hidden"));
   }
 
-  function showScope() {
+  function showScope(focus = true) {
     range.classList.toggle("hidden", scope.value !== "custom");
-    if (scope.value === "custom") range.focus();
+    if (focus && scope.value === "custom") range.focus();
   }
 
   function show() {
@@ -447,12 +522,11 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     showState();
   }
 
-  // Text from a selection has no place on the page. It is still selected there.
-  function readText(text) {
-    const lines = text.split(/\r?\n/).map((t) => t.trim()).filter(Boolean)
-      .map((t, i) => ({ text: t, nx: 0, ny: i * 0.01, nw: 1, nh: 0.01 }));
-    const list = sentencesOf(lines).map((s) => ({ ...s, places: [] }));
-    return begin([null], { alone: true, lists: { 0: list } });
+  function readSelection() {
+    note();
+    if (!picked) return show();
+    scope.value = "picked";
+    return start();
   }
 
   // From the line at this place of the page to the end of the document
@@ -475,6 +549,8 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     if (tab !== state.activeTabId || !state.doc.has_document) {
       tab = state.activeTabId;
       cache.clear();
+      onBar = false;
+      note();
       close();
     } else if (cache.size > 200) cache.clear();
   }
@@ -498,19 +574,31 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
   rate.oninput = showRate;
   rate.onchange = () => { savePrefs({ speechRate: Number(rate.value) }); again(); };
   voiceBox.onchange = () => { savePrefs({ speechVoice: voiceBox.value }); again(); };
-  scope.onchange = showScope;
-  $("btn-speech").onclick = () => (bar.classList.contains("hidden") ? show() : close());
+  scope.onchange = () => showScope();
+  document.addEventListener("selectionchange", () => {
+    clearTimeout(noting);
+    noting = setTimeout(note, 80);
+  });
+  window.addEventListener("pointerdown", (ev) => {
+    if (noting) note();
+    onBar = Boolean(ev.target.closest?.("#speech-bar, #btn-speech, #pdf-context-menu"));
+  }, true);
+  $("btn-speech").onclick = () => {
+    if (noting) note();
+    if (picked && !run) return readSelection();
+    return bar.classList.contains("hidden") ? show() : close();
+  };
   $("speech-play").onclick = toggle;
   $("speech-stop").onclick = stop;
   $("speech-prev").onclick = () => step(-1);
   $("speech-next").onclick = () => step(1);
   $("speech-close").onclick = close;
-  $("speech-where").onclick = () => { 
+  $("speech-where").onclick = () => {
     if (!run) return;
     clearMarks();
     run.away = false;
     mark(true);
   };
   $("speech-settings").onclick = () => apiPost("/api/speech/settings").catch((err) => toast(err.message, "error"));
-  return { sync, paint, handleKey, readText, readFrom, quiet: () => { if (run && !run.paused) toggle(); }, sentencesOf };
+  return { sync, paint, handleKey, readSelection, readFrom, quiet: () => { if (run && !run.paused) toggle(); }, sentencesOf };
 };
