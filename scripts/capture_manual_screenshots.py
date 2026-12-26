@@ -742,8 +742,30 @@ def capture_details() -> list[Path]:
                 m = box("#pdf-context-menu")
                 shoot("13-context-menu", [], clip=part(m["x"] - 190, m["y"] - 40, 640, min(m["height"] + 70, 800 - m["y"] + 40)))
 
-                # Organize
+                # Reading aloud, with stand-ins for the voices of Windows
                 page.keyboard.press("Escape")
+                page.evaluate("""() => {
+                  speechSynthesis.getVoices = () => [["Hanhan", "zh-TW"], ["Zira", "en-US"]].map(([name, lang]) =>
+                    ({ name: "Microsoft " + name + " - " + lang, lang, localService: true, voiceURI: name }));
+                  speechSynthesis.speak = (u) => u.onstart?.({});
+                  window.SpeechSynthesisUtterance = function () {};
+                }""")
+                page.click("#btn-speech")
+                page.click("#speech-play")
+                loc(".speech-layer i").first.wait_for()
+                for _ in range(3):
+                    page.click("#speech-next")
+                    page.wait_for_timeout(250)
+                s = box("#speech-bar")
+                shoot("13-speech", [
+                    {"num": 1, "box": box("#btn-speech"), "pos": "right-center"},
+                    {"num": 2, "box": box("#speech-play"), "pos": "bottom-center"},
+                    {"num": 3, "box": box("#speech-scope"), "pos": "bottom-center"},
+                    {"num": 4, "box": box("#speech-voice"), "pos": "bottom-center"},
+                ], clip=part(s["x"] - 10, 0, s["width"] + 20, s["y"] + 330))
+                page.click("#speech-close")
+
+                # Organize
                 page.click("#btn-toggle-organize")
                 loc("#organize-grid .page-card, #organize-grid [data-uid]").nth(1).wait_for()
                 page.keyboard.press("Home")

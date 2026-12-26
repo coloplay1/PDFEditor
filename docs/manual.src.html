@@ -680,6 +680,7 @@
         <a class="toc-sub" href="#tabs">分頁</a>
         <a class="toc-sub" href="#zoom">翻頁、縮放與雙頁閱讀</a>
         <a class="toc-sub" href="#search">搜尋與複製文字</a>
+        <a class="toc-sub" href="#speech">朗讀文件</a>
         <a class="toc-sub" href="#context">頁面右鍵選單</a>
         <a class="toc-link" href="#ch3"><span class="toc-num">3</span>整理頁面</a>
         <a class="toc-sub" href="#organize">組織頁面</a>
@@ -802,7 +803,8 @@
               <li><a href="#tabs"><span>2.1 分頁</span><span data-page="tabs"></span></a></li>
               <li><a href="#zoom"><span>2.2 翻頁、縮放與雙頁閱讀</span><span data-page="zoom"></span></a></li>
               <li><a href="#search"><span>2.3 搜尋與複製文字</span><span data-page="search"></span></a></li>
-              <li><a href="#context"><span>2.4 頁面右鍵選單</span><span data-page="context"></span></a></li>
+              <li><a href="#speech"><span>2.4 朗讀文件</span><span data-page="speech"></span></a></li>
+              <li><a href="#context"><span>2.5 頁面右鍵選單</span><span data-page="context"></span></a></li>
             </ol></li>
           <li><a class="contents-chapter" href="#ch3"><span>第 3 章　整理頁面</span><span data-page="ch3"></span></a>
             <ol>
@@ -904,6 +906,7 @@
             <tr><td>只要其中幾頁</td><td>拆分與抽取的「抽取成一份」</td><td><a class="ref" href="#split">3.5 拆分與抽取</a></td></tr>
             <tr><td>刪頁、換順序、轉方向</td><td>組織頁面</td><td><a class="ref" href="#organize">3.1 組織頁面</a></td></tr>
             <tr><td>把 A 文件的幾頁放進 B 文件</td><td>分割檢視加上組織頁面</td><td><a class="ref" href="#split-pages">4.5 在兩份文件之間複製或移動頁面</a></td></tr>
+            <tr><td>讓電腦唸出文件內容</td><td>朗讀</td><td><a class="ref" href="#speech">2.4 朗讀文件</a></td></tr>
             <tr><td>兩份文件對照著看，或同時編輯</td><td>分割檢視</td><td><a class="ref" href="#split-view">4.1 開始分割</a></td></tr>
             <tr><td>把文件放到另一個螢幕</td><td>把分頁往下拉成新視窗</td><td><a class="ref" href="#windows">4.4 拉到新視窗與放回</a></td></tr>
             <tr><td>找出新舊兩版哪裡不同</td><td>比對兩份 PDF</td><td><a class="ref" href="#compare">11.1 找出新舊版本的差異</a></td></tr>
@@ -1114,17 +1117,49 @@
           掃描檔的每一頁其實是一張圖片。先用 <a class="ref" href="#ocr">7.2 文字辨識（OCR）</a> 加上文字層，就可以搜尋與複製。只需要一小段文字時，用 <a class="ref" href="#capture">5.8 截圖：取出頁面的一部分</a> 的「辨識文字」比較快。
         </div>
         </section>
+        <section class="topic" id="speech">
+        <h3>2.4 朗讀文件</h3>
+        <p>FoldPDF 使用 Windows 內建的語音朗讀，不需要網路，文件內容不會離開您的電腦。</p>
+        <ol class="steps">
+          <li><span>按上方工具列的喇叭按鈕，或按 <kbd>Ctrl+Shift+U</kbd>，頁面上方會出現朗讀列。</span></li>
+          <li><span>選擇範圍：從這頁開始、只唸這一頁、整份文件，或指定頁碼（例如 1-3, 5）。</span></li>
+          <li><span>按播放。正在唸的句子會標示出來，並自動翻頁。</span></li>
+        </ol>
+        <figure class="figure-card">
+          <img src="{{IMG:13-speech}}" alt="朗讀列與正在唸的句子" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 2-1：朗讀列</div>
+          </figcaption>
+        </figure>
+        <table class="info-table cols-2">
+          <thead><tr><th>想做的事</th><th>做法</th></tr></thead>
+          <tbody>
+            <tr><td>暫停或繼續</td><td>按播放鈕，或再按一次 <kbd>Ctrl+Shift+U</kbd></td></tr>
+            <tr><td>重聽或跳過一句</td><td>按「上一句」或「下一句」</td></tr>
+            <tr><td>調整速度</td><td>拖曳「速度」拉條，0.5 至 2.5 倍</td></tr>
+            <tr><td>換聲音</td><td>從選單挑選。「自動選擇聲音」會依中文或英文換用合適的語音</td></tr>
+            <tr><td>從某一行開始唸</td><td>在那一行按右鍵，選「從這裡開始朗讀」</td></tr>
+            <tr><td>只唸一段文字</td><td>選取文字後按右鍵，選「朗讀選取文字」</td></tr>
+            <tr><td>回到正在唸的位置</td><td>按朗讀列右邊的頁碼</td></tr>
+          </tbody>
+        </table>
+        <p>朗讀整頁時會略過重複的頁首、頁尾與頁碼，雙欄文件逐欄朗讀，表格逐列朗讀。版面複雜的文件，順序可能不完全正確。</p>
+        <div class="callout callout-tip">
+          <strong class="callout-title">沒有聲音或沒有中文語音</strong>
+          先確認喇叭或耳機。電腦沒有中文語音時，到 Windows「設定」→「時間與語言」→「語音」新增「中文（台灣）」，再重新開啟 FoldPDF。掃描檔要先用 <a class="ref" href="#ocr">7.2 文字辨識（OCR）</a> 加上文字層。
+        </div>
+        </section>
         <section class="topic" id="context">
-        <h3>2.4 頁面右鍵選單</h3>
+        <h3>2.5 頁面右鍵選單</h3>
         <p>在頁面上按右鍵，可以直接處理這一頁：</p>
         <figure class="figure-card">
           <img src="{{IMG:13-context-menu}}" alt="頁面右鍵選單" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 2-1：頁面右鍵選單</div>
+            <div class="figure-title">圖 2-2：頁面右鍵選單</div>
           </figcaption>
         </figure>
         <ul class="points">
-          <li><span><strong>文字</strong>：複製選取的文字，或複製整頁文字。</span></li>
+          <li><span><strong>文字</strong>：複製選取的文字，或複製整頁文字。也可以從按右鍵的位置開始朗讀。</span></li>
           <li><span><strong>貼上</strong>：貼上截圖、圖片，或在 FoldPDF 複製的物件。</span></li>
           <li><span><strong>原始圖片</strong>：在頁面內的圖片上按右鍵，可以複製或另存成 PNG、JPG。</span></li>
           <li><span><strong>頁面</strong>：旋轉、在前後插入空白頁或檔案、擷取成新分頁、另存成 PDF 或 PNG、列印、刪除。</span></li>

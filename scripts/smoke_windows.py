@@ -91,6 +91,9 @@ def drive(server, webview):
         wait("first page", lambda: first.last_heartbeat)
         time.sleep(2)
         win = webview.windows[0]
+        voices = win.evaluate_js("speechSynthesis.getVoices().filter(v => v.localService).map(v => v.name).join(', ')")
+        print("voices", voices, flush=True)
+        assert voices, "Windows has voices, but the page does not see them"
         user32 = ctypes.windll.user32
         screen = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
         user32.SetWindowPos(int(win.native.Handle.ToInt64()), 0, 0, 0, min(1100, screen[0] - 60), min(700, screen[1] - 60), 0x0040)
