@@ -758,7 +758,7 @@ def capture_details() -> list[Path]:
                     page.wait_for_timeout(250)
                 s = box("#speech-bar")
                 shoot("13-speech", [
-                    {"num": 1, "box": box("#btn-speech"), "pos": "bottom-center"},
+                    {"num": 1, "box": box("#btn-speech"), "pos": "right-center"},
                     {"num": 2, "box": box("#speech-play"), "pos": "bottom-center"},
                     {"num": 3, "box": box("#speech-scope"), "pos": "bottom-center"},
                     {"num": 4, "box": box(".speech-rate"), "pos": "bottom-center"},

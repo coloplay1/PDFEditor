@@ -216,6 +216,7 @@ def test_reading_a_selection_or_from_a_place(tmp_path):
         page.mouse.click(box["x"] + 40, box["y"] + 6, button="right")
         page.locator(".ctx-item", has_text="從這裡開始朗讀").click()
         expect(page.locator("#speech-bar")).to_be_visible()
+        page.wait_for_function("said.length > 0")
         expect(page.locator("#speech-stop")).to_be_disabled()
         assert app.said() == ["第1頁的第3個句子。", "第1頁的第4個句子。"] + [f"第2頁的第{i}個句子。" for i in range(1, 5)]
 
@@ -226,6 +227,7 @@ def test_reading_a_selection_or_from_a_place(tmp_path):
         line.evaluate("e => getSelection().selectAllChildren(e)")
         page.mouse.click(box["x"] + 40, box["y"] + 6, button="right")
         page.locator(".ctx-item", has_text="朗讀選取文字").click()
+        page.wait_for_function("said.length > 0")
         expect(page.locator("#speech-stop")).to_be_disabled()
         assert app.said() == ["第1頁的第3個句子。"]
 
@@ -250,6 +252,7 @@ def test_only_what_the_mouse_has_selected_is_read(tmp_path):
             page.wait_for_timeout(150)
 
         def spoken():
+            page.wait_for_function("said.length > 0")
             expect(page.locator("#speech-stop")).to_be_disabled()
             said = app.said()
             page.evaluate("said.length = 0")
@@ -479,6 +482,7 @@ def test_blocks_side_by_side_are_read_one_after_the_other(tmp_path, framed):
         page.evaluate("said.length = 0")
         page.mouse.click(line["x"] + 20, line["y"] + 5, button="right")
         page.locator(".ctx-item", has_text="只朗讀這個區塊").click()
+        page.wait_for_function("said.length > 0")
         expect(page.locator("#speech-stop")).to_be_disabled()
         assert "".join(app.said()) == "乙方案" + "".join(f"乙的第{i}行內容" for i in (1, 2, 3, 4))
         page.locator("#reader-scroll").evaluate("e => e.scrollTop = 0")
@@ -490,6 +494,7 @@ def test_blocks_side_by_side_are_read_one_after_the_other(tmp_path, framed):
         page.mouse.move(last["x"] + last["width"] - 1, last["y"] + 5, steps=5)
         page.mouse.up()
         page.keyboard.press("Control+Shift+U")
+        page.wait_for_function("said.length > 0")
         expect(page.locator("#speech-stop")).to_be_disabled()
         assert "".join(app.said()) == "甲的第1行內容甲的第2行內容甲的第3行內容"
         assert "乙" not in page.evaluate("getSelection().toString()")
