@@ -15,60 +15,12 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
   const CJK = /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u30ff\uac00-\ud7af]/;
   const LETTER = /[\p{L}\p{N}]/u;
   const right = (l) => l.nx + l.nw, bottom = (l) => l.ny + l.nh;
-  const middle = (list) => [...list].sort((a, b) => a - b)[list.length >> 1] || 0;
-
-  function rowsOf(lines) {
-    const rows = [];
-    for (const line of [...lines].sort((a, b) => a.ny - b.ny || a.nx - b.nx)) {
-      const row = rows.at(-1);
-      const shared = row && Math.min(bottom(line), row.bottom) - Math.max(line.ny, row.top);
-      if (row && shared > 0.5 * Math.min(line.nh, row.bottom - row.top)) {
-        row.lines.push(line);
-        row.bottom = Math.max(row.bottom, bottom(line));
-      } else rows.push({ top: line.ny, bottom: bottom(line), lines: [line] });
-    }
-    rows.forEach((row) => row.lines.sort((a, b) => a.nx - b.nx));
-    return rows;
-  }
-
-  // Where columns of running text are separated. Cells of a table are short and are read row by row instead.
-  function gutter(lines) {
-    let end = 0;
-    const gaps = [];
-    for (const line of [...lines].sort((a, b) => a.nx - b.nx)) {
-      if (end && line.nx - end > 0.012) gaps.push((end + line.nx) / 2);
-      end = Math.max(end, right(line));
-    }
-    return gaps.find((x) => [lines.filter((l) => l.nx < x), lines.filter((l) => l.nx >= x)].every((side) =>
-      side.length > 2 && middle(side.map((l) => l.nw)) > 0.18 && middle(side.map((l) => l.text.length)) > 9));
-  }
-
-  // Blocks in the order in which a person reads them: what is above the columns, each column, what is below.
-  function blocksOf(lines) {
-    const rows = rowsOf(lines);
-    let best = null;
-    for (let from = 0; from < rows.length; from++) {
-      const part = [];
-      for (let to = from; to < rows.length; to++) {
-        part.push(...rows[to].lines);
-        if (to - from < 2 || (best && to - from <= best.to - best.from)) continue;
-        const x = gutter(part);
-        if (x) best = { from, to, x };
-      }
-      if (best && rows.length - from <= best.to - best.from) break;
-    }
-    if (!best) return rows.length ? [rows] : [];
-    const pick = (a, b) => rows.slice(a, b).flatMap((row) => row.lines);
-    const columns = pick(best.from, best.to + 1);
-    return [pick(0, best.from), columns.filter((l) => l.nx < best.x), columns.filter((l) => l.nx >= best.x),
-      pick(best.to + 1)].flatMap(blocksOf);
-  }
 
   const BULLET = /^([•●○■□◆◇▪※★]|[(（]?([0-9]{1,2}|[一二三四五六七八九十]{1,3}|[a-zA-Z])[)）.、．](?=\D))/;
 
-  function paragraphsOf(lines) {
+  function paragraphsOf(lines, boxes) {
     const done = [];
-    for (const rows of blocksOf(lines)) {
+    for (const [block, rows] of window.readingOrder.blocks(lines, boxes, shape).entries()) {
       const all = rows.flatMap((row) => row.lines);
       const edgeLeft = Math.min(...all.map((l) => l.nx)), edgeRight = Math.max(...all.map(right));
       let now = null, last = null;
@@ -81,7 +33,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
           || (edgeRight - right(last) > Math.max(3 * em, 0.12 * (edgeRight - edgeLeft)) && !/^[a-z]/.test(line.text))
           || (line.nx - edgeLeft > 1.4 * em && last.nx - edgeLeft < em)
           || BULLET.test(line.text)));
-        if (starts) done.push(now = { text: "", parts: [] });
+        if (starts) done.push(now = { text: "", parts: [], block });
         else if (sameRow && line.nx - right(last) > em) now.text += LETTER.test(now.text.at(-1)) ? "，" : "";
         const before = now.text.at(-1);
         if (/[A-Za-z][-\u00ad\u2010]$/.test(now.text) && /^[a-z]/.test(line.text)) now.text = now.text.slice(0, -1);
@@ -94,13 +46,13 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     return done;
   }
 
-  function sentencesOf(lines) {
+  function sentencesOf(lines, boxes = []) {
     const found = [];
-    for (const { text, parts } of paragraphsOf(lines)) {
+    for (const { text, parts, block } of paragraphsOf(lines, boxes)) {
       let from = 0;
       const cut = (to) => {
         const piece = text.slice(from, to);
-        if (LETTER.test(piece)) found.push({ text: piece, places: parts.flatMap(({ line, at }) => {
+        if (LETTER.test(piece)) found.push({ text: piece, block, places: parts.flatMap(({ line, at }) => {
           const a = Math.max(from, at) - at, b = Math.min(to, at + line.text.length) - at;
           return b > a ? [{ line, a, b }] : [];
         }) });
@@ -138,10 +90,10 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
   function dataOf(uid) {
     const key = uid + "/" + state.doc.revision;
     if (!cache.has(key)) cache.set(key, pageText(uid).then((data) => ({
-      lines: (data.blocks || []).filter((b) => b.text?.trim()), turn: data.rotation || 0,
+      lines: (data.blocks || []).filter((b) => b.text?.trim()), boxes: data.boxes || [], turn: data.rotation || 0,
     })).catch(() => {
       cache.delete(key);
-      return { lines: [], turn: 0 };
+      return { lines: [], boxes: [], turn: 0 };
     }));
     return cache.get(key);
   }
@@ -154,7 +106,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
   async function sentencesOn(uid, alone) {
     const pages = state.doc.pages, index = pages.findIndex((p) => p.uid === uid);
     if (index < 0) return [];
-    const { lines: saved, turn } = await dataOf(uid);
+    const { lines: saved, boxes, turn } = await dataOf(uid);
     setShape(pages[index], turn);
     let lines = withEdits(uid, saved);
     const margins = lines.filter(inMargin);
@@ -164,7 +116,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
       const again = new Set((await Promise.all(near)).flatMap((d) => d.lines).filter(inMargin).map(pattern));
       lines = lines.filter((line) => !inMargin(line) || !(again.has(pattern(line)) || PAGE_NUMBER.test(line.text.trim())));
     }
-    return sentencesOf(lines);
+    return sentencesOf(lines, boxes);
   }
 
   /* ---- Selected text ---- */
@@ -372,16 +324,16 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     return goTo(0, at);
   }
 
-  function start() {
+  async function start() {
     const pages = state.doc.pages, here = Math.max(0, pages.findIndex((p) => p.uid === state.currentUid));
     let list = pages;
     if (scope.value === "picked" && picked) {
-      const lists = {};
-      picked.forEach(({ uid, lines, ...size }, i) => {
+      const lists = {}, wanted = picked, data = await Promise.all(wanted.map((p) => dataOf(p.uid)));
+      wanted.forEach(({ uid, lines, ...size }, i) => {
         setShape(size, 0);
-        lists[i] = sentencesOf(withEdits(uid, lines, true));
+        lists[i] = sentencesOf(withEdits(uid, lines, true), data[i].boxes);
       });
-      return begin(picked.map((p) => p.uid), { alone: true, lists, selected: picked });
+      return begin(wanted.map((p) => p.uid), { alone: true, lists, selected: wanted });
     }
     if (scope.value === "on") list = pages.slice(here);
     else if (scope.value === "page") list = [pages[here]];
@@ -529,8 +481,8 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     return start();
   }
 
-  // From the line at this place of the page to the end of the document
-  async function readFrom(uid, x, y) {
+  // From the line at this place of the page to the end of the document, or only the block that it belongs to
+  async function readFrom(uid, x, y, onlyBlock = false) {
     const pages = state.doc.pages, index = pages.findIndex((p) => p.uid === uid);
     const [{ turn }, list] = await Promise.all([dataOf(uid), sentencesOn(uid)]);
     const [px, py] = turn === 90 ? [y, 1 - x] : turn === 180 ? [1 - x, 1 - y] : turn === 270 ? [1 - y, x] : [x, y];
@@ -540,6 +492,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
       const far = 4 * Math.max(line.ny - py, py - bottom(line), 0) + Math.max(left - px, px - end, 0);
       if (far < nearest) [nearest, at] = [far, i];
     }));
+    if (onlyBlock) return begin([uid], { alone: true, lists: { 0: list.filter((s) => s.block === list[at].block) } });
     return begin(pages.slice(index).map((p) => p.uid), { at, lists: list.length ? { 0: list } : {} });
   }
 

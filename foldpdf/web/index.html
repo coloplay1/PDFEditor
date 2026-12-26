@@ -116,6 +116,10 @@
         <button class="btn btn-ghost btn-icon" id="btn-find" disabled title="搜尋文件 (Ctrl+F)" aria-label="搜尋文件">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
         </button>
+        <span class="bar-sep"></span>
+        <button class="btn btn-ghost btn-icon" id="btn-speech" disabled title="朗讀文件 (Ctrl+Shift+U)" aria-label="朗讀文件">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+        </button>
       </div>
 
       <!-- Center Navigation & Zoom (Acrobat DC style) -->
@@ -178,9 +182,6 @@
             <button type="button" class="split-menu-item split-menu-danger" id="btn-split-close" role="menuitem">✕ 解除分割（拆回獨立分頁）</button>
           </div>
         </div>
-        <button class="btn btn-ghost btn-icon" id="btn-speech" disabled title="朗讀文件 (Ctrl+Shift+U)" aria-label="朗讀文件">
-          <svg class="ico" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
-        </button>
       </div>
 
       <!-- Right Quick Edit & Primary Export -->
@@ -2926,6 +2927,7 @@
   <script src="/editor_tools.js"></script>
   <script src="/workspace.js"></script>
   <script src="/file_menu.js"></script>
+  <script src="/reading_order.js"></script>
   <script src="/reader.js"></script>
   <script src="/speech.js"></script>
   <script src="/scan_fix.js"></script>

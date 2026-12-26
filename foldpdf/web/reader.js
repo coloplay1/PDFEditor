@@ -64,7 +64,9 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
       const pageH = Number(data.page_height) || 0;
       const segRefs = [];
       const fallbackLines = [];
-      data.blocks.forEach(b => {
+      // Text is selected in this order, so a selection stays within its block.
+      const inOrder = window.readingOrder.blocks(data.blocks, data.boxes, height / width).flat().flatMap((row) => row.lines);
+      inOrder.forEach(b => {
         const el = document.createElement("span");
         const boxH = b.nh * height;
         const trueFontPx = pageH > 0 && b.font_size > 0 ? (b.font_size / pageH) * height : boxH;

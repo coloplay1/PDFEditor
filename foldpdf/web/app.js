@@ -6033,6 +6033,11 @@
           disabled: Boolean(page.is_blank),
           action: () => speech.readFrom(pageUid, rect ? (ev.clientX - rect.left) / rect.width : 0, rect ? (ev.clientY - rect.top) / rect.height : 0),
         },
+        ...(rect && !selectedText && !page.is_blank ? [{
+          ico: "🔊",
+          label: "只朗讀這個區塊",
+          action: () => speech.readFrom(pageUid, (ev.clientX - rect.left) / rect.width, (ev.clientY - rect.top) / rect.height, true),
+        }] : []),
         ...(rect ? [{
           ico: "▣",
           label: "貼上截圖、圖片或物件",
