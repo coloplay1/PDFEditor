@@ -482,6 +482,18 @@ class FoldPDFAppState:
                 window.close_window()
             raise PDFEngineError("無法開啟新視窗，文件仍留在原本的視窗。") from exc
 
+    def new_window(self) -> None:
+        """An empty window beside this one."""
+        if not self.group.open_native:
+            raise PDFEngineError("目前處於瀏覽器模式，無法開啟新視窗。")
+        server = FoldPDFServer(app_state=FoldPDFAppState(sibling=self))
+        try:
+            self.group.open_native(server.app_state, server.start(), self, False)
+        except Exception as exc:
+            logging.exception("無法開啟新視窗。")
+            server.stop()
+            raise PDFEngineError("無法開啟新視窗，請再試一次。") from exc
+
     def let_go(self, target: "FoldPDFAppState", x: int) -> bool:
         """This window was dragged onto the tab bar of another one."""
         with self._lock:
@@ -872,6 +884,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     "hasNativeDialogs": bool(self.app_state.native_dialogs),
                     "moreWindows": bool(self.app_state.group.open_native),
                     "handoff": bool(self.app_state.handoff),
+                    "laterWindow": self.app_state.group.first is not self.app_state,
                 },
                 ensure_ascii=False,
             )
@@ -1449,6 +1462,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 raise PDFEngineError("分頁已變更，請再試一次。")
             app.detach(tabs, handoff, follow=body.get("follow") is True, split_stays=body.get("split_stays") is True)
             return {"document": app.session.get_state()}
+        if path == "/api/window/new":
+            app.new_window()
+            return {"ok": True}
         raise PDFEngineError("找不到指定的功能。")
 
     def _dispatch_post(self, path: str, body: dict[str, Any]) -> dict[str, Any] | bytes:

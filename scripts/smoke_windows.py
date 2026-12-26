@@ -183,6 +183,17 @@ def drive(server, webview):
         assert len(names(first)) == 2 and len(names(second)) == 1
         print("put back and pulled out again", names(first), names(second), flush=True)
 
+        # From the File menu
+        win.evaluate_js("document.dispatchEvent(new KeyboardEvent('keydown', "
+                        "{key: 'N', code: 'KeyN', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true}))")
+        wait("empty window", lambda: len(webview.windows) == 3, 30)
+        empty = next(w for w in group.windows if w not in (first, second))
+        wait("page of the empty window", lambda: empty.last_heartbeat)
+        assert names(empty) == [] and len(names(first)) == 2
+        time.sleep(1)
+        post(group.servers[id(empty)], "workspace/exit", {"tabs": []})
+        wait("the empty window closed", lambda: len(webview.windows) == 2 and empty not in group.windows)
+
         time.sleep(1.5)
         win.evaluate_js(
             "document.querySelectorAll('#doc-tabs-strip .doc-tab')[1].dispatchEvent("

@@ -693,3 +693,46 @@ def test_documents_of_a_former_split_stay_together(app, tmp_path):
         expect(page.locator("#reader-scroll .preview-canvas-wrap").first).to_be_visible()
         assert not pages.errors, pages.errors
         pages.browser.close()
+
+
+def test_an_empty_window_receives_the_next_file(app, tmp_path):
+    open_files(app, tmp_path, "a")
+    assert post(app, "window/new") == {"ok": True}
+    (new,) = app.opened
+    assert names(app) == ["a"] and names(new) == [] and not new.follows
+    post(app, "ipc/enqueue", mode="open", paths=[str(pdf(tmp_path / "x.pdf"))])
+    assert names(app) == ["a"] and names(new) == ["x"]
+
+    def fail(*_args):
+        raise RuntimeError("no window")
+
+    app.app_state.group.open_native = fail
+    assert "無法開啟新視窗" in post(app, "window/new")["error"]
+    assert len(app.app_state.group.windows) == len(app.app_state.group.servers) == 2
+
+
+@browser_test
+def test_a_new_window_from_the_file_menu_and_the_keyboard(app, tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, "a", "b")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw)
+        page = pages.first
+        page.click("#file-button")
+        expect(page.locator("#file-window")).to_have_text("開新視窗Ctrl+Shift+N")
+        page.click("#file-window")
+        new = pages.new(follows=False)
+        expect(new.locator("#stage-home")).to_be_visible()
+        assert titles(new) == [] and titles(page) == ["a.pdf", "b.pdf"]
+        # Also from the right side of a split, which is a page of its own
+        tab_of(page, "a").click(button="right")
+        page.locator(".ctx-item", has_text="加入分割畫面").first.click()
+        right = page.frame_locator("#split-pane-frame").locator(".preview-canvas-wrap").first
+        expect(right).to_be_visible()
+        right.click()
+        page.keyboard.press("Control+Shift+N")
+        shows(pages.new(follows=False))
+        assert len(app.app_state.group.windows) == 3 and not app.opened
+        assert not pages.errors, pages.errors
+        pages.browser.close()

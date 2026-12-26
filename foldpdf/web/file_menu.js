@@ -118,6 +118,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   // Labels, accelerators, callbacks and enabled conditions share a single source.
   const entries = [
     ["new", "新增空白 PDF", "Ctrl+N", newDocument],
+    ...(BOOT.moreWindows ? [["window", "開新視窗", "Ctrl+Shift+N", () => apiPost("/api/window/new")]] : []),
     ["open", "開啟檔案…", "Ctrl+O", openNativeOrBrowserFile],
     ["recent", "最近開啟", "›"],
     null,
