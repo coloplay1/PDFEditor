@@ -1835,7 +1835,7 @@ html, body {
 .context-menu {
   position: fixed;
   z-index: 190;
-  min-width: 244px;
+  min-width: 190px;
   max-width: 300px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -1896,6 +1896,27 @@ html, body {
   background: var(--danger-soft);
   color: var(--danger);
 }
+
+.ctx-item > span:nth-child(2) { flex: 1; min-width: 0; }
+.ctx-item kbd { font: inherit; font-size: 11px; color: var(--muted); }
+.ctx-item.open { background: var(--accent-soft); color: var(--accent-text); }
+.ctx-more { font-size: 15px; line-height: 1; color: var(--muted); }
+#pdf-context-submenu { z-index: 191; min-width: 150px; }
+
+/* The icons beside selected words */
+#selection-bar {
+  position: fixed; z-index: 189; display: flex; align-items: center; gap: 2px; padding: 4px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md);
+}
+#selection-bar.hidden { display: none; }
+#selection-bar button {
+  display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0;
+  border-radius: var(--radius-sm); background: transparent; color: var(--text); cursor: pointer;
+}
+#selection-bar button:hover, #selection-bar button:focus-visible { background: var(--accent-soft); color: var(--accent-text); }
+#selection-bar i { width: 1px; height: 18px; margin: 0 3px; background: var(--border); }
+#selection-bar .ink { stroke: #E11D48; stroke-width: 2.4; }
+#selection-bar [data-mark="highlight"] .ink { stroke: #FACC15; stroke-width: 3.4; }
 
 .ctx-ico {
   width: 15px;
@@ -2160,7 +2181,7 @@ html, body {
 .shape-hit { cursor: move; }
 .shape-frame { position: absolute; box-sizing: content-box; margin: -5px; padding: 5px; border: 1.5px dashed var(--brand-primary); pointer-events: none; }
 .shape-frame.can-move { pointer-events: auto; cursor: move; }
-.shape-frame .draft-del-btn { opacity: 1; top: -26px; right: -26px; }
+.shape-frame .draft-del-btn { opacity: 1; top: -26px; right: -26px; pointer-events: auto; }
 .shape-grip {
   position: absolute;
   width: 11px;

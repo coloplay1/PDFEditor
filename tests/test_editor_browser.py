@@ -1728,13 +1728,15 @@ def test_painter_images_and_favorite_stamp(tmp_path):
             for fmt in ("PNG", "JPG"):
                 wrap.click(button="right", position={"x": 110, "y": 300})
                 with page.expect_download() as download:
-                    loc(".ctx-item").filter(has_text="另存原始圖片為 " + fmt).click()
+                    loc("#pdf-context-menu .ctx-item").filter(has_text="圖片").click()
+                    loc(".ctx-item").filter(has_text="另存成 " + fmt).click()
                 with Image.open(download.value.path()) as image:
                     assert image.format == ("PNG" if fmt == "PNG" else "JPEG")
                     assert image.size == (80, 56)
                     assert image.getpixel((10, 10))[0] > 248
             wrap.click(button="right", position={"x": 110, "y": 300})
-            loc(".ctx-item").filter(has_text="複製原始圖片").click()
+            loc("#pdf-context-menu .ctx-item").filter(has_text="圖片").click()
+            loc(".ctx-item").filter(has_text="複製圖片").click()
             expect(loc(".toast").filter(has_text="已複製原始圖片")).to_be_visible()
             assert page.evaluate("""async () => {
                 const [item] = await navigator.clipboard.read();
@@ -2266,13 +2268,13 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
             expect(menu).to_be_visible()
             for removed in ("印章與簽核…", "改字…", "敏感資料永久塗黑…", "加入浮水印…", "加入頁碼與頁首頁尾…", "壓縮最佳化…"):
                 expect(menu.locator(".ctx-item").filter(has_text=removed)).to_have_count(0)
-            for kept in ("複製選取文字", "複製第 1 頁全部文字", "列印目前文件…", "向右旋轉 90°", "擷取第 1 頁至新分頁繼續編輯", "刪除第 1 頁"):
+            for kept in ("貼上", "複製整頁文字", "朗讀", "旋轉", "插入", "擷取", "列印…", "刪除這一頁"):
                 expect(menu.locator(".ctx-item").filter(has_text=kept)).to_have_count(1)
-            expect(menu.locator(".ctx-item").filter(has_text="複製選取文字")).to_be_disabled()
+            assert menu.locator(".ctx-item").count() == 8  # Nothing about pictures where there is none
             page.keyboard.press("Escape")
             expect(menu).to_be_hidden()
 
-            # Selecting text in the reader text layer enables "複製選取文字" and copies it cleanly.
+            # Selected text brings a row of icons instead, and is copied cleanly.
             expect(loc(".reader-text span").first).to_have_text("Page One")
             page.evaluate("""() => {
                 const span = document.querySelector('.reader-text span');
@@ -2283,9 +2285,9 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
                 sel.addRange(range);
             }""")
             loc(".preview-canvas-wrap").first.click(button="right", position={"x": 100, "y": 100})
-            copy_btn = menu.locator(".ctx-item").filter(has_text="複製選取文字")
-            expect(copy_btn).to_be_enabled()
-            copy_btn.click()
+            expect(menu).to_be_hidden()
+            loc("#selection-bar [data-do=copy]").click()
+            expect(loc("#selection-bar")).to_be_hidden()
             expect(loc(".toast").filter(has_text="已複製選取文字")).to_be_visible()
             assert page.evaluate("() => navigator.clipboard.readText()") == "Page One"
 
@@ -2584,7 +2586,7 @@ def test_bookmark_editor_and_crop_resize_drawer(tmp_path, monkeypatch):
             # Use context menu to change target page of 附錄A to page 1, then back to page 2.
             loc("#bookmark-list .bm-row").nth(1).click(button="right")
             expect(loc("#pdf-context-menu")).to_be_visible()
-            loc("#pdf-context-menu .ctx-item", has_text="指定目標頁碼").click()
+            loc("#pdf-context-menu .ctx-item", has_text="更改頁碼").click()
             page_inp = loc("#bookmark-list .bm-row").nth(1).locator(".bm-page-input")
             expect(page_inp).to_be_visible()
             page_inp.fill("1")
@@ -2609,7 +2611,7 @@ def test_bookmark_editor_and_crop_resize_drawer(tmp_path, monkeypatch):
             # Use context menu to delete second bookmark and verify Undo restores it.
             loc("#bookmark-list .bm-row").nth(1).click(button="right")
             with page.expect_response("**/api/doc/bookmarks"):
-                loc("#pdf-context-menu .ctx-item", has_text="刪除書籤").click()
+                loc("#pdf-context-menu .ctx-item", has_text="刪除").click()
             expect(loc("#bookmark-summary")).to_have_text("1")
             with page.expect_response("**/api/doc/undo"):
                 page.click("#btn-undo")
@@ -5292,7 +5294,7 @@ def test_split_thumbnails_and_bookmarks_follow_the_pane_in_use(tmp_path):
             expect(menu).to_be_visible()
             spot, target = menu.bounding_box(), thumbs.nth(1).bounding_box()
             assert abs(spot["x"] - target["x"] - target["width"] / 2) < 20, (spot, target)
-            menu.get_by_text("向右旋轉 90°", exact=False).click()
+            menu.get_by_text("向右旋轉").click()
             page.wait_for_timeout(700)
             assert [p["rotation"] for p in alpha.get_state()["pages"]] == [0, 90, 0, 0, 0]
             assert not any(p["rotation"] for p in beta.get_state()["pages"])
@@ -5333,7 +5335,7 @@ def test_split_thumbnails_and_bookmarks_follow_the_pane_in_use(tmp_path):
             page.keyboard.press("Enter")
             expect(rows.nth(0)).to_contain_text("renamed")
             loc(panel["right"] + ".bm-more-btn").first.click()
-            menu.get_by_text("刪除書籤").click()
+            menu.get_by_text("刪除").click()
             expect(rows).to_have_count(1)
             focus("left")
             expect(loc(panel["left"] + "#bookmark-list")).to_contain_text("尚無書籤")
@@ -6656,7 +6658,7 @@ def test_tool_panel_keeps_its_height_for_the_lower_document(tmp_path):
 
             # The page menu and questions of the lower window appear where they can be seen.
             bottom.nth(0).click(button="right")
-            menu, half = right.locator(".context-menu").bounding_box(), right.locator("#stage-organize").bounding_box()
+            menu, half = right.locator("#pdf-context-menu").bounding_box(), right.locator("#stage-organize").bounding_box()
             assert menu["y"] >= half["y"] and menu["y"] + menu["height"] <= 900, (menu, half)
             page.keyboard.press("Escape")
             right.locator("body").evaluate("() => { document.getElementById('insert-dialog').showModal(); }")
@@ -6967,7 +6969,7 @@ def test_several_splits_stay_side_by_side_in_the_tab_bar(tmp_path):
                 tab(name).click(button="right")
                 loc(".context-menu .ctx-item", has_text=entry).click()
 
-            menu("b", "加入分割畫面（與「a」並排）")
+            menu("b", "加入分割：a")
             shows("2", "3", "a.pdf", "b.pdf")
 
             # An unsaved edit in the right document has to survive while other splits are used.
@@ -6983,7 +6985,7 @@ def test_several_splits_stay_side_by_side_in_the_tab_bar(tmp_path):
             assert edits() == 1
 
             # A second one from a single tab, filled from the list on its empty side.
-            menu("c", "用這份文件開新的分割")
+            menu("c", "開新的分割")
             expect(loc("#split-empty-state")).to_be_visible()
             loc("#split-right-tabs button", has_text="d.pdf").click()
             shows("4", "5", "c.pdf", "d.pdf")
@@ -7022,7 +7024,7 @@ def test_several_splits_stay_side_by_side_in_the_tab_bar(tmp_path):
             shows("2", "6", "a.pdf", "e.pdf")
 
             # Closing a document of a waiting split ends only that one.
-            menu("c", "用這份文件開新的分割")
+            menu("c", "開新的分割")
             loc("#split-right-tabs button", has_text="d.pdf").click()
             shows("4", "5", "c.pdf", "d.pdf")
             tab("e").locator(".tab-close").click()
@@ -7269,7 +7271,7 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             page.wait_for_timeout(500)
             expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             loc(".doc-tab", has_text="right.pdf").first.click(button="right")
-            loc(".ctx-item", has_text="加入分割畫面").first.click()
+            loc(".ctx-item", has_text="加入分割").first.click()
             expect(page.frame_locator("#split-pane-frame").locator(".reader-page-item img").first).to_be_visible()
 
             names = lambda: loc("#merge-prep-list").inner_text()
@@ -7393,7 +7395,7 @@ def test_a_new_merge_never_replaces_a_document_in_a_split(tmp_path, shown):
                 page.wait_for_timeout(500)
             expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             loc(".doc-tab", has_text="right.pdf").first.click(button="right")
-            loc(".ctx-item", has_text="加入分割畫面").first.click()
+            loc(".ctx-item", has_text="加入分割").first.click()
             expect(page.frame_locator("#split-pane-frame").locator(".reader-page-item img").first).to_be_visible()
             page.wait_for_timeout(500)
 
@@ -7564,7 +7566,7 @@ def test_organize_view_works_from_the_keyboard(tmp_path):
             page.click("#org-done")
             expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             loc(".doc-tab", has_text="right.pdf").first.click(button="right")
-            loc(".ctx-item", has_text="加入分割畫面").first.click()
+            loc(".ctx-item", has_text="加入分割").first.click()
             right = page.frame_locator("#split-pane-frame")
             expect(right.locator(".reader-page-item img").first).to_be_visible()
             page.click("#btn-toggle-organize")
@@ -7713,7 +7715,7 @@ def test_drawn_objects_are_copied_moved_and_deleted_like_in_a_drawing_program(tm
             # In a split it goes to the other document, at the same size on paper.
             expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             loc(".doc-tab", has_text="right.pdf").first.click(button="right")
-            loc(".ctx-item", has_text="加入分割畫面").first.click()
+            loc(".ctx-item", has_text="加入分割").first.click()
             right = page.frame_locator("#split-pane-frame")
             expect(right.locator(".reader-page-item img").first).to_be_visible()
             page.wait_for_timeout(500)
@@ -8026,7 +8028,7 @@ def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
 
             def paste_from_menu(x, y):
                 page.mouse.click(*at(x, y), button="right")
-                loc("#pdf-context-menu .ctx-item", has_text="貼上截圖").click()
+                loc("#pdf-context-menu .ctx-item", has_text="貼上").click()
 
             page.evaluate(picture, [80, 40])
             paste_from_menu(300, 150)
@@ -8048,7 +8050,7 @@ def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
             page.evaluate("document.activeElement.blur()")
             expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             loc(".doc-tab", has_text="right.pdf").first.click(button="right")
-            loc(".ctx-item", has_text="加入分割畫面").first.click()
+            loc(".ctx-item", has_text="加入分割").first.click()
             right = page.frame_locator("#split-pane-frame")
             expect(right.locator(".reader-page-item img").first).to_be_visible()
             page.wait_for_timeout(500)
@@ -8242,7 +8244,7 @@ def test_part_of_a_page_is_captured_as_picture_and_as_text(tmp_path):
             # The other side of a split has it as well, from the same button.
             expect(loc(".doc-tab.active")).not_to_contain_text("right.pdf")
             loc(".doc-tab", has_text="right.pdf").first.click(button="right")
-            loc(".ctx-item", has_text="加入分割畫面").first.click()
+            loc(".ctx-item", has_text="加入分割").first.click()
             right = page.frame_locator("#split-pane-frame")
             expect(right.locator(".reader-page-item img").first).to_be_visible()
             page.wait_for_timeout(500)

@@ -611,6 +611,28 @@ def extract_embedded_image(path, index, password, rotation, nx, ny, fmt):
     return output.getvalue()
 
 
+def _pictures(page) -> Optional[list[list[float]]]:
+    """Where the page has pictures, normalized from the top left. None when there are too many objects to look at."""
+    left, bottom, right, top = page.get_bbox()
+    width, height = max(1.0, right - left), max(1.0, top - bottom)
+    raw, found = pdfium.raw, []
+    kinds = [raw.FPDF_PAGEOBJ_PATH, raw.FPDF_PAGEOBJ_TEXT, raw.FPDF_PAGEOBJ_IMAGE]
+    for count, obj in enumerate(page.get_objects(filter=kinds)):
+        if count > 4000:
+            return None
+        if obj.type != raw.FPDF_PAGEOBJ_IMAGE:
+            continue
+        matrix, parent = obj.get_matrix(), obj.container
+        while parent is not None:
+            matrix = matrix.multiply(parent.get_matrix())
+            parent = parent.container
+        xs = [matrix.e + u * matrix.a + v * matrix.c for u in (0, 1) for v in (0, 1)]
+        ys = [matrix.f + u * matrix.b + v * matrix.d for u in (0, 1) for v in (0, 1)]
+        found.append([round(v, 4) for v in (
+            (min(xs) - left) / width, (top - max(ys)) / height, (max(xs) - left) / width, (top - min(ys)) / height)])
+    return found
+
+
 def _frames(page) -> list[list[float]]:
     """Frames and shaded areas, normalized from the top left. They show which lines belong together."""
     left, bottom, right, top = page.get_bbox()
@@ -637,6 +659,7 @@ def reader_text(path, index, password, rotation):
                 try:
                     left, bottom, right, top = page.get_bbox()
                     return {"blocks": _visual_lines(textpage, page, reader=True), "boxes": _frames(page),
+                            "pictures": _pictures(page),
                             "rotation": (page.get_rotation() + rotation) % 360,
                             "page_width": max(1.0, float(right - left)),
                             "page_height": max(1.0, float(top - bottom))}
@@ -870,6 +893,16 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             c.setFillColor(col)
             c.setFillAlpha(opacity)
             c.rect(x, y, rect_w, rect_h, fill=1, stroke=0)
+
+        elif kind == "textmark":
+            # One path for all lines, so that nothing gets darker where two lines meet.
+            c.setFillColor(_safe_hex_color(ann.get("color"), "#FDE047"))
+            c.setFillAlpha(max(0.1, min(float(ann.get("opacity", 1.0)), 1.0)))
+            path = c.beginPath()
+            for px, py, pw, ph in ann.get("parts") or []:
+                path.rect((nx + float(px) * nw) * w, h - (ny + (float(py) + float(ph)) * nh) * h,
+                          float(pw) * nw * w, float(ph) * nh * h)
+            c.drawPath(path, stroke=0, fill=1, fillMode=1)
 
         elif kind == "underline":
             col = _safe_hex_color(ann.get("color"), "#E11D48")
