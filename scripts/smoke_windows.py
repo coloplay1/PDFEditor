@@ -181,6 +181,11 @@ def drive(server, webview):
         time.sleep(1.5)
         print("screen", screen, "window", rect(win), flush=True)
 
+        # On a slow machine the opening screen is still there and would take the first click.
+        wait("the end of the opening screen", lambda: win.evaluate_js(
+            "getComputedStyle(document.getElementById('splash-overlay')).display === 'none'"))
+        wait("the words of the page", lambda: win.evaluate_js("Boolean(document.querySelector('.reader-text span'))"))
+        time.sleep(0.5)
         right_click(win)
 
         # Exactly what a person does: press on the tab and pull it down a little. The button stays down.
