@@ -12,6 +12,7 @@ Provides two seamless ways to merge multi-selected files from any folder:
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -235,3 +236,20 @@ def open_default_apps_settings() -> dict[str, Any]:
         "uri": uri,
         "message": "已開啟 Windows 預設應用程式設定，請點選「設為預設值」完成 .pdf 關聯。",
     }
+
+
+def show_in_folder(path: str) -> None:
+    """Open Explorer at a saved file with the file selected, or at a folder."""
+    from .pdf_engine import PDFEngineError
+
+    target = os.path.abspath(path)
+    if sys.platform != "win32":
+        raise PDFEngineError("這個功能只能在 Windows 使用。")
+    if os.path.isfile(target):
+        # Explorer reads this line by itself: one string, so that spaces and commas in the name stay in place.
+        subprocess.Popen(f'explorer.exe /select,"{target}"')
+        return
+    folder = target if os.path.isdir(target) else os.path.dirname(target)
+    if not os.path.isdir(folder):
+        raise PDFEngineError("找不到檔案所在的資料夾，檔案可能已移動或刪除。")
+    os.startfile(folder)  # type: ignore[attr-defined]

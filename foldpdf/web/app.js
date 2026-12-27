@@ -245,6 +245,26 @@
     return el;
   }
 
+  // After saving. It stays longer than a toast, and as long as the pointer is on it.
+  let savedTimer = 0;
+  function showSaved(path, title = "已儲存") {
+    const host = IS_SPLIT_PANE && window.parent.__foldpdfSplitHost?.showSaved;
+    if (host) return host(path, title);
+    const notice = $("saved-notice"), cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")), name = path.slice(cut + 1) || path;
+    const hide = () => notice.classList.add("hidden");
+    const wait = () => { clearTimeout(savedTimer); savedTimer = setTimeout(hide, 8000); };
+    $("saved-notice-title").textContent = title;
+    $("saved-notice-name").textContent = name;
+    $("saved-notice-folder").textContent = path.slice(0, Math.max(cut, 0));
+    notice.title = path;
+    notice.onpointerenter = notice.onfocusin = () => clearTimeout(savedTimer);
+    notice.onpointerleave = wait;
+    $("saved-notice-close").onclick = hide;
+    $("saved-notice-open").onclick = () => apiPost("/api/saved/reveal", { path }).then(hide, (err) => toast(err.message, "error"));
+    notice.classList.remove("hidden");
+    wait();
+  }
+
   function setLoading(visible, message = "處理中，請稍候…") {
     $("loading-message").textContent = message;
     $("loading-overlay").classList.toggle("hidden", !visible);
@@ -3283,13 +3303,13 @@
       }
       if (tabId !== state.activeTabId) return false;
       if (res.saved_path) {
-        toast(`已儲存至：${res.saved_path}`, "success");
+        showSaved(res.saved_path);
       } else if (res.download_url) {
         triggerDownload(res.download_url, res.filename);
         toast(`已下載：${res.filename}`, "success");
+        if (Anim) Anim.showFeedback("save", "PDF 已儲存完成");
       } else return false;
       if (annotations.length) Editor.clearEdits();
-      if (Anim) Anim.showFeedback("save", "PDF 已儲存完成");
       if (res.document) applyDocState(res.document);
       hidePreviewBanner();
       return true;
@@ -3489,8 +3509,7 @@
           return;
         }
         if (res.saved_path) {
-          toast(`已儲存至：${res.saved_path}`, "success");
-          if (Anim) Anim.showFeedback("save", "檔案已儲存完成");
+          showSaved(res.saved_path);
           return;
         }
       } catch (err) {
@@ -4578,7 +4597,7 @@
       const res = await apiPost("/api/compare/report", { use_dialog: BOOT.hasNativeDialogs });
       if (res.cancelled) return;
       if (res.saved_path) {
-        toast(`已儲存比對報告至：${res.saved_path}`, "success");
+        showSaved(res.saved_path, "已儲存比對報告");
       } else if (res.download_url) {
         triggerDownload(res.download_url, res.filename || "比對報告.html");
         toast("已產生並下載比對報告（HTML）。", "success");
@@ -5407,6 +5426,7 @@
       scanChoices,
       scanStart,
       toolsAreMoving: () => movingTools,
+      showSaved,
       showsIcons: () => state.advanced.selectionBar !== false,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
@@ -5733,7 +5753,7 @@
         return;
       }
       if (res.saved_path) {
-        toast(`已將第 ${spec} 頁另存至：${res.saved_path}`, "success");
+        showSaved(res.saved_path, `已另存第 ${spec} 頁`);
       } else if (res.download_url) {
         triggerDownload(res.download_url, res.filename);
         toast(`已下載擷取頁面：${res.filename}`, "success");
@@ -5783,7 +5803,7 @@
         return;
       }
       if (res.saved_path) {
-        toast(`已將第 ${pageNum} 頁另存為圖片：${res.saved_path}`, "success");
+        showSaved(res.saved_path, `已將第 ${pageNum} 頁存成圖片`);
       } else if (res.download_url) {
         triggerDownload(res.download_url, res.filename);
         toast(`已下載圖片：${res.filename}`, "success");
@@ -5818,8 +5838,9 @@
       } else {
         const res = await apiPost(path, { ...point, format, use_dialog: BOOT.hasNativeDialogs });
         if (res.cancelled) return;
-        if (!res.saved_path) triggerDownload(res.download_url, res.filename);
-        toast("已匯出圖片 " + (res.saved_path || res.filename), "success");
+        if (res.saved_path) return showSaved(res.saved_path, "已儲存圖片");
+        triggerDownload(res.download_url, res.filename);
+        toast("已匯出圖片 " + res.filename, "success");
       }
     } catch (err) {
       toast(err.name === "NotAllowedError" ? "無法寫入剪貼簿，請改用另存圖片。" : err.message, "error");
@@ -5863,8 +5884,11 @@
         return true;
       }
       if (res.cancelled) return false;
-      if (!res.saved_path) triggerDownload(res.download_url, res.filename);
-      toast("已將截圖存成 " + (res.saved_path || res.filename), "success");
+      if (res.saved_path) showSaved(res.saved_path, "已儲存截圖");
+      else {
+        triggerDownload(res.download_url, res.filename);
+        toast("已將截圖存成 " + res.filename, "success");
+      }
       return true;
     } catch (err) {
       toast(err.name === "NotAllowedError" ? "無法寫入剪貼簿，請改用「存成圖片」。" : err.message, "error");
@@ -8507,10 +8531,10 @@
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
   const mergePage = window.createMergePage({ state, BOOT, apiPost, toast, formatBytes, applyMergeQueue, showContextMenu, closeContextMenu: closePageContextMenu });
-  const splitTool = window.createSplitTool({ state, BOOT, apiPost, toast, setLoading, formatBytes, triggerDownload, saveExportById,
+  const splitTool = window.createSplitTool({ state, BOOT, apiPost, toast, showSaved, setLoading, formatBytes, triggerDownload, saveExportById,
     saveExtractedPages, showBookmarks, showFeedback: (text) => Anim?.showFeedback("split", text) });
   const batchCenter = window.createBatchCenter
-    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer, scanStart })
+    ? window.createBatchCenter({ BOOT, apiGet, apiPost, toast, showSaved, setCenterView, openRightDrawer, state, appendWatermarkLayer, scanStart })
     : null;
   bindEvents();
   batchCenter?.init();
@@ -8520,7 +8544,7 @@
     isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({
-    state, BOOT, Editor, apiGet, apiPost, toast, workspace, applyDocState, openNativeOrBrowserFile,
+    state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
     printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
     reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands,

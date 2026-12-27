@@ -53,11 +53,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.7](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.7) 已由 [PR #49](https://github.com/coloplay1/PDFEditor/pull/49) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51877892125)與回下載驗證。
 - [v1.1.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.8) 已由 [PR #50](https://github.com/coloplay1/PDFEditor/pull/50) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51969275617)與回下載驗證。
 - [v1.1.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.9) 已由 [PR #51](https://github.com/coloplay1/PDFEditor/pull/51) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52070185980)與回下載驗證。
-- 本輪準備 **[v1.1.10](releases/RELEASE-1.1.10.md)**：使用者要求選取文字後的圖示列可以自行移動，並同意在空的首頁放常用功能。
+- 本輪準備 **[v1.1.10](releases/RELEASE-1.1.10.md)**：使用者要求選取文字後的圖示列可以自行移動，提出在空的首頁放常用功能，並要求存檔後有清楚的提示。
 
 ## 接下來怎麼做
 
-1. `v1.1.10` 測試版待使用者試用：拖曳圖示列、固定位置與按兩下還原、首頁的常用功能。同意後才發布。
+1. `v1.1.10` 測試版待使用者試用：拖曳圖示列、固定位置與按兩下還原、首頁的常用功能、存檔後的提示。同意後才發布。
    `v1.1.9` 發布後確認使用者的 Windows 使用情形：子選單是否好點、選取文字的圖示與開關。
    `v1.1.8` 發布後確認使用者的 Windows 實際使用情形：各種區塊版面的朗讀順序、選取文字朗讀、最愛的 `✦`（最後一版才改，使用者尚未在 Windows 看過）。
    `v1.1.6` 已發布（[PR #48](https://github.com/coloplay1/PDFEditor/pull/48)、[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)），三份下載檔案已回下載核對。使用者已在 Windows 確認首頁拖入多個 PDF 與彎曲箭頭存檔。`v1.1.5` 尚待確認的項目：拆分時選擇資料夾並直接存成個別 PDF，試新建資料夾與不新建兩種；以合併過的文件依書籤拆分。`v1.1.4` 尚待確認的項目：重新啟動後掃描檔修正沿用上次的選擇；多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試存成圖片與辨識文字（使用者已於 2026-12-24 確認複製後可貼到 Word 與 LINE）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
@@ -81,8 +81,9 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
-## v1.1.10 移動圖示列與首頁常用功能
+## v1.1.10 移動圖示列、存檔提示與首頁常用功能
 
+- **存檔提示**：原本只有右下角 3.6 秒的小字，使用者以為沒有提示。有本機路徑的存檔一律呼叫 `app.js` 的 `showSaved(path, title)`（`#saved-notice`，8 秒，分割時顯示在主視窗）。`/api/saved/reveal` 只接受本次執行期間存過的路徑（`saved_paths`），由 `show_in_folder()` 開啟檔案總管並選取檔案。Word 匯出在關閉對話框後才顯示。
 - **首頁常用功能**：`workspace.js` 的 `COMMON` 決定項目與說明，卡片由「工具」頁的卡片複製，點選時觸發原本的卡片。只在沒有最近檔案（或停用紀錄）、沒有搜尋且不在「已加星號」時顯示。
 - `selection_bar.js` 的 `.grip` 可拖曳。放開後以可用空間的比例存成偏好 `selectionBarPlace`（`[x, y]`，空清單代表跟著文字），所以視窗大小改變後仍在畫面內。
 - 固定位置後捲動不會隱藏，按兩下 `.grip` 清除位置。分割的兩側共用上層視窗的 `foldpdfIconSpot`。右鍵選單內的圖示沒有把手。

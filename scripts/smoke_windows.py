@@ -23,6 +23,7 @@ from reportlab.pdfgen.canvas import Canvas  # noqa: E402
 
 from foldpdf import main as desktop  # noqa: E402
 from foldpdf.server import FoldPDFServer  # noqa: E402
+from foldpdf.shell_integration import show_in_folder  # noqa: E402
 
 failures: list[str] = []
 
@@ -291,6 +292,31 @@ def drive(server, webview):
         empty = next(w for w in group.windows if w not in (first, second))
         wait("page of the empty window", lambda: empty.last_heartbeat)
         assert names(empty) == [] and len(names(first)) == 2
+
+        # The way to a saved file: Explorer at its folder
+        folder = Path(tempfile.mkdtemp()) / "儲存, 測試 1"
+        folder.mkdir()
+        (folder / "範例 (1).pdf").write_bytes(b"x")
+        show_in_folder(str(folder / "範例 (1).pdf"))
+
+        def explorer():
+            found = []
+
+            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+            def look(handle, _):
+                text = ctypes.create_unicode_buffer(200)
+                user32.GetWindowTextW(handle, text, 200)
+                if text.value.startswith(folder.name):
+                    found.append(handle)
+                return True
+
+            user32.EnumWindows(look, 0)
+            return found
+
+        wait("Explorer at the folder", explorer, 30)
+        for handle in explorer():
+            user32.PostMessageW(handle, 0x0010, 0, 0)
+        print("folder ok", flush=True)
         time.sleep(1)
         post(group.servers[id(empty)], "workspace/exit", {"tabs": []})
         wait("the empty window closed", lambda: len(webview.windows) == 2 and empty not in group.windows)
