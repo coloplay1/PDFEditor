@@ -1,5 +1,5 @@
 /* The icons beside selected words: copy, mark and read aloud. A right click on the selection brings them to the pointer. */
-window.createSelectionBar = function ({ Editor, speech, copy, closeMenu }) {
+window.createSelectionBar = function ({ Editor, speech, copy, closeMenu, shownByItself }) {
   const bar = document.getElementById("selection-bar"), view = document.getElementById("reader-scroll");
   const hide = () => bar.classList.add("hidden");
 
@@ -32,7 +32,7 @@ window.createSelectionBar = function ({ Editor, speech, copy, closeMenu }) {
   view.addEventListener("pointerdown", (ev) => {
     clearTimeout(waiting);
     hide();
-    from = ev.button === 0 && ev.target.closest(".reader-text, .preview-canvas-wrap") ? ev.clientY : null;
+    from = ev.button === 0 && shownByItself() && ev.target.closest(".reader-text, .preview-canvas-wrap") ? ev.clientY : null;
   }, true);
   window.addEventListener("pointerup", (ev) => {
     if (from === null || ev.button !== 0) return;
@@ -48,9 +48,16 @@ window.createSelectionBar = function ({ Editor, speech, copy, closeMenu }) {
     });
   }, true);
 
-  // On a page with selected words. False when the menu of the page should open.
+  // On selected words. False elsewhere, where the menu of the page should open.
   function openAt(ev, uid) {
     if (Editor.getMode() || !speech.selection()?.some((part) => part.uid === uid)) return false;
+    const range = window.getSelection().getRangeAt(0), room = 4;
+    const inside = [...ev.target.closest(".preview-canvas-wrap").querySelectorAll(".reader-text span")].some((span) => {
+      const box = range.intersectsNode(span) && span.getBoundingClientRect();
+      return box && ev.clientX >= box.left - room && ev.clientX <= box.right + room &&
+        ev.clientY >= box.top - room && ev.clientY <= box.bottom + room;
+    });
+    if (!inside) return false;
     closeMenu();
     show(ev.clientX, ev.clientY, false);
     return true;

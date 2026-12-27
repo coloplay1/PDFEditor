@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-27（台灣）。前一版為 [v1.1.8](releases/RELEASE-1.1.8.md)，本次版本為 **[v1.1.9](releases/RELEASE-1.1.9.md)**（製作測試版中，**尚未同意發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-27（台灣）。前一版為 [v1.1.8](releases/RELEASE-1.1.8.md)，本次版本為 **[v1.1.9](releases/RELEASE-1.1.9.md)**（使用者試用測試版後，於 2026-12-27 要求修好右鍵並發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.9) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.8 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.8) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -56,7 +56,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 
 ## 接下來怎麼做
 
-1. `v1.1.9` 測試版待使用者試用：選取文字旁的圖示、標示的位置與顏色、右鍵選單。同意後才發布。
+1. `v1.1.9` 發布後確認使用者的 Windows 使用情形：子選單是否好點、選取文字的圖示與開關。
    `v1.1.8` 發布後確認使用者的 Windows 實際使用情形：各種區塊版面的朗讀順序、選取文字朗讀、最愛的 `✦`（最後一版才改，使用者尚未在 Windows 看過）。
    `v1.1.6` 已發布（[PR #48](https://github.com/coloplay1/PDFEditor/pull/48)、[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)），三份下載檔案已回下載核對。使用者已在 Windows 確認首頁拖入多個 PDF 與彎曲箭頭存檔。`v1.1.5` 尚待確認的項目：拆分時選擇資料夾並直接存成個別 PDF，試新建資料夾與不新建兩種；以合併過的文件依書籤拆分。`v1.1.4` 尚待確認的項目：重新啟動後掃描檔修正沿用上次的選擇；多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試存成圖片與辨識文字（使用者已於 2026-12-24 確認複製後可貼到 Word 與 LINE）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
@@ -86,6 +86,8 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **點選標示**：沒有放接收滑鼠的元素，由 `bindMarks()` 以座標判斷，因此標示下的文字仍可再選取。
 - **左側工具**：已有選取文字時，`螢光筆`／`底線` 經由 `host.markSelection()` 直接標示，分割時先看使用中的一側。
 - **右鍵選單**：`showContextMenu()` 的項目可帶 `items`（子選單 `#pdf-context-submenu`）與 `key`。`/reader_text` 新增 `pictures`（`_pictures()`），讓「圖片」只在圖片上出現；物件超過 4000 個時為空值，選單照常顯示「圖片」。
+- **子選單的滑鼠路徑**（使用者回報右鍵故障）：斜著移向子選單時會經過下面的項目，原本子選單會被換掉或關閉。`headingForSubmenu()` 依最近 0.2 秒的移動方向判斷，朝子選單移動時先不切換。`scripts/smoke_windows.py` 的 `right_click()` 在 Windows 用真的滑鼠檢查。
+- **圖示的範圍與開關**：只有在選取的文字上按右鍵才出現圖示，其他位置開啟頁面選單。偏好 `selectionBar`（「進階 → 閱讀與歷史」，預設開啟）只控制是否自動出現，分割的右側經由 `showsIcons()` 讀取主視窗的設定。
 
 ## v1.1.8 朗讀
 

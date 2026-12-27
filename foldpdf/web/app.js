@@ -135,6 +135,7 @@
     lowMemoryPreview: false,
     disableThumbnails: false,
     readerTextLayer: true,
+    selectionBar: true,
     historyLimit: 40,
     recovery: true,
     motion: false,
@@ -147,6 +148,7 @@
       lowMemoryPreview: Boolean(prefs.lowMemoryPreview),
       disableThumbnails: Boolean(prefs.disableThumbnails),
       readerTextLayer: prefs.readerTextLayer !== false,
+      selectionBar: prefs.selectionBar !== false,
       historyLimit: [1, 10, 40].includes(prefs.historyLimit) ? prefs.historyLimit : 40,
       recovery: prefs.recovery !== false,
       motion: typeof prefs.motion === "boolean" ? prefs.motion : Boolean(Anim?.isReducedMotion?.()),
@@ -3970,6 +3972,7 @@
     $("adv-low-mem").checked = Boolean(values.lowMemoryPreview);
     $("adv-disable-thumbs").checked = Boolean(values.disableThumbnails);
     $("adv-reader-text").checked = values.readerTextLayer !== false;
+    $("adv-selection-bar").checked = values.selectionBar !== false;
     $("adv-history-limit").value = String([1, 10, 40].includes(Number(values.historyLimit)) ? values.historyLimit : 40);
     $("adv-recovery").checked = values.recovery !== false;
     $("adv-reduced-motion").checked = Boolean(values.motion);
@@ -3983,6 +3986,7 @@
       lowMemoryPreview: $("adv-low-mem").checked,
       disableThumbnails: $("adv-disable-thumbs").checked,
       readerTextLayer: $("adv-reader-text").checked,
+      selectionBar: $("adv-selection-bar").checked,
       historyLimit: [1, 10, 40].includes(limit) ? limit : 40,
       recovery: $("adv-recovery").checked,
       motion: $("adv-reduced-motion").checked,
@@ -5403,6 +5407,7 @@
       scanChoices,
       scanStart,
       toolsAreMoving: () => movingTools,
+      showsIcons: () => state.advanced.selectionBar !== false,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
@@ -5870,6 +5875,7 @@
   }
 
   function closePageContextMenu() {
+    clearTimeout(submenuTimer);
     for (const id of ["pdf-context-menu", "pdf-context-submenu"]) $(id)?.classList.add("hidden");
   }
 
@@ -6075,7 +6081,20 @@
   }
 
   // Entries with `items` open them in a second menu beside the first.
-  let submenuTimer = 0;
+  let submenuTimer = 0, menuTrail = [];
+  // On the way to an open submenu the pointer crosses other entries. They wait until it stops or turns away.
+  function headingForSubmenu() {
+    const submenu = $("pdf-context-submenu"), now = performance.now();
+    menuTrail = menuTrail.filter((p) => now - p.time < 200);
+    if (submenu.classList.contains("hidden") || menuTrail.length < 2) return false;
+    const a = menuTrail[0], b = menuTrail[menuTrail.length - 1], box = submenu.getBoundingClientRect();
+    const toRight = box.left >= $("pdf-context-menu").getBoundingClientRect().left + 20, near = toRight ? box.left : box.right;
+    const gone = (b.x - a.x) * (toRight ? 1 : -1), left = (near - b.x) * (toRight ? 1 : -1);
+    if (gone < 1) return false;
+    const reach = b.y + (b.y - a.y) / gone * Math.max(left, 0);  // Where it will arrive
+    return reach > box.top - 30 && reach < box.bottom + 30;
+  }
+
   function fillContextMenu(menu, entries) {
     const submenu = $("pdf-context-submenu"), first = menu !== submenu;
     const fold = () => {
@@ -6115,7 +6134,13 @@
       if (entry.items) btn.setAttribute("aria-haspopup", "menu");
       if (first) btn.addEventListener("pointerenter", (ev) => {
         clearTimeout(submenuTimer);
-        if (ev.pointerType !== "touch") submenuTimer = setTimeout(entry.items && !btn.disabled ? unfold : fold, 130);
+        if (ev.pointerType === "touch") return;
+        const choose = () => {
+          if (headingForSubmenu()) submenuTimer = setTimeout(choose, 100);
+          else if (entry.items && !btn.disabled) unfold();
+          else fold();
+        };
+        submenuTimer = setTimeout(choose, 130);
       });
       btn.addEventListener("click", (clickEv) => {
         clickEv.stopPropagation();
@@ -6126,7 +6151,8 @@
       });
       menu.appendChild(btn);
     }
-    if (!first) menu.onpointerenter = () => clearTimeout(submenuTimer);
+    if (first) menu.onpointermove = (ev) => menuTrail.push({ x: ev.clientX, y: ev.clientY, time: performance.now() });
+    else menu.onpointerenter = () => clearTimeout(submenuTimer);
   }
 
   function showContextMenu(ev, label, entries, detail = "") {
@@ -8458,7 +8484,9 @@
   };
   const speech = window.createSpeech({ state, BOOT, Editor, apiPost, toast, setCenterView, setActivePageIndicator, quietOthers,
     savePrefs: (change) => workspace.savePrefs(change), pageText: reader.pageText, parsePages: (...args) => files.parsePages(...args) });
-  const selectionBar = window.createSelectionBar({ Editor, speech, copy: copyTextToClipboard, closeMenu: closePageContextMenu });
+  const showsIcons = () => state.advanced.selectionBar !== false;
+  const selectionBar = window.createSelectionBar({ Editor, speech, copy: copyTextToClipboard, closeMenu: closePageContextMenu,
+    shownByItself: () => (IS_SPLIT_PANE && window.parent.__foldpdfSplitHost?.showsIcons || showsIcons)() });
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
       applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,

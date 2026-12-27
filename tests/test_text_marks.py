@@ -237,3 +237,85 @@ def test_the_menu_of_a_page_is_short(tmp_path):
         thumbs.nth(1).click(button="right")
         expect(menu.locator(".ctx-menu-head")).to_contain_text("已選取 2 頁")
         assert "第 2 頁前面插入空白頁" in names(menu) and "刪除這些頁面" in names(menu)
+
+
+@browser_test
+def test_moving_slantwise_into_a_submenu(tmp_path):
+    """The other entries that are crossed on the way must not take its place."""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, make(tmp_path / "a.pdf", LINES)) as app:
+        page = app.page
+        menu, submenu = page.locator("#pdf-context-menu"), page.locator("#pdf-context-submenu")
+        expect(page.locator(".reader-text span").first).to_be_visible()
+        middle = lambda box: (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        for name in ("旋轉", "插入", "擷取"):
+            page.mouse.click(700, 500, button="right")
+            start = middle(menu.locator(".ctx-item", has_text=name).bounding_box())
+            page.mouse.move(*start, steps=5)
+            expect(submenu).to_be_visible()
+            end = middle(submenu.locator(".ctx-item").last.bounding_box())
+            for i in range(1, 31):
+                page.mouse.move(*(a + (b - a) * i / 30 for a, b in zip(start, end)))
+                page.wait_for_timeout(12)
+            page.wait_for_timeout(300)
+            expect(submenu).to_have_attribute("aria-label", name)
+            expect(submenu).to_be_visible()
+            # Going down to another entry still changes it.
+            page.mouse.move(*start, steps=5)
+            page.mouse.move(*middle(menu.locator(".ctx-item", has_text="刪除").bounding_box()), steps=8)
+            expect(submenu).to_be_hidden()
+            page.keyboard.press("Escape")
+
+
+@browser_test
+def test_the_icons_only_on_the_words_and_when_wanted(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, make(tmp_path / "a.pdf", LINES)) as app:
+        page, bar, menu = app.page, app.page.locator("#selection-bar"), app.page.locator("#pdf-context-menu")
+        expect(page.locator(".reader-text span").first).to_be_visible()
+        # With everything selected the rest of the page still has its menu.
+        page.keyboard.press("Control+a")
+        page.wait_for_timeout(200)
+        page.mouse.click(700, 600, button="right")
+        expect(menu).to_be_visible()
+        expect(bar).to_be_hidden()
+        page.keyboard.press("Escape")
+        words = spot(page, "第1頁的第2個", 0.5)
+        page.mouse.click(*words, button="right")
+        expect(bar).to_be_visible()
+        expect(menu).to_be_hidden()
+        page.keyboard.press("Escape")
+
+        def choose(on):
+            page.click("#file-button")
+            page.click("#file-advanced")
+            box = page.locator("#adv-selection-bar")
+            expect(box).to_be_checked(checked=not on)
+            box.set_checked(on)
+            page.click("#adv-save")
+            expect(page.locator("#advanced-dialog")).to_be_hidden()
+
+        def pick():
+            drag(page, spot(page, "第1頁的第3個", 0.05), spot(page, "第1頁的第3個", 0.95))
+            page.wait_for_timeout(250)
+
+        choose(False)
+        assert app.server.app_state.workspace.prefs["selectionBar"] is False
+        pick()
+        assert page.evaluate("getSelection().toString().length") > 5
+        expect(bar).to_be_hidden()
+        # Asked for with the right button, they still come.
+        page.mouse.click(*spot(page, "第1頁的第3個", 0.5), button="right")
+        expect(bar).to_be_visible()
+        page.keyboard.press("Escape")
+        page.reload()
+        expect(page.locator("#splash-overlay")).to_be_hidden()
+        expect(page.locator(".reader-text span").first).to_be_visible()
+        pick()
+        expect(bar).to_be_hidden()
+        page.evaluate("getSelection().removeAllRanges()")
+        choose(True)
+        pick()
+        expect(bar).to_be_visible()

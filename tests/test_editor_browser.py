@@ -2284,7 +2284,7 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
                 sel.removeAllRanges();
                 sel.addRange(range);
             }""")
-            loc(".preview-canvas-wrap").first.click(button="right", position={"x": 100, "y": 100})
+            loc(".reader-text span").first.click(button="right")
             expect(menu).to_be_hidden()
             loc("#selection-bar [data-do=copy]").click()
             expect(loc("#selection-bar")).to_be_hidden()
