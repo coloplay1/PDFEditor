@@ -55,6 +55,7 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
       }
       const w = parseFloat(wrap.style.width), h = parseFloat(wrap.style.height);
       const rotate = data.rotation;
+      layer.source = data;
       const width = rotate % 180 ? h : w, height = rotate % 180 ? w : h;
       Object.assign(layer.style, {
         width: width + "px", height: height + "px", right: "auto", bottom: "auto",
@@ -475,5 +476,12 @@ window.createReaderTools = function ({ state, Editor, apiGet, apiPost, toast, se
     if (input.value.trim()) timer = setTimeout(() => find(), 300);
   };
   const pageText = async (uid) => scans.get(uid) || apiGet("/api/doc/page/" + encodeURIComponent(uid) + "/reader_text");
-  return { pageText, sync, load, unload, paint, handleKey, setTextLayerEnabled };
+  // Whether the page shows a picture there. Yes when that is not known.
+  function pictureAt(wrap, nx, ny) {
+    const source = wrap.querySelector(".reader-text")?.source;
+    if (!source?.pictures) return true;
+    for (let turn = source.rotation; turn > 0; turn -= 90) [nx, ny] = [ny, 1 - nx];
+    return source.pictures.some(([x0, y0, x1, y1]) => nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1);
+  }
+  return { pageText, pictureAt, sync, load, unload, paint, handleKey, setTextLayerEnabled };
 };
