@@ -7015,7 +7015,7 @@ def test_several_splits_stay_side_by_side_in_the_tab_bar(tmp_path):
             # Closing and undoing one split leaves the other alone.
             loc(".doc-tab-split-group:not(.active) .is-placeholder .tab-close").click()
             assert groups() == [["b.pdf", "d.pdf"]]
-            menu("a", "用這份文件開新的分割")
+            menu("a", "開新的分割")
             loc("#split-right-tabs button", has_text="e.pdf").click()
             shows("2", "6", "a.pdf", "e.pdf")
             menu("d", "解除分割")
