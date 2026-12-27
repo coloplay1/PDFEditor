@@ -1909,14 +1909,15 @@ html, body {
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md);
 }
 #selection-bar.hidden { display: none; }
-#selection-bar button {
+.selection-icons { display: flex; align-items: center; gap: 2px; padding: 2px 4px; }
+:is(#selection-bar, .selection-icons) button {
   display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0;
   border-radius: var(--radius-sm); background: transparent; color: var(--text); cursor: pointer;
 }
-#selection-bar button:hover, #selection-bar button:focus-visible { background: var(--accent-soft); color: var(--accent-text); }
-#selection-bar i { width: 1px; height: 18px; margin: 0 3px; background: var(--border); }
-#selection-bar .ink { stroke: #E11D48; stroke-width: 2.4; }
-#selection-bar [data-mark="highlight"] .ink { stroke: #FACC15; stroke-width: 3.4; }
+:is(#selection-bar, .selection-icons) button:hover, :is(#selection-bar, .selection-icons) button:focus-visible { background: var(--accent-soft); color: var(--accent-text); }
+:is(#selection-bar, .selection-icons) i { width: 1px; height: 18px; margin: 0 3px; background: var(--border); }
+:is(#selection-bar, .selection-icons) .ink { stroke: #E11D48; stroke-width: 2.4; }
+:is(#selection-bar, .selection-icons) [data-mark="highlight"] .ink { stroke: #FACC15; stroke-width: 3.4; }
 
 .ctx-ico {
   width: 15px;

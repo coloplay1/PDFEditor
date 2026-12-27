@@ -1,4 +1,4 @@
-/* The icons beside selected words: copy, mark and read aloud. A right click on the selection brings them to the pointer. */
+/* The icons beside selected words: copy, mark and read aloud. The menu of the page has them too when it is opened on the selection. */
 window.createSelectionBar = function ({ Editor, speech, copy, closeMenu, shownByItself }) {
   const bar = document.getElementById("selection-bar"), view = document.getElementById("reader-scroll");
   const hide = () => bar.classList.add("hidden");
@@ -48,31 +48,43 @@ window.createSelectionBar = function ({ Editor, speech, copy, closeMenu, shownBy
     });
   }, true);
 
-  // On selected words. False elsewhere, where the menu of the page should open.
-  function openAt(ev, uid) {
+  function onSelection(ev, uid) {
     if (Editor.getMode() || !speech.selection()?.some((part) => part.uid === uid)) return false;
     const range = window.getSelection().getRangeAt(0), room = 4;
-    const inside = [...ev.target.closest(".preview-canvas-wrap").querySelectorAll(".reader-text span")].some((span) => {
+    return [...ev.target.closest(".preview-canvas-wrap").querySelectorAll(".reader-text span")].some((span) => {
       const box = range.intersectsNode(span) && span.getBoundingClientRect();
       return box && ev.clientX >= box.left - room && ev.clientX <= box.right + room &&
         ev.clientY >= box.top - room && ev.clientY <= box.bottom + room;
     });
-    if (!inside) return false;
-    closeMenu();
-    show(ev.clientX, ev.clientY, false);
-    return true;
   }
 
-  // The selection stays while a button is pressed.
-  bar.addEventListener("mousedown", (ev) => ev.preventDefault());
-  bar.addEventListener("click", (ev) => {
-    const button = ev.target.closest("button");
-    if (!button) return;
-    ev.stopPropagation();
-    hide();
-    if (button.dataset.mark) markSelection(button.dataset.mark);
-    else actions[button.dataset.do]();
-  });
+  function bind(row) {
+    // The selection stays while a button is pressed.
+    row.addEventListener("mousedown", (ev) => ev.preventDefault());
+    row.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const button = ev.target.closest("button");
+      if (!button) return;
+      hide();
+      closeMenu();
+      if (button.dataset.mark) markSelection(button.dataset.mark);
+      else actions[button.dataset.do]();
+    });
+    return row;
+  }
+  bind(bar);
+
+  // The same icons for the top of the menu, or null when it was not opened on selected words
+  function iconsFor(ev, uid) {
+    if (!onSelection(ev, uid)) return null;
+    const row = document.createElement("div");
+    row.className = "selection-icons";
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", bar.getAttribute("aria-label"));
+    row.append(...[...bar.children].map((el) => el.cloneNode(true)));
+    return bind(row);
+  }
+
   document.addEventListener("selectionchange", () => { if (window.getSelection()?.isCollapsed ?? true) hide(); });
   // The last bit of scrolling while selecting may come after the pointer was let go.
   view.addEventListener("scroll", () => {
@@ -86,5 +98,5 @@ window.createSelectionBar = function ({ Editor, speech, copy, closeMenu, shownBy
     hide();
     window.getSelection()?.removeAllRanges();
   }, true);
-  return { openAt, markSelection, hide };
+  return { iconsFor, markSelection, hide };
 };

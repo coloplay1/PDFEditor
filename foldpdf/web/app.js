@@ -5954,7 +5954,7 @@
     const pageIdx = state.doc.pages.findIndex((p) => p.uid === pageUid);
     if (pageIdx < 0) return;
     const page = state.doc.pages[pageIdx];
-    if (state.centerView === "reader" && ev.target.closest(".preview-canvas-wrap") && selectionBar.openAt(ev, pageUid)) return;
+    const icons = state.centerView === "reader" && ev.target.closest(".preview-canvas-wrap") ? selectionBar.iconsFor(ev, pageUid) : null;
     selectionBar.hide();
 
     if (state.centerView === "organize" && !state.selectedUids.has(pageUid)) {
@@ -6000,6 +6000,7 @@
     const unmark = mark ? [{ ico: "✕", label: "移除" + mark.summaryLabel, action: () => Editor.removeObject(mark.id) }] : [];
     const point = { uid: pageUid, expected_tab_id: state.activeTabId, revision: state.doc.revision, nx, ny };
     showContextMenu(ev, targetLabel, [
+      ...(icons ? [{ node: icons }, { sep: true }] : []),
       ...unmark,
       { ico: "▣", label: "貼上", key: "Ctrl+V", action: () => pasteFromMenu({ uid: pageUid, nx, ny }) },
       { ico: "⎘", label: "複製整頁文字", disabled: Boolean(page.is_blank), action: () => copyPageAllText(pageUid, page.page_number) },
@@ -6103,6 +6104,10 @@
       menu.querySelector("[aria-expanded=true]")?.setAttribute("aria-expanded", "false");
     };
     for (const entry of entries) {
+      if (entry.node) {
+        menu.appendChild(entry.node);
+        continue;
+      }
       if (entry.sep) {
         const hr = document.createElement("div");
         hr.className = "ctx-sep";

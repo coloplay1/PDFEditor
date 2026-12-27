@@ -278,14 +278,22 @@ def test_the_icons_only_on_the_words_and_when_wanted(tmp_path):
         # With everything selected the rest of the page still has its menu.
         page.keyboard.press("Control+a")
         page.wait_for_timeout(200)
+        icons = menu.locator(".selection-icons")
         page.mouse.click(700, 600, button="right")
         expect(menu).to_be_visible()
-        expect(bar).to_be_hidden()
+        expect(icons).to_have_count(0)
         page.keyboard.press("Escape")
+        # A right click always opens the menu. On the selected words it has the icons too.
         words = spot(page, "第1頁的第2個", 0.5)
         page.mouse.click(*words, button="right")
-        expect(bar).to_be_visible()
-        expect(menu).to_be_hidden()
+        expect(menu.locator(".ctx-item")).to_have_count(8)
+        expect(icons.locator("button")).to_have_count(5)
+        expect(bar).to_be_hidden()
+        page.keyboard.press("Escape")
+        page.evaluate("getSelection().removeAllRanges()")
+        page.mouse.click(*words, button="right")
+        expect(menu).to_be_visible()
+        expect(icons).to_have_count(0)
         page.keyboard.press("Escape")
 
         def choose(on):
@@ -306,10 +314,13 @@ def test_the_icons_only_on_the_words_and_when_wanted(tmp_path):
         pick()
         assert page.evaluate("getSelection().toString().length") > 5
         expect(bar).to_be_hidden()
-        # Asked for with the right button, they still come.
+        # They are still in the menu.
         page.mouse.click(*spot(page, "第1頁的第3個", 0.5), button="right")
-        expect(bar).to_be_visible()
-        page.keyboard.press("Escape")
+        icons.locator("[data-mark=underline]").click()
+        expect(menu).to_be_hidden()
+        assert [m["style"] for m in drafts(page)] == ["underline"]
+        page.keyboard.press("Control+z")
+        assert drafts(page) == []
         page.reload()
         expect(page.locator("#splash-overlay")).to_be_hidden()
         expect(page.locator(".reader-text span").first).to_be_visible()

@@ -227,7 +227,7 @@ def test_reading_a_selection_or_from_a_place(tmp_path):
         box = line.bounding_box()
         line.evaluate("e => getSelection().selectAllChildren(e)")
         page.mouse.click(box["x"] + 40, box["y"] + 6, button="right")
-        page.click("#selection-bar [data-do=speak]")
+        page.click("#pdf-context-menu [data-do=speak]")
         page.wait_for_function("said.length > 0")
         expect(page.locator("#speech-stop")).to_be_disabled()
         assert app.said() == ["第1頁的第3個句子。"]

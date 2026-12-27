@@ -2274,7 +2274,7 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
             page.keyboard.press("Escape")
             expect(menu).to_be_hidden()
 
-            # Selected text brings a row of icons instead, and is copied cleanly.
+            # On selected text the menu starts with a row of icons. It is copied cleanly.
             expect(loc(".reader-text span").first).to_have_text("Page One")
             page.evaluate("""() => {
                 const span = document.querySelector('.reader-text span');
@@ -2285,9 +2285,9 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
                 sel.addRange(range);
             }""")
             loc(".reader-text span").first.click(button="right")
+            assert menu.locator(".ctx-item").count() == 8
+            menu.locator("[data-do=copy]").click()
             expect(menu).to_be_hidden()
-            loc("#selection-bar [data-do=copy]").click()
-            expect(loc("#selection-bar")).to_be_hidden()
             expect(loc(".toast").filter(has_text="已複製選取文字")).to_be_visible()
             assert page.evaluate("() => navigator.clipboard.readText()") == "Page One"
 

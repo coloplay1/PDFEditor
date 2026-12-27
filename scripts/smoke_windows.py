@@ -142,12 +142,25 @@ def right_click(win):
         wait("the menu closed", lambda: not shown("pdf-context-menu"), 5)
     print("right click ok", flush=True)
 
-    # Words selected with a double click bring the icons.
-    glide(target, [point_on(win, "document.querySelector('.reader-text span')")])
+    # On a word, first without and then with a selection. A double click selects it and brings the icons.
+    word = point_on(win, "document.querySelector('.reader-text span')")
+    glide(target, [word])
+
+    def menu_on_word(buttons):
+        user32.mouse_event(0x0008, 0, 0, 0, 0)
+        user32.mouse_event(0x0010, 0, 0, 0, 0)
+        wait("the menu on a word", lambda: shown("pdf-context-menu"), 5)
+        assert win.evaluate_js("document.querySelectorAll('#pdf-context-menu .selection-icons button').length") == buttons
+        win.evaluate_js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); 0")
+        wait("the menu closed", lambda: not shown("pdf-context-menu"), 5)
+
+    menu_on_word(0)
+    time.sleep(1)
     for _ in range(2):
         user32.mouse_event(0x0002, 0, 0, 0, 0)
         user32.mouse_event(0x0004, 0, 0, 0, 0)
     wait("the icons beside selected words", lambda: shown("selection-bar"), 5)
+    menu_on_word(5)
     win.evaluate_js("getSelection().removeAllRanges(); 0")
     print("icons ok", flush=True)
 
