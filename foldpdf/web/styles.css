@@ -3303,7 +3303,8 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 #replace-preview strong { color: var(--text); background: var(--accent-soft); padding: 0 2px; }
 
 .painting-format .overlay-text-block { cursor: crosshair; }
-.context-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
+/* With reduced motion every change is a very short transition, and the place of a menu would be read one frame too late. */
+.context-menu { max-height: calc(100vh - 16px); overflow-y: auto; transition: none; }
 .context-menu > * { flex-shrink: 0; }
 
 /* Office-style File -> Advanced options dialog */

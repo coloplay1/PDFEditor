@@ -100,6 +100,7 @@ def situation(webview, group):
         user32.GetClassNameW(handle, kind, 200)
         return handle, text.value, kind.value
 
+    print("LOG", "\n".join(json.loads(webview.windows[0].evaluate_js("JSON.stringify(__log)"))), flush=True)
     user32.WindowFromPoint.argtypes = [ctypes.wintypes.POINT]
     print("mouse", (point.x, point.y), "button down", bool(user32.GetAsyncKeyState(1) & 0x8000), flush=True)
     print("over", title(user32.WindowFromPoint(point)), "in front", title(user32.GetForegroundWindow()), flush=True)
@@ -120,15 +121,6 @@ def right_click(win):
     user32 = ctypes.windll.user32
     shown = lambda name: win.evaluate_js(f"!document.getElementById('{name}').classList.contains('hidden')")
     spot = point_on(win, "document.querySelector('.preview-canvas-wrap')", "r.left + r.width / 2, Math.max(r.top, 0) + 260")
-    win.evaluate_js("""window.__log = [];
-      const t0 = performance.now(), note = (...x) => __log.push(Math.round(performance.now() - t0) + ' ' + x.join(' '));
-      for (const type of ['pointerdown','pointerup','contextmenu','click','scroll','resize','blur','pointerover','pointercancel'])
-        window.addEventListener(type, e => note(type, e.pointerType || '', e.button ?? '', Math.round(e.clientX) + ',' + Math.round(e.clientY),
-          (e.target?.id || '') + '.' + (e.target?.className?.baseVal ?? e.target?.className ?? ''), (e.target?.textContent || '').slice(0, 8)), true);
-      window.addEventListener('error', e => note('ERROR', e.message));
-      for (const id of ['pdf-context-menu','pdf-context-submenu']) new MutationObserver(() => note(id, document.getElementById(id).className, 'STYLE ' + document.getElementById(id).getAttribute('style'), innerWidth + 'x' + innerHeight, 'reduced ' + matchMedia('(prefers-reduced-motion: reduce)').matches, 'ANIM ' + document.getElementById(id).getAnimations().map(a => (a.animationName || a.transitionProperty) + a.playState).join(),
-        JSON.stringify(document.getElementById(id).getBoundingClientRect()))).observe(document.getElementById(id), { attributes: true, attributeFilter: ['class', 'style'] });
-      0""")
     for name, last in (("旋轉", "向左旋轉"), ("擷取", "另存成 PNG…")):
         glide((spot[0] - 60, spot[1] - 40), [spot])
         user32.mouse_event(0x0008, 0, 0, 0, 0)
@@ -137,10 +129,6 @@ def right_click(win):
         wait("the menu of the page", lambda: shown("pdf-context-menu"), 5)
         entry = point_on(win, f"[...document.querySelectorAll('#pdf-context-menu .ctx-item')].find(e => e.textContent.includes('{name}'))")
         glide(spot, [entry])
-        time.sleep(1)
-        print("later", win.evaluate_js("(m => m.getAttribute('style') + ' ' + JSON.stringify(m.getBoundingClientRect()) + ' ' + m.className + ' hover ' + (document.querySelector('#pdf-context-menu .ctx-item:hover')?.textContent))(document.getElementById('pdf-context-menu'))"), flush=True)
-        print("spot", spot, "entry", entry, flush=True)
-        print("\n".join(json.loads(win.evaluate_js("JSON.stringify(__log.splice(0))"))), flush=True)
         wait("the entries at its side", lambda: shown("pdf-context-submenu"), 5)
         win.evaluate_js(  # Only noted, not done
             "window.pickedEntry = ''; document.getElementById('pdf-context-submenu').addEventListener('click', "
@@ -153,6 +141,7 @@ def right_click(win):
         assert last in (win.evaluate_js("window.pickedEntry") or ""), ("not the entry", name, win.evaluate_js("window.pickedEntry"))
         win.evaluate_js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); 0")
         wait("the menu closed", lambda: not shown("pdf-context-menu"), 5)
+    print("LOG", "\n".join(json.loads(win.evaluate_js("JSON.stringify(__log)"))[:14]), flush=True)
     print("right click ok", flush=True)
 
     # On a word, first without and then with a selection. A double click selects it and brings the icons.
@@ -185,6 +174,19 @@ def drive(server, webview):
         wait("first page", lambda: first.last_heartbeat)
         time.sleep(2)
         win = webview.windows[0]
+        win.evaluate_js("""window.__log = [];
+      const note = (...x) => __log.push(Math.round(performance.now()) + ' ' + x.join(' '));
+      const more = () => 'splash ' + (e => e ? getComputedStyle(e).display + getComputedStyle(e).opacity + getComputedStyle(e).pointerEvents : 'none')(document.getElementById('splash-overlay'));
+      note('start', more());
+      for (const type of ['pointerdown','pointerup','contextmenu','scroll','resize','blur','focus','pointercancel'])
+        window.addEventListener(type, e => note(type, e.pointerType || '', e.button ?? '', Math.round(e.clientX) + ',' + Math.round(e.clientY),
+          (e.target?.id || '') + '.' + (e.target?.className?.baseVal ?? e.target?.className ?? ''), more()), true);
+      window.addEventListener('error', e => note('ERROR', e.message));
+      window.addEventListener('contextmenu', e => note('prevented', e.defaultPrevented));
+      const m = document.getElementById('pdf-context-menu');
+      const add = m.classList.add.bind(m.classList); m.classList.add = (...x) => { note('hide', new Error().stack.split('\\n').slice(2, 5).join(' | ')); add(...x); };
+      new MutationObserver(() => note('menu', m.className)).observe(m, { attributes: true, attributeFilter: ['class'] });
+      0""")
         voices = win.evaluate_js("speechSynthesis.getVoices().filter(v => v.localService).map(v => v.name).join(', ')")
         print("voices", voices, flush=True)
         assert voices, "Windows has voices, but the page does not see them"
