@@ -126,7 +126,7 @@ def right_click(win):
         window.addEventListener(type, e => note(type, e.pointerType || '', e.button ?? '', Math.round(e.clientX) + ',' + Math.round(e.clientY),
           (e.target?.id || '') + '.' + (e.target?.className?.baseVal ?? e.target?.className ?? ''), (e.target?.textContent || '').slice(0, 8)), true);
       window.addEventListener('error', e => note('ERROR', e.message));
-      for (const id of ['pdf-context-menu','pdf-context-submenu']) new MutationObserver(() => note(id, document.getElementById(id).className,
+      for (const id of ['pdf-context-menu','pdf-context-submenu']) new MutationObserver(() => note(id, document.getElementById(id).className, 'STYLE ' + document.getElementById(id).getAttribute('style'), innerWidth + 'x' + innerHeight, 'reduced ' + matchMedia('(prefers-reduced-motion: reduce)').matches, 'ANIM ' + document.getElementById(id).getAnimations().map(a => (a.animationName || a.transitionProperty) + a.playState).join(),
         JSON.stringify(document.getElementById(id).getBoundingClientRect()))).observe(document.getElementById(id), { attributes: true, attributeFilter: ['class', 'style'] });
       0""")
     for name, last in (("旋轉", "向左旋轉"), ("擷取", "另存成 PNG…")):
@@ -138,6 +138,7 @@ def right_click(win):
         entry = point_on(win, f"[...document.querySelectorAll('#pdf-context-menu .ctx-item')].find(e => e.textContent.includes('{name}'))")
         glide(spot, [entry])
         time.sleep(1)
+        print("later", win.evaluate_js("(m => m.getAttribute('style') + ' ' + JSON.stringify(m.getBoundingClientRect()) + ' ' + m.className + ' hover ' + (document.querySelector('#pdf-context-menu .ctx-item:hover')?.textContent))(document.getElementById('pdf-context-menu'))"), flush=True)
         print("spot", spot, "entry", entry, flush=True)
         print("\n".join(json.loads(win.evaluate_js("JSON.stringify(__log.splice(0))"))), flush=True)
         wait("the entries at its side", lambda: shown("pdf-context-submenu"), 5)
