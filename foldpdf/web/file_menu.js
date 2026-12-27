@@ -1,5 +1,5 @@
 /* Desktop File menu and snapshot-based print preview. */
-window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, workspace, applyDocState,
+window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState,
   openNativeOrBrowserFile, openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab,
   reopenTab, canReopen, rightPaneCommands, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan = async () => true }) {
   const $ = id => document.getElementById(id);
@@ -435,6 +435,8 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       wordCancel.textContent = "完成";
       wordStatus.textContent = details.join(" · ") + "\n" +
         (res.saved_path ? "已儲存至 " + res.saved_path : "已送出下載請求 · " + res.filename);
+      // The dialog covers the window until it is closed.
+      if (res.saved_path) word.addEventListener("close", () => showSaved(res.saved_path, "已儲存 Word 檔"), { once: true });
     } catch (err) {
       wordStatus.textContent = err.message;
     } finally {

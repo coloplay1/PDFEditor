@@ -23,6 +23,7 @@ from reportlab.pdfgen.canvas import Canvas  # noqa: E402
 
 from foldpdf import main as desktop  # noqa: E402
 from foldpdf.server import FoldPDFServer  # noqa: E402
+from foldpdf.shell_integration import show_in_folder  # noqa: E402
 
 failures: list[str] = []
 
@@ -160,6 +161,16 @@ def right_click(win):
         user32.mouse_event(0x0002, 0, 0, 0, 0)
         user32.mouse_event(0x0004, 0, 0, 0, 0)
     wait("the icons beside selected words", lambda: shown("selection-bar"), 5)
+    grip = "document.querySelector('#selection-bar .grip')"
+    here = point_on(win, grip)
+    there = here[0] + 90, here[1] + 120
+    glide(word, [here])
+    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    glide(here, [there])
+    release()
+    now = point_on(win, grip)
+    assert abs(now[0] - there[0]) < 4 and abs(now[1] - there[1]) < 4, ("the icons did not follow", here, there, now)
+    glide(there, [word])
     menu_on_word(5)
     win.evaluate_js("getSelection().removeAllRanges(); 0")
     print("icons ok", flush=True)
@@ -281,6 +292,31 @@ def drive(server, webview):
         empty = next(w for w in group.windows if w not in (first, second))
         wait("page of the empty window", lambda: empty.last_heartbeat)
         assert names(empty) == [] and len(names(first)) == 2
+
+        # The way to a saved file: Explorer at its folder
+        folder = Path(tempfile.mkdtemp()) / "儲存, 測試 1"
+        folder.mkdir()
+        (folder / "範例 (1).pdf").write_bytes(b"x")
+        show_in_folder(str(folder / "範例 (1).pdf"))
+
+        def explorer():
+            found = []
+
+            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+            def look(handle, _):
+                text = ctypes.create_unicode_buffer(200)
+                user32.GetWindowTextW(handle, text, 200)
+                if text.value.startswith(folder.name):
+                    found.append(handle)
+                return True
+
+            user32.EnumWindows(look, 0)
+            return found
+
+        wait("Explorer at the folder", explorer, 30)
+        for handle in explorer():
+            user32.PostMessageW(handle, 0x0010, 0, 0)
+        print("folder ok", flush=True)
         time.sleep(1)
         post(group.servers[id(empty)], "workspace/exit", {"tabs": []})
         wait("the empty window closed", lambda: len(webview.windows) == 2 and empty not in group.windows)

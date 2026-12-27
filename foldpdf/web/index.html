@@ -342,6 +342,10 @@
                   <div class="btn-row" style="justify-content:center;">
                     <button type="button" class="btn btn-primary" id="btn-home-empty-open">開啟 PDF 或文件</button>
                   </div>
+                  <div class="home-common hidden" id="home-common">
+                    <div class="home-common-head"><strong>常用功能</strong><button type="button" class="btn btn-ghost btn-xs" id="btn-home-all-tools">看所有工具</button></div>
+                    <div class="quick-grid" id="home-common-grid"></div>
+                  </div>
                 </div>
               </section>
             </div>
@@ -2301,7 +2305,7 @@
             <input type="checkbox" id="adv-selection-bar" checked />
             <span>
               <strong>選取文字後顯示圖示</strong>
-              <small>放開滑鼠後，在旁邊顯示複製、畫重點與朗讀。關閉後不會自動出現，改從右鍵選單最上方使用。</small>
+              <small>放開滑鼠後，在旁邊顯示複製、畫重點與朗讀，拖曳左側的點可以移動位置。關閉後不會自動出現，改從右鍵選單最上方使用。</small>
             </span>
           </label>
           <div class="adv-select-row">
@@ -2472,14 +2476,13 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.9">
-        <strong>本次更新項目 <span class="muted">v1.1.9</span></strong>
+      <div id="whats-new" data-version="1.1.10">
+        <strong>本次更新項目 <span class="muted">v1.1.10</span></strong>
         <ul>
-          <li>選取文字後，旁邊會出現一排圖示，可以直接複製、畫螢光筆、底線、刪除線或朗讀。</li>
-          <li>選取文字後按左側的「螢光筆」或「底線」，也會直接畫在選取的文字上。</li>
-          <li>點一下標示可以更改顏色，按 Delete 刪除。</li>
-          <li>不需要自動出現圖示時，可在「檔案 → 進階」關閉。</li>
-          <li>頁面與分頁的右鍵選單縮短，同類的功能收在一起。</li>
+          <li>選取文字後出現的圖示可以移動，拖曳左側的點就能放到喜歡的位置，下次也會記得。</li>
+          <li>在左側的點按兩下，圖示會回到文字旁邊。</li>
+          <li>存檔後，畫面下方會顯示檔名，並可直接開啟所在資料夾。</li>
+          <li>還沒有最近開啟的檔案時，首頁會列出常用功能。</li>
         </ul>
       </div>
     </section>
@@ -2925,6 +2928,7 @@
   <div class="context-menu hidden" id="pdf-context-menu" role="menu" aria-label="PDF 頁面快捷選單"></div>
   <div class="context-menu hidden" id="pdf-context-submenu" role="menu"></div>
   <div class="hidden" id="selection-bar" role="toolbar" aria-label="選取的文字">
+    <span class="grip" title="拖曳可移動，按兩下回到文字旁邊"><svg viewBox="0 0 8 16" width="8" height="16" aria-hidden="true"><path d="M2 3h.01M6 3h.01M2 8h.01M6 8h.01M2 13h.01M6 13h.01"/></svg></span>
     <button type="button" data-do="copy" title="複製 (Ctrl+C)" aria-label="複製"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V4h11v1"/></svg></button>
     <i></i>
     <button type="button" data-mark="highlight" title="螢光筆" aria-label="螢光筆"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l3-3 4 4-3 3H4zM7 13l9-10 5 5-10 9"/><path class="ink" d="M3 21.5h18"/></svg></button>
@@ -2932,6 +2936,13 @@
     <button type="button" data-mark="strike" title="刪除線" aria-label="刪除線"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7a5 3.6 0 0 0-5-3c-3 0-5 1.500-5 3.800 0 1.700 1 2.700 2.500 3.400M7 17a5 3.600 0 0 0 5 3c3 0 5-1.500 5-3.800 0-.800-.200-1.400-.500-2"/><path class="ink" d="M3 12.500h18"/></svg></button>
     <i></i>
     <button type="button" data-do="speak" title="朗讀" aria-label="朗讀"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+  </div>
+
+  <div class="saved-notice hidden" id="saved-notice" role="status" aria-live="polite">
+    <span class="saved-notice-ico"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+    <span class="saved-notice-text"><small id="saved-notice-title">已儲存</small><strong id="saved-notice-name"></strong><span id="saved-notice-folder"></span></span>
+    <button type="button" class="btn btn-secondary btn-xs" id="saved-notice-open">開啟所在資料夾</button>
+    <button type="button" class="btn btn-ghost btn-icon btn-xs" id="saved-notice-close" title="關閉提示" aria-label="關閉提示"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </div>
 
   <!-- Toast Stack -->

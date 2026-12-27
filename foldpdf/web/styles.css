@@ -1828,6 +1828,21 @@ html, body {
   box-shadow: var(--shadow-md);
   max-width: 360px;
 }
+/* After saving: which file, and the way to it */
+.saved-notice {
+  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 171;
+  display: flex; align-items: center; gap: 12px; width: max-content; max-width: min(620px, calc(100vw - 32px)); padding: 12px 12px 12px 16px;
+  background: var(--surface); border: 1px solid var(--brand-primary); border-left-width: 5px; border-radius: var(--radius-lg); box-shadow: var(--shadow-md);
+}
+.saved-notice.hidden { display: none; }
+.saved-notice-ico { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--brand-primary); color: #fff; }
+.saved-notice-ico .ico { width: 17px; height: 17px; stroke-width: 3; }
+.saved-notice-text { display: grid; min-width: 0; line-height: 1.4; }
+.saved-notice-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-notice-text small { color: var(--accent-text); font-size: 12px; font-weight: 600; }
+.saved-notice-text strong { color: var(--text); font-size: 14px; }
+.saved-notice-text span { color: var(--muted); font-size: 11px; }
+.saved-notice .btn { flex: none; }
 .toast.success { background: var(--brand-secondary); border-color: var(--brand-primary); }
 .toast.error   { background: #B91C1C; border-color: #F87171; }
 
@@ -1909,6 +1924,10 @@ html, body {
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md);
 }
 #selection-bar.hidden { display: none; }
+#selection-bar .grip { display: grid; place-items: center; align-self: stretch; width: 16px; color: var(--muted); cursor: grab; touch-action: none; }
+#selection-bar .grip:hover { color: var(--accent-text); }
+#selection-bar .grip path { stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+#selection-bar.moving, #selection-bar.moving * { cursor: grabbing !important; }
 .selection-icons { display: flex; align-items: center; gap: 2px; padding: 2px 4px; }
 :is(#selection-bar, .selection-icons) button {
   display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0;
@@ -4189,6 +4208,9 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 .home-recent-empty p {
   margin: 0 0 14px;
 }
+.home-common { max-width: 1000px; margin: 34px auto 0; text-align: left; }
+.home-common-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.home-common-head strong { font-size: 14px; color: var(--text); }
 @media (max-width: 860px) {
   .home-nav { flex-basis: 170px; }
   .home-recent-cols,

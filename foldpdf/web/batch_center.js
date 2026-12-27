@@ -33,7 +33,7 @@ window.collectDroppedFiles = async function (transfer, { recursive = false } = {
   for (const entry of entries) await open(entry, "", "");
   return { files, fromFolder: true, deeper };
 };
-window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterView, openRightDrawer, state, appendWatermarkLayer, scanStart }) {
+window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, showSaved, setCenterView, openRightDrawer, state, appendWatermarkLayer, scanStart }) {
   const $ = (id) => document.getElementById(id);
 
   const PIPELINE_ORDER = ["unlock", "scan", "resize", "watermark", "header_footer", "mono", "compress", "protect", "to_images"];
@@ -1376,7 +1376,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
         if (res.cancelled) return;
         bState.saved = { job, folder: res.saved_path };
         renderJobProgress();
-        toast(`已存到資料夾：${res.saved_path}`, "success");
+        showSaved(res.saved_path, "已存到資料夾");
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -1390,7 +1390,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, setCenterVi
           const res = await apiPost("/api/batch/save_zip", { job_id: bState.job.job_id, use_dialog: true });
           if (res.cancelled) return;
           if (res.saved_path) {
-            toast(`已另存批次結果：${res.saved_path}`, "success");
+            showSaved(res.saved_path, "已儲存批次結果");
             return;
           }
         } catch (err) {
