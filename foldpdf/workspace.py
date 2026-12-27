@@ -53,6 +53,10 @@ def _preferences(data):
         clean["speechRate"] = round(data["speechRate"], 1)
     if isinstance(data.get("speechVoice"), str) and len(data["speechVoice"]) <= 200:
         clean["speechVoice"] = data["speechVoice"]
+    place = data.get("selectionBarPlace")  # Shares of the window, or empty to stay beside the words
+    if isinstance(place, list) and (not place or len(place) == 2 and all(
+            type(v) in (int, float) and 0 <= v <= 1 for v in place)):
+        clean["selectionBarPlace"] = [round(v, 4) for v in place]
     if data.get("editRailPosition") in ("left", "right", "top", "bottom"):
         clean["editRailPosition"] = data["editRailPosition"]
     for key, low, high in (("railWidth", 230, 480), ("drawerWidth", 260, 560)):

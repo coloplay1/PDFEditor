@@ -2301,7 +2301,7 @@
             <input type="checkbox" id="adv-selection-bar" checked />
             <span>
               <strong>選取文字後顯示圖示</strong>
-              <small>放開滑鼠後，在旁邊顯示複製、畫重點與朗讀。關閉後不會自動出現，改從右鍵選單最上方使用。</small>
+              <small>放開滑鼠後，在旁邊顯示複製、畫重點與朗讀，拖曳左側的點可以移動位置。關閉後不會自動出現，改從右鍵選單最上方使用。</small>
             </span>
           </label>
           <div class="adv-select-row">
@@ -2472,14 +2472,11 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.9">
-        <strong>本次更新項目 <span class="muted">v1.1.9</span></strong>
+      <div id="whats-new" data-version="1.1.10">
+        <strong>本次更新項目 <span class="muted">v1.1.10</span></strong>
         <ul>
-          <li>選取文字後，旁邊會出現一排圖示，可以直接複製、畫螢光筆、底線、刪除線或朗讀。</li>
-          <li>選取文字後按左側的「螢光筆」或「底線」，也會直接畫在選取的文字上。</li>
-          <li>點一下標示可以更改顏色，按 Delete 刪除。</li>
-          <li>不需要自動出現圖示時，可在「檔案 → 進階」關閉。</li>
-          <li>頁面與分頁的右鍵選單縮短，同類的功能收在一起。</li>
+          <li>選取文字後出現的圖示可以移動，拖曳左側的點就能放到喜歡的位置，下次也會記得。</li>
+          <li>在左側的點按兩下，圖示會回到文字旁邊。</li>
         </ul>
       </div>
     </section>
@@ -2925,6 +2922,7 @@
   <div class="context-menu hidden" id="pdf-context-menu" role="menu" aria-label="PDF 頁面快捷選單"></div>
   <div class="context-menu hidden" id="pdf-context-submenu" role="menu"></div>
   <div class="hidden" id="selection-bar" role="toolbar" aria-label="選取的文字">
+    <span class="grip" title="拖曳可移動，按兩下回到文字旁邊"><svg viewBox="0 0 8 16" width="8" height="16" aria-hidden="true"><path d="M2 3h.01M6 3h.01M2 8h.01M6 8h.01M2 13h.01M6 13h.01"/></svg></span>
     <button type="button" data-do="copy" title="複製 (Ctrl+C)" aria-label="複製"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V4h11v1"/></svg></button>
     <i></i>
     <button type="button" data-mark="highlight" title="螢光筆" aria-label="螢光筆"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l3-3 4 4-3 3H4zM7 13l9-10 5 5-10 9"/><path class="ink" d="M3 21.5h18"/></svg></button>

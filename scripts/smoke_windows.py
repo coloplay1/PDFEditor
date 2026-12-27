@@ -160,6 +160,16 @@ def right_click(win):
         user32.mouse_event(0x0002, 0, 0, 0, 0)
         user32.mouse_event(0x0004, 0, 0, 0, 0)
     wait("the icons beside selected words", lambda: shown("selection-bar"), 5)
+    grip = "document.querySelector('#selection-bar .grip')"
+    here = point_on(win, grip)
+    there = here[0] + 90, here[1] + 120
+    glide(word, [here])
+    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    glide(here, [there])
+    release()
+    now = point_on(win, grip)
+    assert abs(now[0] - there[0]) < 4 and abs(now[1] - there[1]) < 4, ("the icons did not follow", here, there, now)
+    glide(there, [word])
     menu_on_word(5)
     win.evaluate_js("getSelection().removeAllRanges(); 0")
     print("icons ok", flush=True)

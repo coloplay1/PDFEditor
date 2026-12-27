@@ -1909,6 +1909,10 @@ html, body {
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md);
 }
 #selection-bar.hidden { display: none; }
+#selection-bar .grip { display: grid; place-items: center; align-self: stretch; width: 16px; color: var(--muted); cursor: grab; touch-action: none; }
+#selection-bar .grip:hover { color: var(--accent-text); }
+#selection-bar .grip path { stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+#selection-bar.moving, #selection-bar.moving * { cursor: grabbing !important; }
 .selection-icons { display: flex; align-items: center; gap: 2px; padding: 2px 4px; }
 :is(#selection-bar, .selection-icons) button {
   display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0;

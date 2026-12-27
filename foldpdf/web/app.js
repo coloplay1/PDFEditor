@@ -8490,7 +8490,11 @@
   const speech = window.createSpeech({ state, BOOT, Editor, apiPost, toast, setCenterView, setActivePageIndicator, quietOthers,
     savePrefs: (change) => workspace.savePrefs(change), pageText: reader.pageText, parsePages: (...args) => files.parsePages(...args) });
   const showsIcons = () => state.advanced.selectionBar !== false;
-  const selectionBar = window.createSelectionBar({ Editor, speech, copy: copyTextToClipboard, closeMenu: closePageContextMenu,
+  // Both sides of a split keep the icons in the same place.
+  const iconHome = IS_SPLIT_PANE ? window.parent : window;
+  iconHome.foldpdfIconSpot ||= { place: BOOT.preferences?.selectionBarPlace || [] };
+  const selectionBar = window.createSelectionBar({ spot: iconHome.foldpdfIconSpot, savePrefs: (change) => workspace.savePrefs(change),
+    Editor, speech, copy: copyTextToClipboard, closeMenu: closePageContextMenu,
     shownByItself: () => (IS_SPLIT_PANE && window.parent.__foldpdfSplitHost?.showsIcons || showsIcons)() });
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
