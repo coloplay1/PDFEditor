@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -129,8 +130,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
 
         downloaded = False
-        for url in urls:
+        # The servers are busy now and then, so each address gets a few tries.
+        for url, pause in [(url, pause) for pause in (0, 10, 30, 60) for url in urls]:
             try:
+                time.sleep(pause)
                 print(f"Downloading {label} from {url} ...")
                 _download_file(url, target)
                 if _verify_reportlab_ttf(target, idx):

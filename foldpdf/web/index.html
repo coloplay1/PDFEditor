@@ -2297,6 +2297,13 @@
               <small>允許在閱讀畫面直接拖選複製文字；關閉可減少捲動大型或複雜圖面時的 CPU 與記憶體消耗（搜尋與改字仍可使用）。</small>
             </span>
           </label>
+          <label class="adv-option">
+            <input type="checkbox" id="adv-selection-bar" checked />
+            <span>
+              <strong>選取文字後顯示圖示</strong>
+              <small>放開滑鼠後，在旁邊顯示複製、畫重點與朗讀。關閉後不會自動出現，改從右鍵選單最上方使用。</small>
+            </span>
+          </label>
           <div class="adv-select-row">
             <div>
               <label for="adv-history-limit"><strong>編輯歷史紀錄步數上限</strong></label>
@@ -2465,14 +2472,14 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.8">
-        <strong>本次更新項目 <span class="muted">v1.1.8</span></strong>
+      <div id="whats-new" data-version="1.1.9">
+        <strong>本次更新項目 <span class="muted">v1.1.9</span></strong>
         <ul>
-          <li>按上方的喇叭按鈕或 Ctrl+Shift+U，可以朗讀 PDF。使用 Windows 內建語音，不需要網路。</li>
-          <li>拖曳選取文字後按喇叭，只唸選取的部分。也可以唸整份文件、指定頁碼，或從右鍵點的位置開始。</li>
-          <li>正在唸的句子會標示出來，並自動翻頁。分成區塊的版面會一塊一塊唸。</li>
-          <li>選取與複製文字時，並排的欄位或區塊不會再混在一起。</li>
-          <li>使用較自然的台灣中文語音 Yating，並可調整速度。</li>
+          <li>選取文字後，旁邊會出現一排圖示，可以直接複製、畫螢光筆、底線、刪除線或朗讀。</li>
+          <li>選取文字後按左側的「螢光筆」或「底線」，也會直接畫在選取的文字上。</li>
+          <li>點一下標示可以更改顏色，按 Delete 刪除。</li>
+          <li>不需要自動出現圖示時，可在「檔案 → 進階」關閉。</li>
+          <li>頁面與分頁的右鍵選單縮短，同類的功能收在一起。</li>
         </ul>
       </div>
     </section>
@@ -2635,7 +2642,7 @@
 
   <dialog id="tools-dialog" class="modal-card" aria-labelledby="tools-title">
     <h3 id="tools-title">自訂右側工具列</h3>
-    <p class="muted">拖曳左側的 ⠿ 調整順序。打星號的工具會置頂，取消勾選可隱藏。</p>
+    <p class="muted">拖曳左側的 ⠿ 調整順序。標上 ✦ 的工具會置頂，取消勾選可隱藏。</p>
     <div id="custom-tools-list"></div>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="tools-default">還原預設</button>
@@ -2916,6 +2923,16 @@
 
   <!-- PDF Page Right-Click Context Menu -->
   <div class="context-menu hidden" id="pdf-context-menu" role="menu" aria-label="PDF 頁面快捷選單"></div>
+  <div class="context-menu hidden" id="pdf-context-submenu" role="menu"></div>
+  <div class="hidden" id="selection-bar" role="toolbar" aria-label="選取的文字">
+    <button type="button" data-do="copy" title="複製 (Ctrl+C)" aria-label="複製"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V4h11v1"/></svg></button>
+    <i></i>
+    <button type="button" data-mark="highlight" title="螢光筆" aria-label="螢光筆"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16l3-3 4 4-3 3H4zM7 13l9-10 5 5-10 9"/><path class="ink" d="M3 21.5h18"/></svg></button>
+    <button type="button" data-mark="underline" title="底線" aria-label="底線"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v7a5 5 0 0 0 10 0V3"/><path class="ink" d="M4 20.5h16"/></svg></button>
+    <button type="button" data-mark="strike" title="刪除線" aria-label="刪除線"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7a5 3.6 0 0 0-5-3c-3 0-5 1.500-5 3.800 0 1.700 1 2.700 2.500 3.400M7 17a5 3.600 0 0 0 5 3c3 0 5-1.500 5-3.800 0-.800-.200-1.400-.500-2"/><path class="ink" d="M3 12.500h18"/></svg></button>
+    <i></i>
+    <button type="button" data-do="speak" title="朗讀" aria-label="朗讀"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+  </div>
 
   <!-- Toast Stack -->
   <div class="toast-stack" id="toast-stack"></div>
@@ -2931,6 +2948,7 @@
   <script src="/reading_order.js"></script>
   <script src="/reader.js"></script>
   <script src="/speech.js"></script>
+  <script src="/selection_bar.js"></script>
   <script src="/scan_fix.js"></script>
   <script src="/split_tool.js"></script>
   <script src="/merge_page.js"></script>

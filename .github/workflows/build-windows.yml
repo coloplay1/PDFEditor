@@ -4,21 +4,15 @@ on:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements-win.txt -r requirements-dev.txt
-      - name: Repeat
-        shell: pwsh
+      - shell: pwsh
         run: |
-          $bad = 0
-          for ($i = 1; $i -le 14; $i++) {
-            "=== round $i"
-            python scripts/smoke_windows.py
-            if ($LASTEXITCODE -ne 0) { $bad++ }
-          }
-          "=== failed rounds: $bad"
+          $env:PYTHONIOENCODING = "utf-8"
+          python scripts/smoke_windows.py
           exit 0

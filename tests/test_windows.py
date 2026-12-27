@@ -355,7 +355,7 @@ def test_a_split_pulled_out_stays_a_split(app, tmp_path):
         page = pages.first
         tab_of(page, "a").click()
         tab_of(page, "b").click(button="right")
-        page.locator(".ctx-item", has_text="加入分割畫面（與「a」並排）").click()
+        page.locator(".ctx-item", has_text="加入分割：a").click()
         right = page.frame_locator("#split-pane-frame")
         expect(right.locator(".preview-canvas-wrap").first).to_be_visible()
         draw(page, page.locator("#reader-main-col .preview-canvas-wrap").first)
@@ -459,7 +459,7 @@ def test_a_tab_goes_into_the_split_on_the_screen_or_out_of_the_window(app, tmp_p
         shown = page.locator(".doc-tab-split-group.active .doc-tab-title")
         tab_of(page, "a").click()
         tab_of(page, "b").click(button="right")
-        page.locator(".ctx-item", has_text="加入分割畫面").first.click()
+        page.locator(".ctx-item", has_text="加入分割").first.click()
         expect(shown).to_have_text(["a.pdf", "b.pdf"])
 
         pull(page, tab_of(page, "c"))
@@ -498,19 +498,19 @@ def test_the_tab_menu_puts_a_document_into_any_split(app, tmp_path):
             return [t.split("\n")[-1] for t in page.locator(".ctx-item").all_inner_texts()]
 
         # The tab on the screen can start one as well. This entry used to be greyed out there.
-        assert menu("d")[0] == "加入分割畫面（再選另一份文件）"
+        assert menu("d")[0] == "加入分割畫面"
         page.locator(".ctx-item").first.click()
         expect(shown).to_have_text(["d.pdf", "＋ 選擇右側…"])
         # A split with room is offered, on the screen or waiting in the tab bar.
         tab_of(page, "a").click()
         expect(page.locator(".doc-tab.active")).to_contain_text("a.pdf")
-        assert menu("b")[:2] == ["加入分割畫面（與「d」並排）", "加入分割畫面（與「a」並排）"]
+        assert menu("b")[:2] == ["加入分割：d", "加入分割：a"]
         page.locator(".ctx-item").first.click()
         expect(shown).to_have_text(["d.pdf", "b.pdf"])
-        assert menu("c")[:2] == ["加入目前的分割畫面，放在左側", "加入目前的分割畫面，放在右側"]
+        assert menu("c")[:2] == ["加入分割左側", "加入分割右側"]
         page.locator(".ctx-item").first.click()
         expect(shown).to_have_text(["c.pdf", "b.pdf"])
-        assert "將這組分割移到新視窗" in menu("b")
+        assert "整組移到新視窗" in menu("b")
         page.locator(".ctx-item", has_text="移到新視窗").click()
         new = pages.new(follows=False)
         expect(new.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(["c.pdf", "b.pdf"])
@@ -653,7 +653,7 @@ def test_documents_of_a_former_split_stay_together(app, tmp_path):
             tab_of(page, "h").scroll_into_view_if_needed()
             page.wait_for_timeout(500)
             tab_of(page, "h").click(button="right")
-            page.locator(".ctx-item", has_text="加入分割畫面").first.click()
+            page.locator(".ctx-item", has_text="加入分割").first.click()
             expect(page.locator(".doc-tab-split-group.active .doc-tab-title")).to_have_text(["a.pdf", "h.pdf"])
 
         def apart(shown):
@@ -727,7 +727,7 @@ def test_a_new_window_from_the_file_menu_and_the_keyboard(app, tmp_path):
         assert titles(new) == [] and titles(page) == ["a.pdf", "b.pdf"]
         # Also from the right side of a split, which is a page of its own
         tab_of(page, "a").click(button="right")
-        page.locator(".ctx-item", has_text="加入分割畫面").first.click()
+        page.locator(".ctx-item", has_text="加入分割").first.click()
         right = page.frame_locator("#split-pane-frame").locator(".preview-canvas-wrap").first
         expect(right).to_be_visible()
         right.click()

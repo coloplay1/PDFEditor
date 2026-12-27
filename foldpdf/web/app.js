@@ -135,6 +135,7 @@
     lowMemoryPreview: false,
     disableThumbnails: false,
     readerTextLayer: true,
+    selectionBar: true,
     historyLimit: 40,
     recovery: true,
     motion: false,
@@ -147,6 +148,7 @@
       lowMemoryPreview: Boolean(prefs.lowMemoryPreview),
       disableThumbnails: Boolean(prefs.disableThumbnails),
       readerTextLayer: prefs.readerTextLayer !== false,
+      selectionBar: prefs.selectionBar !== false,
       historyLimit: [1, 10, 40].includes(prefs.historyLimit) ? prefs.historyLimit : 40,
       recovery: prefs.recovery !== false,
       motion: typeof prefs.motion === "boolean" ? prefs.motion : Boolean(Anim?.isReducedMotion?.()),
@@ -1076,20 +1078,20 @@
       const free = ["left", "right"].find((side) => !pair[side]);
       if (!free) continue;
       const beside = nameOf(pair.left || pair.right);
-      entries.push({ ico: "◫", label: beside ? `加入分割畫面（與「${beside}」並排）` : "加入空白的分割畫面", action: async () => {
+      entries.push({ ico: "◫", label: beside ? `加入分割：${beside}` : "加入分割畫面", action: async () => {
         if (!isLivePair(pair)) await restoreSplitPair(free, pair);
         await handleSplitDropTab(free, id);
       } });
     }
     if (state.splitOpen) {
       if (state.splitTabId && state.doc.has_document) entries.push(
-        { ico: "◧", label: "加入目前的分割畫面，放在左側", action: () => handleSplitDropTab("left", id) },
-        { ico: "◨", label: "加入目前的分割畫面，放在右側", action: () => handleSplitDropTab("right", id) },
+        { ico: "◧", label: "加入分割左側", action: () => handleSplitDropTab("left", id) },
+        { ico: "◨", label: "加入分割右側", action: () => handleSplitDropTab("right", id) },
       );
     } else if (state.doc.has_document && id !== state.activeTabId && !waitingPair(state.activeTabId)) {
-      entries.push({ ico: "◫", label: `加入分割畫面（與「${nameOf(state.activeTabId)}」並排）`, action: () => openSplitView(id, "right") });
+      entries.push({ ico: "◫", label: `加入分割：${nameOf(state.activeTabId)}`, action: () => openSplitView(id, "right") });
     }
-    entries.push({ ico: "＋", label: entries.length ? "用這份文件開新的分割" : "加入分割畫面（再選另一份文件）", action: () => startSplit(id) });
+    entries.push({ ico: "＋", label: entries.length ? "開新的分割" : "加入分割畫面", action: () => startSplit(id) });
     return entries;
   }
 
@@ -1355,18 +1357,18 @@
       const items = [];
       if (pair) {
         if (isLivePair(pair)) items.push(
-          { ico: "⇄", label: "左右互換分割畫面", disabled: !state.splitTabId || !state.doc.has_document, action: () => swapSplitPanes() },
+          { ico: "⇄", label: "左右互換", disabled: !state.splitTabId || !state.doc.has_document, action: () => swapSplitPanes() },
         );
-        items.push({ ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => dissolvePair(pair, id) });
+        items.push({ ico: "◫", label: "解除分割", action: () => dissolvePair(pair, id) });
       } else items.push(...splitEntries(tabInfo));
       if (BOOT.moreWindows) items.push(
-        { ico: "⧉", label: pair ? "將這組分割移到新視窗" : "移到新視窗", disabled: tabEntries() < 2, action: () => detachTab(id) },
+        { ico: "⧉", label: pair ? "整組移到新視窗" : "移到新視窗", disabled: tabEntries() < 2, action: () => detachTab(id) },
       );
       items.push(
-        { ico: "✕", label: "關閉這個分頁", action: () => requestCloseDocTab(id) },
+        { ico: "✕", label: "關閉", action: () => requestCloseDocTab(id) },
         { ico: "⊟", label: "關閉其他分頁", disabled: state.tabs.length < 2,
           action: () => workspace.requestExit(true, null, id) },
-        { ico: "↶", label: "重新開啟已關閉分頁", disabled: !closedTabs.length, action: reopenTab },
+        { ico: "↶", label: "還原關閉的分頁", disabled: !closedTabs.length, action: reopenTab },
       );
       showContextMenu(ev, el.querySelector(".doc-tab-title").textContent, items);
     });
@@ -1624,9 +1626,9 @@
         bindTabDrag(el, pair.left || pair.right, strip, pair);
         el.addEventListener("contextmenu", (ev) => {
           ev.preventDefault();
-          const items = [{ ico: "◫", label: "解除分割（拆回獨立分頁）", action: () => dissolvePair(pair) }];
+          const items = [{ ico: "◫", label: "解除分割", action: () => dissolvePair(pair) }];
           if (BOOT.moreWindows) items.push(
-            { ico: "⧉", label: "將這組分割移到新視窗", disabled: tabEntries() < 2, action: () => detachTab("", { pair }) },
+            { ico: "⧉", label: "整組移到新視窗", disabled: tabEntries() < 2, action: () => detachTab("", { pair }) },
           );
           showContextMenu(ev, "分割畫面", items);
         });
@@ -2806,37 +2808,37 @@
           menuEv,
           bm.title,
           [
-            { ico: "✎", label: "重新命名書籤", action: startInlineRename },
-            { ico: "#", label: `指定目標頁碼…（目前 P.${bm.page_number}）`, action: startInlineSetPage },
+            { ico: "✎", label: "重新命名", action: startInlineRename },
+            { ico: "#", label: "更改頁碼…", action: startInlineSetPage },
             { sep: true },
             {
               ico: "⇥",
-              label: "設為子書籤（增加縮排）",
+              label: "設為子書籤",
               disabled: level >= 3,
               action: () => mutateBookmark({ action: "level", id: bm.id, delta: 1 }),
             },
             {
               ico: "⇤",
-              label: "移回上層（減少縮排）",
+              label: "移回上層",
               disabled: level <= 0,
               action: () => mutateBookmark({ action: "level", id: bm.id, delta: -1 }),
             },
             {
               ico: "↑",
-              label: "上移書籤",
+              label: "上移",
               disabled: idx === 0,
               action: () => mutateBookmark({ action: "move", id: bm.id, direction: "up" }),
             },
             {
               ico: "↓",
-              label: "下移書籤",
+              label: "下移",
               disabled: idx === bookmarks.length - 1,
               action: () => mutateBookmark({ action: "move", id: bm.id, direction: "down" }),
             },
             { sep: true },
             {
               ico: "✕",
-              label: "刪除書籤",
+              label: "刪除",
               danger: true,
               action: () => mutateBookmark({ action: "delete", id: bm.id }, `已刪除書籤「${bm.title}」`),
             },
@@ -3970,6 +3972,7 @@
     $("adv-low-mem").checked = Boolean(values.lowMemoryPreview);
     $("adv-disable-thumbs").checked = Boolean(values.disableThumbnails);
     $("adv-reader-text").checked = values.readerTextLayer !== false;
+    $("adv-selection-bar").checked = values.selectionBar !== false;
     $("adv-history-limit").value = String([1, 10, 40].includes(Number(values.historyLimit)) ? values.historyLimit : 40);
     $("adv-recovery").checked = values.recovery !== false;
     $("adv-reduced-motion").checked = Boolean(values.motion);
@@ -3983,6 +3986,7 @@
       lowMemoryPreview: $("adv-low-mem").checked,
       disableThumbnails: $("adv-disable-thumbs").checked,
       readerTextLayer: $("adv-reader-text").checked,
+      selectionBar: $("adv-selection-bar").checked,
       historyLimit: [1, 10, 40].includes(limit) ? limit : 40,
       recovery: $("adv-recovery").checked,
       motion: $("adv-reduced-motion").checked,
@@ -5403,6 +5407,7 @@
       scanChoices,
       scanStart,
       toolsAreMoving: () => movingTools,
+      showsIcons: () => state.advanced.selectionBar !== false,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
@@ -5870,8 +5875,8 @@
   }
 
   function closePageContextMenu() {
-    const menu = $("pdf-context-menu");
-    if (menu) menu.classList.add("hidden");
+    clearTimeout(submenuTimer);
+    for (const id of ["pdf-context-menu", "pdf-context-submenu"]) $(id)?.classList.add("hidden");
   }
 
   async function copyTextToClipboard(text, label = "文字") {
@@ -5949,7 +5954,8 @@
     const pageIdx = state.doc.pages.findIndex((p) => p.uid === pageUid);
     if (pageIdx < 0) return;
     const page = state.doc.pages[pageIdx];
-    const selectedText = (window.getSelection?.()?.toString() || "").trim();
+    const icons = state.centerView === "reader" && ev.target.closest(".preview-canvas-wrap") ? selectionBar.iconsFor(ev, pageUid) : null;
+    selectionBar.hide();
 
     if (state.centerView === "organize" && !state.selectedUids.has(pageUid)) {
       selectCard(pageUid);
@@ -5962,91 +5968,59 @@
     const targetCount = targetUids.length;
     const canDelete = state.doc.page_count - targetCount >= 1;
     const targetLabel = useMulti ? `已選取 ${targetCount} 頁` : `第 ${page.page_number} 頁`;
+    // With several pages chosen, what is about one page names it.
+    const here = useMulti ? `第 ${page.page_number} 頁` : "";
 
-    const entries = [
-      {
-        ico: "⊞",
-        label: state.centerView === "organize" ? "返回連續閱讀模式" : "編輯與組織頁面（全景排序）",
-        action: () => setCenterView(state.centerView === "organize" ? "reader" : "organize"),
-      },
-      { ico: "↻", label: `向右旋轉 90°（${targetLabel}）`, action: () => runRotate(90, targetUids) },
-      { ico: "↺", label: `向左旋轉 90°（${targetLabel}）`, action: () => runRotate(270, targetUids) },
-      { sep: true },
-      { ico: "＋", label: `在第 ${page.page_number} 頁前方插入空白頁`, action: () => runInsertBlank(pageIdx) },
-      { ico: "＋", label: `在第 ${page.page_number} 頁後方插入空白頁`, action: () => runInsertBlank(pageIdx + 1) },
-      { ico: "📄", label: `在第 ${page.page_number} 頁後方插入檔案…`, action: () => runInsertFileAt(pageIdx + 1) },
-      { sep: true },
-      {
-        ico: "✂",
-        label: useMulti ? `擷取已選取的 ${targetCount} 頁至新分頁繼續編輯` : `擷取第 ${page.page_number} 頁至新分頁繼續編輯`,
-        action: () => runExtractPagesPreview(targetUids),
-      },
-      {
-        ico: "💾",
-        label: useMulti ? `擷取已選取的 ${targetCount} 頁並另存為 PDF…` : `擷取第 ${page.page_number} 頁並另存為 PDF…`,
-        action: () => runExtractPagesSaveAs(targetUids),
-      },
-      {
-        ico: "🖼",
-        label: `將第 ${page.page_number} 頁另存為高畫質 PNG…`,
-        action: () => runExportPagePng(page.uid, page.page_number),
-      },
-      { sep: true },
-      { ico: "🖨", label: "列印目前文件…", action: () => printCurrentDocument() },
-      { sep: true },
-      {
-        ico: "✕",
-        label: useMulti ? `刪除已選取的 ${targetCount} 頁` : `刪除第 ${page.page_number} 頁`,
-        danger: true,
-        disabled: !canDelete,
-        action: () => runDeleteSelected(targetUids),
-      },
+    const turn = [
+      { ico: "↻", label: "向右旋轉", action: () => runRotate(90, targetUids) },
+      { ico: "↺", label: "向左旋轉", action: () => runRotate(270, targetUids) },
     ];
+    const insert = [
+      { ico: "↑", label: `${here}前面插入空白頁`, action: () => runInsertBlank(pageIdx) },
+      { ico: "↓", label: `${here}後面插入空白頁`, action: () => runInsertBlank(pageIdx + 1) },
+      { ico: "＋", label: `${here}後面插入檔案…`, action: () => runInsertFileAt(pageIdx + 1) },
+    ];
+    const take = [
+      { ico: "⧉", label: "開成新分頁", action: () => runExtractPagesPreview(targetUids) },
+      { ico: "↧", label: "另存成 PDF…", action: () => runExtractPagesSaveAs(targetUids) },
+      { ico: "▧", label: `${here}另存成 PNG…`, action: () => runExportPagePng(page.uid, page.page_number) },
+    ];
+    const remove = { ico: "✕", label: useMulti ? "刪除這些頁面" : "刪除這一頁", danger: true, disabled: !canDelete,
+      action: () => runDeleteSelected(targetUids) };
 
-    const rect = ev.target.closest(".preview-canvas-wrap")?.getBoundingClientRect();
-    if (rect && !page.is_blank) {
-      const point = { uid: pageUid, expected_tab_id: state.activeTabId, revision: state.doc.revision,
-        nx: (ev.clientX - rect.left) / rect.width, ny: (ev.clientY - rect.top) / rect.height };
-      entries.unshift(
-        { ico: "▧", label: "複製原始圖片", action: () => extractImage(point, "copy") },
-        { ico: "↓", label: "另存原始圖片為 PNG…", action: () => extractImage(point, "png") },
-        { ico: "↓", label: "另存原始圖片為 JPG…", action: () => extractImage(point, "jpg") },
-        { sep: true });
+    const wrap = ev.target.closest(".preview-canvas-wrap");
+    if (!wrap || state.centerView !== "reader") {
+      // On a thumbnail everything is about the page.
+      return showContextMenu(ev, targetLabel, [...turn, { sep: true }, ...insert, { sep: true }, ...take, { sep: true }, remove],
+        "共 " + state.doc.page_count + " 頁");
     }
-    if (state.centerView === "reader") {
-      entries.unshift(
-        {
-          ico: "⎘",
-          label: "複製選取文字",
-          disabled: !selectedText,
-          action: () => copyTextToClipboard(selectedText, "選取文字"),
-        },
-        {
-          ico: "📋",
-          label: `複製第 ${page.page_number} 頁全部文字`,
-          disabled: Boolean(page.is_blank),
-          action: () => copyPageAllText(pageUid, page.page_number),
-        },
-        selectedText ? { ico: "🔊", label: "朗讀選取文字", action: () => speech.readSelection() } : {
-          ico: "🔊",
-          label: rect ? "從這裡開始朗讀" : `從第 ${page.page_number} 頁開始朗讀`,
-          disabled: Boolean(page.is_blank),
-          action: () => speech.readFrom(pageUid, rect ? (ev.clientX - rect.left) / rect.width : 0, rect ? (ev.clientY - rect.top) / rect.height : 0),
-        },
-        ...(rect && !selectedText && !page.is_blank ? [{
-          ico: "🔊",
-          label: "只朗讀這個區塊",
-          action: () => speech.readFrom(pageUid, (ev.clientX - rect.left) / rect.width, (ev.clientY - rect.top) / rect.height, true),
-        }] : []),
-        ...(rect ? [{
-          ico: "▣",
-          label: "貼上截圖、圖片或物件",
-          action: () => pasteFromMenu({ uid: pageUid, nx: (ev.clientX - rect.left) / rect.width, ny: (ev.clientY - rect.top) / rect.height }),
-        }] : []),
-        { sep: true },
-      );
-    }
-    showContextMenu(ev, targetLabel, entries, rect && !page.is_blank ? "原圖含遮蓋下的內容" : "共 " + state.doc.page_count + " 頁");
+
+    const rect = wrap.getBoundingClientRect(), nx = (ev.clientX - rect.left) / rect.width, ny = (ev.clientY - rect.top) / rect.height;
+    const mark = Editor.markAt(pageUid, ev.clientX, ev.clientY);
+    const unmark = mark ? [{ ico: "✕", label: "移除" + mark.summaryLabel, action: () => Editor.removeObject(mark.id) }] : [];
+    const point = { uid: pageUid, expected_tab_id: state.activeTabId, revision: state.doc.revision, nx, ny };
+    showContextMenu(ev, targetLabel, [
+      ...(icons ? [{ node: icons }, { sep: true }] : []),
+      ...unmark,
+      { ico: "▣", label: "貼上", key: "Ctrl+V", action: () => pasteFromMenu({ uid: pageUid, nx, ny }) },
+      { ico: "⎘", label: "複製整頁文字", disabled: Boolean(page.is_blank), action: () => copyPageAllText(pageUid, page.page_number) },
+      { ico: "▶", label: "朗讀", disabled: Boolean(page.is_blank), items: [
+        { ico: "▶", label: "從這裡開始", action: () => speech.readFrom(pageUid, nx, ny) },
+        { ico: "▤", label: "只唸這個區塊", action: () => speech.readFrom(pageUid, nx, ny, true) },
+      ] },
+      ...(!page.is_blank && reader.pictureAt(wrap, nx, ny) ? [{ ico: "▧", label: "圖片", items: [
+        { ico: "⎘", label: "複製圖片", action: () => extractImage(point, "copy") },
+        { ico: "↧", label: "另存成 PNG…", action: () => extractImage(point, "png") },
+        { ico: "↧", label: "另存成 JPG…", action: () => extractImage(point, "jpg") },
+      ] }] : []),
+      { sep: true },
+      { ico: "↻", label: "旋轉", items: turn },
+      { ico: "＋", label: "插入", items: insert },
+      { ico: "⧉", label: "擷取", items: take },
+      { ico: "⎙", label: "列印…", key: "Ctrl+P", action: () => printCurrentDocument() },
+      { sep: true },
+      remove,
+    ], "共 " + state.doc.page_count + " 頁");
   }
 
   // The help menu looks and works like the file menu.
@@ -6107,6 +6081,85 @@
     window.addEventListener("blur", () => dismiss());
   }
 
+  // Entries with `items` open them in a second menu beside the first.
+  let submenuTimer = 0, menuTrail = [];
+  // On the way to an open submenu the pointer crosses other entries. They wait until it stops or turns away.
+  function headingForSubmenu() {
+    const submenu = $("pdf-context-submenu"), now = performance.now();
+    menuTrail = menuTrail.filter((p) => now - p.time < 200);
+    if (submenu.classList.contains("hidden") || menuTrail.length < 2) return false;
+    const a = menuTrail[0], b = menuTrail[menuTrail.length - 1], box = submenu.getBoundingClientRect();
+    const toRight = box.left >= $("pdf-context-menu").getBoundingClientRect().left + 20, near = toRight ? box.left : box.right;
+    const gone = (b.x - a.x) * (toRight ? 1 : -1), left = (near - b.x) * (toRight ? 1 : -1);
+    if (gone < 1) return false;
+    const reach = b.y + (b.y - a.y) / gone * Math.max(left, 0);  // Where it will arrive
+    return reach > box.top - 30 && reach < box.bottom + 30;
+  }
+
+  function fillContextMenu(menu, entries) {
+    const submenu = $("pdf-context-submenu"), first = menu !== submenu;
+    const fold = () => {
+      submenu.classList.add("hidden");
+      menu.querySelector(".ctx-item.open")?.classList.remove("open");
+      menu.querySelector("[aria-expanded=true]")?.setAttribute("aria-expanded", "false");
+    };
+    for (const entry of entries) {
+      if (entry.node) {
+        menu.appendChild(entry.node);
+        continue;
+      }
+      if (entry.sep) {
+        const hr = document.createElement("div");
+        hr.className = "ctx-sep";
+        menu.appendChild(hr);
+        continue;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("role", "menuitem");
+      btn.className = "ctx-item" + (entry.danger ? " danger" : "");
+      btn.disabled = Boolean(entry.disabled);
+      btn.innerHTML = `<span class="ctx-ico">${entry.ico}</span><span>${escapeHtml(entry.label)}</span>` +
+        (entry.items ? '<span class="ctx-more" aria-hidden="true">›</span>' : entry.key ? `<kbd>${escapeHtml(entry.key)}</kbd>` : "");
+      const unfold = () => {
+        if (btn.classList.contains("open") || !btn.isConnected || menu.classList.contains("hidden")) return;
+        fold();
+        btn.classList.add("open");
+        btn.setAttribute("aria-expanded", "true");
+        submenu.replaceChildren();
+        submenu.setAttribute("aria-label", entry.label);
+        fillContextMenu(submenu, entry.items);
+        submenu.classList.remove("hidden");
+        const from = menu.getBoundingClientRect(), row = btn.getBoundingClientRect(), wide = submenu.offsetWidth;
+        // Beside the menu, or over it where a narrow window has no room on either side
+        const left = from.right - 4 + wide <= window.innerWidth - 8 ? from.right - 4 : Math.max(8, from.left + 4 - wide);
+        submenu.style.left = `${left}px`;
+        submenu.style.top = `${Math.max(8, Math.min(row.top - 7, window.innerHeight - submenu.offsetHeight - 8))}px`;
+      };
+      if (entry.items) btn.setAttribute("aria-haspopup", "menu");
+      if (first) btn.addEventListener("pointerenter", (ev) => {
+        clearTimeout(submenuTimer);
+        if (ev.pointerType === "touch") return;
+        const choose = () => {
+          if (headingForSubmenu()) submenuTimer = setTimeout(choose, 100);
+          else if (entry.items && !btn.disabled) unfold();
+          else fold();
+        };
+        submenuTimer = setTimeout(choose, 130);
+      });
+      btn.addEventListener("click", (clickEv) => {
+        clickEv.stopPropagation();
+        clearTimeout(submenuTimer);
+        if (entry.items) return unfold();
+        closePageContextMenu();
+        entry.action();
+      });
+      menu.appendChild(btn);
+    }
+    if (first) menu.onpointermove = (ev) => menuTrail.push({ x: ev.clientX, y: ev.clientY, time: performance.now() });
+    else menu.onpointerenter = () => clearTimeout(submenuTimer);
+  }
+
   function showContextMenu(ev, label, entries, detail = "") {
     // A menu opened from the hosted panel must appear beside it, in the main window.
     if (IS_SPLIT_PANE && ev.target && ev.target.ownerDocument !== document) {
@@ -6122,25 +6175,8 @@
     head.innerHTML = "<span>" + escapeHtml(label) + "</span><span>" + escapeHtml(detail) + "</span>";
     menu.appendChild(head);
 
-    entries.forEach((entry) => {
-      if (entry.sep) {
-        const hr = document.createElement("div");
-        hr.className = "ctx-sep";
-        menu.appendChild(hr);
-        return;
-      }
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "ctx-item" + (entry.danger ? " danger" : "");
-      btn.disabled = Boolean(entry.disabled);
-      btn.innerHTML = `<span class="ctx-ico">${entry.ico}</span><span>${escapeHtml(entry.label)}</span>`;
-      btn.addEventListener("click", (clickEv) => {
-        clickEv.stopPropagation();
-        closePageContextMenu();
-        entry.action();
-      });
-      menu.appendChild(btn);
-    });
+    $("pdf-context-submenu").classList.add("hidden");
+    fillContextMenu(menu, entries);
 
     const rs = $("reader-scroll");
     state.ctxMenuScrollTop = rs ? rs.scrollTop : 0;
@@ -8315,7 +8351,7 @@
     // Dismiss right-click context menu on outside click, user scroll, or Escape
     document.addEventListener("click", closePageContextMenu);
     document.addEventListener("scroll", (ev) => {
-      if (ev.target === $("pdf-context-menu")) return;
+      if (ev.target.classList?.contains("context-menu")) return;
       if (Date.now() < state.suppressScrollSyncUntil) return;
       const rs = $("reader-scroll");
       if (ev.target === rs && Math.abs(rs.scrollTop - (state.ctxMenuScrollTop || 0)) < 1 && Math.abs(rs.scrollLeft - (state.ctxMenuScrollLeft || 0)) < 1) {
@@ -8417,6 +8453,11 @@
       // Both panes share one active tool, including a prepared stamp, signature or picture.
       // What is written or drawn has to land where the page shows it.
       settle: () => settleScan(),
+      // The side that is worked on comes first.
+      markSelection: (style) => {
+        const other = () => Boolean(getSplitChild()?.markSelection?.(style)), own = () => selectionBar.markSelection(style);
+        return isRightPaneActive() ? other() || own() : own() || other();
+      },
       settleForDrawing: async () => scanFix?.canWait() || settleScan(),
       captureArea,
       // Keys pressed here can be meant for the document on the right.
@@ -8448,6 +8489,9 @@
   };
   const speech = window.createSpeech({ state, BOOT, Editor, apiPost, toast, setCenterView, setActivePageIndicator, quietOthers,
     savePrefs: (change) => workspace.savePrefs(change), pageText: reader.pageText, parsePages: (...args) => files.parsePages(...args) });
+  const showsIcons = () => state.advanced.selectionBar !== false;
+  const selectionBar = window.createSelectionBar({ Editor, speech, copy: copyTextToClipboard, closeMenu: closePageContextMenu,
+    shownByItself: () => (IS_SPLIT_PANE && window.parent.__foldpdfSplitHost?.showsIcons || showsIcons)() });
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
       applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
@@ -8545,6 +8589,7 @@
       getMode: () => Editor?.getMode?.() || "",
       save: () => saveCurrentDocument(),
       quietSpeech: () => speech.quiet(),
+      markSelection: (style) => selectionBar.markSelection(style),
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,

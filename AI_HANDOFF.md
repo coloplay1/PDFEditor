@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-26（台灣）。前一版為 [v1.1.7](releases/RELEASE-1.1.7.md)，本次版本為 **[v1.1.8](releases/RELEASE-1.1.8.md)**（製作測試版中，**尚未同意發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-27（台灣）。前一版為 [v1.1.8](releases/RELEASE-1.1.8.md)，本次版本為 **[v1.1.9](releases/RELEASE-1.1.9.md)**（使用者試用測試版後，於 2026-12-27 要求修好右鍵並發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.8) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.7 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.7) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.9) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.8 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.8) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -51,11 +51,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.5](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.5) 已由 [PR #47](https://github.com/coloplay1/PDFEditor/pull/47) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51500548497)與回下載驗證。依檔案大小拆分僅為建議，尚未核定。
 - [v1.1.6](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.6) 已由 [PR #48](https://github.com/coloplay1/PDFEditor/pull/48) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)與回下載驗證。
 - [v1.1.7](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.7) 已由 [PR #49](https://github.com/coloplay1/PDFEditor/pull/49) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51877892125)與回下載驗證。
-- 本輪準備 **[v1.1.8](releases/RELEASE-1.1.8.md)**：使用者問到開源的 PDF 語音工具與所佔空間，比較後選擇先試 Windows 內建語音。給使用者試用 Windows 測試版後才發布。
+- [v1.1.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.8) 已由 [PR #50](https://github.com/coloplay1/PDFEditor/pull/50) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51969275617)與回下載驗證。
+- 本輪準備 **[v1.1.9](releases/RELEASE-1.1.9.md)**：使用者同意「選取文字後直接畫重點」，並要求縮短右鍵選單、以圖示取代選取文字後的文字選單。其他三項建議（回到上次的頁面、重點清單、搜尋多份 PDF）尚未核定。
 
 ## 接下來怎麼做
 
-1. `v1.1.8` 第三個測試版待使用者試用：分成區塊的版面朗讀順序、「只朗讀這個區塊」、喇叭按鈕位置。同意後才發布。
+1. `v1.1.9` 發布後確認使用者的 Windows 使用情形：子選單是否好點、選取文字的圖示與開關。
+   `v1.1.8` 發布後確認使用者的 Windows 實際使用情形：各種區塊版面的朗讀順序、選取文字朗讀、最愛的 `✦`（最後一版才改，使用者尚未在 Windows 看過）。
    `v1.1.6` 已發布（[PR #48](https://github.com/coloplay1/PDFEditor/pull/48)、[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51570747695)），三份下載檔案已回下載核對。使用者已在 Windows 確認首頁拖入多個 PDF 與彎曲箭頭存檔。`v1.1.5` 尚待確認的項目：拆分時選擇資料夾並直接存成個別 PDF，試新建資料夾與不新建兩種；以合併過的文件依書籤拆分。`v1.1.4` 尚待確認的項目：重新啟動後掃描檔修正沿用上次的選擇；多頁掃描檔勾選掃描檔修正後按「截圖」與左側繪圖工具，確認不再處理整份文件，儲存後位置與畫面一致。`v1.1.3` 尚待確認的項目：擷取頁面上的一塊再按 `Ctrl+V`，確認與原本一樣大；在頁面按右鍵貼上截圖；用左側「截圖」框選後試存成圖片與辨識文字（使用者已於 2026-12-24 確認複製後可貼到 Word 與 LINE）。`v1.1.2` 尚待確認的項目：畫直線、箭頭與矩形後按 `Esc` 調整大小與顏色，並試 `Ctrl` 拖曳複製。`v1.1.1` 尚待確認的項目：開著分割頁，連續兩次從檔案總管右鍵合併，確認清單、分頁與畫面底部。`v1.1.0` 尚待確認的項目：開兩組以上的分割並來回切換，確認未儲存的編輯還在；用實際的掃描檔試「掃描檔修正」，確認角度、標點與預覽；批次處理一份 PDF 與一張圖片。以 `Release FoldPDF vX.Y.Z (Windows)` 為標題合併到 `main` 會自動發布，須先取得使用者同意。`v1.0.7` 尚待確認的項目：確認標題列只有一個 FoldPDF；點右側分頁後 `Ctrl+S`／`Ctrl+Z`／`Ctrl+W` 與檔案選單作用在右側；兩側各自翻頁，按 ✕ 後分割保留；從檔案總管拖檔到左側會留在分割。另確認灰階與黑白的進度顯示，以及批次「存到資料夾…」（發布前最後加入，使用者尚未試用）。
 2. 提供測試版給使用者時只給安裝檔：對 PR 分支手動執行 `build-windows.yml`，提供 `FoldPDF-Setup.exe` 這一項下載即可，下載後就是 EXE，不必解壓縮（免安裝版另列為 `FoldPDF-win64-portable.zip`）。
 3. 後續改版若調整介面或版本號，執行 `.venv/bin/python scripts/build_manual.py --recapture`（或不含 `--recapture` 僅同步文字／版號）即可一鍵同步更新 `foldpdf/web/manual.html`、`docs/index.html` 與 `docs/FoldPDF-使用手冊.pdf`。
@@ -77,6 +79,16 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 離線與線上使用手冊 | `docs/manual.src.html`（單一來源）、`scripts/capture_manual_screenshots.py`（合成繁中範本自動截圖與標號）、`scripts/build_manual.py`（同步產出 `foldpdf/web/manual.html`、`docs/index.html`、`docs/FoldPDF-使用手冊.pdf`）；`foldpdf/server.py`（`/api/help/open_manual_pdf`）與 `#manual-dialog` 提供軟體內雙入口。 |
 | 更新與建置 | `foldpdf/updates.py`、`scripts/update_runner.py`、`scripts/build_windows.py`、`.github/workflows/`、`releases/RELEASE-*.md`。保持手動更新、檔案驗證及停用線上更新選項。 |
 
+## v1.1.9 選取文字後畫重點與右鍵選單
+
+- **圖示列**：`foldpdf/web/selection_bar.js` 與 `#selection-bar`。放開滑鼠後出現在選取範圍的下方（往上拖曳則在上方），在選取的文字上按右鍵時，同一排圖示放在頁面選單最上方（`iconsFor()`）。第一版只顯示圖示而不開選單，使用者回報「在文字上不能右鍵」，所以右鍵一律要開啟選單。捲動、按 `Esc` 或點別處就消失。使用者要求以圖示呈現，不要改回文字選單。
+- **標示**：`editor_tools.js` 的 `markText()` 建立 `textmark` 編輯項目，一頁一個。`parts` 是各行在整個標示內的比例，所以旋轉頁面也只存一般的框。三種樣式都是填滿的框，畫面與 `_draw_single_annotation()` 都用同一個路徑，兩行交界不會變深。標示跟著文字，不能移動或縮放。
+- **點選標示**：沒有放接收滑鼠的元素，由 `bindMarks()` 以座標判斷，因此標示下的文字仍可再選取。
+- **左側工具**：已有選取文字時，`螢光筆`／`底線` 經由 `host.markSelection()` 直接標示，分割時先看使用中的一側。
+- **右鍵選單**：`showContextMenu()` 的項目可帶 `items`（子選單 `#pdf-context-submenu`）與 `key`。`/reader_text` 新增 `pictures`（`_pictures()`），讓「圖片」只在圖片上出現；物件超過 4000 個時為空值，選單照常顯示「圖片」。
+- **子選單的滑鼠路徑**（使用者回報右鍵故障）：斜著移向子選單時會經過下面的項目，原本子選單會被換掉或關閉。`headingForSubmenu()` 依最近 0.2 秒的移動方向判斷，朝子選單移動時先不切換。`scripts/smoke_windows.py` 的 `right_click()` 在 Windows 用真的滑鼠檢查。
+- **圖示的範圍與開關**：只有在選取的文字上按右鍵，選單才有圖示。偏好 `selectionBar`（「進階 → 閱讀與歷史」，預設開啟）只控制是否自動出現，分割的右側經由 `showsIcons()` 讀取主視窗的設定。
+
 ## v1.1.8 朗讀
 
 - **語音**：`foldpdf/web/speech.js` 使用 WebView2 的 `speechSynthesis`，只列出 `localService` 為真的語音，因為線上語音會把文字傳到網路。沒有加入任何套件或模型。
@@ -85,7 +97,10 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **聲音**（使用者試聽第一個測試版後決定）：只有 Yating 比較自然，所以有安裝時全部由它朗讀，也不顯示聲音選單。沒有 Yating 的電腦才列出其他語音。
 - **選取的文字**（使用者回報選取後仍從頭開始唸）：`selection()` 依選取範圍切出每行的部分與位置，朗讀列自動換成「選取的文字」。按朗讀列時瀏覽器可能清除選取，所以用 `onBar` 保留。
 - **按鈕位置**：第二個測試版移到分割按鈕旁邊，使用者要求放回左側，與搜尋之間以「|」分隔。視窗較窄時隱藏在別處也有的按鈕，避免「儲存 PDF」被切掉（v1.1.7 就有的問題）。
+- **最愛的外觀**：`styles.css` 的 `.rail-item.favorite`。使用者要求白底、較大的 `✦`，且最愛下方不要分隔線（試過後要求拿掉）。自訂工具視窗用 `✦`／`✧`。文件的「已加星號」是另一個功能，仍用 `★`。原本的綠底也蓋掉滑鼠移過與使用中的底色。
+- **Windows 視窗檢查偶發失敗**：建置 51958919079 在「拖出分頁」等不到新視窗，同樣的程式之後連跑 14 次都通過，原因未確定。`scripts/smoke_windows.py` 失敗時會印出滑鼠位置、最前面的視窗與頁面狀態，再發生時先看這段紀錄。字型下載失敗會自動重試。
 - **Edge 的線上語音**（使用者詢問「曉臻 Online (Natural)」）：微軟沒有開放第三方程式使用 Edge 或朗讀程式的自然語音，內容也會傳到微軟的伺服器。正式管道是 Azure 語音服務，需要帳號與金鑰。**尚未核定**，不要自行加入。
+- **語音的決定**（2026-12-27）：使用者詢問 Claude、Gemini、GPT 的語音，了解都需要上網且另外計費後，決定先維持 Yating。Kokoro 離線語音也先不做，除非使用者再提出。
 - **播放**：一次只送出一句。暫停時取消目前這句，繼續時從最近的 `boundary` 位置開始，不使用 `speechSynthesis.pause()`，因為引擎的佇列由所有頁面共用。
 - **只唸一份**：`quietOthers()` 暫停分割的另一側，並以 `/api/speech/start` 通知其他視窗（`/api/state` 的 `quiet` 計數）。
 - **行尾連字號**：PDFium 以控制字元 2 表示，`_visual_lines()` 原本略過，改字後會遺失連字號，已修正。

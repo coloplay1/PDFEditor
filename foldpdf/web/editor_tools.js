@@ -26,6 +26,7 @@
 
   const TYPE_LABELS = {
     highlight: "螢光筆",
+    textmark: "文字標示",
     underline: "底線",
     line: "直線", arrow: "箭頭", ellipse: "橢圓", eraser: "擦除筆畫",
     rect: "矩形",
@@ -1057,7 +1058,7 @@
     const typography = text || hasActiveTextBox;
     // A line or shape that is selected shows the same settings as the tool it was drawn with.
     const object = styledObject();
-    const stroke = object ? !["highlight", "note"].includes(object.type) : ["ink", "underline", "line", "arrow", "rect", "ellipse"].includes(ed.mode);
+    const stroke = object ? !["highlight", "note", "textmark"].includes(object.type) : ["ink", "underline", "line", "arrow", "rect", "ellipse"].includes(ed.mode);
     const drawing = object ? object.type !== "note" : stroke || ed.mode === "highlight";
     if (object) showObjectStyle(bar, object);
     bar.classList.toggle("for-object", Boolean(object));
@@ -1903,6 +1904,7 @@
       layer.dataset.uid = pageInfo.uid;
       pageEl.appendChild(layer);
       bindLayerPointerEvents(layer, pageInfo.uid);
+      bindMarks(pageEl, pageInfo.uid);
     }
     ed.pageElements.set(pageInfo.uid, { el: pageEl, layer, pageInfo, pageIndex });
     if (ed.mode === "text_edit") {
@@ -2008,6 +2010,14 @@
         r.setAttribute("fill", d.color || "#FDE047");
         r.setAttribute("fill-opacity", String(d.opacity || 0.36));
         svg.appendChild(r);
+      } else if (d.type === "textmark") {
+        // One path for all lines, so that nothing gets darker where two lines meet
+        const path = document.createElementNS(svgNS, "path");
+        path.setAttribute("d", markParts(d).map(([x, y, w, h]) =>
+          `M${x * pageInfo.width} ${y * pageInfo.height}h${w * pageInfo.width}v${h * pageInfo.height}h${-w * pageInfo.width}z`).join(""));
+        path.setAttribute("fill", d.color);
+        path.setAttribute("fill-opacity", d.opacity);
+        svg.appendChild(path);
       } else if (d.type === "rect" || d.type === "ellipse") {
         const r = document.createElementNS(svgNS, d.type);
         if (d.type === "ellipse") {
@@ -2028,7 +2038,7 @@
         strokeElement(svg, d, pageInfo);
       } else return;
       const shape = svg.lastElementChild;
-      if (!ed.mode) {
+      if (!ed.mode && d.type !== "textmark") {  // The words below a mark can still be selected. See bindMarks.
         // Thin lines are hard to hit, so what takes the click is wider than what is drawn.
         const hit = shape.cloneNode();
         const scale = (layer.clientWidth || pageInfo.width) / pageInfo.width;
@@ -2044,15 +2054,17 @@
       if (ed.mode === "eraser") shape.dataset.id = d.id;
     });
     layer.appendChild(svg);
-    const chosen = pageDrafts.find((d) => d.id === ed.selectedId && ["highlight", "rect", "ellipse", "ink"].includes(d.type));
+    const chosen = pageDrafts.find((d) => d.id === ed.selectedId && ["highlight", "rect", "ellipse", "ink", "textmark"].includes(d.type));
     // Not after every stroke of the pen, where a frame would only be in the way.
     if (chosen && !["ink", "eraser"].includes(ed.mode)) {
       const frame = document.createElement("div"), b = objectBounds(chosen);
       frame.className = "shape-frame";
       Object.assign(frame.style, { left: `${b.nx * 100}%`, top: `${b.ny * 100}%`, width: `${b.nw * 100}%`, height: `${b.nh * 100}%` });
       if (!ed.mode) {
-        frame.classList.add("can-move");
-        frame.addEventListener("mousedown", (ev) => dragObject(ev, chosen, uid));
+        if (chosen.type !== "textmark") {
+          frame.classList.add("can-move");
+          frame.addEventListener("mousedown", (ev) => dragObject(ev, chosen, uid));
+        }
         const del = document.createElement("button");
         del.type = "button";
         del.className = "draft-del-btn";
@@ -2064,7 +2076,7 @@
         frame.appendChild(del);
       }
       // With its tool in hand a line can be bent at once. Its ends are left alone, since the next line may start there.
-      if (!ed.mode || ["line", "arrow"].includes(ed.mode)) addGrips(frame, chosen, uid);
+      if (chosen.type !== "textmark" && (!ed.mode || ["line", "arrow"].includes(ed.mode))) addGrips(frame, chosen, uid);
       layer.appendChild(frame);
     }
 
@@ -2562,6 +2574,74 @@
     return here.find((d) => d.id === ed.selectedId && hit(d)) || here.reverse().find(hit) || null;
   }
 
+  // --- Marks on selected words. They belong to the words, so they are neither moved nor resized ---
+  const MARKS = {
+    highlight: { label: "螢光筆", color: "#FDE047", opacity: 0.4 },
+    underline: { label: "底線", color: "#E11D48", opacity: 1 },
+    strike: { label: "刪除線", color: "#E11D48", opacity: 1 },
+  };
+
+  // The parts are kept as shares of the whole mark. Here they are shares of the page.
+  const markParts = (item) => item.parts.map(([x, y, w, h]) =>
+    [item.nx + x * item.nw, item.ny + y * item.nh, w * item.nw, h * item.nh]);
+
+  // pages: what speech.selection() found, lines in the direction of the text
+  async function markText(style, pages) {
+    if (host.settleForDrawing && !await host.settleForDrawing()) return;
+    const { label, color, opacity } = MARKS[style], items = [];
+    for (const { uid, lines, rotation, points, width, height } of pages) {
+      const entry = ed.pageElements.get(uid);
+      if (!entry) continue;
+      const rows = [];
+      for (const line of lines) {
+        const last = rows[rows.length - 1], gap = last ? (line.nx - last.nx - last.nw) * width : 0;
+        // Words of one line are marked together with the space between them.
+        if (last && Math.abs(last.ny - line.ny) < line.nh * 0.3 && gap > -2 && gap < line.nh * height * 1.2) last.nw = line.nx + line.nw - last.nx;
+        else rows.push({ ...line });
+      }
+      const boxes = rows.map(({ nx, ny, nw, nh, baseline, font_size }) => {
+        let top = ny, tall = nh;
+        if (style !== "highlight") {
+          const size = font_size ? Math.min(nh, font_size / points) : nh, foot = ny + (baseline || nh * 0.82);
+          tall = Math.max(0.9 / points, size * 0.07);
+          top = style === "underline" ? foot + size * 0.12 : foot - size * 0.34 - tall / 2;
+        }
+        let box = [nx, top, nx + nw, top + tall].map(onPage);
+        for (let turn = rotation; turn > 0; turn -= 90) box = [1 - box[3], box[0], 1 - box[1], box[2]];
+        return box;
+      });
+      if (!boxes.length) continue;
+      const nx = Math.min(...boxes.map((b) => b[0])), ny = Math.min(...boxes.map((b) => b[1]));
+      const nw = Math.max(...boxes.map((b) => b[2])) - nx, nh = Math.max(...boxes.map((b) => b[3])) - ny;
+      if (!(nw > 0 && nh > 0)) continue;
+      items.push({ id: uidShort(), type: "textmark", style, summaryLabel: label, page_index: entry.pageIndex, color, opacity, nx, ny, nw, nh,
+        parts: boxes.map((b) => [(b[0] - nx) / nw, (b[1] - ny) / nh, (b[2] - b[0]) / nw, (b[3] - b[1]) / nh]) });
+    }
+    if (!items.length) return;
+    if (ed.mode) setMode(null);
+    checkpoint(label, "第 " + (items[0].page_index + 1) + " 頁");
+    ed.drafts.push(...items);
+    selectObject(items[0].id);
+  }
+
+  function markAt(uid, clientX, clientY) {
+    const { layer, pageIndex } = ed.pageElements.get(uid) || {};
+    if (!layer) return null;
+    const box = layer.getBoundingClientRect(), x = (clientX - box.left) / box.width, y = (clientY - box.top) / box.height;
+    const reach = 4 / box.height;  // A line is thin
+    return ed.drafts.filter((d) => d.type === "textmark" && d.page_index === pageIndex).reverse().find((d) =>
+      markParts(d).some(([mx, my, mw, mh]) => x >= mx && x <= mx + mw && y >= my - reach && y <= my + mh + reach)) || null;
+  }
+
+  function bindMarks(pageEl, uid) {
+    pageEl.addEventListener("click", (ev) => {
+      if (ed.mode || ev.button || !(window.getSelection()?.isCollapsed ?? true) ||
+        ev.target.closest(".shape-hit, .shape-frame, .overlay-draft-item, input, select, textarea, button")) return;
+      const item = markAt(uid, ev.clientX, ev.clientY);
+      if (item) selectObject(item.id);
+    });
+  }
+
   function bindObjectCopy(layer, uid) {
     // The brush starts on pointerdown, the frames on mousedown.
     layer.addEventListener("pointerdown", (ev) => { if (ev.button === 0 && objectUnderCtrl(ev, uid)) ev.stopImmediatePropagation(); }, true);
@@ -2773,7 +2853,7 @@
     toolStyle = styleShown = null;
     restyling = "";
   }
-  const framedObject = () => ed.drafts.find((d) => d.id === ed.selectedId && (d.type === "note" || DRAWING_MODES.includes(d.type)));
+  const framedObject = () => ed.drafts.find((d) => d.id === ed.selectedId && (["note", "textmark"].includes(d.type) || DRAWING_MODES.includes(d.type)));
   const styledObject = () => (ed.mode ? null : framedObject());
 
   function showObjectStyle(bar, item) {
@@ -2783,7 +2863,7 @@
     toolStyle ||= Object.fromEntries(["ann-color", "brush-width", "brush-pattern"].map((id) => [id, $(id).value]));
     if (/^#[0-9a-f]{6}$/i.test(item.color || "")) $("ann-color").value = item.color;
     if (item.stroke_width) $("brush-width").value = Math.round(item.stroke_width * 10) / 10;
-    $("brush-opacity").max = item.type === "highlight" ? 85 : 100;
+    $("brush-opacity").max = item.type === "highlight" || item.style === "highlight" ? 85 : 100;
     $("brush-opacity").value = Math.round((item.opacity || (item.type === "highlight" ? 0.36 : 1)) * 100);
     $("brush-pattern").value = item.dashed ? "dash" : "solid";
     // It lies over the page, so that selecting does not move the page, and out of the way of the object.
@@ -2807,6 +2887,7 @@
     if (control === "ann-color") item.color = style.color;
     if (control === "brush-opacity") item.opacity = style.opacity;
     if (control === "brush-pattern") item.dashed = style.dashed;
+    if (item.type === "textmark") Object.assign(MARKS[item.style], { color: item.color, opacity: item.opacity });  // Also for the next one
     if (control === "brush-width") {
       item.stroke_width = style.stroke_width;
       if (isArrow(item) && entry) item.points = linePoints(true, ...lineEnds(item), item.bend, item.stroke_width, entry.pageInfo);
@@ -2839,7 +2920,7 @@
         return true;
       }
       const item = selectedObject();
-      if (!item || !(window.getSelection()?.isCollapsed ?? true)) return false;
+      if (!item || item.type === "textmark" || !(window.getSelection()?.isCollapsed ?? true)) return false;
       copyObject(item, type === "cut");
       data.setData(OBJECT_TYPE, clipboard().id);
       return true;
@@ -2946,7 +3027,7 @@
       };
     }
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
-    if (!way || el.type === "range") return null;
+    if (!way || el.type === "range" || item.type === "textmark") return null;
     const step = ev.shiftKey ? 10 : 1;
     return () => nudgeObject(item, way[0] * step, way[1] * step);
   }
@@ -3009,7 +3090,11 @@
       return Math.hypot(x - ax - t * dx, y - ay - t * dy) <= reach;
     });
     return ed.drafts.filter((d) => {
-      if (d.page_index !== pageIndex || !["highlight", "rect", "ellipse", "ink"].includes(d.type)) return false;
+      if (d.page_index !== pageIndex || !["highlight", "rect", "ellipse", "ink", "textmark"].includes(d.type)) return false;
+      if (d.type === "textmark") {
+        return markParts(d).some(([mx, my, mw, mh]) => x >= mx * box.width - ERASER && x <= (mx + mw) * box.width + ERASER &&
+          y >= my * box.height - ERASER && y <= (my + mh) * box.height + ERASER);
+      }
       const reach = ERASER + (d.stroke_width || 0) * box.width / page.width / 2;
       if (d.points) return near(d.points.map(([px, py]) => [px * box.width, py * box.height]), reach);
       const left = d.nx * box.width, top = d.ny * box.height, w = d.nw * box.width, h = d.nh * box.height;
@@ -4000,6 +4085,7 @@
     document.querySelectorAll("[data-canvas-tool]").forEach(btn => {
       btn.addEventListener("click", () => {
         const next = ed.mode === btn.dataset.canvasTool ? null : btn.dataset.canvasTool;
+        if (!ed.mode && ["highlight", "underline"].includes(next) && host.markSelection?.(next)) return;
         setMode(next);
       });
     });
@@ -4265,7 +4351,7 @@
     getCssFontFamily, editedLines, lineEdges, replaceLines, setHistoryLimit,
     objectAction,
     clipboardEvent,
-    pasteAt,
+    pasteAt, markText, markAt, removeObject: removeDraftById,
     activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,

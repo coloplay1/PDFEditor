@@ -76,9 +76,13 @@ def release():
 
 def tab_point(win):
     """Where the last tab of a window is on the screen."""
+    return point_on(win, "[...document.querySelectorAll('#doc-tabs-strip .doc-tab')].at(-1)", "r.left + 40, r.top + r.height / 2")
+
+
+def point_on(win, element, place="r.left + r.width / 2, r.top + r.height / 2"):
+    """Where a part of the page is on the screen."""
     box = json.loads(win.evaluate_js(
-        "JSON.stringify((r => [r.left + 40, r.top + r.height / 2, devicePixelRatio])"
-        "([...document.querySelectorAll('#doc-tabs-strip .doc-tab')].at(-1).getBoundingClientRect()))"))
+        f"JSON.stringify((r => [{place}, devicePixelRatio])(({element}).getBoundingClientRect()))"))
     origin = ctypes.wintypes.POINT(0, 0)
     ctypes.windll.user32.ClientToScreen(int(win.native.Handle.ToInt64()), ctypes.byref(origin))
     return round(origin.x + box[0] * box[2]), round(origin.y + box[1] * box[2])
@@ -111,6 +115,68 @@ def situation(webview, group):
             print("page", exc, flush=True)
 
 
+def right_click(win):
+    """The menu of a page with the real mouse, also slantwise into the entries at its side."""
+    user32 = ctypes.windll.user32
+    shown = lambda name: win.evaluate_js(f"!document.getElementById('{name}').classList.contains('hidden')")
+    spot = point_on(win, "document.querySelector('.preview-canvas-wrap')", "r.left + r.width / 2, Math.max(r.top, 0) + 260")
+    win.evaluate_js("""window.__log = [];
+      const t0 = performance.now(), note = (...x) => __log.push(Math.round(performance.now() - t0) + ' ' + x.join(' '));
+      for (const type of ['pointerdown','pointerup','contextmenu','click','scroll','resize','blur','pointerover','pointercancel'])
+        window.addEventListener(type, e => note(type, e.pointerType || '', e.button ?? '', Math.round(e.clientX) + ',' + Math.round(e.clientY),
+          (e.target?.id || '') + '.' + (e.target?.className?.baseVal ?? e.target?.className ?? ''), (e.target?.textContent || '').slice(0, 8)), true);
+      window.addEventListener('error', e => note('ERROR', e.message));
+      for (const id of ['pdf-context-menu','pdf-context-submenu']) new MutationObserver(() => note(id, document.getElementById(id).className,
+        JSON.stringify(document.getElementById(id).getBoundingClientRect()))).observe(document.getElementById(id), { attributes: true, attributeFilter: ['class', 'style'] });
+      0""")
+    for name, last in (("旋轉", "向左旋轉"), ("擷取", "另存成 PNG…")):
+        glide((spot[0] - 60, spot[1] - 40), [spot])
+        user32.mouse_event(0x0008, 0, 0, 0, 0)
+        time.sleep(0.1)
+        user32.mouse_event(0x0010, 0, 0, 0, 0)
+        wait("the menu of the page", lambda: shown("pdf-context-menu"), 5)
+        entry = point_on(win, f"[...document.querySelectorAll('#pdf-context-menu .ctx-item')].find(e => e.textContent.includes('{name}'))")
+        glide(spot, [entry])
+        time.sleep(1)
+        print("spot", spot, "entry", entry, flush=True)
+        print("\n".join(json.loads(win.evaluate_js("JSON.stringify(__log.splice(0))"))), flush=True)
+        wait("the entries at its side", lambda: shown("pdf-context-submenu"), 5)
+        win.evaluate_js(  # Only noted, not done
+            "window.pickedEntry = ''; document.getElementById('pdf-context-submenu').addEventListener('click', "
+            "e => { window.pickedEntry = e.target.closest('.ctx-item')?.textContent; e.stopPropagation(); }, { capture: true, once: true }); 0")
+        target = point_on(win, "document.querySelector('#pdf-context-submenu .ctx-item:last-child')")
+        glide(entry, [target])
+        time.sleep(0.4)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        release()
+        assert last in (win.evaluate_js("window.pickedEntry") or ""), ("not the entry", name, win.evaluate_js("window.pickedEntry"))
+        win.evaluate_js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); 0")
+        wait("the menu closed", lambda: not shown("pdf-context-menu"), 5)
+    print("right click ok", flush=True)
+
+    # On a word, first without and then with a selection. A double click selects it and brings the icons.
+    word = point_on(win, "document.querySelector('.reader-text span')")
+    glide(target, [word])
+
+    def menu_on_word(buttons):
+        user32.mouse_event(0x0008, 0, 0, 0, 0)
+        user32.mouse_event(0x0010, 0, 0, 0, 0)
+        wait("the menu on a word", lambda: shown("pdf-context-menu"), 5)
+        assert win.evaluate_js("document.querySelectorAll('#pdf-context-menu .selection-icons button').length") == buttons
+        win.evaluate_js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); 0")
+        wait("the menu closed", lambda: not shown("pdf-context-menu"), 5)
+
+    menu_on_word(0)
+    time.sleep(1)
+    for _ in range(2):
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+    wait("the icons beside selected words", lambda: shown("selection-bar"), 5)
+    menu_on_word(5)
+    win.evaluate_js("getSelection().removeAllRanges(); 0")
+    print("icons ok", flush=True)
+
+
 def drive(server, webview):
     first = server.app_state
     group = first.group
@@ -126,6 +192,8 @@ def drive(server, webview):
         user32.SetWindowPos(int(win.native.Handle.ToInt64()), 0, 0, 0, min(1100, screen[0] - 60), min(700, screen[1] - 60), 0x0040)
         time.sleep(1.5)
         print("screen", screen, "window", rect(win), flush=True)
+
+        right_click(win)
 
         # Exactly what a person does: press on the tab and pull it down a little. The button stays down.
         start = tab_point(win)

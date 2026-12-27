@@ -151,7 +151,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
         if (line && line.text.trim()) lines.push(line);
       }
       if (lines.length) found.push({ uid: layer.closest(".preview-canvas-wrap").dataset.uid, lines,
-        width: layer.offsetWidth, height: layer.offsetHeight });
+        width: layer.offsetWidth, height: layer.offsetHeight, rotation: layer.source.rotation, points: layer.source.page_height });
     }
     return found.length ? found : null;
   }
@@ -535,7 +535,7 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
   });
   window.addEventListener("pointerdown", (ev) => {
     if (noting) note();
-    onBar = Boolean(ev.target.closest?.("#speech-bar, #btn-speech, #pdf-context-menu"));
+    onBar = Boolean(ev.target.closest?.("#speech-bar, #btn-speech, #selection-bar, .context-menu"));
   }, true);
   $("btn-speech").onclick = () => {
     if (noting) note();
@@ -554,5 +554,5 @@ window.createSpeech = function ({ state, BOOT, Editor, apiPost, toast, savePrefs
     mark(true);
   };
   $("speech-settings").onclick = () => apiPost("/api/speech/settings").catch((err) => toast(err.message, "error"));
-  return { sync, paint, handleKey, readSelection, readFrom, quiet: () => { if (run && !run.paused) toggle(); }, sentencesOf };
+  return { sync, paint, handleKey, readSelection, readFrom, selection, quiet: () => { if (run && !run.paused) toggle(); }, sentencesOf };
 };

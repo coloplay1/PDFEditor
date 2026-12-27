@@ -739,8 +739,30 @@ def capture_details() -> list[Path]:
                 b = sheet()
                 page.mouse.click(b["x"] + b["width"] * .55, b["y"] + b["height"] * .12, button="right")
                 page.wait_for_timeout(300)
+                loc("#pdf-context-menu .ctx-item", has_text="擷取").click()
+                page.wait_for_timeout(150)
                 m = box("#pdf-context-menu")
                 shoot("13-context-menu", [], clip=part(m["x"] - 190, m["y"] - 40, 640, min(m["height"] + 70, 800 - m["y"] + 40)))
+
+                # The icons beside selected words
+                fresh(quote)
+                lines = loc(".reader-text > *")
+                lines.nth(3).wait_for()
+                boxes = [b for b in lines.evaluate_all("els => els.map(e => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, n: e.textContent.length } })")
+                         if b["n"] > 14 and 150 < b["y"] < 560]
+                first = boxes[0]
+                page.mouse.move(first["x"] + 2, first["y"] + first["h"] / 2)
+                page.mouse.down()
+                page.mouse.move(first["x"] + first["w"] * .7, first["y"] + first["h"] / 2, steps=6)
+                page.mouse.up()
+                loc("#selection-bar").wait_for()
+                k = box("#selection-bar")
+                shoot("17-marks", [
+                    {"num": 1, "box": box("#selection-bar [data-do=copy]"), "pos": "bottom-center"},
+                    {"num": 2, "box": box("#selection-bar [data-mark=underline]"), "pos": "bottom-center"},
+                    {"num": 3, "box": box("#selection-bar [data-do=speak]"), "pos": "bottom-center"},
+                ], clip=part(k["x"] - 230, k["y"] - 90, 640, 200))
+                page.keyboard.press("Escape")
 
                 # Reading aloud, with stand-ins for the voices of Windows
                 page.keyboard.press("Escape")
