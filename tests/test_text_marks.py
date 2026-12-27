@@ -379,6 +379,20 @@ def test_the_icons_can_be_put_somewhere_else(tmp_path):
         expect(page.locator("#pdf-context-menu .grip")).to_have_count(0)
         page.keyboard.press("Escape")
 
+        # A move that arrives only with the release counts as well.
+        pick(4)
+        page.evaluate("""() => {
+          const grip = document.querySelector("#selection-bar .grip"), box = grip.getBoundingClientRect();
+          const send = (type, dx) => grip.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0,
+            clientX: box.left + 4 + dx, clientY: box.top + 4 }));
+          grip.setPointerCapture = () => {};
+          window.gripBefore = box.left;
+          send("pointerdown", 0); send("pointermove", -20); send("pointerup", -40);
+          window.gripMoved = grip.getBoundingClientRect().left - window.gripBefore;
+          delete grip.setPointerCapture;
+        }""")
+        assert abs(page.evaluate("gripMoved") + 40) < 1
+
         # Out of the window it stops at the edge, also when the window gets smaller.
         pick(1)
         drag(page, grip(), (5000, 5000))

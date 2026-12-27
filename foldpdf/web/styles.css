@@ -4193,6 +4193,9 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 .home-recent-empty p {
   margin: 0 0 14px;
 }
+.home-common { max-width: 1000px; margin: 34px auto 0; text-align: left; }
+.home-common-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.home-common-head strong { font-size: 14px; color: var(--text); }
 @media (max-width: 860px) {
   .home-nav { flex-basis: 170px; }
   .home-recent-cols,

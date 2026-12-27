@@ -738,6 +738,25 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     $("tools-dialog").close();
   };
 
+  // While there are no recent files, the start page shows what people do most. Each card presses the one among all tools.
+  const COMMON = {
+    merge: "把多份檔案合成一份 PDF", split: "取出幾頁，或拆成多份", create: "把圖片或 Office 檔轉成 PDF",
+    compress: "縮小檔案，方便寄送", "text-edit": "直接修改 PDF 上的文字", annotate: "蓋章、加日期或手寫簽名",
+    scan: "把歪斜、泛黃的掃描頁變整齊", batch: "一次處理很多份 PDF",
+  };
+  for (const [key, text] of Object.entries(hubGrid?.querySelector ? COMMON : {})) {
+    const tool = hubGrid.querySelector(`[data-open-drawer="${key}"]`);
+    if (!tool) continue;
+    const card = tool.cloneNode(true);
+    card.type = "button";
+    card.removeAttribute("data-open-drawer");
+    card.dataset.common = key;
+    card.querySelector(".quick-card-desc").textContent = text;
+    card.addEventListener("click", () => tool.click());
+    $("home-common-grid").append(card);
+  }
+  $("btn-home-all-tools")?.addEventListener?.("click", () => $("tab-tools").click());
+
   let homeRecentCache = [];
   let homeFilter = "recent"; // "recent" | "pinned"
 
@@ -800,6 +819,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       cols?.classList.toggle("hidden", !visible.length);
       emptyBox.classList.toggle("hidden", visible.length > 0);
       if (clearBtn) clearBtn.disabled = !rows.length;
+      $("home-common")?.classList.toggle("hidden", homeFilter === "pinned" || Boolean(query) || rememberOn && rows.length > 0);
       if (emptyMsg) {
         if (!rememberOn) {
           emptyMsg.textContent = "已停用「記住最近開啟的本機檔案」（可於右上角設定重新啟用）。仍可直接拖曳檔案至此開啟。";

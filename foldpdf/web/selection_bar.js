@@ -91,19 +91,21 @@ window.createSelectionBar = function ({ Editor, speech, copy, closeMenu, shownBy
     held = { x: ev.clientX - bar.offsetLeft, y: ev.clientY - bar.offsetTop, from: [ev.clientX, ev.clientY], place: null };
     grip.setPointerCapture(ev.pointerId);
   });
-  grip.addEventListener("pointermove", (ev) => {
+  const follow = (ev) => {
     if (!held || !held.place && Math.hypot(ev.clientX - held.from[0], ev.clientY - held.from[1]) < 4) return;
     const share = (value, free) => Math.max(0, Math.min((value - 6) / free, 1)), [wide, tall] = room();
     held.place = [share(ev.clientX - held.x, wide), share(ev.clientY - held.y, tall)];
     bar.classList.add("moving");
     putAt(held.place);
-  });
+  };
+  grip.addEventListener("pointermove", follow);
   const letGo = () => {
     if (held?.place) keep(held.place);
     held = null;
     bar.classList.remove("moving");
   };
-  grip.addEventListener("pointerup", letGo);
+  // The last bit of the way may come only with the release.
+  grip.addEventListener("pointerup", (ev) => { follow(ev); letGo(); });
   grip.addEventListener("lostpointercapture", letGo);
   grip.addEventListener("dblclick", () => {
     if (!spot.place.length) return;
