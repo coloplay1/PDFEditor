@@ -3550,6 +3550,14 @@
     containerEl.innerHTML = "";
     if (!items.length) {
       containerEl.innerHTML = '<div class="empty-hint">合併清單目前為空</div>';
+      if (state.mergeQueue.can_restore) {
+        const back = document.createElement("button");
+        back.className = "btn btn-secondary btn-block";
+        back.id = "btn-merge-restore";
+        back.textContent = "還原剛才的清單";
+        back.addEventListener("click", restoreMergeList);
+        containerEl.appendChild(back);
+      }
       return;
     }
 
@@ -3592,6 +3600,21 @@
       row.addEventListener("dragend", () => { state.mergeDragId = ""; markMergeSpot(containerEl, -1); row.classList.remove("is-dragged"); });
       containerEl.appendChild(row);
     });
+  }
+
+  async function restoreMergeList() {
+    try {
+      const res = await apiPost("/api/merge/restore");
+      $("merge-filename").value = state.clearedMergeName || "";
+      applyMergeQueue(res.merge_queue);
+      // The same list again, and its result is still open: they belong together as before.
+      if (state.mergeResult.settings === mergeSettings() && (state.tabs || []).some((t) => t.tab_id === state.mergeResult.tab)) {
+        state.docFromMerge = true;
+        syncMergeStatus();
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   // The rows are dragged over the whole list, so the space between two of them counts as well.
@@ -3652,6 +3675,10 @@
 
     renderMergeItemsInto($("merge-list"), qState.items);
     $("merge-drag-hint").classList.toggle("hidden", qState.count < 2);
+    for (const id of ["btn-merge-open-page", "btn-merge-sort-name", "btn-merge-sort-time", "btn-merge-clear"]) $(id).disabled = !qState.count;
+    // Whatever is added to an empty list has nothing to do with the document from the last one.
+    if (qState.count) state.clearedMergeName = $("merge-filename").value;
+    else state.docFromMerge = false;
     if (mergePage?.isOpen()) mergePage.render();
 
     $("merge-kept-note").classList.toggle("hidden", !hasKeptAndNew(qState.items));
@@ -7620,12 +7647,14 @@
         clearTimeout(state.autoMergeTimer);
         state.autoMergeTimer = null;
       }
-      const res = await apiPost("/api/merge/clear");
+      const shown = showsMergeResult(), name = $("merge-filename").value;
+      const res = await apiPost("/api/merge/clear", { restorable: true });
       applyMergeQueue(res.merge_queue);
+      state.clearedMergeName = name;
       resetMergeFilename();
       closeMergeConfirmModal();
 
-      if (showsMergeResult()) {
+      if (shown) {
         const desc = $("merge-clear-confirm-desc");
         if (desc) {
           desc.textContent = `右側合併清單已清空。目前畫面仍有合併後的預覽檔案「${state.doc.doc_name || "合併結果.pdf"}」，請問要繼續瀏覽、儲存或關閉此預覽檔？`;
@@ -8364,10 +8393,11 @@
     // Merge complete confirmation modal
     $("btn-merge-modal-cancel").addEventListener("click", async () => {
       closeMergeConfirmModal();
+      const shown = showsMergeResult();
       const qRes = await apiPost("/api/merge/clear");
       applyMergeQueue(qRes.merge_queue);
       resetMergeFilename();
-      if (showsMergeResult()) {
+      if (shown) {
         if (Editor?.pending().total) {
           requestCloseDocTab(state.activeTabId);
           return;

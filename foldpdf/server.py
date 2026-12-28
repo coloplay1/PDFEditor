@@ -2377,7 +2377,10 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"merge_queue": queue.drop_kept()}
 
         if path == "/api/merge/clear":
-            return {"merge_queue": queue.clear()}
+            return {"merge_queue": queue.clear(restorable=body.get("restorable") is True)}
+
+        if path == "/api/merge/restore":
+            return {"merge_queue": queue.restore()}
 
         if path == "/api/merge/execute":
             entries = self.request_resources.enter_context(queue.borrow_files())

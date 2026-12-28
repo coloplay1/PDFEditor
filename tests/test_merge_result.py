@@ -172,3 +172,73 @@ def test_closing_files_from_explorer_keeps_the_earlier_list(tmp_path):
         expect(loc("#merge-prep-modal")).to_be_hidden()
         page.wait_for_timeout(300)
         assert not state.merge_queue.items
+
+
+def test_an_emptied_list_comes_back_whole(tmp_path):
+    a, b, c, d = (make(tmp_path / f"{n}.pdf", [[(60, 100, 14, n)]]) for n in "abcd")
+    queue = MergeQueue(tmp_path / "queue")
+    queue.add_paths([b, a])
+    upload = queue.add_uploaded_file("c.pdf", c.read_bytes())["items"][-1]["path"]
+    queue.mark_merged(queue.get_file_entries())
+    for item in list(queue.items):
+        state = queue.remove(item["id"])
+        assert state["can_restore"] == (not queue.items)
+    state = queue.restore()
+    assert names(state) == ["b.pdf", "a.pdf", "c.pdf"] and state["merged"] and not state["can_restore"]
+    assert queue.clear(restorable=True)["can_restore"]
+    assert names(queue.restore()) == ["b.pdf", "a.pdf", "c.pdf"]
+    assert queue.items[-1]["path"] == upload and queue.preview(queue.items[-1]["id"])
+
+    # Files from Explorer after that are a new list; undo does not bring the other one back over them.
+    queue.clear(restorable=True)
+    state = queue.add_paths([d], from_external=True)
+    assert names(state) == ["d.pdf"] and not state["can_undo"] and not state["can_restore"]
+    assert not queue.clear()["can_restore"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Opens a window")
+@browser_test
+def test_an_empty_list_offers_only_what_works(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    a, b, c = (make(tmp_path / f"{n}.pdf", [[(60, 100, 14, n)]]) for n in "abc")
+    needs_files = ["#btn-merge-open-page", "#btn-merge-sort-name", "#btn-merge-sort-time", "#btn-merge-clear", "#btn-merge-run"]
+    with sync_playwright() as pw, App(pw, make(tmp_path / "open.pdf", [[(60, 100, 14, "x")]])) as app:
+        page, loc, state = app.page, app.page.locator, app.server.app_state
+        rows, note = loc("#merge-list .merge-row"), loc("#merge-result-box")
+        page.click('#tool-rail-list [data-open-drawer="merge"]')
+        for button in needs_files:
+            expect(loc(button)).to_be_disabled()
+        expect(loc("#btn-merge-add-files")).to_be_enabled()
+        expect(loc("#btn-merge-restore")).to_have_count(0)
+
+        page.set_input_files("#input-merge-files", [str(b), str(a)])
+        expect(rows).to_have_count(2)
+        for button in needs_files:
+            expect(loc(button)).to_be_enabled()
+        loc("#merge-filename").fill("我的合併")
+        page.click("#btn-merge-run")
+        page.click("#btn-merge-modal-preview")
+        tab, tabs = state.active_tab_id, len(state.tabs)
+
+        # Emptied at once; the document stays and the list comes back to it.
+        page.click("#btn-merge-clear")
+        page.click("#btn-merge-clear-keep")
+        expect(loc("#btn-merge-open-page")).to_be_disabled()
+        page.click("#btn-merge-restore")
+        expect(rows).to_have_count(2)
+        expect(note).to_have_text("預覽與清單一致（共 2 頁）")
+        assert state.active_tab_id == tab and state.merge_queue.merged
+
+        # Emptied file by file, and then used for something else: that is not an update of the old result.
+        loc("#merge-list .btn-del").first.click()
+        expect(rows).to_have_count(1)
+        loc("#merge-list .btn-del").first.click()
+        expect(loc("#btn-merge-restore")).to_be_visible()
+        expect(note).to_be_hidden()
+        page.set_input_files("#input-merge-files", str(c))
+        expect(rows).to_have_count(1)
+        expect(loc("#btn-merge-run")).to_have_text("合併並開啟預覽")
+        page.click("#btn-merge-run")
+        expect(loc("#merge-confirm-modal")).to_be_visible()
+        assert len(state.tabs) == tabs + 1
