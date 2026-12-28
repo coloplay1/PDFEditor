@@ -28,7 +28,9 @@ IDENTITY = {
     "DISPLAY_NAME": os.environ.get("MSIX_DISPLAY_NAME") or "FoldPDF",
 }
 # The updater has no place in a Store package: the Store delivers new versions.
-LEFT_OUT = ("FoldPDFUpdate.exe", "使用說明.txt")
+# python-docx keeps an unpacked copy of its default.docx; the "[Content_Types].xml" in it is a name
+# that MSIX reserves for itself, and python-docx never reads that folder.
+LEFT_OUT = ("FoldPDFUpdate.exe", "使用說明.txt", "default-docx-template")
 SQUARES = {"Square44x44Logo": 44, "Square71x71Logo": 71, "Square150x150Logo": 150,
            "Square310x310Logo": 310, "StoreLogo": 50}
 
@@ -119,7 +121,8 @@ def main() -> int:
     shutil.copytree(bundle, layout, ignore=shutil.ignore_patterns(*LEFT_OUT))
     (layout / "AppxManifest.xml").write_text(manifest(), encoding="utf-8")
     write_assets(layout / "Assets")
-    build_menu(layout / "FoldPDFExplorerMenu.dll", work)
+    build_menu(work / "FoldPDFExplorerMenu.dll", work)
+    shutil.copy2(work / "FoldPDFExplorerMenu.dll", layout)
 
     config = work / "priconfig.xml"
     makepri = sdk_tool("makepri.exe")
@@ -137,8 +140,10 @@ def main() -> int:
                     "/of", str(layout / "resources.pri"), "/o"], check=True)
 
     package = ROOT / "dist" / "FoldPDF-Store.msix"
-    subprocess.run([sdk_tool("makeappx.exe"), "pack", "/d", str(layout), "/p", str(package), "/o"], check=True,
-                   stdout=subprocess.DEVNULL if os.environ.get("CI") is None else None)
+    packed = subprocess.run([sdk_tool("makeappx.exe"), "pack", "/d", str(layout), "/p", str(package), "/o"],
+                            capture_output=True, text=True, errors="replace")
+    if packed.returncode:  # One line per packed file otherwise
+        raise RuntimeError(packed.stdout[-3000:] + packed.stderr)
     print(f"{package} ({package.stat().st_size / 1048576:.1f} MB) {IDENTITY['NAME']} {APP_VERSION}.0")
     return 0
 
