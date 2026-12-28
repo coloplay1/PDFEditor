@@ -7653,52 +7653,8 @@
       state.clearedMergeName = name;
       resetMergeFilename();
       closeMergeConfirmModal();
-
-      if (shown) {
-        const desc = $("merge-clear-confirm-desc");
-        if (desc) {
-          desc.textContent = `右側合併清單已清空。目前畫面仍有合併後的預覽檔案「${state.doc.doc_name || "合併結果.pdf"}」，請問要繼續瀏覽、儲存或關閉此預覽檔？`;
-        }
-        $("merge-clear-confirm-modal")?.classList.remove("hidden");
-      } else {
-        toast("已清空合併清單。");
-      }
+      toast(shown ? "已清空合併清單，合併好的文件會保留。" : "已清空合併清單。");
     });
-
-    const closeMergeClearModal = () => $("merge-clear-confirm-modal")?.classList.add("hidden");
-    $("btn-merge-clear-keep")?.addEventListener("click", () => {
-      closeMergeClearModal();
-      state.docFromMerge = false;
-      toast("已清空合併清單，保留目前檔案繼續瀏覽。");
-    });
-    $("btn-merge-clear-save")?.addEventListener("click", async () => {
-      closeMergeClearModal();
-      state.docFromMerge = false;
-      await saveCurrentDocument();
-    });
-    $("btn-merge-clear-close-doc")?.addEventListener("click", async () => {
-      closeMergeClearModal();
-      if (!state.doc.has_document) return;
-      if (Editor?.pending().total) {
-        requestCloseDocTab(state.activeTabId);
-        return;
-      }
-      const closeRes = await apiPost("/api/doc/close");
-      state.docFromMerge = false;
-      state.selectedUids.clear();
-      state.currentUid = null;
-      hidePreviewBanner();
-      applyDocState(closeRes.document, { switchToReader: closeRes.document.has_document });
-      if (!closeRes.document.has_document) setCenterView("home");
-      toast("已清空合併清單並關閉預覽檔案。", "success");
-    });
-    $("merge-clear-confirm-modal")?.addEventListener("click", (ev) => {
-      if (ev.target.id === "merge-clear-confirm-modal") {
-        closeMergeClearModal();
-        state.docFromMerge = false;
-      }
-    });
-
     $("btn-merge-run").addEventListener("click", () => runMergePreview({ isAuto: false }));
     bindMergeListDrag($("merge-list"));
     const homeMergeNow = $("btn-home-merge-now");
