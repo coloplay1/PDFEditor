@@ -1,30 +1,61 @@
-name: Build Windows Portable & Installer
+# Builds and tests the Microsoft Store package on request. It publishes nothing:
+# the finished MSIX is uploaded to Partner Center by hand.
+name: Build Microsoft Store package
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
-  probe:
+  store-package:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q -r requirements-win.txt -r requirements-dev.txt
-      - run: python scripts/build_windows.py > build.log 2>&1 || (type build.log & exit /b 1)
-        shell: cmd
-      - run: python scripts/build_msix.py
-      - run: python -X utf8 scripts/smoke_msix.py dist/FoldPDF-Store.msix
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-win.txt -r requirements-dev.txt
+
+      - name: Download open-source Traditional Chinese fonts (4 SIL OFL)
+        run: python scripts/download_fonts.py --strict
+
+      - name: Build the program
+        run: python scripts/build_windows.py
+
+      - name: Pack the MSIX
+        run: python scripts/build_msix.py
+
+      - name: Install it and use it from Explorer
+        run: python -X utf8 scripts/smoke_msix.py dist/FoldPDF-Store.msix
+
       - name: Windows App Certification Kit
-        shell: cmd
-        continue-on-error: true
+        shell: pwsh
         run: |
-          "C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe" reset
-          "C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe" test -appxpackagepath "%CD%\dist\FoldPDF-Store.msix" -reportoutputpath "%CD%\wack.xml"
-          echo exit %errorlevel%
-      - if: always()
-        run: |
-          [Console]::OutputEncoding=[Text.Encoding]::UTF8
-          if (Test-Path wack.xml) { [xml]$x = Get-Content wack.xml; "WACK overall: " + $x.REPORT.OVERALL_RESULT; $x.SelectNodes('//TEST') | ForEach-Object { "WACK " + $_.RESULT.InnerText + " | " + $_.OPTIONAL + " | " + $_.NAME; if ($_.RESULT.InnerText -ne 'PASS') { $_.SelectNodes('.//MESSAGE') | Select-Object -First 12 | ForEach-Object { "     " + $_.TEXT } } } } else { "no wack.xml" }
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          & $kit reset | Out-Null
+          & $kit test -appxpackagepath "$pwd\dist\FoldPDF-Store.msix" -reportoutputpath "$pwd\wack.xml" | Out-Null
+          [xml]$report = Get-Content wack.xml
+          $failed = 0
+          foreach ($test in $report.SelectNodes('//TEST')) {
+            $result = $test.RESULT.InnerText
+            $optional = $test.OPTIONAL -eq 'TRUE'
+            Write-Host "$result $($test.NAME)$(if ($optional) { ' (optional)' })"
+            if ($result -ne 'PASS') { $test.SelectNodes('.//MESSAGE') | Select-Object -First 12 | ForEach-Object { Write-Host "    $($_.TEXT)" } }
+            if ($result -eq 'FAIL' -and -not $optional) { $failed++ }
+          }
+          if ($failed) { throw "$failed required certification tests failed." }
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/FoldPDF-Store.msix
+          archive: false
+          if-no-files-found: error

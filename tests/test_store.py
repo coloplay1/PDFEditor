@@ -10,6 +10,7 @@ import pytest
 from foldpdf import ipc, packaged, shell_integration, updates
 from foldpdf.pdf_engine import SUPPORTED_MERGE_EXTS
 from scripts import build_msix
+from tests.test_speech import App, browser_test, make
 
 ROOT = Path(__file__).resolve().parent.parent
 FAMILY = "JiaRong.FoldPDF_abcdefgh12345"
@@ -84,3 +85,27 @@ def test_manifest_icons_exist(tmp_path):
 def test_no_package_outside_the_store():
     packaged.family_name.cache_clear()
     assert packaged.family_name() == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Opens a window")
+@browser_test
+def test_store_edition_screens(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    import foldpdf.server as server_module
+
+    monkeypatch.setattr(server_module, "is_store_app", lambda: True)
+    monkeypatch.setattr(server_module, "updates_disabled", lambda: True)
+    with sync_playwright() as pw, App(pw, make(tmp_path / "a.pdf", [[(60, 100, 14, "第一頁")]])) as app:
+        page = app.page
+        page.reload()
+        expect(page.locator("#splash-overlay")).to_be_hidden()
+        page.evaluate("document.getElementById('update-dialog').showModal()")
+        expect(page.locator("#check-update")).to_be_hidden()
+        expect(page.locator("#update-status")).to_contain_text("由 Microsoft Store 自動更新")
+        page.locator("#update-dialog").screenshot(path=str(tmp_path / "update.png"))
+        page.click("#update-close")
+        page.click("#btn-open-settings")
+        expect(page.locator("#btn-open-default-apps")).to_be_visible()
+        expect(page.locator("#btn-install-ctx")).to_be_hidden()
+        expect(page.locator("#btn-install-sendto")).to_be_hidden()

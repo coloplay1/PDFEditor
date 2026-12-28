@@ -6769,7 +6769,7 @@
       ["shortcuts", "快捷鍵與常用操作…", "Shift+F1", () => openHelp("shortcuts-dialog")],
       null,
       // Choosing this is the manual check. What was found or downloaded before stays.
-      ["update", "檢查更新…", "", () => { openHelp("update-dialog"); if (!offer?.available && !busy && !check.disabled) check.click(); }],
+      ["update", BOOT.storeApp ? "版本更新…" : "檢查更新…", "", () => { openHelp("update-dialog"); if (!offer?.available && !busy && !check.disabled) check.click(); }],
       null,
       ["about", "關於 FoldPDF…", "", () => openHelp("about-dialog")],
       ["contact", "聯絡方式…", "", () => { $("copy-feedback").textContent = ""; openHelp("contact-dialog"); }],
