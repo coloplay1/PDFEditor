@@ -330,3 +330,102 @@ def test_the_icons_only_on_the_words_and_when_wanted(tmp_path):
         choose(True)
         pick()
         expect(bar).to_be_visible()
+
+
+@browser_test
+def test_the_icons_can_be_put_somewhere_else(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, make(tmp_path / "a.pdf", LINES)) as app:
+        page, bar = app.page, app.page.locator("#selection-bar")
+        saved = lambda: app.server.app_state.workspace.prefs.get("selectionBarPlace")
+
+        def pick(line):
+            drag(page, spot(page, f"第1頁的第{line}個", 0.05), spot(page, f"第1頁的第{line}個", 0.95))
+            expect(bar).to_be_visible()
+            return bar.bounding_box()
+
+        def grip():
+            box = bar.locator(".grip").bounding_box()
+            return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+        def near(a, b):
+            return abs(a["x"] - b["x"]) < 2 and abs(a["y"] - b["y"]) < 2
+
+        expect(page.locator(".reader-text span").first).to_be_visible()
+        first = pick(1)
+        assert not near(first, pick(3))  # Beside the words
+        page.mouse.click(*grip())  # A click alone does not fix the place.
+        assert not saved()
+        start = pick(1)
+        x, y = grip()
+        drag(page, (x, y), (x + 150, y + 260))
+        moved = bar.bounding_box()
+        assert abs(moved["x"] - start["x"] - 150) < 2 and abs(moved["y"] - start["y"] - 260) < 2
+        assert page.evaluate("getSelection().toString().length") > 5  # Still selected
+        page.wait_for_timeout(300)
+        assert len(saved()) == 2
+        # It is there for the next words too, and scrolling does not take it away.
+        assert near(pick(3), moved)
+        page.locator("#reader-scroll").evaluate("e => e.scrollTop += 60")
+        page.wait_for_timeout(200)
+        expect(bar).to_be_visible()
+        page.click("#selection-bar [data-mark=underline]")
+        assert [m["style"] for m in drafts(page)] == ["underline"]
+        # The menu has the icons without the handle.
+        pick(2)
+        page.mouse.click(*spot(page, "第1頁的第2個", 0.5), button="right")
+        expect(page.locator("#pdf-context-menu .selection-icons button")).to_have_count(5)
+        expect(page.locator("#pdf-context-menu .grip")).to_have_count(0)
+        page.keyboard.press("Escape")
+
+        # A move that arrives only with the release counts as well.
+        pick(4)
+        page.evaluate("""() => {
+          const grip = document.querySelector("#selection-bar .grip"), box = grip.getBoundingClientRect();
+          const send = (type, dx) => grip.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0,
+            clientX: box.left + 4 + dx, clientY: box.top + 4 }));
+          grip.setPointerCapture = () => {};
+          window.gripBefore = box.left;
+          send("pointerdown", 0); send("pointermove", -20); send("pointerup", -40);
+          window.gripMoved = grip.getBoundingClientRect().left - window.gripBefore;
+          delete grip.setPointerCapture;
+        }""")
+        assert abs(page.evaluate("gripMoved") + 40) < 1
+
+        # Out of the window it stops at the edge, also when the window gets smaller.
+        pick(1)
+        drag(page, grip(), (5000, 5000))
+        size = page.viewport_size
+        box = bar.bounding_box()
+        assert box["x"] + box["width"] <= size["width"] and box["y"] + box["height"] <= size["height"]
+        page.set_viewport_size({"width": 1000, "height": 640})
+        page.wait_for_timeout(300)
+        box = bar.bounding_box()
+        assert box["x"] + box["width"] <= 1000 and box["y"] + box["height"] <= 640
+        page.set_viewport_size(size)
+        page.wait_for_timeout(300)
+
+        # Kept for the next start. Two clicks on the handle bring it back to the words.
+        page.wait_for_timeout(300)
+        page.evaluate("FoldPDFEditor.commitAnnotations()")
+        page.wait_for_function("FoldPDFEditor.pending().total === 0")
+        page.reload()
+        expect(page.locator("#splash-overlay")).to_be_hidden()
+        expect(page.locator(".reader-text span").first).to_be_visible()
+        there = pick(3)
+        assert there["x"] + there["width"] > size["width"] - 12
+        page.mouse.dblclick(*grip())
+        back = bar.bounding_box()
+        line = page.locator(".reader-text span", has_text="第1頁的第3個").bounding_box()
+        assert 0 < back["y"] - line["y"] - line["height"] < 30
+        page.wait_for_timeout(300)
+        assert saved() == []
+
+
+def test_the_saved_place_of_the_icons_is_checked():
+    from foldpdf.workspace import _preferences
+
+    keep = lambda value: _preferences({"selectionBarPlace": value}).get("selectionBarPlace")
+    assert keep([0.25, 1]) == [0.25, 1] and keep([]) == []
+    assert [keep(v) for v in ([0.5], [2, 0], [0, -1], ["a", 0], [True, 0], None, "x")] == [None] * 7

@@ -45,6 +45,7 @@ from .editor_ops import (
 )
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
+from .packaged import is_store_app
 from .updates import Updates, UpdateError, disabled as updates_disabled
 from .windows import WindowGroup
 from .office_converter import detect_office_capabilities
@@ -80,6 +81,7 @@ from .printing import PrintQueue, print_html
 from .session import DocumentSession, MergeQueue
 from .temp_cleanup import cleanup_orphan_temp_dirs, make_owned_temp_dir, scan_orphan_temp_dirs
 from .shell_integration import (
+    show_in_folder,
     get_shell_integration_status,
     install_context_menu,
     install_sendto,
@@ -226,6 +228,7 @@ class FoldPDFAppState:
         self._handovers_lock = threading.Lock()
         self.last_event: dict[str, Any] = {}
         self.last_heartbeat: float = 0.0
+        self.saved_paths: deque[str] = deque(maxlen=50)
         self.shutdown_event = threading.Event()
         self.close_requested = threading.Event()
         self.printing_active = threading.Event()
@@ -880,6 +883,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     "paperSizes": PAPER_SIZES_PT,
                     "passwordInput": "password_focus" in self.app_state.native_dialogs,
                     "updatesDisabled": updates_disabled(),
+                    "storeApp": is_store_app(),
                     "nativeExit": bool(self.app_state.destroy_window),
                     "canReveal": sys.platform == "win32",
                     "hasNativeDialogs": bool(self.app_state.native_dialogs),
@@ -1261,6 +1265,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 if path in ("/api/doc/embedded_image", "/api/doc/page/capture", "/api/clipboard/picture") and isinstance(result, bytes):
                     self._send_bytes(result, "image/png")
                     return
+                if isinstance(result, dict) and result.get("saved_path"):
+                    self.app_state.saved_paths.append(str(result["saved_path"]))
                 if isinstance(result, dict) and "document" in result and "tabs" not in result:
                     result["tabs"] = self.app_state.get_tabs_state()
                     if "active_tab_id" not in result:
@@ -1984,6 +1990,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     number += 1
                     name = f"未命名文件 ({number}).pdf"
                 return {"document": app.session.new_blank_document(name)}
+
+        if path == "/api/saved/reveal":
+            # Only what was saved from here
+            target = str(body.get("path") or "")
+            if target not in self.app_state.saved_paths:
+                raise PDFEngineError("找不到這次儲存的檔案。")
+            show_in_folder(target)
+            return {"ok": True}
 
         if path == "/api/doc/reveal":
             if sys.platform != "win32" or not session.origin_path:

@@ -1,5 +1,5 @@
 /* Split & extract. The panel says which files a split makes before anything is written. */
-window.createSplitTool = function ({ state, BOOT, apiPost, toast, setLoading, formatBytes, triggerDownload, saveExportById, saveExtractedPages, showBookmarks, showFeedback }) {
+window.createSplitTool = function ({ state, BOOT, apiPost, toast, showSaved, setLoading, formatBytes, triggerDownload, saveExportById, saveExtractedPages, showBookmarks, showFeedback }) {
   const $ = (id) => document.getElementById(id);
   const shown = 100;  // Names listed in the panel
   let timer = 0, serial = 0, resultFor = "";
@@ -146,7 +146,8 @@ window.createSplitTool = function ({ state, BOOT, apiPost, toast, setLoading, fo
     showResult(text, res.saved_path && button("btn-open-split-folder", "開啟資料夾", "btn-secondary", () =>
       apiPost("/api/batch/open_output_dir", { output_dir: res.saved_path }).catch((err) => toast(err.message, "error"))));
     showFeedback(`已拆分為 ${res.summary.count} 份 PDF`);
-    toast(text, "success");
+    if (res.saved_path) showSaved(res.saved_path, `已拆分為 ${res.summary.count} 份 PDF`);
+    else toast(text, "success");
     for (const file of res.downloads || []) {
       triggerDownload(file.download_url, file.filename);
       await new Promise((resolve) => setTimeout(resolve, 250));  // A browser drops downloads that start at once

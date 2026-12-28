@@ -1,22 +1,21 @@
 name: Build Windows Portable & Installer
 on:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements-win.txt -r requirements-dev.txt
-      - shell: pwsh
-        run: |
-          $env:PYTHONIOENCODING = "utf-8"
-          python scripts/smoke_windows.py
-          exit 0
+      - run: pip install -q -r requirements-win.txt -r requirements-dev.txt
+      - run: python scripts/build_windows.py > build.log 2>&1 || (type build.log & exit /b 1)
+        shell: cmd
+      - run: python scripts/build_msix.py
+      - run: choco install libreoffice-fresh -y --no-progress | Select-Object -Last 3
+        continue-on-error: true
+      - run: python -X utf8 scripts/smoke_msix.py dist/FoldPDF-Store.msix

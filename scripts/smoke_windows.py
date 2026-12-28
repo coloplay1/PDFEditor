@@ -23,6 +23,7 @@ from reportlab.pdfgen.canvas import Canvas  # noqa: E402
 
 from foldpdf import main as desktop  # noqa: E402
 from foldpdf.server import FoldPDFServer  # noqa: E402
+from foldpdf.shell_integration import show_in_folder  # noqa: E402
 
 failures: list[str] = []
 
@@ -100,7 +101,6 @@ def situation(webview, group):
         user32.GetClassNameW(handle, kind, 200)
         return handle, text.value, kind.value
 
-    print("LOG", "\n".join(json.loads(webview.windows[0].evaluate_js("JSON.stringify(__log)"))), flush=True)
     user32.WindowFromPoint.argtypes = [ctypes.wintypes.POINT]
     print("mouse", (point.x, point.y), "button down", bool(user32.GetAsyncKeyState(1) & 0x8000), flush=True)
     print("over", title(user32.WindowFromPoint(point)), "in front", title(user32.GetForegroundWindow()), flush=True)
@@ -141,7 +141,6 @@ def right_click(win):
         assert last in (win.evaluate_js("window.pickedEntry") or ""), ("not the entry", name, win.evaluate_js("window.pickedEntry"))
         win.evaluate_js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); 0")
         wait("the menu closed", lambda: not shown("pdf-context-menu"), 5)
-    print("LOG", "\n".join(json.loads(win.evaluate_js("JSON.stringify(__log)"))[:14]), flush=True)
     print("right click ok", flush=True)
 
     # On a word, first without and then with a selection. A double click selects it and brings the icons.
@@ -162,6 +161,16 @@ def right_click(win):
         user32.mouse_event(0x0002, 0, 0, 0, 0)
         user32.mouse_event(0x0004, 0, 0, 0, 0)
     wait("the icons beside selected words", lambda: shown("selection-bar"), 5)
+    grip = "document.querySelector('#selection-bar .grip')"
+    here = point_on(win, grip)
+    there = here[0] + 90, here[1] + 120
+    glide(word, [here])
+    user32.mouse_event(0x0002, 0, 0, 0, 0)
+    glide(here, [there])
+    release()
+    now = point_on(win, grip)
+    assert abs(now[0] - there[0]) < 4 and abs(now[1] - there[1]) < 4, ("the icons did not follow", here, there, now)
+    glide(there, [word])
     menu_on_word(5)
     win.evaluate_js("getSelection().removeAllRanges(); 0")
     print("icons ok", flush=True)
@@ -174,19 +183,6 @@ def drive(server, webview):
         wait("first page", lambda: first.last_heartbeat)
         time.sleep(2)
         win = webview.windows[0]
-        win.evaluate_js("""window.__log = [];
-      const note = (...x) => __log.push(Math.round(performance.now()) + ' ' + x.join(' '));
-      const more = () => 'splash ' + (e => e ? getComputedStyle(e).display + getComputedStyle(e).opacity + getComputedStyle(e).pointerEvents : 'none')(document.getElementById('splash-overlay'));
-      note('start', more());
-      for (const type of ['pointerdown','pointerup','contextmenu','scroll','resize','blur','focus','pointercancel'])
-        window.addEventListener(type, e => note(type, e.pointerType || '', e.button ?? '', Math.round(e.clientX) + ',' + Math.round(e.clientY),
-          (e.target?.id || '') + '.' + (e.target?.className?.baseVal ?? e.target?.className ?? ''), more()), true);
-      window.addEventListener('error', e => note('ERROR', e.message));
-      window.addEventListener('contextmenu', e => note('prevented', e.defaultPrevented));
-      const m = document.getElementById('pdf-context-menu');
-      const add = m.classList.add.bind(m.classList); m.classList.add = (...x) => { note('hide', new Error().stack.split('\\n').slice(2, 5).join(' | ')); add(...x); };
-      new MutationObserver(() => note('menu', m.className)).observe(m, { attributes: true, attributeFilter: ['class'] });
-      0""")
         voices = win.evaluate_js("speechSynthesis.getVoices().filter(v => v.localService).map(v => v.name).join(', ')")
         print("voices", voices, flush=True)
         assert voices, "Windows has voices, but the page does not see them"
@@ -196,6 +192,11 @@ def drive(server, webview):
         time.sleep(1.5)
         print("screen", screen, "window", rect(win), flush=True)
 
+        # On a slow machine the opening screen is still there and would take the first click.
+        wait("the end of the opening screen", lambda: win.evaluate_js(
+            "getComputedStyle(document.getElementById('splash-overlay')).display === 'none'"))
+        wait("the words of the page", lambda: win.evaluate_js("Boolean(document.querySelector('.reader-text span'))"))
+        time.sleep(0.5)
         right_click(win)
 
         # Exactly what a person does: press on the tab and pull it down a little. The button stays down.
@@ -291,6 +292,31 @@ def drive(server, webview):
         empty = next(w for w in group.windows if w not in (first, second))
         wait("page of the empty window", lambda: empty.last_heartbeat)
         assert names(empty) == [] and len(names(first)) == 2
+
+        # The way to a saved file: Explorer at its folder
+        folder = Path(tempfile.mkdtemp()) / "儲存, 測試 1"
+        folder.mkdir()
+        (folder / "範例 (1).pdf").write_bytes(b"x")
+        show_in_folder(str(folder / "範例 (1).pdf"))
+
+        def explorer():
+            found = []
+
+            @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+            def look(handle, _):
+                text = ctypes.create_unicode_buffer(200)
+                user32.GetWindowTextW(handle, text, 200)
+                if text.value.startswith(folder.name):
+                    found.append(handle)
+                return True
+
+            user32.EnumWindows(look, 0)
+            return found
+
+        wait("Explorer at the folder", explorer, 30)
+        for handle in explorer():
+            user32.PostMessageW(handle, 0x0010, 0, 0)
+        print("folder ok", flush=True)
         time.sleep(1)
         post(group.servers[id(empty)], "workspace/exit", {"tabs": []})
         wait("the empty window closed", lambda: len(webview.windows) == 2 and empty not in group.windows)

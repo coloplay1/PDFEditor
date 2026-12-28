@@ -12,15 +12,18 @@ Provides two seamless ways to merge multi-selected files from any folder:
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Optional
 
+from .packaged import app_user_model_id, is_store_app
 from .pdf_engine import SUPPORTED_MERGE_EXTS
 
 SENDTO_LINK_NAME = "FoldPDF 合併成 PDF.lnk"
 CONTEXT_OPEN_KEY = "FoldPDF.Open"
 CONTEXT_MERGE_KEY = "FoldPDF.Merge"
+STORE_MENU = "Microsoft Store 版的右鍵選單由 Windows 管理，不需另外設定。"
 
 
 def _get_launch_command(extra_args: str) -> tuple[str, str]:
@@ -54,6 +57,17 @@ def get_shell_integration_status() -> dict[str, Any]:
             "note": "檔案總管右鍵與「傳送到」整合僅於 Windows 環境啟用。",
         }
 
+    if is_store_app():
+        # The package brings its own commands; anything written here would stay invisible to Explorer.
+        return {
+            "platform": "win32",
+            "supported": True,
+            "store": True,
+            "sendto_installed": False,
+            "context_menu_installed": True,
+            "note": "檔案總管右鍵選單隨 Microsoft Store 版安裝，不需另外啟用。解除安裝時會一併移除。",
+        }
+
     sendto_path = _get_sendto_path()
     sendto_installed = bool(sendto_path and sendto_path.is_file())
     ctx_installed = False
@@ -80,6 +94,8 @@ def get_shell_integration_status() -> dict[str, Any]:
 
 def install_sendto() -> dict[str, Any]:
     """Create a 'Send To -> FoldPDF 合併成 PDF' shortcut (best for >15 multi-selected files)."""
+    if is_store_app():
+        return {"ok": False, "message": STORE_MENU}
     if sys.platform != "win32":
         return {"ok": False, "message": "僅支援於 Windows 系統註冊「傳送到」捷徑。"}
     sendto_path = _get_sendto_path()
@@ -106,6 +122,8 @@ def install_sendto() -> dict[str, Any]:
 
 
 def uninstall_sendto() -> dict[str, Any]:
+    if is_store_app():
+        return {"ok": False, "message": STORE_MENU}
     if sys.platform != "win32":
         return {"ok": False, "message": "僅支援於 Windows 系統移除「傳送到」捷徑。"}
     sendto_path = _get_sendto_path()
@@ -132,6 +150,8 @@ def _delete_reg_tree(root: Any, subkey: str) -> None:
 
 def install_context_menu() -> dict[str, Any]:
     """Register per-user HKCU Explorer context menu entries supporting mixed-type multi-select."""
+    if is_store_app():
+        return {"ok": False, "message": STORE_MENU}
     if sys.platform != "win32":
         return {"ok": False, "message": "僅支援於 Windows 系統註冊檔案總管右鍵選單。"}
     try:
@@ -180,6 +200,8 @@ def install_context_menu() -> dict[str, Any]:
 
 
 def uninstall_context_menu() -> dict[str, Any]:
+    if is_store_app():
+        return {"ok": False, "message": STORE_MENU}
     if sys.platform != "win32":
         return {"ok": False, "message": "僅支援於 Windows 系統移除檔案總管右鍵選單。"}
     try:
@@ -215,7 +237,9 @@ def open_default_apps_settings() -> dict[str, Any]:
     import winreg  # type: ignore
 
     uri = "ms-settings:defaultapps"
-    for root, param in (
+    if is_store_app():
+        uri += f"?registeredAUMID={app_user_model_id()}"
+    for root, param in () if is_store_app() else (
         (winreg.HKEY_CURRENT_USER, "registeredAppUser=FoldPDF"),
         (winreg.HKEY_LOCAL_MACHINE, "registeredAppMachine=FoldPDF"),
     ):
@@ -235,3 +259,20 @@ def open_default_apps_settings() -> dict[str, Any]:
         "uri": uri,
         "message": "已開啟 Windows 預設應用程式設定，請點選「設為預設值」完成 .pdf 關聯。",
     }
+
+
+def show_in_folder(path: str) -> None:
+    """Open Explorer at a saved file with the file selected, or at a folder."""
+    from .pdf_engine import PDFEngineError
+
+    target = os.path.abspath(path)
+    if sys.platform != "win32":
+        raise PDFEngineError("這個功能只能在 Windows 使用。")
+    if os.path.isfile(target):
+        # Explorer reads this line by itself: one string, so that spaces and commas in the name stay in place.
+        subprocess.Popen(f'explorer.exe /select,"{target}"')
+        return
+    folder = target if os.path.isdir(target) else os.path.dirname(target)
+    if not os.path.isdir(folder):
+        raise PDFEngineError("找不到檔案所在的資料夾，檔案可能已移動或刪除。")
+    os.startfile(folder)  # type: ignore[attr-defined]

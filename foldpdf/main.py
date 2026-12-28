@@ -16,7 +16,7 @@ import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
-from . import APP_NAME, APP_VERSION
+from . import APP_NAME, APP_VERSION, packaged
 from .ipc import (
     SingleInstanceGuard,
     clear_instance_info,
@@ -568,6 +568,7 @@ def _wait_for_app_window_session(app_proc: subprocess.Popen, app_state: FoldPDFA
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
+    packaged.prepare()
 
     # Internal isolated COM conversion worker mode (for frozen Windows executable)
     if args.office_convert_worker:
