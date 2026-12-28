@@ -265,7 +265,6 @@
           </div>
           <div class="btn-row">
             <button class="btn btn-secondary" id="banner-btn-undo">復原</button>
-            <button class="btn btn-secondary hidden" id="banner-btn-reorder" title="回到合併畫面調整順序，再合併一次">調整順序重合併</button>
             <button class="btn btn-secondary hidden" id="banner-btn-batch" title="把這張圖片加入批次處理，轉灰階或黑白後仍是圖片">改用批次處理</button>
             <button class="btn btn-ghost" id="banner-btn-close" title="關閉提示">✕</button>
           </div>
@@ -938,6 +937,7 @@
               <div class="merge-drop-mini" id="merge-dropzone">
                 拖曳 PDF / 圖片 / Office 檔案到此加入
               </div>
+              <div class="muted hidden" id="merge-drag-hint" style="margin:8px 0;">按住檔案上下拖曳，可以調整順序。</div>
               <div class="merge-list" id="merge-list">
                 <div class="empty-hint">合併清單目前為空</div>
               </div>
@@ -954,8 +954,10 @@
               </div>
               <label class="check-row"><input type="checkbox" id="merge-add-bookmarks" checked /> 自動以檔名建立書籤</label>
               <label class="check-row"><input type="checkbox" id="merge-skip-errors" /> 略過異常檔案繼續合併</label>
-              <button class="btn btn-primary btn-block" id="btn-merge-run">合併並開啟預覽</button>
-              <div class="result-box hidden" id="merge-result-box"></div>
+              <div class="merge-go">
+                <div class="result-box hidden" id="merge-result-box" role="status"></div>
+                <button class="btn btn-primary btn-block" id="btn-merge-run">合併並開啟預覽</button>
+              </div>
             </div>
 
             <!-- Drawer: Split & Extract -->
@@ -2478,9 +2480,10 @@
       <div id="whats-new" data-version="1.1.11">
         <strong>本次更新項目 <span class="muted">v1.1.11</span></strong>
         <ul>
-          <li>合併完成後，右側會回到工具列，可以直接繼續編輯。</li>
-          <li>合併後的提示列不再重複顯示「儲存」與「列印」，改為可以「調整順序重合併」。</li>
-          <li>右側合併清單會顯示較完整的檔名。</li>
+          <li>右側的合併清單改為按住檔案拖曳來調整順序，檔名也顯示得較完整。</li>
+          <li>合併後清單會留在右側。調整順序或加入檔案後，會提示重新合併來更新預覽。</li>
+          <li>從縮圖畫面按「返回」，清單不會再被清空。</li>
+          <li>預覽上方的提示列不再重複顯示「儲存」與「列印」。</li>
           <li>批次浮水印的「字型」會顯示正在使用的字型，不再是空白。</li>
         </ul>
       </div>

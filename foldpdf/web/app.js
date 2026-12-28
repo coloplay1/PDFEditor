@@ -1952,7 +1952,6 @@
   function setBannerButtons(about = "") {
     $("banner-btn-undo").classList.toggle("hidden", about !== "");
     $("banner-btn-batch").classList.toggle("hidden", about !== "picture");
-    $("banner-btn-reorder").classList.toggle("hidden", about !== "merge");
   }
 
   // Pictures and Office files become PDF pages here, while the batch can keep pictures as pictures.
@@ -2204,6 +2203,7 @@
     reader.sync();
     speech.sync();
     splitTool?.sync();
+    if (!IS_SPLIT_PANE) syncMergeStatus();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
     const validUids = new Set(docState.pages.map((p) => p.uid));
@@ -3553,50 +3553,77 @@
       return;
     }
 
-    let dragId = null;
     const mixed = hasKeptAndNew(items);
     items.forEach((item, index) => {
       const row = document.createElement("div");
       row.className = "merge-row";
       row.draggable = true;
+      row.tabIndex = 0;
+      row.dataset.id = item.id;
+      row.title = item.name;
       const kindLabel = item.kind === "pdf" ? "PDF" : item.kind === "image" ? "圖片" : "Office";
       const pageLabel = item.pages != null ? `${item.pages} 頁` : item.kind === "office" ? "自動轉 PDF" : "自動偵測";
       row.innerHTML = `
-        <span class="kind-tag">${kindLabel}</span>
+        <svg class="ico merge-grip" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/></svg>
         <div class="merge-info">
-          <div class="merge-name" title="${escapeHtml(item.name)}">${index + 1}. ${escapeHtml(item.name)}</div>
-          <div class="merge-sub">${mixed && item.kept ? "上次保留 • " : ""}${pageLabel} • ${formatBytes(item.size_bytes).replace(" ", "&nbsp;")}</div>
+          <div class="merge-name">${index + 1}. ${escapeHtml(item.name)}</div>
+          <div class="merge-sub"><span class="kind-tag">${kindLabel}</span> ${mixed && item.kept ? "上次保留・" : ""}${pageLabel}・${formatBytes(item.size_bytes)}</div>
         </div>
-        <button class="btn btn-xs btn-up" ${index === 0 ? "disabled" : ""} title="上移">↑</button>
-        <button class="btn btn-xs btn-down" ${index === items.length - 1 ? "disabled" : ""} title="下移">↓</button>
-        <button class="btn btn-xs btn-danger-text btn-del" title="移除">✕</button>
+        <button class="btn btn-xs btn-danger-text btn-del" title="移除" aria-label="移除「${escapeHtml(item.name)}」">✕</button>
       `;
-
-      row.querySelector(".btn-up").addEventListener("click", () => moveMergeItem(index, index - 1));
-      row.querySelector(".btn-down").addEventListener("click", () => moveMergeItem(index, index + 1));
       row.querySelector(".btn-del").addEventListener("click", async () => {
         const res = await apiPost("/api/merge/remove", { id: item.id });
         applyMergeQueue(res.merge_queue);
       });
-
-      row.addEventListener("dragstart", (ev) => { dragId = item.id; ev.dataTransfer.setData("text/plain", item.id); });
-      row.addEventListener("dragover", (ev) => { ev.preventDefault(); row.classList.add("drag-over"); });
-      row.addEventListener("dragleave", () => row.classList.remove("drag-over"));
-      row.addEventListener("drop", async (ev) => {
+      row.addEventListener("keydown", async (ev) => {
+        const step = ev.altKey && { ArrowUp: -1, ArrowDown: 2 }[ev.key];
+        if (!step) return;
         ev.preventDefault();
-        row.classList.remove("drag-over");
-        const srcId = dragId || ev.dataTransfer.getData("text/plain");
-        if (!srcId || srcId === item.id) return;
-        const ids = state.mergeQueue.items.map((x) => x.id);
-        const from = ids.indexOf(srcId);
-        const to = ids.indexOf(item.id);
-        if (from < 0 || to < 0) return;
-        ids.splice(from, 1);
-        ids.splice(to, 0, srcId);
-        const res = await apiPost("/api/merge/reorder", { ordered_ids: ids });
-        applyMergeQueue(res.merge_queue);
+        ev.stopPropagation();
+        await moveMergeItem(item.id, index + step);
+        [...containerEl.children].find((one) => one.dataset.id === item.id)?.focus();
       });
+      row.addEventListener("dragstart", (ev) => {
+        ev.dataTransfer.effectAllowed = "move";
+        ev.dataTransfer.setData("application/x-foldpdf-merge", item.id);
+        state.mergeDragId = item.id;
+        row.classList.add("is-dragged");
+      });
+      row.addEventListener("dragend", () => { state.mergeDragId = ""; markMergeSpot(containerEl, -1); row.classList.remove("is-dragged"); });
       containerEl.appendChild(row);
+    });
+  }
+
+  // The rows are dragged over the whole list, so the space between two of them counts as well.
+  function markMergeSpot(listEl, at) {
+    [...listEl.children].forEach((row, i) => {
+      row.classList.toggle("drop-before", i === at);
+      row.classList.toggle("drop-after", at === listEl.children.length && i === at - 1);
+    });
+  }
+  function bindMergeListDrag(listEl) {
+    const spot = (ev) => {
+      const at = [...listEl.children].findIndex((row) => {
+        const box = row.getBoundingClientRect();
+        return ev.clientY < box.top + box.height / 2;
+      });
+      return at < 0 ? listEl.children.length : at;
+    };
+    listEl.addEventListener("dragover", (ev) => {
+      if (!state.mergeDragId) return;  // Files from outside are taken by the window
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.dataTransfer.dropEffect = "move";
+      markMergeSpot(listEl, spot(ev));
+    });
+    listEl.addEventListener("dragleave", (ev) => { if (!listEl.contains(ev.relatedTarget)) markMergeSpot(listEl, -1); });
+    listEl.addEventListener("drop", (ev) => {
+      if (!state.mergeDragId) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const id = state.mergeDragId, at = spot(ev);
+      state.mergeDragId = "";
+      moveMergeItem(id, at);
     });
   }
 
@@ -3608,8 +3635,6 @@
       closeMergeConfirmModal();
     }
     state.mergeQueue = qState;
-    // The files of the last result are gone, so its order cannot be changed any more.
-    if (!qState.merged || !qState.count) $("banner-btn-reorder").classList.add("hidden");
     // Files that were merged already are not waiting for anything.
     const waiting = qState.merged ? 0 : qState.count;
     const badge = $("merge-count-badge");
@@ -3626,11 +3651,13 @@
     }
 
     renderMergeItemsInto($("merge-list"), qState.items);
+    $("merge-drag-hint").classList.toggle("hidden", qState.count < 2);
     if (mergePage?.isOpen()) mergePage.render();
 
     $("merge-kept-note").classList.toggle("hidden", !hasKeptAndNew(qState.items));
     $("merge-kept-text").textContent = `其中 ${qState.items.filter((item) => item.kept).length} 個是上次保留的檔案，會一起合併。`;
 
+    syncMergeStatus();
     const hint = buildAutoMergePlaceholder(qState.items);
     if ($("merge-filename")) $("merge-filename").placeholder = hint;
     if ($("prep-merge-filename")) $("prep-merge-filename").placeholder = hint;
@@ -3667,8 +3694,13 @@
     if ($("prep-merge-filename")) $("prep-merge-filename").value = "";
   }
 
-  function openMergePrepModal() {
+  // Files from Explorer were chosen only for this page. A list from the panel is still needed there afterwards.
+  function openMergePrepModal({ fromExplorer = false } = {}) {
     closeMergeConfirmModal();
+    state.mergePageFromExplorer = fromExplorer;
+    $("btn-prep-cancel").textContent = fromExplorer ? "關閉" : "返回";
+    $("btn-prep-cancel").title = fromExplorer ? "關閉，不合併這些檔案" : "回到右側的合併清單，檔案與順序都會保留";
+    $("btn-prep-later").classList.toggle("hidden", !fromExplorer);
     const modal = $("merge-prep-modal");
     if (!modal) return;
     $("prep-merge-filename").value = $("merge-filename").value || "";
@@ -3753,6 +3785,29 @@
     if (modal) modal.classList.add("hidden");
   }
 
+  const mergeSettings = () => JSON.stringify([state.mergeQueue.items.map((item) => item.id), $("merge-filename").value.trim(),
+    $("merge-image-mode").value, $("merge-add-bookmarks").checked, $("merge-skip-errors").checked]);
+  // Merging again replaces the result it is a new version of, never another document or later edits.
+  const mergeReplacesResult = () => Boolean(showsMergeResult() && state.doc.dirty &&
+    state.doc.revision === state.mergeResult.revision && !Editor?.pending().total);
+
+  // Says whether the document shows the list as it is now, right above the button that brings it up to date.
+  function syncMergeStatus() {
+    const box = $("merge-result-box"), run = $("btn-merge-run"), count = state.mergeQueue.count;
+    const shown = Boolean(count && showsMergeResult());
+    const changed = shown && state.mergeResult.settings !== mergeSettings();
+    run.disabled = !count;
+    run.textContent = changed ? "重新合併並更新預覽" : shown ? "重新合併" : "合併並開啟預覽";
+    run.classList.toggle("btn-primary", !shown || changed);
+    run.classList.toggle("btn-secondary", shown && !changed);
+    box.classList.toggle("hidden", !shown);
+    box.classList.toggle("needs-merge", changed);
+    if (!shown) return;
+    box.textContent = !changed ? `預覽與清單一致（共 ${state.mergeResult.pages} 頁）`
+      : mergeReplacesResult() ? "清單或設定已變更，按下方按鈕更新預覽。"
+      : "清單或設定已變更。目前的文件已修改或存檔，重新合併會開在新分頁。";
+  }
+
   const showsMergeResult = () => Boolean(state.docFromMerge && state.doc.has_document && state.activeTabId === state.mergeResult.tab);
 
   async function runMergePreview({ isAuto = false } = {}) {
@@ -3761,9 +3816,8 @@
     state.autoMergeInFlight = true;
     const seqAtStart = state.mergeQueue.incoming_seq || 0;
     const itemsSnapshot = [...state.mergeQueue.items];
-    // Merging again replaces the result it is a new version of, never another document or later edits.
-    const openNewTab = Boolean(state.doc.has_document && !(showsMergeResult() && state.doc.dirty &&
-      state.doc.revision === state.mergeResult.revision && !Editor?.pending().total));
+    const again = mergeReplacesResult(), settings = mergeSettings();
+    const openNewTab = Boolean(state.doc.has_document && !again);
     setLoading(true, `正在合併 ${state.mergeQueue.count} 個檔案並載入預覽…`);
     let mergedRes = null;
     try {
@@ -3782,25 +3836,25 @@
       state.selectedUids.clear();
       state.currentUid = null;
       if (res.document) {
-        applyDocState(res.document, { animateOpen: true, switchToReader: true });
-        state.mergeResult = { tab: state.activeTabId, revision: state.doc.revision };
+        applyDocState(res.document, { animateOpen: !again, switchToReader: true });
+        state.mergeResult = { tab: state.activeTabId, revision: state.doc.revision, settings, pages: res.summary.total_pages };
         if (!state.leftOpen) {
           setLeftOpen(true);
         }
       }
-      // The list has done its work. The tools for the new document take its place.
-      if (state.activeDrawer === "merge") openRightDrawer(null);
-      showPreviewBanner(`合併完成，共 ${res.summary.total_pages} 頁（${formatBytes(res.size_bytes)}），尚未存檔。`);
-      setBannerButtons(state.mergeQueue.merged ? "merge" : "");
-      $("merge-result-box").innerHTML = `<strong>已載入預覽：</strong>共 ${res.summary.total_pages} 頁（${formatBytes(res.size_bytes)}）`;
-      $("merge-result-box").classList.remove("hidden");
+      // The list stays beside the result, to change the order or add files and merge again.
+      if (state.activeDrawer !== "merge") openRightDrawer("merge");
+      showPreviewBanner(`${again ? "已重新合併" : "合併完成"}，共 ${res.summary.total_pages} 頁（${formatBytes(res.size_bytes)}），尚未存檔。`);
+      setBannerButtons("merge");
+      syncMergeStatus();
     } catch (err) {
       state.lastAutoMergedSeq = Math.max(state.lastAutoMergedSeq, seqAtStart);
       toast(err.message, "error");
     } finally {
       state.autoMergeInFlight = false;
       setLoading(false);
-      if (mergedRes) {
+      // An update of what is on the screen needs no questions, unless a file was left out.
+      if (mergedRes && !(again && (mergedRes.summary?.items || []).every((item) => item.status === "ok"))) {
         showMergeConfirmModal(mergedRes, itemsSnapshot);
       }
     }
@@ -3814,27 +3868,27 @@
       state.lastAutoMergedSeq = Math.max(state.lastAutoMergedSeq, state.mergeQueue.incoming_seq || 0);
       return;
     }
-    const box = $("merge-result-box");
-    if (box) {
-      box.innerHTML = `已從資料夾接收 ${state.mergeQueue.count} 個檔案，正在開啟合併畫面…`;
-      box.classList.remove("hidden");
-    }
     state.autoMergeTimer = setTimeout(() => {
       state.autoMergeTimer = null;
       if (state.mergeQueue.count > 0) {
         state.lastAutoMergedSeq = Math.max(state.lastAutoMergedSeq, state.mergeQueue.incoming_seq || 0);
-        openMergePrepModal();
+        openMergePrepModal({ fromExplorer: true });
       }
     }, 350);
   }
 
-  async function moveMergeItem(from, to) {
-    const ids = state.mergeQueue.items.map((x) => x.id);
-    if (to < 0 || to >= ids.length) return;
-    const [moved] = ids.splice(from, 1);
-    ids.splice(to, 0, moved);
-    const res = await apiPost("/api/merge/reorder", { ordered_ids: ids });
-    applyMergeQueue(res.merge_queue);
+  // To the place in front of the row that has this number now
+  async function moveMergeItem(id, before) {
+    const ids = state.mergeQueue.items.map((x) => x.id), from = ids.indexOf(id);
+    const to = before > from ? before - 1 : before;
+    if (from < 0 || to === from || to < 0 || to >= ids.length) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, id);
+    try {
+      applyMergeQueue((await apiPost("/api/merge/reorder", { ordered_ids: ids })).merge_queue);
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   const MERGEABLE = /\.(pdf|png|jpe?g|bmp|tiff?|webp|docx?|xlsx?|pptx?)$/i;
@@ -3867,7 +3921,8 @@
       }
       if (added > 0) {
         openRightDrawer("merge");
-        toast(`已加入 ${added} 個檔案，調整順序後按「合併並開啟預覽」。`, "success");
+        // Beside a result the panel itself says what to press, where this message would cover the button.
+        if (!showsMergeResult()) toast(`已加入 ${added} 個檔案，調整順序後按「合併並開啟預覽」。`, "success");
       }
     } finally {
       setLoading(false);
@@ -7568,7 +7623,6 @@
       const res = await apiPost("/api/merge/clear");
       applyMergeQueue(res.merge_queue);
       resetMergeFilename();
-      $("merge-result-box").classList.add("hidden");
       closeMergeConfirmModal();
 
       if (showsMergeResult()) {
@@ -7617,6 +7671,7 @@
     });
 
     $("btn-merge-run").addEventListener("click", () => runMergePreview({ isAuto: false }));
+    bindMergeListDrag($("merge-list"));
     const homeMergeNow = $("btn-home-merge-now");
     if (homeMergeNow) {
       homeMergeNow.addEventListener("click", () => runMergePreview({ isAuto: false }));
@@ -8258,18 +8313,29 @@
     // Merge preparation & ordering modal
     $("btn-prep-add-files").addEventListener("click", () => $("btn-merge-add-files").click());
     $("btn-prep-add-folder").addEventListener("click", () => $("btn-merge-add-folder").click());
-    $("btn-merge-open-page").addEventListener("click", openMergePrepModal);
+    $("btn-merge-open-page").addEventListener("click", () => openMergePrepModal());
+    for (const id of ["merge-filename", "merge-image-mode", "merge-add-bookmarks", "merge-skip-errors"]) {
+      $(id).addEventListener("input", syncMergeStatus);
+    }
     $("btn-prep-cancel").addEventListener("click", async () => {
       if (state.autoMergeTimer) {
         clearTimeout(state.autoMergeTimer);
         state.autoMergeTimer = null;
       }
       closeMergePrepModal();
-      const res = await apiPost("/api/merge/clear");
+      if (!state.mergePageFromExplorer) {
+        syncPrepSettingsToDrawer();
+        openRightDrawer("merge");
+        await keepMergeList();
+        return;
+      }
+      // Only what was sent for this page goes. Files that were in the list before stay in the panel.
+      const { items } = state.mergeQueue, earlier = items.some((item) => item.kept);
+      const res = earlier ? await apiPost("/api/merge/remove", { ids: items.filter((item) => !item.kept).map((item) => item.id) })
+        : await apiPost("/api/merge/clear");
       applyMergeQueue(res.merge_queue);
-      resetMergeFilename();
-      $("merge-result-box").classList.add("hidden");
-      toast("已關閉，合併清單已清空。");
+      if (!earlier) resetMergeFilename();
+      toast(earlier ? "已關閉。先前的合併清單仍保留在右側。" : "已關閉，合併清單已清空。");
     });
     $("btn-prep-later").addEventListener("click", () => {
       syncPrepSettingsToDrawer();
@@ -8301,7 +8367,6 @@
       const qRes = await apiPost("/api/merge/clear");
       applyMergeQueue(qRes.merge_queue);
       resetMergeFilename();
-      $("merge-result-box").classList.add("hidden");
       if (showsMergeResult()) {
         if (Editor?.pending().total) {
           requestCloseDocTab(state.activeTabId);
@@ -8317,15 +8382,13 @@
       }
       toast("已取消此次合併。");
     });
-    const reorderMerge = async () => {
+    $("btn-merge-modal-reorder").addEventListener("click", async () => {
       closeMergeConfirmModal();
       // The list is in use again, so files sent from Explorer meanwhile are added to it.
       const res = await apiPost("/api/merge/reorder", { ordered_ids: state.mergeQueue.items.map((x) => x.id) });
       applyMergeQueue(res.merge_queue);
       openMergePrepModal();
-    };
-    $("btn-merge-modal-reorder").addEventListener("click", reorderMerge);
-    $("banner-btn-reorder").addEventListener("click", reorderMerge);
+    });
     $("btn-merge-modal-preview").addEventListener("click", closeMergeConfirmModal);
     $("btn-merge-modal-save").addEventListener("click", () => {
       closeMergeConfirmModal();

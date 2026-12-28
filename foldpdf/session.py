@@ -961,6 +961,8 @@ class MergeQueue:
         self.last_incoming_mode: str = ""
         self._past: list[list[dict[str, Any]]] = []  # Earlier lists, to undo a removal or another order
         self.merged = False  # This list was merged as it is, and stays only so the order can be changed
+        self._merged_ids: list[str] = []
+        self._reused = False  # Merged once and changed since, so what Explorer sends next is told apart from it
         self.batch = 0  # Goes up when files from Explorer start a new list
 
     def close(self) -> None:
@@ -997,6 +999,10 @@ class MergeQueue:
             "kept": False,  # Set aside for later, so not part of what is chosen next
         }
 
+    def _changed(self) -> None:
+        self._reused = self._reused or self.merged
+        self.merged = False
+
     def _remember(self) -> None:
         self._past.append(list(self.items))
         del self._past[:-30]
@@ -1005,7 +1011,7 @@ class MergeQueue:
         with self._lock:
             if self._past:
                 self.items = self._past.pop()
-                self.merged = False
+                self._changed()
                 self._release_uploads()
             return self.get_state()
 
@@ -1044,8 +1050,12 @@ class MergeQueue:
             if from_external and expanded and self.merged:
                 self.clear()
                 self.batch += 1
+            elif from_external and expanded and self._reused:
+                for item in self.items:
+                    item["kept"] = True
+                self._reused = False
             elif expanded:
-                self.merged = False
+                self._changed()
             if expanded and not from_external:
                 self._remember()
             existing_paths = {it["path"] for it in self.items}
@@ -1084,7 +1094,7 @@ class MergeQueue:
             self._uploads.add(staged)
             self._remember()
             self.items.append(item)
-            self.merged = False
+            self._changed()
             return self.get_state()
 
     def _release_uploads(self) -> None:
@@ -1116,10 +1126,19 @@ class MergeQueue:
         with self._lock:
             if self.items and list(entries) == self.get_file_entries():
                 self.merged = True
+                self._merged_ids = [it["id"] for it in self.items]
+                self._reused = False
+                for item in self.items:
+                    item["kept"] = False
             return self.get_state()
 
     def keep(self) -> dict[str, Any]:
+        """Leave the list for later. One that is still as it was merged is not waiting for anything."""
         with self._lock:
+            self._reused = False
+            if self.items and [it["id"] for it in self.items] == self._merged_ids:
+                self.merged = True
+                return self.get_state()
             for item in self.items:
                 item["kept"] = True
             return self.get_state()
@@ -1133,7 +1152,7 @@ class MergeQueue:
 
     def reorder(self, ordered_ids: Sequence[str]) -> dict[str, Any]:
         with self._lock:
-            self.merged = False
+            self._changed()
             by_id = {it["id"]: it for it in self.items}
             new_list = [by_id[i] for i in ordered_ids if i in by_id]
             if len(new_list) == len(self.items):
@@ -1143,6 +1162,7 @@ class MergeQueue:
 
     def sort_items(self, by: str = "name", reverse: bool = False) -> dict[str, Any]:
         with self._lock:
+            self._changed()
             self._remember()
             if by == "mtime":
                 self.items.sort(key=lambda it: (it["mtime"], natural_sort_key(it["name"])), reverse=reverse)
@@ -1154,6 +1174,7 @@ class MergeQueue:
 
     def remove(self, *item_ids: str) -> dict[str, Any]:
         with self._lock:
+            self._changed()
             self._remember()
             self.items = [it for it in self.items if it["id"] not in item_ids]
             self._release_uploads()
@@ -1163,7 +1184,8 @@ class MergeQueue:
         with self._lock:
             self.items = []
             self._past.clear()
-            self.merged = False
+            self.merged = self._reused = False
+            self._merged_ids = []
             self._release_uploads()
             return self.get_state()
 

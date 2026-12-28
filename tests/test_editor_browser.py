@@ -7317,7 +7317,6 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             page.click("#btn-merge-modal-preview")
             page.click("#btn-rotate-right")
             expect(loc("#btn-undo")).to_be_enabled()
-            page.click('#tool-rail-list [data-open-drawer="merge"]')
             page.click("#btn-merge-run")
             expect(loc("#merge-confirm-modal")).to_be_visible()
             assert len(server.app_state.tabs) == tabs + 2

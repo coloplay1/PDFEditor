@@ -54,7 +54,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.8) 已由 [PR #50](https://github.com/coloplay1/PDFEditor/pull/50) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51969275617)與回下載驗證。
 - [v1.1.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.9) 已由 [PR #51](https://github.com/coloplay1/PDFEditor/pull/51) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52070185980)與回下載驗證。
 - [v1.1.10](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.10) 已由 [PR #52](https://github.com/coloplay1/PDFEditor/pull/52) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52112059318)與回下載驗證。
-- 本輪準備 **[v1.1.11](releases/RELEASE-1.1.11.md)**：使用者測試 Store 版時指出，合併完成後右側仍停在空的合併清單，而且出現兩個「儲存」。提示列（`preview-banner`）全面移除儲存與列印，合併時改放「調整順序重合併」。使用者的發布方式：GitHub 版先更新，累積幾次小更新後再送 Microsoft Store。
+- 本輪準備 **[v1.1.11](releases/RELEASE-1.1.11.md)**：使用者測試時指出合併後出現兩個「儲存」，並要求合併後保留右側清單、以拖曳取代箭頭、有變更時提示重新合併，以及修正關閉縮圖畫面後清單被清空。提示列（`preview-banner`）全面移除儲存與列印；`syncMergeStatus` 判斷預覽與清單是否一致；`MergeQueue.keep()` 對未變更的清單保留「已合併」狀態，下次右鍵合併仍是新清單。使用者的發布方式：GitHub 版先更新，累積幾次小更新後再送 Microsoft Store。
 
 ## Microsoft Store 版（2026-12-28 已送審，私人對象）
 
