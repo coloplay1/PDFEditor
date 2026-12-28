@@ -68,7 +68,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - 商店頁面資料：文字與字數檢查在 `store/listing/text.py`，截圖由 `scripts/capture_store_images.py` 產生（虛構文件），隱私權說明在 `docs/privacy.html`，手冊已補上 Store 版的更新方式。使用者同意後以 [PR #53](https://github.com/coloplay1/PDFEditor/pull/53) 併入 `main`，[隱私權網頁](https://coloplay1.github.io/PDFEditor/privacy.html)已公開，沒有發行新版。
 - 使用者決定先以「私人對象」送出，自己從 Store 安裝測試，再改成公開。公開後不能改回私人。
 - 2026-12-28 使用者送出 Submission 1（套件 `1.1.10.0`），約 35 分鐘後通過認證（含 `runFullTrust`），開始發布給測試群組。通過後從 `https://apps.microsoft.com/detail/restricted/9PKD6GRZH926` 安裝測試，需登入測試群組內的帳戶。下次上傳的套件版本要比 `1.1.10.0` 新。使用者已從商店安裝，右鍵合併、Word 合併、朗讀（Yating）、列印與「開啟所在資料夾」五項都正常。
-- 套件 `1.1.11.0` 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/52247595486) 建置並通過安裝測試，交給使用者上傳。建議先以私人對象更新，確認商店自動更新正常後，再送一次改成公開。發行者名稱「Jia Rong」使用者決定不改。
+- 套件 `1.1.11.0` 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/52247595486) 建置並通過安裝測試。使用者上傳後通過審核，並回報可以從商店更新。2026-12-28 使用者已送出改為公開對象的提交，等待審核。發行者名稱「Jia Rong」使用者決定不改。公開後要確認未登入時能否開啟商店頁面與安裝，並更新 README、LinkedIn 貼文與 104 的連結（README 尚待使用者同意）。
 - 製作截圖時發現批次浮水印的「字型」欄是空白（實際會用預設字型），已改為顯示正在使用的字型。
 
 ## 接下來怎麼做
