@@ -1,0 +1,4 @@
+LIBRARY FoldPDFExplorerMenu
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow   PRIVATE

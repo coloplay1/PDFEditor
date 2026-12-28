@@ -355,11 +355,19 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, showSaved, 
     $("btn-batch-save-folder")?.classList.toggle("hidden", unsaved || !BOOT.hasNativeDialogs);
   }
 
+  // Without a choice of its own, a file gets the first font of the list, so the list says so.
+  function chooseWatermarkFont(id) {
+    const select = $("batch-wm-font-id");
+    if (!select) return;
+    select.value = id;
+    if (select.selectedIndex < 0) select.selectedIndex = 0;
+  }
+
   function resetBatchWatermark() {
     if ($("batch-wm-text")) $("batch-wm-text").value = "";
     if ($("input-batch-wm-image")) $("input-batch-wm-image").value = "";
     if ($("batch-wm-img-label")) $("batch-wm-img-label").textContent = "尚未選擇圖片";
-    if ($("batch-wm-font-id")) $("batch-wm-font-id").value = "";
+    chooseWatermarkFont("");
     if ($("batch-wm-color")) $("batch-wm-color").value = "#00695F";
     if ($("batch-wm-fontsize")) $("batch-wm-fontsize").value = "36";
     if ($("batch-wm-img-scale")) $("batch-wm-img-scale").value = "0.35";
@@ -896,7 +904,7 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, showSaved, 
           radio.dispatchEvent(new Event("change"));
         }
         if ($("batch-wm-text")) $("batch-wm-text").value = String(opts.text || "");
-        if ($("batch-wm-font-id")) $("batch-wm-font-id").value = String(opts.font_id || "");
+        chooseWatermarkFont(String(opts.font_id || ""));
         if ($("batch-wm-color") && opts.color) $("batch-wm-color").value = String(opts.color);
         if ($("batch-wm-fontsize") && opts.font_size !== undefined) $("batch-wm-fontsize").value = String(opts.font_size);
         if ($("batch-wm-angle") && opts.angle !== undefined) $("batch-wm-angle").value = String(opts.angle);

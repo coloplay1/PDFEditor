@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 from . import APP_VERSION
+from .packaged import is_store_app
 
 REPO = "coloplay1/PDFEditor"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -80,7 +81,7 @@ def install_mode():
 
 
 def disabled():
-    return os.environ.get("FOLDPDF_DISABLE_UPDATES", "").lower() in ("1", "true", "yes")
+    return is_store_app() or os.environ.get("FOLDPDF_DISABLE_UPDATES", "").lower() in ("1", "true", "yes")
 
 
 class Updates:
@@ -119,7 +120,7 @@ class Updates:
 
     def request(self, action, ident, desktop):
         if disabled():
-            raise UpdateError("已停用線上更新。")
+            raise UpdateError("Microsoft Store 會自動更新 FoldPDF。" if is_store_app() else "已停用線上更新。")
         if action == "progress":
             return {"received": self.received}
         if action == "cancel":

@@ -45,6 +45,7 @@ from .editor_ops import (
 )
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
+from .packaged import is_store_app
 from .updates import Updates, UpdateError, disabled as updates_disabled
 from .windows import WindowGroup
 from .office_converter import detect_office_capabilities
@@ -882,6 +883,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     "paperSizes": PAPER_SIZES_PT,
                     "passwordInput": "password_focus" in self.app_state.native_dialogs,
                     "updatesDisabled": updates_disabled(),
+                    "storeApp": is_store_app(),
                     "nativeExit": bool(self.app_state.destroy_window),
                     "canReveal": sys.platform == "win32",
                     "hasNativeDialogs": bool(self.app_state.native_dialogs),

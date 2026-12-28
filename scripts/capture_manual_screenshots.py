@@ -102,9 +102,9 @@ def _make_sample_quotation_pdf(path: Path, *, version_label: str = "v1.0", total
     c.drawRightString(540, y + 3, "金額（未稅）")
 
     rows = [
-        ("1. 離線 PDF 辦公軟體授權", "Windows 桌面版 × 50 席（免雲端上傳）", "NT$ 60,000"),
+        ("1. 離線 PDF 辦公軟體授權", "Windows 桌面版 × 50 席", "NT$ 60,000"),
         ("2. 繁中 OCR 與表單導入", "掃描件本機辨識、核准章範本建置", "NT$ 42,000"),
-        ("3. 批次處理流程與教育訓練", "浮水印／頁碼／加密範本與 2 小時實作", "NT$ 26,000"),
+        ("3. 批次處理流程與教育訓練", "浮水印、頁碼與加密範本實作", "NT$ 26,000"),
     ]
     c.setFont(font, 10.5)
     for idx, (col1, col2, col3) in enumerate(rows):
