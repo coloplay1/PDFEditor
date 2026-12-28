@@ -3414,6 +3414,8 @@ def test_batch_processing_center_browser_workflow(tmp_path, monkeypatch):
             expect(loc('#batch-pipeline-list input[data-batch-pipe]:checked')).to_have_count(0)
             page.click('[data-batch-toggle="watermark"]')
             expect(loc("#batch-wm-text")).to_have_value("")
+            expect(loc("#batch-wm-font-id option").first).to_be_attached()
+            assert loc("#batch-wm-font-id").input_value()  # The list names the font in use
 
             # 2. Upload two PDFs via hidden file input and verify queue table + counters.
             with page.expect_response("**/api/batch/queue/upload"):

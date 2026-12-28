@@ -63,7 +63,10 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - `foldpdf/packaged.py` 判斷是否為 Store 版。Store 版的設定、記錄與暫存檔放在 `%LOCALAPPDATA%\Packages\<套件>\LocalCache\FoldPDF`，Word 等外部程式才讀得到；不使用 GitHub 更新，設定頁不顯示右鍵與「傳送到」的啟用按鈕。與 GitHub 版可同時安裝，設定不共用。
 - `scripts/smoke_msix.py` 在 Windows 簽測試憑證、安裝、從開始功能表與檔案總管使用、再解除安裝。2026-12-28 在 GitHub 的 Windows 測試機全部通過，LibreOffice 轉檔也通過。Microsoft 認證工具的必要項目沒有失敗；有一項 DPI 警告，以及一項選用的「Blocked executables」未過（與 Windows S 模式有關）。
 - `.github/workflows/build-store.yml` 只能手動執行，不會發布；要等這個檔案進入 `main` 才能從 Actions 啟動。
-- 待驗證：使用者實機、Windows 10、實際的 Microsoft Word、朗讀與列印、從 Store 更新時保留設定。待完成：商店頁面文字、截圖、隱私權說明，以及手冊中的 Store 版說明。
+- 待驗證：使用者實機、Windows 10、實際的 Microsoft Word、朗讀與列印、從 Store 更新時保留設定。
+- 商店頁面資料：文字與字數檢查在 `store/listing/text.py`，截圖由 `scripts/capture_store_images.py` 產生（虛構文件），隱私權說明在 `docs/privacy.html`，手冊已補上 Store 版的更新方式。隱私權網址要等這個分支併入 `main` 才能開啟，尚待使用者同意。
+- 使用者決定先以「私人對象」送出，自己從 Store 安裝測試，再改成公開。公開後不能改回私人。
+- 製作截圖時發現批次浮水印的「字型」欄是空白（實際會用預設字型），已改為顯示正在使用的字型。
 
 ## 接下來怎麼做
 
