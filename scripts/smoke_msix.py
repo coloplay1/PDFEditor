@@ -213,7 +213,7 @@ def main() -> int:
         check("temporary files are readable by other programs", bool(temp), [p.name for p in temp][:5])
         logs = home / "logs" / "foldpdf.log"
         check("log is in the package folder", logs.is_file())
-        check("nothing is left in the ordinary FoldPDF folder", not (LOCAL / "FoldPDF" / "instance.json").exists())
+        check("nothing is written to the ordinary FoldPDF folder", not (LOCAL / "FoldPDF" / "instance.json").exists())
         titles = wait("視窗", lambda: ps("(Get-Process FoldPDF | Where-Object MainWindowTitle).MainWindowTitle"))
         check("native window opened", "FoldPDF" in titles, titles)
         browser = ps("(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object CommandLine -Match "
@@ -244,6 +244,21 @@ def main() -> int:
             texts = classic_menu(chosen)
             print("menu", [p.name for p in chosen], [t for t in texts if "FoldPDF" in t] or texts, flush=True)
         check("Explorer's menu lists FoldPDF", any("FoldPDF" in t for t in classic_menu(pdfs[:1])))
+        stop_all()
+
+        # The same command while FoldPDF is closed: the new program must still belong to the package
+        explorer_command(OPEN, pdfs[2:])
+        app = App(home)
+        check("Explorer starts the Store edition", app.boot.get("storeApp") is True
+              and pdfs[2].name in json.dumps(app.get("/api/state"), ensure_ascii=False))
+
+        # An ordinary GitHub copy keeps its own window, settings and updates beside it
+        ordinary = ROOT / "dist" / "FoldPDF" / "FoldPDF.exe"
+        if ordinary.is_file():
+            subprocess.Popen([str(ordinary)])
+            other = App(LOCAL / "FoldPDF")
+            check("the ordinary edition runs beside it", other.boot.get("storeApp") is False
+                  and other.boot["updatesDisabled"] is False and other.base != app.base and App(home).base == app.base)
         stop_all()
 
         # Default application: opening the file through the association

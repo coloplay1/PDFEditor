@@ -16,6 +16,15 @@ jobs:
       - run: python scripts/build_windows.py > build.log 2>&1 || (type build.log & exit /b 1)
         shell: cmd
       - run: python scripts/build_msix.py
-      - run: choco install libreoffice-fresh -y --no-progress | Select-Object -Last 3
-        continue-on-error: true
       - run: python -X utf8 scripts/smoke_msix.py dist/FoldPDF-Store.msix
+      - name: Windows App Certification Kit
+        shell: cmd
+        continue-on-error: true
+        run: |
+          "C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe" reset
+          "C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe" test -appxpackagepath "%CD%\dist\FoldPDF-Store.msix" -reportoutputpath "%CD%\wack.xml"
+          echo exit %errorlevel%
+      - if: always()
+        run: |
+          [Console]::OutputEncoding=[Text.Encoding]::UTF8
+          if (Test-Path wack.xml) { [xml]$x = Get-Content wack.xml; "WACK overall: " + $x.REPORT.OVERALL_RESULT; $x.SelectNodes('//TEST') | ForEach-Object { "WACK " + $_.RESULT.InnerText + " | " + $_.OPTIONAL + " | " + $_.NAME; if ($_.RESULT.InnerText -ne 'PASS') { $_.SelectNodes('.//MESSAGE') | Select-Object -First 12 | ForEach-Object { "     " + $_.TEXT } } } } else { "no wack.xml" }
