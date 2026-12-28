@@ -1941,16 +1941,18 @@
     if (state.centerView === "organize") return pageFeedback(message);
     $("preview-banner-text").textContent = message;
     $("preview-banner").classList.remove("hidden");
-    setBannerButtons(false);
+    setBannerButtons();
     $("banner-btn-undo").disabled = !state.doc.can_undo;
     if (Anim && feedbackKind) {
       Anim.showFeedback(feedbackKind, feedbackMsg || message);
     }
   }
 
-  function setBannerButtons(forPicture) {
-    for (const id of ["banner-btn-undo", "banner-btn-print"]) $(id).classList.toggle("hidden", forPicture);
-    $("banner-btn-batch").classList.toggle("hidden", !forPicture);
+  // Saving and printing are in the toolbar right above. The banner has only what belongs to its message.
+  function setBannerButtons(about = "") {
+    $("banner-btn-undo").classList.toggle("hidden", about !== "");
+    $("banner-btn-batch").classList.toggle("hidden", about !== "picture");
+    $("banner-btn-reorder").classList.toggle("hidden", about !== "merge");
   }
 
   // Pictures and Office files become PDF pages here, while the batch can keep pictures as pictures.
@@ -1958,7 +1960,7 @@
     const picture = kind === "image";
     showPreviewBanner(`已將「${name}」轉成 PDF 開啟，原檔不會改變。` +
       (picture ? "只想轉灰階／黑白並保留圖片格式，請改用批次處理。" : ""));
-    setBannerButtons(picture);
+    if (picture) setBannerButtons("picture");
   }
 
   async function sendPictureToBatch() {
@@ -3563,7 +3565,7 @@
         <span class="kind-tag">${kindLabel}</span>
         <div class="merge-info">
           <div class="merge-name" title="${escapeHtml(item.name)}">${index + 1}. ${escapeHtml(item.name)}</div>
-          <div class="merge-sub">${mixed && item.kept ? "上次保留 • " : ""}${pageLabel} • ${formatBytes(item.size_bytes)}</div>
+          <div class="merge-sub">${mixed && item.kept ? "上次保留 • " : ""}${pageLabel} • ${formatBytes(item.size_bytes).replace(" ", "&nbsp;")}</div>
         </div>
         <button class="btn btn-xs btn-up" ${index === 0 ? "disabled" : ""} title="上移">↑</button>
         <button class="btn btn-xs btn-down" ${index === items.length - 1 ? "disabled" : ""} title="下移">↓</button>
@@ -3606,6 +3608,8 @@
       closeMergeConfirmModal();
     }
     state.mergeQueue = qState;
+    // The files of the last result are gone, so its order cannot be changed any more.
+    if (!qState.merged || !qState.count) $("banner-btn-reorder").classList.add("hidden");
     // Files that were merged already are not waiting for anything.
     const waiting = qState.merged ? 0 : qState.count;
     const badge = $("merge-count-badge");
@@ -3784,11 +3788,10 @@
           setLeftOpen(true);
         }
       }
-      showPreviewBanner(
-        `合併完成（共 ${res.summary.total_pages} 頁，${formatBytes(res.size_bytes)}），可於右側調整順序重合併，或直接編輯、列印與儲存。`,
-        "merge",
-        `已合併 ${res.summary.total_pages} 頁`
-      );
+      // The list has done its work. The tools for the new document take its place.
+      if (state.activeDrawer === "merge") openRightDrawer(null);
+      showPreviewBanner(`合併完成，共 ${res.summary.total_pages} 頁（${formatBytes(res.size_bytes)}），尚未存檔。`);
+      setBannerButtons(state.mergeQueue.merged ? "merge" : "");
       $("merge-result-box").innerHTML = `<strong>已載入預覽：</strong>共 ${res.summary.total_pages} 頁（${formatBytes(res.size_bytes)}）`;
       $("merge-result-box").classList.remove("hidden");
     } catch (err) {
@@ -6893,7 +6896,6 @@
       if (forwardIfRightFocused("save")) return;
       saveCurrentDocument();
     });
-    $("banner-btn-save").addEventListener("click", saveCurrentDocument);
     $("banner-btn-batch").addEventListener("click", sendPictureToBatch);
     $("btn-primary-cta").addEventListener("click", () => {
       if (isRightPaneActive() && state.splitChildState?.hasDoc) {
@@ -6908,7 +6910,6 @@
       if (forwardIfRightFocused("print")) return;
       printCurrentDocument();
     });
-    $("banner-btn-print").addEventListener("click", printCurrentDocument);
     $("banner-btn-close").addEventListener("click", hidePreviewBanner);
 
     // These buttons keep their own handlers; when the right pane is in use its window handles the click.
@@ -8316,13 +8317,15 @@
       }
       toast("已取消此次合併。");
     });
-    $("btn-merge-modal-reorder").addEventListener("click", async () => {
+    const reorderMerge = async () => {
       closeMergeConfirmModal();
       // The list is in use again, so files sent from Explorer meanwhile are added to it.
       const res = await apiPost("/api/merge/reorder", { ordered_ids: state.mergeQueue.items.map((x) => x.id) });
       applyMergeQueue(res.merge_queue);
       openMergePrepModal();
-    });
+    };
+    $("btn-merge-modal-reorder").addEventListener("click", reorderMerge);
+    $("banner-btn-reorder").addEventListener("click", reorderMerge);
     $("btn-merge-modal-preview").addEventListener("click", closeMergeConfirmModal);
     $("btn-merge-modal-save").addEventListener("click", () => {
       closeMergeConfirmModal();

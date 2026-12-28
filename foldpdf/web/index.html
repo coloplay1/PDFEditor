@@ -265,8 +265,7 @@
           </div>
           <div class="btn-row">
             <button class="btn btn-secondary" id="banner-btn-undo">復原</button>
-            <button class="btn btn-secondary" id="banner-btn-print">列印</button>
-            <button class="btn btn-primary" id="banner-btn-save">儲存 PDF</button>
+            <button class="btn btn-secondary hidden" id="banner-btn-reorder" title="回到合併畫面調整順序，再合併一次">調整順序重合併</button>
             <button class="btn btn-secondary hidden" id="banner-btn-batch" title="把這張圖片加入批次處理，轉灰階或黑白後仍是圖片">改用批次處理</button>
             <button class="btn btn-ghost" id="banner-btn-close" title="關閉提示">✕</button>
           </div>
@@ -2476,13 +2475,13 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.10">
-        <strong>本次更新項目 <span class="muted">v1.1.10</span></strong>
+      <div id="whats-new" data-version="1.1.11">
+        <strong>本次更新項目 <span class="muted">v1.1.11</span></strong>
         <ul>
-          <li>選取文字後出現的圖示可以移動，拖曳左側的點就能放到喜歡的位置，下次也會記得。</li>
-          <li>在左側的點按兩下，圖示會回到文字旁邊。</li>
-          <li>存檔後，畫面下方會顯示檔名，並可直接開啟所在資料夾。</li>
-          <li>還沒有最近開啟的檔案時，首頁會列出常用功能。</li>
+          <li>合併完成後，右側會回到工具列，可以直接繼續編輯。</li>
+          <li>合併後的提示列不再重複顯示「儲存」與「列印」，改為可以「調整順序重合併」。</li>
+          <li>右側合併清單會顯示較完整的檔名。</li>
+          <li>批次浮水印的「字型」會顯示正在使用的字型，不再是空白。</li>
         </ul>
       </div>
     </section>

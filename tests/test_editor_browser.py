@@ -1941,7 +1941,7 @@ def test_ocr_preview_save_separate_from_original(tmp_path):
             assert not app.session.saved_destination()
             for cancelled in (True, False):
                 with page.expect_response("**/api/doc/save") as res:
-                    loc("#banner-btn-save").click()
+                    loc("#btn-primary-cta").click()
                 if cancelled:
                     assert res.value.json()["cancelled"]
                 else:
@@ -7317,6 +7317,7 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             page.click("#btn-merge-modal-preview")
             page.click("#btn-rotate-right")
             expect(loc("#btn-undo")).to_be_enabled()
+            page.click('#tool-rail-list [data-open-drawer="merge"]')
             page.click("#btn-merge-run")
             expect(loc("#merge-confirm-modal")).to_be_visible()
             assert len(server.app_state.tabs) == tabs + 2

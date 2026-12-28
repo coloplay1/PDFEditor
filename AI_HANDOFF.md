@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-27（台灣）。前一版為 [v1.1.9](releases/RELEASE-1.1.9.md)，本次版本為 **[v1.1.10](releases/RELEASE-1.1.10.md)**（使用者試用測試版後，於 2026-12-27 同意發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-28（台灣）。前一版為 [v1.1.10](releases/RELEASE-1.1.10.md)，本次準備 **[v1.1.11](releases/RELEASE-1.1.11.md)**（分支 `release-1.1.11`，尚未取得發布同意）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.10) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.9 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.9) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -53,7 +53,8 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.7](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.7) 已由 [PR #49](https://github.com/coloplay1/PDFEditor/pull/49) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51877892125)與回下載驗證。
 - [v1.1.8](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.8) 已由 [PR #50](https://github.com/coloplay1/PDFEditor/pull/50) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/51969275617)與回下載驗證。
 - [v1.1.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.9) 已由 [PR #51](https://github.com/coloplay1/PDFEditor/pull/51) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52070185980)與回下載驗證。
-- 本輪準備 **[v1.1.10](releases/RELEASE-1.1.10.md)**：使用者要求選取文字後的圖示列可以自行移動，提出在空的首頁放常用功能，並要求存檔後有清楚的提示。
+- [v1.1.10](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.10) 已由 [PR #52](https://github.com/coloplay1/PDFEditor/pull/52) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52112059318)與回下載驗證。
+- 本輪準備 **[v1.1.11](releases/RELEASE-1.1.11.md)**：使用者測試 Store 版時指出，合併完成後右側仍停在空的合併清單，而且出現兩個「儲存」。提示列（`preview-banner`）全面移除儲存與列印，合併時改放「調整順序重合併」。使用者的發布方式：GitHub 版先更新，累積幾次小更新後再送 Microsoft Store。
 
 ## Microsoft Store 版（2026-12-28 已送審，私人對象）
 
