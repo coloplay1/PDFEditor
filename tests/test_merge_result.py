@@ -224,7 +224,7 @@ def test_an_empty_list_offers_only_what_works(tmp_path):
         # Emptied at once; the document stays and the list comes back to it.
         page.click("#btn-merge-clear")
         expect(loc("#btn-merge-open-page")).to_be_disabled()
-        expect(loc(".toast")).to_contain_text("合併好的文件會保留")
+        expect(loc(".toast", has_text="合併好的文件會保留")).to_be_visible()
         assert loc(".modal-backdrop:not(.hidden)").count() == 0
         expect(loc("#btn-primary-cta")).to_be_enabled()
         assert state.active_tab_id == tab and state.session.dirty
