@@ -64,7 +64,8 @@ def test_list_stays_and_updates_the_result(tmp_path):
         expect(loc("#splash-overlay")).to_be_hidden()
         page.click('#tool-rail-list [data-open-drawer="merge"]')
         expect(rows).to_have_count(2)
-        assert loc("#merge-list .merge-name").first.evaluate("e => e.scrollHeight <= e.clientHeight + 1")
+        # The whole name, once the panel has slid out to its width
+        page.wait_for_function("(() => { const e = document.querySelector('#merge-list .merge-name'); return e.scrollHeight <= e.clientHeight + 1; })()")
         assert loc("#merge-list button").count() == 2  # Only removing; the order is changed by dragging
 
         run.click()
