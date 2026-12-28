@@ -20,6 +20,8 @@ import uuid
 from pathlib import Path
 from typing import Optional, Sequence
 
+from .packaged import data_dir, is_store_app
+
 if sys.platform != "win32":
     import fcntl
 else:
@@ -27,13 +29,14 @@ else:
 
 ERROR_ALREADY_EXISTS = 183
 DEFAULT_MUTEX_NAME = "Local\\FoldPDF_SingleInstance_v1"
+STORE_MUTEX_NAME = "Local\\FoldPDF_Store_SingleInstance_v1"  # Both editions may be installed
 
 
 def get_runtime_dir() -> Path:
     """Return user-local runtime directory for instance state and logs."""
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
-        d = base / "FoldPDF"
+        d = data_dir() or base / "FoldPDF"
     elif sys.platform == "darwin":
         d = Path.home() / "Library" / "Application Support" / "FoldPDF"
     else:
@@ -196,10 +199,10 @@ class SingleInstanceGuard:
         self,
         *,
         runtime_dir: Optional[Path] = None,
-        mutex_name: str = DEFAULT_MUTEX_NAME,
+        mutex_name: Optional[str] = None,
     ) -> None:
         self.runtime_dir = runtime_dir
-        self.mutex_name = mutex_name
+        self.mutex_name = mutex_name or (STORE_MUTEX_NAME if is_store_app() else DEFAULT_MUTEX_NAME)
         self._acquired = False
         self._mutex_handle: Optional[int] = None
         self._lock_fd: Optional[int] = None

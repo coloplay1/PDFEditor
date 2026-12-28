@@ -6675,7 +6675,12 @@
     const status = $("update-status"), title = $("update-title"), notes = $("update-notes");
     const progress = $("update-progress");
     let offer, ready = false, busy = false;
-    if (BOOT.updatesDisabled) {
+    if (BOOT.storeApp) {
+      document.querySelectorAll(".not-in-store").forEach((part) => { part.hidden = true; });
+      check.hidden = true;
+      title.textContent = "自動更新";
+      status.textContent = "這個版本從 Microsoft Store 安裝，有新版時會由 Microsoft Store 自動更新。";
+    } else if (BOOT.updatesDisabled) {
       check.disabled = true;
       status.textContent = "此電腦已停用線上更新。";
     }
@@ -6764,7 +6769,7 @@
       ["shortcuts", "快捷鍵與常用操作…", "Shift+F1", () => openHelp("shortcuts-dialog")],
       null,
       // Choosing this is the manual check. What was found or downloaded before stays.
-      ["update", "檢查更新…", "", () => { openHelp("update-dialog"); if (!offer?.available && !busy && !check.disabled) check.click(); }],
+      ["update", BOOT.storeApp ? "版本更新…" : "檢查更新…", "", () => { openHelp("update-dialog"); if (!offer?.available && !busy && !check.disabled) check.click(); }],
       null,
       ["about", "關於 FoldPDF…", "", () => openHelp("about-dialog")],
       ["contact", "聯絡方式…", "", () => { $("copy-feedback").textContent = ""; openHelp("contact-dialog"); }],

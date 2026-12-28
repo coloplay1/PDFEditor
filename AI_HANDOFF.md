@@ -55,6 +55,16 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.9) 已由 [PR #51](https://github.com/coloplay1/PDFEditor/pull/51) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52070185980)與回下載驗證。
 - 本輪準備 **[v1.1.10](releases/RELEASE-1.1.10.md)**：使用者要求選取文字後的圖示列可以自行移動，提出在空的首頁放常用功能，並要求存檔後有清楚的提示。
 
+## Microsoft Store 版（試驗中，尚未上架，分支 `store-msix`）
+
+使用者已註冊開發者帳戶並保留名稱 FoldPDF（識別名稱 `JiaRong.FoldPDF`；另有一個打錯的 FlodPDF 產品，不使用）。帳戶、填表與送出由使用者操作。
+
+- `scripts/build_msix.py` 把 `dist/FoldPDF` 包成未簽章的 `dist/FoldPDF-Store.msix`，由 Store 簽章。`store/` 放資訊清單與檔案總管右鍵選單（C++ `IExplorerCommand`，因為 Store 版寫入登錄檔的內容檔案總管看不到）。
+- `foldpdf/packaged.py` 判斷是否為 Store 版。Store 版的設定、記錄與暫存檔放在 `%LOCALAPPDATA%\Packages\<套件>\LocalCache\FoldPDF`，Word 等外部程式才讀得到；不使用 GitHub 更新，設定頁不顯示右鍵與「傳送到」的啟用按鈕。與 GitHub 版可同時安裝，設定不共用。
+- `scripts/smoke_msix.py` 在 Windows 簽測試憑證、安裝、從開始功能表與檔案總管使用、再解除安裝。2026-12-28 在 GitHub 的 Windows 測試機全部通過，LibreOffice 轉檔也通過。Microsoft 認證工具的必要項目沒有失敗；有一項 DPI 警告，以及一項選用的「Blocked executables」未過（與 Windows S 模式有關）。
+- `.github/workflows/build-store.yml` 只能手動執行，不會發布；要等這個檔案進入 `main` 才能從 Actions 啟動。
+- 待驗證：使用者實機、Windows 10、實際的 Microsoft Word、朗讀與列印、從 Store 更新時保留設定。待完成：商店頁面文字、截圖、隱私權說明，以及手冊中的 Store 版說明。
+
 ## 接下來怎麼做
 
 1. `v1.1.10` 發布後確認使用者的 Windows 使用情形：拖曳圖示列、固定位置與按兩下還原、首頁的常用功能、存檔後的提示。「拖入資料夾」測試曾偶發失敗一次，重跑與連試 50 次都正常，再發生時先看拖放事件。
