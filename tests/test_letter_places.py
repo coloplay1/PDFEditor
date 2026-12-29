@@ -300,3 +300,41 @@ def test_the_buttons_of_boxes_and_notes_are_not_cut_off(tmp_path):
                   return [[b.left + 2, y], [b.right - 2, y], [x, b.top + 2], [x, b.bottom - 2]]
                     .every(([px, py]) => document.elementFromPoint(px, py) === e);
                 }"""), button
+
+
+@browser_test
+def test_the_colors_of_a_note_can_be_changed(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, note = app.page, app.page.locator(".kind-note")
+        data = lambda: next(d for d in page.evaluate("FoldPDFEditor.annotationPayload()") if d["type"] == "note")
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(300)
+        page.locator(".page-overlay-layer").first.click(position={"x": 200, "y": 500})
+        expect(page.locator("#te-modal-bg-label")).to_have_text("便利貼底色")
+        expect(page.locator("#te-modal-bg")).to_have_value("#fef08a")
+        page.fill("#te-modal-text", "記得確認")
+        page.fill("#te-modal-bg", "#8cffda")
+        page.click("#btn-te-modal-ok")
+        expect(note).to_have_css("background-color", "rgb(140, 255, 218)")
+        page.click('#edit-rail [data-canvas-tool=""]')
+        note.dblclick()
+        expect(page.locator("#te-modal-bg")).to_have_value("#8cffda")
+        expect(page.locator("#btn-te-modal-ok")).to_have_text("確定")
+        small = note.locator(".note-content").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+        page.fill("#te-modal-size", "16")
+        page.fill("#te-modal-fg", "#cc0000")
+        page.fill("#te-modal-bg", "#0000ff")
+        page.click("#btn-te-modal-ok")
+        expect(note).to_have_css("background-color", "rgb(0, 0, 255)")
+        expect(note).to_have_css("color", "rgb(204, 0, 0)")
+        assert note.locator(".note-content").evaluate("e => parseFloat(getComputedStyle(e).fontSize)") > small * 1.4
+        assert (data()["color"], data()["text_color"], data()["font_size"]) == ("#0000ff", "#cc0000", 16)
+        assert page.evaluate("FoldPDFEditor.commitAnnotations()")
+        saved = app.server.app_state.session.materialize_temp_pdf()
+        doc = pdfium.PdfDocument(str(saved))
+        seen = list(doc[0].render(scale=2).to_pil().convert("RGB").getdata())
+        doc.close()
+        saved.unlink()
+        assert sum(b > 200 and r < 60 for r, g, b in seen) > 2000 and any(r > 180 and b < 40 and g < 40 for r, g, b in seen)

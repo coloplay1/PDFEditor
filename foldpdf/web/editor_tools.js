@@ -1232,6 +1232,8 @@
     $("te-modal-fg").value = color;
     $("te-modal-bg").value = bgColor;
     $("te-modal-bg-wrap").classList.toggle("hidden", !showBg);
+    $("te-modal-bg-label").textContent = title.includes("便利貼") ? "便利貼底色" : "遮罩底色";
+    $("btn-te-modal-ok").textContent = text ? "確定" : "確定加入";
     if ($("te-modal-font-grid")) $("te-modal-font-grid").classList.toggle("hidden", !showFontControls);
     if ($("te-modal-biu-row")) $("te-modal-biu-row").classList.toggle("hidden", !showFontControls);
 
@@ -2505,6 +2507,8 @@
       el.appendChild(content);
     } else if (item.type === "note") {
       el.style.background = item.color || "#FEF08A";
+      el.style.color = item.text_color || "#1F2937";
+      el.style.fontSize = `${Math.max(8, Math.min(24, item.font_size || 10.5)) * scaleFactor}px`;  // As in the saved file
       const content = document.createElement("div");
       content.className = "note-content";
       content.textContent = `📌 ${item.text || "便利貼"}`;
@@ -2627,9 +2631,9 @@
           italic: Boolean(item.italic),
           underline: Boolean(item.underline),
           align: item.align || "left",
-          color: item.type === "note" ? "#1F2937" : (item.color || "#202124"),
-          bgColor: item.bg_color || "#FFFFFF",
-          showBg: item.type === "text_edit",
+          color: item.type === "note" ? (item.text_color || "#1F2937") : (item.color || "#202124"),
+          bgColor: item.type === "note" ? (item.color || "#FEF08A") : (item.bg_color || "#FFFFFF"),
+          showBg: true,
           showFontControls: item.type !== "note",
           onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor }) => {
             checkpoint();
@@ -2642,8 +2646,8 @@
               item.underline = underline;
               item.align = align;
               item.color = color;
-            }
-            if (item.type === "text_edit") item.bg_color = bgColor;
+              item.bg_color = bgColor;
+            } else Object.assign(item, { color: bgColor, text_color: color });
             updateFloatingBar();
             renderOverlayForPage(uid);
           },
@@ -3669,11 +3673,12 @@
           underline: false,
           align: "left",
           color: "#1F2937",
-          bgColor: "#FFFFFF",
-          showBg: false,
+          bgColor: $("ann-color").value || "#FEF08A",
+          showBg: true,
           showFontControls: false,
-          onConfirm: ({ text, fontSize }) => {
+          onConfirm: ({ text, fontSize, color, bgColor }) => {
             if (!text.trim()) return;
+            $("ann-color").value = bgColor;  // Also for the next one
             const nw = 0.24;
             const nh = 0.11;
             checkpoint();
@@ -3693,8 +3698,8 @@
               italic: false,
               underline: false,
               align: "left",
-              color: $("ann-color").value || "#FEF08A",
-              bg_color: undefined,
+              color: bgColor,
+              text_color: color,
               border_color: "#CA8A04",
               summaryLabel: "便利貼",
             });

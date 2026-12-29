@@ -1044,7 +1044,7 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             c.setFont(font_name, 8.0)
             draw_font_runs(c, "便利貼", x + 7.0, note_y + note_h - 11.0, font_name, 8.0)
             start_y = note_y + note_h - 19.0 - font_size * 0.85
-            note_fg = _safe_hex_color("#1F2937", "#1F2937")
+            note_fg = _safe_hex_color(ann.get("text_color"), "#1F2937")
             for idx, ln in enumerate(lines):
                 _draw_styled_text_line(
                     c,

@@ -2198,8 +2198,7 @@ html, body {
   border: 1px solid #CA8A04;
   border-radius: 5px;
   padding: 4px 6px;
-  font-size: 11px;
-  color: #1F2937;
+  line-height: 1.32;
   box-shadow: var(--shadow-sm);
   white-space: pre-wrap;
   word-break: break-word;
