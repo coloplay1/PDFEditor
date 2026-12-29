@@ -1574,6 +1574,12 @@ html, body {
 
 .modal-card h3 { margin: 0 0 8px; font-size: 16px; }
 .modal-card input:where(:not([type=checkbox], [type=radio])) { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 10px 0 16px; background: var(--surface-subtle); color: var(--text); }
+/* The field for a note has its size and look. */
+.modal-backdrop.for-note { align-items: flex-start; justify-content: flex-start; }
+.for-note .modal-card { width: auto; min-width: 380px; max-width: none; }
+.for-note #te-modal-font-grid { grid-template-columns: 1fr; }
+#btn-te-modal-reset { margin-right: auto; }
+.for-note #te-modal-text { resize: both; display: block; box-sizing: border-box; line-height: 1.32; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
 .modal-card-wide {
@@ -2144,10 +2150,11 @@ html, body {
   line-height: 1.2;
 }
 
+/* The frame helps while working on a text box. Otherwise the page looks as it will be saved. */
+.overlay-draft-item.kind-textbox:is(:hover, .selected) { border-color: var(--brand-primary); }
 .overlay-draft-item.kind-textbox {
-  border: 1px dashed var(--brand-primary);
+  border: 1px dashed transparent;
   padding: 3px 5px;
-  overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.25;
@@ -2193,17 +2200,11 @@ html, body {
   color: rgba(32, 33, 36, 0.42);
 }
 
-.overlay-draft-item.kind-note {
-  border: 1px solid #CA8A04;
-  border-radius: 5px;
-  padding: 4px 6px;
-  font-size: 11px;
-  color: #1F2937;
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
+/* Sizes and colors follow the item, see createDraggableBoxElement. */
+.overlay-draft-item.kind-note { border-style: solid; line-height: 1.32; white-space: pre-wrap; word-break: break-word; }
+
+/* Only the text ends at the frame. The buttons at its corners stand out. */
+.note-content, .overlay-draft-item.kind-textbox .textbox-content { overflow: hidden; }
 
 .overlay-draft-item img {
   width: 100%;
@@ -2287,6 +2288,11 @@ html, body {
   opacity: 1;
 }
 
+/* The right and the lower edge can be dragged as well, and the corner takes a little more than what is seen of it. */
+.draft-edge-handle { position: absolute; z-index: 3; }
+.draft-edge-handle.for-width { top: 0; bottom: 8px; right: -6px; width: 9px; cursor: ew-resize; }
+.draft-edge-handle.for-height { left: 0; right: 8px; bottom: -6px; height: 9px; cursor: ns-resize; }
+.draft-resize-handle::after { content: ""; position: absolute; inset: -9px; }
 .draft-resize-handle {
   position: absolute;
   right: -5px;
@@ -2519,7 +2525,7 @@ html, body {
 }
 
 .wf-size-select {
-  width: 78px;
+  width: 88px;
 }
 
 .wf-btn {
@@ -2882,7 +2888,7 @@ html, body {
 #brush-opacity { accent-color: var(--brand-primary); width: 90px; }
 #opacity-value { width: 32px; }
 #word-format-bar .wf-btn:not(.active):not(:hover) { background: transparent; border-color: transparent; }
-#word-format-bar .wf-size-select { width: 72px; }
+#word-format-bar .wf-size-select { width: 88px; padding: 0 5px; }
 #word-format-bar #font-preview-trigger { width: clamp(145px, 16vw, 210px); }
 #font-preview-trigger { white-space: nowrap; overflow: hidden; }
 .history-intro { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 0 0 12px; }
@@ -5235,7 +5241,7 @@ body.is-split-pane:not(.is-pane-active) .reader-main-col:not(.pane-tools) > :is(
 .pane-tools > #word-format-bar > .wf-group:has(#font-preview-trigger) { flex: 0 1 auto; min-width: 0; }
 .pane-tools > #word-format-bar > .wf-group > :not(#font-preview-trigger) { flex-shrink: 0; }
 .pane-tools > #word-format-bar #font-preview-trigger { flex: 0 1 230px; width: 230px; min-width: 112px; font-size: 12px; }
-.pane-tools > #word-format-bar .wf-size-select { width: 70px; padding: 0 4px; }
+.pane-tools > #word-format-bar .wf-size-select { width: 77px; padding: 0 2px; }
 .pane-tools > #word-format-bar #wf-more-btn { display: inline-flex; font-weight: 700; }
 .pane-tools > #word-format-bar .wf-more { display: none; }
 .pane-tools > #word-format-bar .wf-more.open {

@@ -484,3 +484,27 @@ def test_hyphens_at_line_ends_are_kept(tmp_path):
     canvas.save()
     assert [b["text"] for b in extract_page_text_blocks(path, 0)["blocks"]] == ["It has a hyphen-", "ated word"]
     assert reader_text(path, 0, None, 0)["blocks"][0]["segs"][-1][0].endswith("-")
+
+
+def test_lines_of_boxes_and_notes_break_as_on_the_screen():
+    from foldpdf.editor_ops import _wrap_text_lines
+    from foldpdf.fonts import get_cjk_font_name
+
+    wrap = lambda text, width: _wrap_text_lines(text, get_cjk_font_name(), 10, width)
+    assert wrap("一二三四五，六七", 50) == ["一二三四", "五，六七"]
+    assert wrap("一二三四「五」六", 50) == ["一二三四", "「五」六"]
+    assert wrap("one two three", 45) == ["one two", "three"]
+    assert wrap("第一行\n\n第三行", 50) == ["第一行", "", "第三行"]
+    long = wrap("https://a.very.long.address/without/any/space", 60)
+    assert len(long) > 2 and "".join(long) == "https://a.very.long.address/without/any/space"
+    assert wrap("", 50) == [""]
+
+
+def test_looking_for_ocr_does_not_load_it():
+    """Every start asks for it. Loading it kept the opening screen for seconds."""
+    import subprocess
+    import sys
+
+    code = ("import sys; from foldpdf.editor_ops import is_ocr_available; assert is_ocr_available(); "
+            "print([m for m in ('onnxruntime', 'rapidocr', 'cv2') if m in sys.modules])")
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"

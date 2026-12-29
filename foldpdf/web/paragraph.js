@@ -77,6 +77,7 @@ window.paragraphFlow = (() => {
   }
 
   // lines: { text, ended, room } as they are now, the last ones may be empty. Lines that need no change keep their words.
+  // Those with letters of another size (resized) are filled anew.
   // Returns the new lines, and what does not fit any more as rest.
   function spread(lines, after, width, wide, squeeze = SQUEEZE) {
     const { text: before, starts } = join(lines);
@@ -89,9 +90,9 @@ window.paragraphFlow = (() => {
       if (!left) return void out.push({ text: "", ended: false });
       if (stop !== null && stop > pos) {
         const raw = after.slice(pos, stop), ended = raw.endsWith("\n"), text = raw.trim();
-        const size = lengthOf(text, width), same = text === line.text;
+        const size = lengthOf(text, width), same = text === line.text && !line.resized;
         const full = i === lines.length - 1 || ended || stop >= after.length || size >= line.room - 2.2 * wide ||
-          (line.text && size >= lengthOf(line.text, width) - 0.5 * wide);
+          (line.text && !line.resized && size >= lengthOf(line.text, width) - 0.5 * wide);
         const next = after[stop], fits = !NOT_FIRST.has(next) || next === lines[i + 1]?.text[0];
         if (text && fits && !text.includes("\n") && (same || (size <= room && full))) {
           pos = stop;

@@ -205,6 +205,8 @@ class _Letter:
     gone: bool = False
     font: Optional[_Font] = None  # Only of new letters
     ink: Optional[Ink] = None
+    color: Optional[tuple] = None  # Chosen for the whole line, like the size
+    scale: float = 1.0
 
 
 @dataclass(eq=False)
@@ -226,6 +228,7 @@ class _Show:
     mode: int = 0
     width: float = 1.0      # Of outlines
     stroke: tuple = ()      # The instructions that chose the color of outlines
+    fill: tuple = ()        # and that of the letters
     spelled: tuple = ()     # Instructions around it that say what it reads
     letters: list[_Letter] = field(default_factory=list)
     end: float = 0.0
@@ -263,7 +266,7 @@ class PageText:
     def _read(self, layer: _Layer, ctm: tuple, depth: int) -> None:
         layer.steps = list(pikepdf.parse_content_stream(layer.stream))
         start = dict(ctm=ctm, font=None, size=0.0, spacing=0.0, word=0.0, stretch=1.0, lead=0.0, rise=0.0, mode=0,
-                     name="", width=1.0, space=(), stroke=())
+                     name="", width=1.0, space=(), stroke=(), fill_space=(), fill=())
         now, saved = dict(start), []
         marks: list[tuple] = []
         named = layer.resources.get("/Properties") or {}
@@ -285,7 +288,8 @@ class PageText:
             whole = _times((1, 0, 0, 1, 0, now["rise"]), _times(text, now["ctm"]))
             made = _Show(layer, index, font, now["size"], now["spacing"], now["word"], now["stretch"], whole,
                          now["mode"] not in (3, 7), now["name"], text, line, offset, now["mode"], now["width"],
-                         now["space"] + now["stroke"], tuple(i for mark in marks for i in mark))
+                         now["space"] + now["stroke"], now["fill_space"] + now["fill"],
+                         tuple(i for mark in marks for i in mark))
             pen = 0.0
             for part in parts:
                 if isinstance(part, pikepdf.String):
@@ -330,6 +334,12 @@ class PageText:
                     now["stroke"] = (step,)
                 elif name in ("G", "RG", "K"):
                     now["space"], now["stroke"] = (), (step,)
+                elif name == "cs":
+                    now["fill_space"], now["fill"] = (step,), ()
+                elif name in ("sc", "scn"):
+                    now["fill"] = (step,)
+                elif name in ("g", "rg", "k"):
+                    now["fill_space"], now["fill"] = (), (step,)
                 elif name == "Tf":
                     now["font"] = self.fonts.get(fonts[str(args[0])]) if str(args[0]) in fonts else None
                     now["name"] = str(args[0])
@@ -408,7 +418,7 @@ class PageText:
             borrowed[id(font)] = f"/Added{number}"
             resources.Font[f"/Added{number}"] = font.obj
         changed = {s.index: _instructions(s, borrowed) for s in layer.shows
-                   if s.added or any(a.gone or a.to is not None for a in s.letters)}
+                   if s.added or any(a.gone or a.to is not None or a.color for a in s.letters)}
         for inner in layer.layers:
             made = self._write(inner)
             if made is None:
@@ -468,7 +478,7 @@ def _instructions(show: _Show, borrowed: dict[int, str]) -> list:
     row += [(at(a.to), a) for a in show.added]
     row.sort(key=lambda r: r[0])
     pen = 0.0
-    plain = (None, None, 1.0)
+    plain = (None, None, 1.0, None, 1.0)
     style = plain
     parts: list[Any] = []
     codes = b""
@@ -481,7 +491,7 @@ def _instructions(show: _Show, borrowed: dict[int, str]) -> list:
         if codes:
             parts.append(String(codes))
             codes = b""
-        parts.append(round(-gap * 1000 / (show.size * show.stretch * style[2]), 3))
+        parts.append(round(-gap * 1000 / (show.size * show.stretch * style[2] * style[4]), 3))
         pen = target
 
     def flush():
@@ -499,8 +509,27 @@ def _instructions(show: _Show, borrowed: dict[int, str]) -> list:
             return
         flush()
         old, style = style, to
-        if old[0] is not to[0]:
-            do("Tf", Name(borrowed[id(to[0])] if to[0] else show.name), show.size)
+        if old[0] is not to[0] or old[4] != to[4]:
+            do("Tf", Name(borrowed[id(to[0])] if to[0] else show.name), round(show.size * to[4], 4))
+        if old[4] != to[4]:
+            if show.spacing:
+                do("Tc", round(show.spacing * to[4], 5))
+            if show.word:
+                do("Tw", round(show.word * to[4], 5))
+        if old[3] != to[3]:
+            if to[3]:
+                do("rg", *(round(c, 4) for c in to[3]))
+            elif show.fill:
+                out.extend(show.fill)
+            else:
+                do("g", 0)
+            if show.mode in (1, 2, 5, 6):  # Bold letters are often drawn with an outline.
+                if to[3]:
+                    do("RG", *(round(c, 4) for c in to[3]))
+                elif show.stroke:
+                    out.extend(show.stroke)
+                else:
+                    do("G", 0)
         if old[2] != to[2]:
             do("Tz", round(show.stretch * to[2] * 100, 4))
         if old[1] is not to[1]:
@@ -522,14 +551,14 @@ def _instructions(show: _Show, borrowed: dict[int, str]) -> list:
 
     slanted = False
     for target, letter in row:
-        to = (letter.font, letter.ink, letter.squeeze)
+        to = (letter.font, letter.ink, letter.squeeze, letter.color, letter.scale)
         if to != style:
             move(target)
             turn(to)
         slanted = slanted or bool(letter.ink and letter.ink.italic)
         move(target)
         codes += letter.code
-        pen += show.step(letter.code, letter.squeeze, letter.font)
+        pen += show.step(letter.code, letter.squeeze * letter.scale, letter.font)
     turn(plain)
     if slanted:
         # The start of the line has moved along with the slanted letters.
@@ -585,7 +614,7 @@ def lend(fonts: Fonts, page: pikepdf.Page) -> dict[str, tuple[_Font, bytes]]:
 
 
 def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, limits: tuple[float, float, float],
-                align: float, borrow: Callable[[dict, int], Ink]) -> None:
+                align: float, borrow: Callable[[dict, int], Ink], color: Optional[tuple] = None, scale: float = 1.0) -> None:
     """Move the letters of one line to their new places. Nothing changes when Unsupported is raised.
 
     spots: the letters that are seen, as dict(text, x, y, right), where y is the base line.
@@ -594,6 +623,7 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
     align: 0 when the left end stays in place, 1 for the right end and 0.5 for the middle.
     borrow: a font from outside for letters that the font of the document does not have, by the look of that
     font and the letter that is replaced.
+    color, scale: another color or size for the whole line. Its letters keep their fonts and their weight.
     """
     old = "".join(s["text"] for s in spots)
     if not old:
@@ -623,6 +653,14 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
     first, last = spots[0], spots[-1]
     # Spaces and repeated layers that the text of the line does not mention
     known = {id(a) for found in row for a in found}
+    # PDFium leaves out some of several icons that lie on top of each other. They go where the others go.
+    for spot, found in zip(spots, row):
+        if spot.get("icon") and found:
+            for a in content.row(spot["y"], size * 0.5):
+                if id(a) not in known and a.show.font is found[0].show.font and (
+                        spot["x"] - 1.2 * size <= a.x <= spot["right"] + 0.2 * size):
+                    found.append(a)
+                    known.add(id(a))
     right = last["right"]
     more: list[_Letter] = []
     for letter in sorted((a for a in content.row(last["y"], size * 0.03) if a.x > last["x"] + 0.01), key=lambda a: a.x):
@@ -651,7 +689,10 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
     ends = [max(a.x + a.advance for a in found if a.code) if found else 0.0 for found in row]
     places = [spot["x"] if spot["text"] != " " else ends[i - 1] for i, spot in enumerate(spots)] + [last["right"]]
     ranges = _differences(old, new, joined)
-    if not ranges:
+    if color:
+        for letter in (a for found in (*row, more) for a in found):
+            letter.color = color
+    if not ranges and scale == 1.0:
         return
     shift, before = 0.0, 0
     moves: list[tuple[list[_Letter], float]] = []
@@ -663,8 +704,9 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
         if (a, c) == (len(old), len(new)):
             break
         text = new[c:d]
-        near = next((i for i in list(range(a, b)) + list(range(a - 1, -1, -1)) + list(range(b, len(old)))
-                    if i in solid))
+        around = [i for i in list(range(a, b)) + list(range(a - 1, -1, -1)) + list(range(b, len(old))) if i in solid]
+        # New words look like the words of the line, not like an icon between them.
+        near = next((i for i in around if not spots[i].get("icon")), around[0])
         letter, spot = row[near][-1] if len(row[near]) == 1 else row[near][0], spots[near]
         show = letter.show
         # All in one font: a word with letters of two fonts looks worse than one in a similar font.
@@ -685,13 +727,20 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
 
     # A line that gets too long is squeezed, as little as possible.
     moves.append((more, shift))
-    first_x, base = places[0], -shift * align
+    first_x = places[0]
+    more_width = (right - first_x + shift) * scale - (right - first_x)
+    base = -more_width * align
     if base < 0:
         base = min(0.0, max(base, limits[2] - first_x))
-    end = right + shift + base
+    origin = first_x + base
+
+    def grown(x):
+        return origin + (x - origin) * scale
+
+    end = grown(right + shift + base)
     tight, anchor = 1.0, first_x + base
-    if shift > 0:
-        start = places[ranges[0][0]] + base
+    if more_width > 0:
+        start = places[ranges[0][0]] + base if ranges and scale == 1.0 else anchor
         for limit in limits[:2]:
             if end <= max(limit, right) + 0.01:
                 tight = 1.0
@@ -716,14 +765,25 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
         for letter in letters:
             if by is None:
                 letter.gone = True
-            elif abs(by + base) > 0.001 or squeeze(letter.x + base) != 1.0:
-                letter.to, letter.squeeze = place(letter.x + by + base), squeeze(letter.x + by + base)
+            elif abs(by + base) > 0.001 or scale != 1.0 or squeeze(letter.x + base) != 1.0:
+                x = grown(letter.x + by + base)
+                letter.to, letter.squeeze, letter.scale = place(x), squeeze(x), scale
     for show, x, y, found, steps, ink in fresh:
         x += base
         for (font, code), step in zip(found, steps):
-            show.added.append(_Letter(code, x, y, step, show, 0.0, place(x), squeeze(x),
-                                      font=None if font is show.font else font, ink=ink))
+            show.added.append(_Letter(code, x, y, step, show, 0.0, place(grown(x)), squeeze(grown(x)),
+                                      font=None if font is show.font else font, ink=ink, color=color, scale=scale))
             x += step
+
+
+def can_change(content: PageText, spots: list[dict[str, Any]]) -> bool:
+    """Whether all letters of a line are known, so that they can be moved"""
+    try:
+        # Asked for what the line says already, nothing is changed after the letters were found.
+        change_line(content, spots, "".join(s["text"] for s in spots), limits=(0.0, 0.0, 0.0), align=0.0, borrow=lambda *_: Ink({}))
+    except Unsupported:
+        return False
+    return True
 
 
 def _find(fonts: list[_Font], text: str) -> Optional[list[tuple[_Font, bytes]]]:

@@ -4,6 +4,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pypdfium2 as pdfium
 import pytest
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -86,6 +87,88 @@ def test_text_beside_a_picture_is_a_paragraph_too(tmp_path):
     groups, about = told(write(tmp_path / "a.pdf", rows, size=(620, 700), lines=[(470, 90, 120, 200)]))
     assert beside in groups
     assert abs(about[beside[0]]["right"] * 620 - 60 - 13 * len(beside[0])) < 1
+
+
+BESIDE = ["不需註冊、不會上傳。換電腦或清除瀏覽資料前，請到", "「專案管理」匯出專案檔。修改累積到比較多的時候，畫", "面上方會提醒備份。"]
+
+
+def watermarked(path):
+    """A narrow column with little else on the page, and the letters of a watermark between its lines"""
+    c = Canvas(str(path), pagesize=(500, 400))
+    c.setFont("WrapKai", 11)
+    for i, row in enumerate(BESIDE):
+        c.drawString(60, 300 - 18 * i, row)
+    c.drawString(60, 220, "下一段的文字在這裡")
+    c.setFillColorRGB(0.6, 0.6, 0.6)
+    c.setFillAlpha(0.35)
+    c.translate(230, 260)
+    c.rotate(40)
+    c.setFont("WrapKai", 48)
+    c.drawCentredString(0, 0, "內部文件")
+    c.save()
+    return path
+
+
+def with_icons(path):
+    """Bold words, icons from another font that lie on top of each other, then the text"""
+    pdfmetrics.registerFont(TTFont("WrapSerif", "foldpdf/assets/fonts/NotoSerifTC-Regular.ttf"))
+    rows = ["此類軟體通常面向個人用戶或中小型企業，價格相對親民。", "例如，範例公司的防毒版三年一台標準盒裝的建議售價為新臺", "幣九百九十元。"]
+    c = Canvas(str(path), pagesize=(500, 400))
+    c.setFont("WrapSerif", 12)
+    c.drawString(40, 300, "傳統防毒軟體：")
+    for x, y in ((124, 303), (120, 303), (128, 303), (44, 285), (40, 285)):
+        c.setFont("WrapSerif", 12)
+        c.drawString(x, y, "\u25a0")
+    for i, (x, row) in enumerate(zip((144, 58, 40), rows)):
+        c.setFont("WrapKai", 12)
+        c.drawString(x, 300 - 18 * i, row)
+    c.save()
+    return path, rows
+
+
+def test_icons_between_words_are_part_of_the_line(tmp_path):
+    path, rows = with_icons(tmp_path / "a.pdf")
+    groups, _ = told(path)
+    lines = next(g for g in groups if rows[2] in g)
+    assert lines[0].startswith("傳統防毒軟體：") and lines[0].endswith(rows[0]) and "\u25a0" in lines[0]
+    assert lines[1].endswith(rows[1]) and lines[1].startswith("\u25a0") and len(lines) == 3
+    # New words push them aside. The letters keep their fonts, and new ones look like the text, not like the icon.
+    old = next(b for b in extract_page_text_blocks(path, 0)["blocks"] if b["text"] == lines[0])
+    new = lines[0].replace("此類軟體通常", "全新軟體")
+    apply_annotations(path, tmp_path / "b.pdf", [dict(type="text_edit", in_place=lines[0], text=new, page_index=0,
+                                                      **{k: old[k] for k in ("nx", "ny", "nw", "nh", "baseline")})])
+    blocks = extract_page_text_blocks(tmp_path / "b.pdf", 0)["blocks"]
+    assert blocks[0]["text"] == new
+    from tests.test_line_edit import letters
+
+    seen = {ch: font for ch, font, _, y in letters(tmp_path / "b.pdf") if y > 299}
+    assert "WenKai" in seen["全"] and "WenKai" in seen["新"]
+    assert "Serif" in seen["傳"]
+
+
+def test_a_watermark_does_not_come_between_lines(tmp_path):
+    groups, about = told(watermarked(tmp_path / "a.pdf"))
+    assert BESIDE in groups and about[BESIDE[0]]["rows"] >= 1
+
+
+def test_chosen_lines_belong_together(tmp_path):
+    rows = [(60, 100, 14, "甲欄位的內容"), (60, 124, 14, "乙欄位的內容"), (60, 148, 11, "丙欄位的內容"), (300, 100, 14, "別欄的文字")]
+    path = write(tmp_path / "a.pdf", rows)
+
+    def groups(*chosen):
+        page = extract_page_text_blocks(path, 0, spots=True)
+        texts = [b["text"][0] for b in page["blocks"]]
+        add_paragraphs(path, 0, page, chosen=[[texts.index(ch) for ch in group] for group in chosen])
+        return ["".join(texts[i] for i in p["lines"]) for p in page["paragraphs"]]
+
+    assert sorted(groups()) == sorted("甲乙丙別")
+    assert groups("乙甲丙")[0] == "甲乙丙"
+    assert "甲別" not in groups("甲別") and len(groups("甲別")) == 4  # Side by side is not a paragraph.
+    # Lines can be taken out of a paragraph as well.
+    path = paragraph(tmp_path / "b.pdf")
+    page = extract_page_text_blocks(path, 0, spots=True)
+    add_paragraphs(path, 0, page, chosen=[[2, 3]])
+    assert sorted(p["lines"] for p in page["paragraphs"]) == [[0], [1], [2, 3], [4]]
 
 
 def test_a_line_can_become_empty(tmp_path):
@@ -265,3 +348,137 @@ def test_more_text_has_the_look_of_its_paragraph(tmp_path):
         box = next(d for d in drafts(app.page) if d["type"] == "textbox")
         assert (box["font_id"], box["color"], box["font_size"]) == ("builtin_noto_serif_tc", "#666666", 14)
         assert re.sub(r"\s", "", "".join(b["text"] for b in result(app))) == "".join(BODY) * 2
+
+
+@browser_test
+def test_selected_lines_are_edited_together_from_the_menu(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    rows = [(60, 100, 14, "第一點沒有寫完"), (60, 124, 14, "第二點也是一樣"), (60, 148, 14, "第三點自己一行"), (60, 172, 14, "第四點自己一行")]
+    with sync_playwright() as pw, App(pw, write(tmp_path / "a.pdf", rows)) as app:
+        page, field = app.page, app.page.locator(".inline-pdf-text")
+        expect(page.locator(".reader-text .reader-line").first).to_be_visible()
+
+        def menu(first, last, button=False):
+            a, b = (page.locator(".reader-text .reader-line", has_text=text).bounding_box() for text in (first, last))
+            page.mouse.move(a["x"] + 2, a["y"] + a["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(b["x"] + b["width"] * 0.7, b["y"] + b["height"] / 2, steps=8)
+            page.mouse.up()
+            if button:
+                return page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            page.mouse.click(b["x"] + 20, b["y"] + b["height"] / 2, button="right")
+            page.locator(".ctx-item", has_text="改字").click()
+
+        menu("第一點", "第二點")
+        expect(field).to_have_value("第一點沒有寫完第二點也是一樣")
+        assert page.evaluate("FoldPDFEditor.getMode()") == "text_edit"
+        assert field.evaluate("e => e.selectionStart") in (12, 13)
+        page.keyboard.press("Control+a")
+        page.keyboard.type("改成比較短")
+        page.keyboard.press("Control+Enter")
+        assert [d["text"] for d in drafts(page)] == ["改成比較短", ""]
+        # A click finds the same lines again. The others are still on their own.
+        open_line(page, 1)
+        expect(field).to_have_value("改成比較短")
+        page.keyboard.press("Escape")
+        open_line(page, 2)
+        expect(field).to_have_value("第三點自己一行")
+        page.keyboard.press("Escape")
+        # The button on the left does the same with the selected words. Without any it only starts the tool.
+        page.click('#edit-rail [data-canvas-tool=""]')
+        menu("第三點", "第四點", button=True)
+        expect(field).to_have_value("第三點自己一行第四點自己一行")
+        page.keyboard.press("Escape")
+        page.click('#edit-rail [data-canvas-tool=""]')
+        page.click('#edit-rail [data-canvas-tool="text_edit"]')
+        expect(page.locator(".overlay-text-block").first).to_be_visible()
+        expect(field).to_have_count(0)
+        # Lines framed with the tool in hand have it in their menu too, wherever the page is clicked.
+        a, b = (page.locator(".overlay-text-block").nth(i).bounding_box() for i in (2, 3))
+        page.mouse.move(a["x"] - 25, a["y"] - 3)
+        page.mouse.down()
+        page.mouse.move(b["x"] + b["width"] * 0.6, b["y"] + b["height"] - 2, steps=8)
+        page.mouse.up()
+        expect(page.locator(".overlay-text-block.selected")).to_have_count(2)
+        page.mouse.click(b["x"] + 30, b["y"] + b["height"] / 2, button="right")
+        page.locator(".ctx-item", has_text="改字").click()
+        expect(field).to_have_value("第三點自己一行第四點自己一行")
+        page.keyboard.press("Escape")
+        page.click("#btn-te-clear-sel")
+        page.mouse.click(b["x"] + 30, b["y"] + b["height"] / 2, button="right")
+        expect(page.locator(".ctx-item").first).to_be_visible()
+        expect(page.locator(".ctx-item", has_text="改字")).to_have_count(0)
+        page.keyboard.press("Escape")
+        # A single line
+        page.click('#edit-rail [data-canvas-tool=""]')
+        menu("第一點", "第一點")
+        expect(field).to_have_value("改成比較短")
+        page.keyboard.press("Escape")
+        assert [b["text"] for b in result(app)] == ["改成比較短", "第三點自己一行", "第四點自己一行"]
+
+
+@browser_test
+def test_color_and_size_leave_the_letters_as_they_are(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from tests.test_line_edit import letters
+
+    pdfmetrics.registerFont(TTFont("WrapSerif", "foldpdf/assets/fonts/NotoSerifTC-Regular.ttf"))
+    path = tmp_path / "a.pdf"
+    c = Canvas(str(path), pagesize=(500, 400))
+    text = c.beginText(60, 300)
+    text.setFont("WrapSerif", 14)
+    text.setTextRenderMode(2)  # Bold as Word writes it
+    text.textOut("傳統防毒軟體：")
+    text.setTextRenderMode(0)
+    text.setFont("WrapKai", 14)
+    text.textOut("適合一般用戶。")
+    c.drawText(text)
+    c.setFont("WrapKai", 14)
+    for i, row in enumerate(BODY):
+        c.drawString(60, 220 - 24 * i, row)
+    c.save()
+    before = letters(path)
+    with sync_playwright() as pw, App(pw, path) as app:
+        page = app.page
+        page.click('#edit-rail [data-canvas-tool="text_edit"]')
+        sizes, color = page.locator("#fmt-font-size"), page.locator("#fmt-fg-color")
+        shown = lambda: sizes.evaluate("e => e.selectedOptions[0].textContent")
+        expect(open_line(page, 0)).to_have_value("傳統防毒軟體：適合一般用戶。")
+        assert shown() == "原 14 pt"
+        page.keyboard.press("Escape")
+        color.fill("#22c55e")
+        page.wait_for_function("document.querySelectorAll('.source-edit.as-saved').length === 1")
+        # A word is added to the green line, then the paragraph below gets larger as a whole.
+        open_line(page, 0).fill("傳統防毒軟體：適合每個一般用戶。")
+        page.keyboard.press("Enter")
+        open_line(page, 1)
+        page.keyboard.press("Escape")
+        sizes.select_option("16")
+        assert shown() == "16 pt"
+        rows = [d for d in drafts(page) if d["type"] == "text_edit"]
+        assert len(rows) == 4 and all(isinstance(d["in_place"], str) for d in rows)
+        # A line with larger letters can still be edited letter by letter.
+        page.keyboard.press("Escape")
+        open_line(page, 0)
+        page.keyboard.press("Escape")
+        sizes.select_option("20")
+        open_line(page, 0).fill("傳統防毒軟體：適合每個用戶。")
+        page.keyboard.press("Enter")
+        rows = [d for d in drafts(page) if d["type"] == "text_edit"]
+        assert rows[0]["in_place"] and rows[0]["new_size"] == 20 and rows[0]["new_color"] == "#22c55e"
+        assert "".join(d["text"] for d in drafts(page)[1:]) == "".join(BODY) and len(rows[1]["text"]) < len(BODY[0])
+        app.page.wait_for_timeout(300)
+        assert page.evaluate("FoldPDFEditor.commitAnnotations()")
+        saved = app.server.app_state.session.materialize_temp_pdf()
+        after, blocks = letters(saved), extract_page_text_blocks(saved, 0)["blocks"]
+        doc = pdfium.PdfDocument(str(saved))
+        image = doc[0].render(scale=2).to_pil().convert("RGB").crop((100, 160, 1000, 215))
+        doc.close()
+        saved.unlink()
+    fonts = {ch: font for ch, font, *_ in after}
+    assert all(fonts[ch] == font for ch, font, *_ in before if ch in fonts) and len(fonts) > 30
+    assert blocks[0]["ink_color"] == "#22c55e" and [round(b["font_size"]) for b in blocks[:3]] == [20, 16, 16]
+    # Everything in that line is green, the outline of the bold letters too.
+    assert not any(max(pixel) < 90 for pixel in image.getdata())

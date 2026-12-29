@@ -56,6 +56,7 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             drafts = loc(".kind-text_edit")
             expect(drafts).to_have_count(1)
             page.click("#btn-te-select-page")
+            expect(loc(".toast").last).to_contain_text("已選取本頁 2 行")
             expect(loc(".overlay-text-block.selected")).to_have_count(2)
             page.click("#btn-next-page")
             expect(loc("#input-page-jump")).to_have_value("2")
@@ -2285,7 +2286,7 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
                 sel.addRange(range);
             }""")
             loc(".reader-text span").first.click(button="right")
-            assert menu.locator(".ctx-item").count() == 8
+            assert menu.locator(".ctx-item").count() == 9
             menu.locator("[data-do=copy]").click()
             expect(menu).to_be_hidden()
             expect(loc(".toast").filter(has_text="已複製選取文字")).to_be_visible()

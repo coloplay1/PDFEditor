@@ -1,7 +1,9 @@
 """Letters that are selected on the screen are where the document shows them, however wide the text is spaced."""
+import io
 import re
 
 import pikepdf
+import pypdfium2 as pdfium
 import pytest
 from pikepdf import Array, Dictionary, Name
 from reportlab.pdfbase import pdfmetrics
@@ -245,3 +247,285 @@ def test_the_font_box_follows_the_line(tmp_path):
         shown.click()
         page.locator(".font-preview-row", has_text="粉圓體").click()
         expect(shown).to_contain_text("粉圓體")
+
+
+@browser_test
+def test_a_text_box_leaves_no_frame_on_the_page(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, box = app.page, app.page.locator(".kind-textbox")
+        frame = lambda: box.evaluate("e => getComputedStyle(e).borderTopColor")
+        page.click('#edit-rail [data-canvas-tool="textbox"]')
+        page.wait_for_timeout(300)
+        area = page.locator(".page-overlay-layer").first.bounding_box()
+        x, y = area["x"] + 200, area["y"] + 560
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 260, y + 90, steps=4)
+        page.mouse.up()
+        page.keyboard.type("11")
+        page.mouse.click(x + 400, y + 40)
+        expect(box).to_have_count(1)
+        assert "selected" not in box.get_attribute("class") and frame() == "rgba(0, 0, 0, 0)"
+        page.mouse.move(x + 100, y + 60)  # It shows again when one gets near it.
+        assert frame() == "rgb(0, 184, 165)"
+        assert page.evaluate("FoldPDFEditor.commitAnnotations()")
+        saved = app.server.app_state.session.materialize_temp_pdf()
+        doc = pdfium.PdfDocument(str(saved))
+        image = doc[0].render(scale=2).to_pil().convert("RGB")
+        doc.close()
+        saved.unlink()
+        assert not any(g - r > 60 for r, g, _ in image.getdata())  # Nothing green
+
+
+@browser_test
+def test_the_buttons_of_boxes_and_notes_are_not_cut_off(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page = app.page
+        item = lambda kind, x, y, w, h: dict(id=kind + str(x), type=kind, page_index=0, nx=x, ny=y, nw=w, nh=h, text="33333",
+                                             font_size=13, color="#8CFFDA" if kind == "note" else "#202124")
+        tab = page.evaluate("document.querySelector('.doc-tab.active').dataset.tabId || ''")
+        page.evaluate("([tab, drafts]) => FoldPDFEditor.importTabDraft(tab, { drafts, redactions: [] })",
+                      [tab, [item("note", 0.2, 0.3, 0.3, 0.1), item("textbox", 0.2, 0.5, 0.3, 0.08), item("note", 0.7, 0, 0.3, 0.1)]])
+        expect(page.locator(".kind-note")).to_have_count(2)
+        for box in page.locator(".overlay-draft-item").all():
+            box.scroll_into_view_if_needed()
+            box.hover()
+            for button in (".draft-del-btn", ".draft-resize-handle"):
+                # What is there at each side of the button is the button itself.
+                assert box.locator(button).evaluate("""(e) => {
+                  const b = e.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+                  return [[b.left + 2, y], [b.right - 2, y], [x, b.top + 2], [x, b.bottom - 2]]
+                    .every(([px, py]) => document.elementFromPoint(px, py) === e);
+                }"""), button
+
+
+@browser_test
+def test_the_colors_of_a_note_can_be_changed(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, note = app.page, app.page.locator(".kind-note")
+        data = lambda: next(d for d in page.evaluate("FoldPDFEditor.annotationPayload()") if d["type"] == "note")
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(300)
+        page.locator(".page-overlay-layer").first.click(position={"x": 200, "y": 500})
+        expect(page.locator("#te-modal-bg-label")).to_have_text("便利貼底色")
+        expect(page.locator("#te-modal-bg")).to_have_value("#fef08a")
+        page.fill("#te-modal-text", "記得確認")
+        page.fill("#te-modal-bg", "#8cffda")
+        page.click("#btn-te-modal-ok")
+        expect(note).to_have_css("background-color", "rgb(140, 255, 218)")
+        page.click('#edit-rail [data-canvas-tool=""]')
+        note.dblclick()
+        expect(page.locator("#te-modal-bg")).to_have_value("#8cffda")
+        expect(page.locator("#btn-te-modal-ok")).to_have_text("確定")
+        small = note.locator(".note-content").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+        page.fill("#te-modal-size", "16")
+        page.fill("#te-modal-fg", "#cc0000")
+        page.fill("#te-modal-bg", "#0000ff")
+        page.click("#btn-te-modal-ok")
+        expect(note).to_have_css("background-color", "rgb(0, 0, 255)")
+        expect(note).to_have_css("color", "rgb(204, 0, 0)")
+        assert note.locator(".note-content").evaluate("e => parseFloat(getComputedStyle(e).fontSize)") > small * 1.4
+        assert (data()["color"], data()["text_color"], data()["font_size"]) == ("#0000ff", "#cc0000", 16)
+        assert page.evaluate("FoldPDFEditor.commitAnnotations()")
+        saved = app.server.app_state.session.materialize_temp_pdf()
+        doc = pdfium.PdfDocument(str(saved))
+        seen = list(doc[0].render(scale=2).to_pil().convert("RGB").getdata())
+        doc.close()
+        saved.unlink()
+        assert sum(b > 200 and r < 60 for r, g, b in seen) > 2000 and any(r > 180 and b < 40 and g < 40 for r, g, b in seen)
+
+
+@browser_test
+def test_a_note_can_be_dragged_wider_while_typing(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, note, field = app.page, app.page.locator(".kind-note"), app.page.locator("#te-modal-text")
+        data = lambda: next(d for d in page.evaluate("FoldPDFEditor.annotationPayload()") if d["type"] == "note")
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(300)
+        page.locator(".page-overlay-layer").first.click(position={"x": 200, "y": 200})
+        field.press_sequentially("第一次會議的重點")
+
+        def drag(dx, dy):
+            box = field.bounding_box()
+            x, y = box["x"] + box["width"], box["y"] + box["height"]
+            page.mouse.move(x - 5, y - 5)
+            page.mouse.down()
+            page.mouse.move(x - 5 + dx, y - 5 + dy, steps=6)
+            page.mouse.up()
+            now = field.bounding_box()
+            # The corner stays under the pointer.
+            assert abs(now["x"] + now["width"] - x - dx) < 3 and abs(now["y"] + now["height"] - y - dy) < 3
+            return now["width"] / box["width"], now["height"] / box["height"]
+
+        wider, taller = drag(120, 50)
+        page.screenshot(path=str(tmp_path / "note.png"))
+        page.click("#btn-te-modal-ok")
+        assert abs(data()["nw"] - 0.24 * wider) < 0.01 and abs(data()["nh"] - 0.11 * taller) < 0.01
+        page.click('#edit-rail [data-canvas-tool=""]')
+        # Opened again it has that size. Nothing changes until it is dragged.
+        nw, nh = data()["nw"], data()["nh"]
+        note.dblclick()
+        page.click("#btn-te-modal-ok")
+        assert (data()["nw"], data()["nh"]) == (nw, nh)
+        note.dblclick()
+        narrower, _ = drag(-60, 0)
+        page.click("#btn-te-modal-ok")
+        assert abs(data()["nw"] - nw * narrower) < 0.01 and data()["nh"] == nh
+        expect(note).to_have_count(1)
+
+
+@browser_test
+def test_a_note_can_be_resized_with_its_tool_in_hand(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, note = app.page, app.page.locator(".kind-note")
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(300)
+        page.locator(".page-overlay-layer").first.click(position={"x": 200, "y": 160})
+        page.fill("#te-modal-text", "111")
+        page.click("#btn-te-modal-ok")
+
+        def drag(place, dx, dy):
+            box = note.bounding_box()
+            x, y = place(box)
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + dx, y + dy, steps=6)
+            page.mouse.up()
+            now = note.bounding_box()
+            expect(page.locator("#text-edit-modal")).to_be_hidden()
+            return round(now["width"] - box["width"]), round(now["height"] - box["height"])
+
+        corner = lambda b: (b["x"] + b["width"], b["y"] + b["height"])
+        near = lambda got, want: all(abs(a - b) <= 2 for a, b in zip(got, want))
+        # Smaller at once, not only after another tool was chosen
+        assert near(drag(corner, -60, -70), (-60, -70)) and near(drag(corner, 90, 40), (90, 40))
+        assert near(drag(lambda b: (b["x"] + b["width"] + 3, b["y"] + 20), 30, 25), (30, 0))
+        assert near(drag(lambda b: (b["x"] + 30, b["y"] + b["height"] + 3), 25, 30), (0, 30))
+        # Slightly beside the corner
+        assert near(drag(lambda b: (b["x"] + b["width"] + 8, b["y"] + b["height"] + 8), 20, 20), (20, 20))
+
+
+@browser_test
+def test_the_look_of_a_note_is_remembered(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.workspace import _preferences
+
+    good = {"color": "#8cffda", "text_color": "#cc0000", "font_id": "", "bg_opacity": 0.4, "font_size": 16}
+    assert _preferences({"noteLook": good}) == {"noteLook": good}
+    assert _preferences({"noteLook": {**good, "color": "red"}}) == _preferences({"noteLook": {**good, "font_size": True}}) == {}
+
+    fields = ("font", "size", "fg", "bg", "opacity")
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page = app.page
+        look = lambda: [page.locator("#te-modal-" + key).input_value() for key in fields]
+        kept = lambda: app.server.app_state.workspace.prefs.get("noteLook")
+
+        def add(y):
+            page.locator(".page-overlay-layer").first.click(position={"x": 600, "y": y})
+            expect(page.locator("#text-edit-modal")).to_be_visible()
+
+        def confirm():
+            page.fill("#te-modal-text", "記得")
+            page.click("#btn-te-modal-ok")
+
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(500)
+        add(60)
+        plain = look()
+        assert plain[1:] == ["11", "#1f2937", "#fef08a", "100"]
+        field = page.locator("#te-modal-text")
+        font = lambda: field.evaluate("e => [parseFloat(getComputedStyle(e).fontSize), getComputedStyle(e).fontFamily]")
+        size, family = font()
+        page.locator("#te-modal-size").fill("22")
+        assert abs(font()[0] / size - 2) < 0.02  # At once
+        page.select_option("#te-modal-font", "builtin_noto_serif_tc")
+        assert font()[1] != family
+        page.fill("#te-modal-fg", "#cc0000")
+        page.fill("#te-modal-bg", "#8cffda")
+        page.locator("#te-modal-opacity").fill("40")
+        chosen = look()
+        confirm()
+        page.wait_for_function("true")
+        assert next(d for d in page.evaluate("FoldPDFEditor.annotationPayload()"))["font_id"] == "builtin_noto_serif_tc"
+        # Also after another tool, and when the program is opened again
+        page.click('#edit-rail [data-canvas-tool=""]')
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        add(300)
+        assert look() == chosen
+        page.wait_for_timeout(300)
+        assert kept()["font_id"] == "builtin_noto_serif_tc" and kept()["color"] == "#8cffda"
+        # The plain look is only kept when the note is added.
+        page.click("#btn-te-modal-reset")
+        assert look() == plain
+        page.click("#btn-te-modal-cancel")
+        add(300)
+        assert look() == chosen
+        page.click("#btn-te-modal-reset")
+        confirm()
+        page.wait_for_timeout(300)
+        assert kept()["font_id"] == "" and kept()["bg_opacity"] == 1
+        add(500)
+        assert look() == plain
+
+
+@browser_test
+def test_a_note_looks_the_same_before_and_after_saving(tmp_path):
+    from PIL import Image, ImageChops
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page = app.page
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(500)
+        page.locator(".page-overlay-layer").first.click(position={"x": 200, "y": 160})
+        page.fill("#te-modal-text", "便利貼的內容比較長，會自動換行，也看得到底下的文字")
+        page.fill("#te-modal-bg", "#8cffda")
+        page.locator("#te-modal-opacity").fill("40")
+        assert page.locator("#te-modal-opacity-value").inner_text() == "40%"
+        page.fill("#te-modal-size", "14")
+        page.click("#btn-te-modal-ok")
+        page.click('#edit-rail [data-canvas-tool=""]')
+        page.keyboard.press("Escape")
+        assert page.evaluate("FoldPDFEditor.annotationPayload()")[0]["bg_opacity"] == 0.4
+
+        def shot():
+            page.mouse.move(700, 810)
+            page.evaluate("document.getElementById('reader-scroll').scrollTop = 0")
+            page.wait_for_timeout(700)
+            box = page.locator(".page-overlay-layer").first.bounding_box()
+            return Image.open(io.BytesIO(page.screenshot(clip=dict(x=box["x"] + 180, y=box["y"] + 140, width=340, height=300)))).convert("RGB")
+
+        before = shot()
+        assert page.evaluate("FoldPDFEditor.commitAnnotations()")
+        page.wait_for_timeout(1200)
+        after = shot()
+        # Letters are drawn a little differently, areas and places are the same.
+        small = [image.resize((34, 30), Image.BOX) for image in (before, after)]
+        assert max(max(pixel) for pixel in ImageChops.difference(*small).getdata()) < 60
+
+
+@browser_test
+def test_the_opening_screen_does_not_wait_for_the_fonts(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, asked = app.page, []
+        page.route("**/api/info*", lambda route: asked.append(route))  # Never answered
+        page.reload()
+        expect(page.locator("#splash-overlay")).to_be_hidden(timeout=4000)
+        expect(page.locator(".page-overlay-layer").first).to_be_visible()
+        assert asked
+        for route in asked:
+            route.abort()
+        app.errors.clear()
