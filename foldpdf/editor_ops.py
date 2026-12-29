@@ -35,8 +35,8 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .fonts import document_font_name, draw_font_runs, font_runs, get_cjk_font_name, match_font, resolve_font_name, text_width
-from .line_edit import Fonts, Ink, PageText, Unsupported, change_line, lend, new_letters
+from .fonts import document_font_name, draw_font_runs, font_runs, get_cjk_font_name, has_font, match_font, resolve_font_name, text_width
+from .line_edit import Fonts, Ink, PageText, Unsupported, can_change, change_line, lend, new_letters
 from .pdf_engine import (
     _PDFIUM_LOCK,
     PDFEngineError,
@@ -150,26 +150,48 @@ def _decode_data_url_or_b64(raw: str) -> bytes:
     return base64.b64decode(cleaned)
 
 
+# Marks that never start a line, and those that never end one, as on the screen (see foldpdf/web/paragraph.js)
+_NOT_FIRST = set("，。、；：？！）」』】》〉〕］｝”’…‥・,.;:?!)]}%％")
+_NOT_LAST = set("（「『【《〈〔［｛“‘([{")
+
+
+def _unbroken(text: str) -> list[str]:
+    """The parts between which a line may be broken. Spaces stay with the word before them."""
+    parts: list[str] = []
+    for ch in text:
+        last = parts[-1][-1] if parts else ""
+        if last and (ch in _NOT_FIRST or ch == " " or last in _NOT_LAST or (
+                ord(ch) < 0x2E80 and ord(last) < 0x2E80 and last not in " -")):
+            parts[-1] += ch
+        else:
+            parts.append(ch)
+    return parts
+
+
 def _wrap_text_lines(text: str, font_name: str, font_size: float, max_width: float) -> list[str]:
     """Wrap CJK/Latin text cleanly to fit within max_width points."""
     out: list[str] = []
     max_w = max(24.0, float(max_width))
     for para in (text or "").replace("\r\n", "\n").split("\n"):
-        if not para:
-            out.append("")
-            continue
-        cur = ""
-        width = 0.0
-        for ch in para:
-            advance = text_width(ch, font_name, font_size)
-            if cur and width + advance > max_w:
-                out.append(cur)
-                cur = ""
-                width = 0.0
-            cur += ch
+        cur, width = "", 0.0
+        for part in _unbroken(para):
+            advance = text_width(part, font_name, font_size)
+            if cur and width + text_width(part.rstrip(), font_name, font_size) > max_w:
+                out.append(cur.rstrip())
+                cur, width = "", 0.0
+            if advance > max_w and text_width(part.rstrip(), font_name, font_size) > max_w:
+                # A word that is longer than the line is broken where the line ends.
+                for ch in part:
+                    step = text_width(ch, font_name, font_size)
+                    if cur and width + step > max_w:
+                        out.append(cur)
+                        cur, width = "", 0.0
+                    cur += ch
+                    width += step
+                continue
+            cur += part
             width += advance
-        if cur:
-            out.append(cur)
+        out.append(cur.rstrip() if cur else "")
     return out or [""]
 
 
@@ -207,6 +229,20 @@ def _source_style(textpage, index):
     if raw.FPDFText_GetFillColor(textpage, index, *rgba) and rgba[3].value:
         style["ink_color"] = "#" + "".join(f"{c.value:02x}" for c in rgba[:3])
     return style
+
+
+def _leading_letter(textpage, glyphs: Sequence[_Glyph]) -> int:
+    """The letter whose font stands for the line. Numbers and marks at its start are often in another one."""
+    wide = [g.index for g in glyphs if "\u3400" <= g.text[-1] <= "\u9fff"]
+    some = [wide[0], wide[len(wide) // 2], wide[-1]] if wide else [glyphs[0].index]
+    if len(set(some)) < 3:
+        return some[0]
+    names = []
+    for index in some:
+        name = ctypes.create_string_buffer(512)
+        pdfium.raw.FPDFText_GetFontInfo(textpage, index, name, len(name), ctypes.c_int())
+        names.append(name.value)
+    return some[1] if names[1] == names[2] else some[0]
 
 
 def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> list[dict[str, Any]]:
@@ -313,7 +349,7 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
         y1 = min(ph, max(g.bottom for g in run))
         size = statistics.median(g.size for g in run)
         baseline = statistics.median(g.baseline for g in run)
-        index = run[0].index
+        index = run[0].index if reader else _leading_letter(textpage, run)
         segs = _build_reader_segments(run, size) if reader else _letter_edges(run) if edges else None
         letters = _letter_spots(run) if spots and not rotation else []
         run.clear()
@@ -324,6 +360,8 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
         for i in range(len(lines) - 1, -1, -1):
             a, b, c, d = lines[i][:4]
             overlap = min(y1, d) - max(y0, b)
+            if abs(a - x0) > 0.12 * size and not re.search(r"\w", text + lines[i][6]):
+                continue  # Icons next to each other that are closer than usual
             if (abs(a - x0) < size * 0.4 and overlap > 0.65 * min(y1 - y0, d - b)
                     and min(x1, c) - max(x0, a) > 0.65 * min(x1 - x0, c - a)):
                 del lines[i]
@@ -332,6 +370,11 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
 
     for i in range(count):
         code = pdfium.raw.FPDFText_GetUnicode(textpage, i)
+        if 0xD800 <= code < 0xDC00 and i + 1 < count:
+            # Windows gives signs beyond the basic plane, like emoji, in two halves.
+            half = pdfium.raw.FPDFText_GetUnicode(textpage, i + 1)
+            if 0xDC00 <= half < 0xE000:
+                code = 0x10000 + ((code - 0xD800) << 10) + half - 0xDC00
         if not code or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
             continue
         ch = "-" if code == 2 else chr(code)  # PDFium marks a hyphen at the end of a line like this.
@@ -375,15 +418,88 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
     return [
         dict(text=text, nx=x / pw, ny=y / ph, nw=(r - x) / pw, nh=(b - y) / ph,
              font_size=round(size, 3), baseline=(base - y) / ph,
-             **({"edges": segs} if edges else {}), **({"spots": letters} if spots else {}),
+             **({"edges": segs} if edges else {}), **({"spots": letters, "lead": index} if spots else {}),
              **({"segs": segs} if reader and segs else ({} if reader else _source_style(textpage, index))))
         for x, y, r, b, size, base, text, index, segs, letters in sorted(lines, key=lambda row: (row[1], row[0]))
     ]
 
 
-def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password: Optional[str] = None) -> None:
+def _is_icon(line: dict[str, Any], width: float) -> bool:
+    """A few signs that are neither words nor numbers. What they are called in the document is often wrong."""
+    text = line["text"]
+    return len(text) <= 8 and line["nw"] * width < 5 * line["font_size"] and not re.search("[0-9A-Za-z\u3000-\u303f\u3400-\u9fff\uff00-\uffef]", text)
+
+
+def _join_rows(lines: list[dict[str, Any]], width: float, content) -> list[dict[str, Any]]:
+    """Put words together again that an icon between them has parted: "name [icon] text". They are changed as one line.
+
+    content: gives the letters of the page as they are written in it. Only asked when there is something to join.
+    """
+    icons = [line for line in lines if _is_icon(line, width)]
+    if not icons:
+        return lines
+    known, used, joined = None, set(), []
+    for start in sorted(range(len(lines)), key=lambda i: lines[i]["nx"]):
+        if start in used:
+            continue
+        row, words = [start], [] if _is_icon(lines[start], width) else [start]
+        while True:
+            last = lines[row[-1]]
+            em = last["font_size"] / width
+            after = [i for i, o in enumerate(lines) if i not in used and i not in row and
+                     -1.3 * em < o["nx"] - last["nx"] - last["nw"] < 1.5 * em and o["nx"] + o["nw"] > last["nx"] + last["nw"] - 0.5 * em and
+                     min(o["ny"] + o["nh"], last["ny"] + last["nh"]) - max(o["ny"], last["ny"]) > 0.5 * min(o["nh"], last["nh"])]
+            if not after:
+                break
+            best = min(after, key=lambda i: lines[i]["nx"])
+            if not _is_icon(lines[best], width):
+                if row[-1] in words:  # Two words side by side are two lines for a reason.
+                    break
+                if words and (abs(lines[best]["font_size"] - lines[words[-1]]["font_size"]) > 0.06 * last["font_size"] or abs(
+                        lines[best]["ny"] + lines[best]["baseline"] - lines[words[-1]]["ny"] - lines[words[-1]]["baseline"])
+                        > 0.2 * lines[best]["nh"]):
+                    break
+                words.append(best)
+            row.append(best)
+        if not words or len(row) < 2:
+            continue
+        # A single sign at some distance in front is the mark of a list.
+        mark, text = lines[row[0]], lines[row[1]]
+        if row[1] in words and len(mark["text"]) < 2 and text["nx"] - mark["nx"] - mark["nw"] > 0.4 * text["font_size"] / width:
+            continue
+        known = known or content()
+        spots = [{**spot, "icon": True} if i not in words else spot for i in row for spot in lines[i]["spots"]]
+        if not spots or not can_change(known, spots):
+            continue
+        main = lines[max(words, key=lambda i: lines[i]["nw"])]
+        left, right = min(lines[i]["nx"] for i in row), max(lines[i]["nx"] + lines[i]["nw"] for i in row)
+        top, bottom = min(lines[i]["ny"] for i in row), max(lines[i]["ny"] + lines[i]["nh"] for i in row)
+        joined.append({**main, "text": "".join(lines[i]["text"] for i in row), "nx": left, "nw": right - left, "ny": top,
+                       "nh": bottom - top, "baseline": main["ny"] + main["baseline"] - top, "spots": spots,
+                       **({"edges": [e for i in row for e in lines[i]["edges"]]} if "edges" in main else {})})
+        used.update(row)
+    if not joined:
+        return lines
+    return sorted([line for i, line in enumerate(lines) if i not in used] + joined, key=lambda line: (line["ny"], line["nx"]))
+
+
+def _rows_of(lines: list[dict[str, Any]], width: float, pdf_path, number: int, password: Optional[str] = None) -> list[dict[str, Any]]:
+    if not any(line.get("spots") and _is_icon(line, width) for line in lines):
+        return lines
+    try:
+        with _open_pikepdf(pdf_path, password=password) as pdf:
+            return _join_rows(lines, width, lambda: PageText(pdf, pdf.pages[number]))
+    except Exception:
+        logging.debug("The rows of page %d stay as they are", number + 1, exc_info=True)
+        return lines
+
+
+def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password: Optional[str] = None, *,
+                keep_spots: bool = False) -> None:
     """Add the closest font there is to every line of a page. Takes the spots away again."""
-    spots = [line.pop("spots", None) for line in lines]
+    whole = [line.get("spots") for line in lines]
+    leads = [line.pop("lead", None) for line in lines]
+    spots = [(at := line.pop("spots", None)) and sorted(at, key=lambda s: s["index"] != lead) for line, lead in zip(lines, leads)]
     if any(at and line.get("font_name") == "" for line, at in zip(lines, spots)):
         # PDFium keeps quiet about fonts whose letters are drawings, which browsers often write.
         try:
@@ -400,6 +516,10 @@ def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password
         serif = line.pop("serif", False)
         if "font_name" in line:
             line["font_id"] = match_font(line["font_name"], serif=serif)[0]
+            line["font_here"] = has_font(line["font_name"])
+    if keep_spots:
+        for line, at in zip(lines, whole):
+            line["spots"] = at
 
 
 def recognize_line(pdf_path: str | Path, page_index: int, region: str) -> str:
@@ -522,6 +642,7 @@ def extract_page_text_blocks(
     *,
     password: Optional[str] = None,
     ocr: bool = False,
+    spots: bool = False,
 ) -> dict[str, Any]:
     """Extract visual text bounding boxes on a page in normalized top-left coords (0..1)."""
     with _PDFIUM_LOCK:
@@ -536,8 +657,8 @@ def extract_page_text_blocks(
                 ph = max(1.0, float(ph))
                 textpage = page.get_textpage()
                 try:
-                    blocks = _visual_lines(textpage, page, spots=True)
-                    _name_fonts(pdf_path, page_index, blocks, password)
+                    blocks = _rows_of(_visual_lines(textpage, page, spots=True), pw, pdf_path, page_index, password)
+                    _name_fonts(pdf_path, page_index, blocks, password, keep_spots=spots)
                 finally:
                     textpage.close()
                 image = None
@@ -717,7 +838,8 @@ def search_pdf_text(
                                 continue
                             found_lines = [
                                 dict(block, id=f"tb_{p_idx}_{i}", page_index=p_idx)
-                                for i, block in enumerate(_visual_lines(textpage, page, edges=True, spots=True))
+                                for i, block in enumerate(_rows_of(
+                                    _visual_lines(textpage, page, edges=True, spots=True), pw, pdf_path, src_idx, password))
                                 if needle.lower() in block["text"].lower()]
                             if limit is not None:
                                 found_lines = found_lines[:limit - len(matches)]
@@ -871,6 +993,10 @@ def _draw_styled_text_line(
             c.restoreState()
 
 
+# Of a sticky note, in points: the least width, and the space around its text
+NOTE_WIDTH, NOTE_SIDE, NOTE_TOP = 60.0, 7.0, 5.0
+
+
 def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, h: float, default_font_name: str) -> None:
     kind = str(ann.get("type") or "").strip().lower()
     nx = float(ann.get("nx", 0.0))
@@ -999,37 +1125,32 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                 )
 
         elif kind == "note":
+            # Drawn like the note on the screen: see .kind-note and createDraggableBoxElement.
             text = str(ann.get("text") or "").strip()
-            bg_col = _safe_hex_color(ann.get("color"), "#FEF08A")
-            border_col = _safe_hex_color(ann.get("border_color"), "#CA8A04")
-            note_w = max(90.0, rect_w)
-            font_size = max(8.0, min(float(ann.get("font_size", 10.5)), 24.0))
-            lines = _wrap_text_lines(text or "便利貼", font_name, font_size, note_w - 14.0)
+            opacity = max(0.0, min(float(ann.get("bg_opacity", 1.0)), 1.0))
+            note_w = max(NOTE_WIDTH, rect_w)
+            font_size = max(8.0, min(float(ann.get("font_size", 10.5)), 72.0))
+            lines = _wrap_text_lines(text, font_name, font_size, note_w - 2 * NOTE_SIDE)
             line_h = font_size * 1.32
-            note_h = max(rect_h, 22.0 + len(lines) * line_h + 8.0)
-            note_y = max(4.0, h - ny * h - note_h)
-            c.setFillColor(bg_col)
-            c.setFillAlpha(0.95)
-            c.setStrokeColor(border_col)
-            c.setLineWidth(1.0)
-            c.roundRect(x, note_y, note_w, note_h, 5, fill=1, stroke=1)
-            # Top accent header bar
-            c.setFillColor(border_col)
-            c.setFillAlpha(0.22)
-            c.rect(x, note_y + note_h - 15.0, note_w, 15.0, fill=1, stroke=0)
+            note_h = max(rect_h, 2 * NOTE_TOP + len(lines) * line_h)
+            top = max(note_h + 4.0, h - ny * h)
+            if opacity:
+                c.setFillColor(_safe_hex_color(ann.get("color"), "#FEF08A"))
+                c.setFillAlpha(opacity)
+                c.setStrokeColor(_safe_hex_color(ann.get("border_color"), "#CA8A04"))
+                c.setStrokeAlpha(opacity)
+                c.setLineWidth(1.0)
+                c.roundRect(x + 0.5, top - note_h + 0.5, note_w - 1.0, note_h - 1.0, 5, fill=1, stroke=1)
             c.setFillAlpha(1.0)
-            c.setFillColor(_safe_hex_color("#422006", "#422006"))
-            c.setFont(font_name, 8.0)
-            draw_font_runs(c, "便利貼", x + 7.0, note_y + note_h - 11.0, font_name, 8.0)
-            start_y = note_y + note_h - 19.0 - font_size * 0.85
-            note_fg = _safe_hex_color("#1F2937", "#1F2937")
+            c.setStrokeAlpha(1.0)
+            note_fg = _safe_hex_color(ann.get("text_color"), "#1F2937")
             for idx, ln in enumerate(lines):
                 _draw_styled_text_line(
                     c,
                     ln,
-                    x + 7.0,
-                    start_y - idx * line_h,
-                    note_w - 14.0,
+                    x + NOTE_SIDE,
+                    top - NOTE_TOP - font_size * 1.05 - idx * line_h,
+                    note_w - 2 * NOTE_SIDE,
                     font_name,
                     font_size,
                     note_fg,
@@ -1143,6 +1264,11 @@ def _letters_of_font(fonts: Fonts, name: str, letters: set[str], keep: list) -> 
     return lend(fonts, source.pages[0])
 
 
+def _shares(color: str) -> tuple[float, float, float]:
+    """#RRGGBB as shares of red, green and blue"""
+    return tuple(part / 255 for part in _hex_to_rgb_tuple(color))
+
+
 def change_lines(input_path: str | Path, output_path: str | Path, edits: Sequence[dict[str, Any]], *,
                  password: Optional[str] = None) -> set[int]:
     """Change words of lines and keep every other letter in its own font.
@@ -1168,8 +1294,8 @@ def change_lines(input_path: str | Path, output_path: str | Path, edits: Sequenc
                 if not 0 <= number < len(pdf.pages):
                     continue
                 try:
-                    lines, styles, width, left = _lines_to_change(doc, number, [edits[i] for i in wanted])
                     content = PageText(pdf, pdf.pages[number], fonts)
+                    lines, styles, width, left = _lines_to_change(doc, number, [edits[i] for i in wanted], content)
                 except Exception:
                     logging.debug("Page %d cannot be edited in place", number + 1, exc_info=True)
                     continue
@@ -1180,20 +1306,22 @@ def change_lines(input_path: str | Path, output_path: str | Path, edits: Sequenc
                     if font_id not in installed:
                         installed[font_id] = _letters_of_font(fonts, resolve_font_name(font_id), letters, keep)
                     ink = style.get("ink_color") or "#202124"
-                    return Ink(installed[font_id], style["bold"] and not real, style["italic"],
-                               tuple(int(ink[k:k + 2], 16) / 255 for k in (1, 3, 5)))
+                    return Ink(installed[font_id], style["bold"] and not real, style["italic"], chosen or _shares(ink))
 
-                changed, sheet = False, None
+                changed, sheet, chosen = False, None, None
                 for i in wanted:
                     line = _same_line(lines, edits[i])
                     if line is None:
                         continue
                     try:
                         text = str(edits[i].get("text") or "")
-                        if sheet is None and len(text) != len(line["text"]):
+                        chosen = _shares(edits[i]["new_color"]) if edits[i].get("new_color") else None
+                        size = float(edits[i].get("new_size") or 0)
+                        scale = max(4.0, min(size, 144.0)) / line["font_size"] if size else 1.0
+                        if sheet is None and (scale != 1.0 or len(text) != len(line["text"])):
                             sheet = _gray_page(doc, number)
                         limits = _line_limits(lines, line, width, left, sheet)
-                        change_line(content, line["spots"], text, borrow=borrow, limits=limits,
+                        change_line(content, line["spots"], text, borrow=borrow, limits=limits, color=chosen, scale=scale,
                                     align=_line_align(lines, line, (limits[2] - left) / width, (limits[1] - left) / width))
                     except Unsupported as reason:
                         logging.debug("A line on page %d is written again: %s", number + 1, reason)
@@ -1246,6 +1374,9 @@ def show_changed_lines(input_path: str | Path, folder: Path, edits: Sequence[dic
                          and o["nx"] >= x - 0.002 and o["text"] in text]
                 right = max([x + w] + [o["nx"] + o["nw"] for o in parts])
                 pad = 0.12 * h
+                if edit.get("new_size") and edit.get("old_size"):  # Taller letters reach further up.
+                    more = max(0.0, float(edit["new_size"]) / float(edit["old_size"]) - 1) * h
+                    y, h = y - more, h + 1.3 * more
                 box = (math.floor(max(0, x - pad * height / width) * picture.width),
                        math.floor(max(0, y - pad) * picture.height),
                        math.ceil(min(1, right + pad * height / width) * picture.width),
@@ -1262,13 +1393,13 @@ def show_changed_lines(input_path: str | Path, folder: Path, edits: Sequence[dic
     return shown
 
 
-def _lines_to_change(doc, number: int, edits: list[dict[str, Any]]):
+def _lines_to_change(doc, number: int, edits: list[dict[str, Any]], content: PageText):
     with _PDFIUM_LOCK:
         page = doc[number]
         try:
             textpage = page.get_textpage()
             try:
-                lines = _visual_lines(textpage, page, spots=True)
+                lines = _join_rows(_visual_lines(textpage, page, spots=True), page.get_size()[0], lambda: content)
                 styles = {spot["index"]: _source_style(textpage, spot["index"])
                           for line in (_same_line(lines, edit) for edit in edits) if line for spot in line["spots"]}
                 return lines, styles, page.get_size()[0], page.get_bbox()[0]

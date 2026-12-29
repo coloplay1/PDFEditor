@@ -43,7 +43,7 @@ from .editor_ops import (
     search_pdf_text,
     unload_ocr_engine,
 )
-from .line_wrap import wrap_line
+from .paragraphs import add_paragraphs
 from .fonts import MissingGlyphError, default_font, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
 from .packaged import is_store_app
@@ -1121,7 +1121,11 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     if "line" in query:
                         self._send_json({"uid": uid, "text": recognize_line(snap, idx, query["line"][0])})
                         return
-                    blocks = extract_page_text_blocks(snap, idx, ocr=query.get("ocr") == ["1"])
+                    scanned = query.get("ocr") == ["1"]
+                    blocks = extract_page_text_blocks(snap, idx, ocr=scanned, spots=not scanned)
+                    chosen = [[int(i) for i in group.split(",") if i.isdigit()]
+                              for group in (query.get("together") or [""])[0].split(";")[:200] if group]
+                    add_paragraphs(snap, idx, blocks, chosen=chosen)
                     blocks["uid"] = uid
                     self._send_json(blocks)
                 finally:
@@ -2481,18 +2485,6 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             try:
                 return {"lines": show_changed_lines(snap, self.app_state.export_dir, edits,
                                                     min(4.0, max(1.0, float(body.get("scale") or 2))))}
-            finally:
-                snap.unlink(missing_ok=True)
-
-        if path == "/api/doc/wrap":
-            with session._lock:
-                if session.revision != body.get("revision"):
-                    raise PDFEngineError("頁面已變更。")
-                snap = session.materialize_temp_pdf()
-            try:
-                edit = body.get("edit") or {}
-                return wrap_line(snap, int(edit.get("page_index", 0)), edit, body.get("current") or [],
-                                 extra=body.get("extra") or []) or {}
             finally:
                 snap.unlink(missing_ok=True)
 

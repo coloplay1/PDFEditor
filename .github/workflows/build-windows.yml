@@ -9,50 +9,22 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with:
-          repository: coloplay1/PDFEditor
-          ref: fix-1.1.12
-          path: app
-          lfs: true
+        with: { sparse-checkout: startup_probe.py, sparse-checkout-cone-mode: false }
       - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+        with: { python-version: "3.12" }
       - shell: pwsh
         run: |
-          [Console]::OutputEncoding=[Text.Encoding]::UTF8
-          $env:PYTHONUTF8="1"
-          "before: $((Get-ChildItem C:\Windows\Fonts -Include *.ttf,*.ttc -Recurse).Count) kaiu: $(Test-Path C:\Windows\Fonts\kaiu.ttf)"
-          try { Add-WindowsCapability -Online -Name "Language.Fonts.Hant~~~und-HANT~0.0.1.0" | Out-String } catch { "cap failed: $_" }
-          "after: $((Get-ChildItem C:\Windows\Fonts -Include *.ttf,*.ttc -Recurse).Count) kaiu: $(Test-Path C:\Windows\Fonts\kaiu.ttf)"
-          cd app
-          pip install -q -r requirements.txt
-          @'
-          import time, os
-          from pathlib import Path
-          from foldpdf import fonts
-          t=time.time(); L=fonts.list_available_fonts(); print("PROBE fonts", len(L), "seconds", round(time.time()-t,2))
-          files=[p.name.lower() for p in Path(r"C:\Windows\Fonts").iterdir() if p.suffix.lower() in (".ttf",".ttc")]
-          print("PROBE position of kaiu", files.index("kaiu.ttf") if "kaiu.ttf" in files else None, "of", len(files))
-          for n in ("DFKaiShu-SB-Estd-BF","DFKai-SB","標楷體","PMingLiU","MicrosoftJhengHeiRegular","KaiTi"):
-              i,b=fonts.match_font(n); e=next(x for x in L if x["id"]==i); print("PROBE", n, "->", e["label"], e["category"], fonts.resolve_font_name(i))
-          print("PROBE default", next(x["label"] for x in L if x["id"]==fonts.default_font()[0]))
-          from reportlab.pdfgen.canvas import Canvas
-          from foldpdf.editor_ops import apply_annotations, extract_page_text_blocks
-          c=Canvas("in.pdf",pagesize=(500,300)); y=250; names=("標楷體","PMingLiU","MicrosoftJhengHeiRegular")
-          for n in names:
-              c.setFont(fonts.resolve_font_name(fonts.match_font(n)[0]),16); c.drawString(50,y,"公文主旨說明事項"); y-=60
-          c.save()
-          B=extract_page_text_blocks("in.pdf",0)["blocks"]
-          for b in B: print("PROBE in", b["font_name"], "->", next(x["label"] for x in L if x["id"]==b["font_id"]))
-          apply_annotations("in.pdf","out.pdf",[dict(type="text_edit",in_place=b["text"],text="公文主旨新增資料說明事項",page_index=0,**{k:b[k] for k in ("nx","ny","nw","nh","baseline","font_id","font_size")}) for b in B])
-          for b in extract_page_text_blocks("out.pdf",0)["blocks"]: print("PROBE out", b["text"], b["font_name"])
-          import pypdfium2 as p
-          d=p.PdfDocument("out.pdf"); t=d[0].get_textpage(); import ctypes
-          for i in range(t.count_chars()):
-              u=chr(p.raw.FPDFText_GetUnicode(t,i))
-              if u in "新主":
-                  buf=ctypes.create_string_buffer(200); f=ctypes.c_int(); p.raw.FPDFText_GetFontInfo(t,i,buf,200,f); print("PROBE letter",u,buf.value)
-          '@ | Set-Content -Encoding utf8 ../p.py
-          $env:PYTHONPATH="."
-          python ../p.py
+          pip install -q websocket-client pillow
+          try { Set-MpPreference -DisableRealtimeMonitoring $false; (Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled,AMServiceEnabled | Out-String) } catch { "defender: $_" }
+          Invoke-WebRequest https://github.com/coloplay1/PDFEditor/releases/download/v1.1.12/FoldPDF-Setup.exe -OutFile setup.exe
+          Start-Process .\setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs","C:\Program Files" -Filter FoldPDF.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          "exe $exe"
+          Get-Process FoldPDF -ErrorAction SilentlyContinue | Stop-Process -Force
+          python startup_probe.py $exe first
+          python startup_probe.py $exe second
+          python startup_probe.py $exe covered cover
+          Get-Content "$env:LOCALAPPDATA\FoldPDF\logs\foldpdf.log" -Tail 30
           exit 0
+      - uses: actions/upload-artifact@v4
+        with: { name: shots, path: shots }

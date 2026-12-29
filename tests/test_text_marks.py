@@ -286,7 +286,7 @@ def test_the_icons_only_on_the_words_and_when_wanted(tmp_path):
         # A right click always opens the menu. On the selected words it has the icons too.
         words = spot(page, "第1頁的第2個", 0.5)
         page.mouse.click(*words, button="right")
-        expect(menu.locator(".ctx-item")).to_have_count(8)
+        expect(menu.locator(".ctx-item")).to_have_count(9)
         expect(icons.locator("button")).to_have_count(5)
         expect(bar).to_be_hidden()
         page.keyboard.press("Escape")

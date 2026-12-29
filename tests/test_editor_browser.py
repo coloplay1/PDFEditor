@@ -2285,7 +2285,7 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
                 sel.addRange(range);
             }""")
             loc(".reader-text span").first.click(button="right")
-            assert menu.locator(".ctx-item").count() == 8
+            assert menu.locator(".ctx-item").count() == 9
             menu.locator("[data-do=copy]").click()
             expect(menu).to_be_hidden()
             expect(loc(".toast").filter(has_text="已複製選取文字")).to_be_visible()
@@ -7162,6 +7162,7 @@ def test_batch_preview_has_a_scroll_bar_for_all_pages(tmp_path):
             # The bar follows buttons and the page number.
             page.click("#batch-next")
             share(0.02, 0.03)
+            expect(number).to_have_value("2")
             number.fill("40")
             number.press("Enter")
             share(0.999, 1)

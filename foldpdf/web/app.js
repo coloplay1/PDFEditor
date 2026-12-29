@@ -6064,6 +6064,7 @@
     if (pageIdx < 0) return;
     const page = state.doc.pages[pageIdx];
     const icons = state.centerView === "reader" && ev.target.closest(".preview-canvas-wrap") ? selectionBar.iconsFor(ev, pageUid) : null;
+    const words = icons && speech.selection();
     selectionBar.hide();
 
     if (state.centerView === "organize" && !state.selectedUids.has(pageUid)) {
@@ -6109,7 +6110,7 @@
     const unmark = mark ? [{ ico: "✕", label: "移除" + mark.summaryLabel, action: () => Editor.removeObject(mark.id) }] : [];
     const point = { uid: pageUid, expected_tab_id: state.activeTabId, revision: state.doc.revision, nx, ny };
     showContextMenu(ev, targetLabel, [
-      ...(icons ? [{ node: icons }, { sep: true }] : []),
+      ...(icons ? [{ node: icons }, { ico: "✎", label: "改字", action: () => words && Editor.editWords(words) }, { sep: true }] : []),
       ...unmark,
       { ico: "▣", label: "貼上", key: "Ctrl+V", action: () => pasteFromMenu({ uid: pageUid, nx, ny }) },
       { ico: "⎘", label: "複製整頁文字", disabled: Boolean(page.is_blank), action: () => copyPageAllText(pageUid, page.page_number) },
@@ -8512,6 +8513,8 @@
   if (Editor) {
     Editor.init({
       draftsChanged: syncEditControls,
+      prefs,
+      savePrefs: (change) => workspace.savePrefs(change),
       apiGet,
       apiPost,
       followProgress,
