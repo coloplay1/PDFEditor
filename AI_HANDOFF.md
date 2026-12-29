@@ -63,7 +63,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
 - **[v1.1.13](releases/RELEASE-1.1.13.md)**（準備中）：使用者回報有些行被當成獨立一行，並建議選取後從右鍵改字。
-  - 選取文字後按左側「改字」與右鍵「改字」相同，都走 `editWords()`（`selection_bar.js` 的 `markSelection("text_edit")`，分割檢視也適用）。
+  - 選取文字後按左側「改字」與右鍵「改字」相同，都走 `editWords()`（`selection_bar.js` 的 `markSelection("text_edit")`，分割檢視也適用）。改字工具裡拖曳框選的行由 `framedLines()` 提供給右鍵選單。
   - 第一次開啟很慢（使用者替同事安裝時回報，「切個畫面就正常」）：GitHub 的 Windows 主機量到 v1.1.12 視窗 2.7 秒出現、空白到 9.2 秒、11.3 秒可用，第二次 2.5 秒。原因是 WebView2 第一次啟動，以及開場畫面等 `/api/info`（會載入 onnxruntime 與 RapidOCR）。新增 `opening.py`：載入前以 WinForms 面板顯示圖示與文字；安裝程式以 `--warm-up` 先載入元件（靜默安裝與更新不執行，最長 25 秒）。`is_ocr_available()` 改為只找檔案。先跑 `--warm-up` 後，第一次開啟約 4 秒可用；沒有先跑時約 9.8 秒，但不再空白。公司電腦的防毒影響**待驗證**，記錄檔會寫入「程式啟動後 x 秒」。
   - 改字的顏色與字級改為直接套在原本的字上（草稿欄位 `new_color`、`new_size`、`old_size`，由 `line_edit.change_line(color=, scale=)` 寫入），保留每個字的字型與粗細，段落仍可整段編輯。字型、粗體、斜體、底線、對齊、底色與拖曳縮放仍會以同一種樣式重寫整行（`rewrite()`）。整段改字級時以 `resized` 重新分行。
   - 字級欄第一項顯示偵測到的大小。便利貼輸入框與便利貼同尺寸，可以左右拖曳（`sizeNoteField`、`draggedNoteSize`）。
