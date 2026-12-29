@@ -1941,7 +1941,7 @@ def test_ocr_preview_save_separate_from_original(tmp_path):
             assert not app.session.saved_destination()
             for cancelled in (True, False):
                 with page.expect_response("**/api/doc/save") as res:
-                    loc("#banner-btn-save").click()
+                    loc("#btn-primary-cta").click()
                 if cancelled:
                     assert res.value.json()["cancelled"]
                 else:
@@ -7310,11 +7310,11 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             expect(loc("#merge-prep-list")).to_contain_text("a.pdf")
             assert "c.pdf" in names() and "d.pdf" in names()
             page.click("#btn-prep-run")
-            expect(loc("#merge-confirm-modal")).to_be_visible()
+            expect(loc("#preview-banner-text")).to_contain_text("已重新合併")
+            expect(loc("#merge-confirm-modal")).to_be_hidden()  # An update asks nothing
             assert len(server.app_state.tabs) == tabs + 1
 
             # A result that was edited since is a document of its own.
-            page.click("#btn-merge-modal-preview")
             page.click("#btn-rotate-right")
             expect(loc("#btn-undo")).to_be_enabled()
             page.click("#btn-merge-run")
