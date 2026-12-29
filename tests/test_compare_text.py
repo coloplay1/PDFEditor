@@ -9,7 +9,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf.compare_ops import build_compare_report_html, compare_pdfs
-from foldpdf.compare_text import PageText, match_pages, pair_pages
+from foldpdf.compare_text import PageText, match_pages, pair_pages, set_running_apart
 
 
 def told(old, new, **more):
@@ -162,3 +162,79 @@ def test_spaces_count_when_they_should(tmp_path):
     kinds = [len(compare_pdfs(tmp_path / "old.pdf", tmp_path / "new.pdf", ignore_whitespace=ignore, visual_diff=False)["pages"][0]["changes"])
              for ignore in (True, False)]
     assert kinds[0] == 0 and kinds[1] <= 1
+
+
+def test_a_footer_that_the_text_ran_into_is_still_the_footer():
+    def pages(step, high):
+        found = []
+        for number in range(1, 4):
+            lines = [dict(text=f"第{'一二三四五六七八九十'[i]}列的說明第{number}份", nx=0.1, ny=0.5 + step * i, nw=0.3, nh=high) for i in range(10)]
+            lines += [dict(text="開始前", nx=0.1, ny=0.955, nw=0.06, nh=0.012), dict(text=str(number), nx=0.88, ny=0.955, nw=0.01, nh=0.012)]
+            found.append(lines)
+        set_running_apart(found)
+        return [PageText(lines) for lines in found]
+
+    old, new = pages(0.03, 0.014), pages(0.05, 0.016)
+    assert [match.changes() for match in match_pages(list(zip(old, new)))] == [[], [], []]
+
+
+def test_numbers_that_went_along_are_the_same_and_a_changed_answer_is_not():
+    rows = [dict(text=f"第{c}題的內容是什麼呢", nx=0.1, ny=0.2 + 0.05 * i, nw=0.3, nh=0.014) for i, c in enumerate("甲乙丙丁")]
+    cell = lambda text, x, y: dict(text=text, nx=x, ny=y, nw=0.02, nh=0.014)
+    marks = lambda scale, order: [cell(str(n), 0.5 + 0.3 * scale * x, 0.2 + 0.2 * scale * y) for n, (x, y) in enumerate(order, 1)]
+    shape = [(0.9, 0.1), (0.1, 0.4), (0.7, 0.6), (0.3, 0.95)]
+    # The picture became smaller, and the numbers on it are read in between other lines.
+    assert told(rows + marks(1, shape), rows + marks(0.6, shape)) == []
+    # The numbers of steps in their circles, a little higher beside their text in one version and a little lower in the other
+    steps = lambda room, up: [line for n, line in enumerate(rows, 1) for line in (
+        {**line, "ny": 0.2 + room * n}, {**line, "text": f"這是第{n}步要做的事情與說明", "ny": 0.218 + room * n}, cell(str(n), 0.07, 0.2 + room * n + up))]
+    for up in (-0.004, 0.002, 0.006, 0.011):
+        assert told(steps(0.045, 0.005), steps(0.055, up)) == [], up
+    # Yes and no changed places: that is what the answers say.
+    old = rows + [cell("是", 0.6, 0.2), cell("否", 0.6, 0.25), cell("是", 0.6, 0.3), cell("是", 0.6, 0.35)]
+    new = rows + [cell("是", 0.6, 0.2), cell("是", 0.6, 0.25), cell("否", 0.6, 0.3), cell("是", 0.6, 0.35)]
+    assert told(old, new) != []
+
+
+def form(path, room=0, tick=1, bar=60, rule=True, tint=(0.86, 0.92, 0.94)):
+    """Cards, a table and a small chart, with more or less room between them"""
+    c = Canvas(str(path), pagesize=(595, 842))
+    c.setFont("Helvetica", 10)
+    y = 780
+    for name in ("first", "second"):
+        c.setFillColorRGB(*(tint if name == "second" else (0.9, 0.9, 0.9)))
+        c.roundRect(50, y - 50 - room, 300, 60 + room, 6, stroke=0, fill=1)
+        c.setFillColorRGB(0, 0, 0)
+        c.setStrokeColorRGB(0.3, 0.5, 0.5)
+        c.roundRect(370, y - 50 - room, 170, 60 + room, 6)
+        c.drawString(60, y - 12 - room / 2, f"What the {name} card has to say")
+        c.drawString(380, y - 12 - room / 2, f"A frame for the {name} one")
+        y -= 90 + 2 * room
+    for i in range(6):
+        c.drawString(60, y, f"Choice number {i} of the list")
+        c.rect(300, y - 1, 8, 8)
+        if i == tick:
+            c.rect(302, y + 1, 4, 4, fill=1)
+        if rule or i != 3:
+            c.line(50, y - 8 - room / 2, 540, y - 8 - room / 2)
+        y -= 24 + room
+    c.setFillColorRGB(0.1, 0.4, 0.6)
+    for i, high in enumerate((40, bar, 25)):
+        c.rect(80 + 50 * i, y - 100, 30, high, stroke=0, fill=1)
+    c.setFillColorRGB(0, 0, 0)
+    c.drawString(60, y - 116, "What the bars above are about")
+    c.save()
+    return path
+
+
+def test_frames_follow_their_text_and_what_changed_among_them_is_found(tmp_path):
+    old = form(tmp_path / "old.pdf")
+
+    def found(**new):
+        return [chg for page in compare_pdfs(old, form(tmp_path / "new.pdf", **new))["pages"] for chg in page["changes"]]
+
+    for room in (3, 6, 10):
+        assert found(room=room) == [], room
+        for new in (dict(tick=3), dict(bar=90), dict(rule=False), dict(tint=(0.99, 0.85, 0.8))):
+            changes = found(room=room, **new)
+            assert 1 <= len(changes) <= 2 and all(chg["kind"] == "visual" for chg in changes), (room, new, changes)

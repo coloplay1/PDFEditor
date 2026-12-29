@@ -15,7 +15,8 @@ import numpy as np
 import pypdfium2 as pdfium
 from PIL import Image
 
-from .compare_text import Match, PageText, match_pages, pair_pages
+from .compare_shapes import Shifts, drawn_shapes, hide, resized, same_shapes
+from .compare_text import Match, PageText, match_pages, pair_pages, set_running_apart
 from .editor_ops import _visual_lines
 from .pdf_engine import _PDFIUM_LOCK, PDFEngineError, PasswordRequiredError, _open_pikepdf
 
@@ -83,7 +84,7 @@ def _pictures(page: pdfium.PdfPage) -> list[dict[str, Any]]:
     x0, y0, x1, y1 = page.get_bbox()
     found = []
     for item in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=1):
-        left, bottom, right, top = item.get_bounds()
+        left, bottom, right, top = whole = item.get_bounds()
         clip = raw.FPDFPageObj_GetClipPath(item)
         for number in range(max(0, raw.FPDFClipPath_CountPaths(clip))):
             points = []
@@ -102,7 +103,8 @@ def _pictures(page: pdfium.PdfPage) -> list[dict[str, Any]]:
         data = (ctypes.c_ubyte * size)()
         raw.FPDFImageObj_GetImageDataRaw(item, data, size)
         found.append({"nx": (left - x0) / (x1 - x0), "ny": (y1 - top) / (y1 - y0), "nw": (right - left) / (x1 - x0),
-                      "nh": (top - bottom) / (y1 - y0), "same": hashlib.sha1(data).hexdigest()})
+                      "nh": (top - bottom) / (y1 - y0), "same": hashlib.sha1(data).hexdigest(),
+                      "part": tuple((side - whole[k]) / max(1.0, whole[k + 2] - whole[k]) for k, side in ((0, left), (0, right), (1, bottom), (1, top)))})
     return found
 
 
@@ -161,9 +163,10 @@ def _pixels(box: dict[str, float], shape: Sequence[int], margin: int = 0) -> tup
 class _Look:
     """A page as a picture of all but its words. They are compared by what they say, wherever they stand."""
 
-    def __init__(self, picture: Image.Image, words: list[dict[str, float]], known: list[dict[str, float]]):
+    def __init__(self, picture: Image.Image, words: list[dict[str, float]], known: list[dict[str, float]], rest: Image.Image):
         self.whole = np.array(picture, dtype=np.int16)
-        self.colors = self.whole.copy()
+        self.bare = np.array(rest, dtype=np.int16)
+        self.colors = self.bare.copy()
         for box in words:
             self.wipe(box, 1)
         self.known = np.zeros(self.colors.shape[:2], dtype=bool)  # Changed words are in the list already.
@@ -319,15 +322,16 @@ def _styles(old: _Look, new: _Look, pairs: list[tuple[dict, dict]]) -> list[tupl
     """Words that say the same in another color or weight, or struck out"""
     found = []
     for a, b in pairs:
-        parts = [look.whole[_pixels(box, look.whole.shape)].reshape(-1, 3) for look, box in ((old, a), (new, b))]
-        if min(len(part) for part in parts) < 60:
+        # Once as it is and once without rules and frames: a rule of a table may run through the words on one page.
+        views = [[look[_pixels(box, look.shape)].reshape(-1, 3) for look, box in pair] for pair in (((old.whole, a), (new.whole, b)), ((old.bare, a), (new.bare, b)))]
+        if min(len(part) for part in views[0]) < 60:
             continue
         paper = [np.median(look.colors[_pixels(box, look.whole.shape)].reshape(-1, 3), axis=0) for look, box in ((old, a), (new, b))]
         if np.abs(paper[0] - paper[1]).max() > 12:
             continue  # Another paper is found without the words, as one area.
-        ink = [under - part.mean(axis=0) for under, part in zip(paper, parts)]
+        apart = min(float(np.abs((paper[0] - one.mean(axis=0)) - (paper[1] - two.mean(axis=0))).max()) for one, two in views)
         sizes = b["nh"] / a["nh"], b["nw"] / a["nw"]
-        if np.abs(ink[0] - ink[1]).max() > 14 or abs(sizes[0] - 1) > 0.25 and abs(sizes[1] - 1) > 0.25:
+        if apart > 14 or abs(sizes[0] - 1) > 0.25 and abs(sizes[1] - 1) > 0.25:
             found.append((a, b))
     return found
 
@@ -367,7 +371,9 @@ def _compare_pictures(old: _Look, new: _Look, olds: list[dict], news: list[dict]
         if abs(a["nw"] - b["nw"]) * w < 2 and abs(a["nh"] - b["nh"]) * h < 2:
             close.append((a, b))
             continue
-        if not _same_picture(old, new, a, b):
+        # The same part of the same picture, whatever is drawn over it
+        same = a["same"] == b["same"] and max(abs(x - y) for x, y in zip(a["part"], b["part"])) < 0.02 and abs(a["nw"] / a["nh"] * b["nh"] / b["nw"] - 1) < 0.04
+        if not same and not _same_picture(old, new, a, b):
             told.append(("圖片的大小或顯示範圍不同" if a["same"] == b["same"] else "換成不同的圖片", a, b))
         old.wipe(a, 3)
         new.wipe(b, 3)
@@ -379,29 +385,32 @@ def _compare_pictures(old: _Look, new: _Look, olds: list[dict], news: list[dict]
 
 
 def _visual_changes(
-    old_look: Image.Image, new_look: Image.Image, match: Match, old_known: list[dict], new_known: list[dict], pictures: tuple[list, list]
+    old_looks: tuple[Image.Image, Image.Image], new_looks: tuple[Image.Image, Image.Image], grown: list[tuple[dict, dict]], match: Match, old_known: list[dict], new_known: list[dict], pictures: tuple[list, list]
 ) -> tuple[list[tuple[str, list[dict], list[dict]]], float]:
     """What looks different beside the words: a text with boxes on both pages. And how far everything moved in mm."""
+    (old_look, old_rest), (new_look, new_rest) = old_looks, new_looks
     w, h = old_look.size
     if max(abs(w - new_look.width), abs(h - new_look.height)) <= 2:
         w, h = min(w, new_look.width), min(h, new_look.height)
-        old_look, new_look = old_look.crop((0, 0, w, h)), new_look.crop((0, 0, w, h))  # Rounded sizes. Scaling would blur every letter.
+        # Rounded sizes. Scaling would blur every letter.
+        old_look, old_rest, new_look, new_rest = (look.crop((0, 0, w, h)) for look in (old_look, old_rest, new_look, new_rest))
     else:
-        new_look = new_look.resize((w, h), Image.Resampling.BILINEAR)
+        new_look, new_rest = (look.resize((w, h), Image.Resampling.BILINEAR) for look in (new_look, new_rest))
     if old_look.tobytes() == new_look.tobytes():
         return [], 0.0
     pairs = match.same_places()
-    old = _Look(old_look, match.old.boxes(range(len(match.old.words))) + match.old.tails(), old_known)
-    new = _Look(new_look, match.new.boxes(range(len(match.new.words))) + match.new.tails(), new_known)
+    old = _Look(old_look, match.old.boxes(range(len(match.old.words))) + match.old.tails(), old_known, old_rest)
+    new = _Look(new_look, match.new.boxes(range(len(match.new.words))) + match.new.tails(), new_known, new_rest)
     clean = lambda box: {key: round(box[key], 5) for key in ("nx", "ny", "nw", "nh")}
     told: list[tuple[str, list[dict], list[dict]]] = []
-    for a, b in _styles(old, new, pairs):
+    for a, b in _styles(old, new, [(a, b) for a, b in pairs if not match.old.crossed(a) and not match.new.crossed(b)]):
         # The rest of the same sentence, in the next line
         if told and a["ny"] - told[-1][1][-1]["ny"] < 2.2 * a["nh"]:
             told[-1][1].append(clean(a))
             told[-1][2].append(clean(b))
         else:
             told.append((STYLED, [clean(a)], [clean(b)]))
+    told += [("圖形的大小不同", [clean(a)], [clean(b)]) for a, b in grown]
     seen, close = _compare_pictures(old, new, *pictures)
     told += [(text, [clean(a)] if a else [], [clean(b)] if b else []) for text, a, b in seen]
     old.ready()
@@ -435,17 +444,26 @@ def _visual_changes(
         x0, y0, x1, y1 = (side // BLOCK for side in box)
         return places[int(np.bincount(numbers[y0:y1 + 1, x0:x1 + 1].ravel()).argmax())]
 
+    # Where nothing of an area is on the other page, its place there is where the nearest words went.
+    shifts = Shifts(pairs), Shifts([(b, a) for a, b in pairs])
+
+    def across(box, back, dx, dy):
+        if pairs:
+            _, _, (right, down) = shifts[back].around(((box[0] + box[2]) / 2 / w, (box[1] + box[3]) / 2 / h))
+            dx, dy = round(right * w), round(down * h)
+        return box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy
+
     areas: list[tuple[tuple, tuple]] = []  # On the old and on the new page
     for box in _regions(marks):
         dx, dy = step(used, box)
         if not _moved_a_little(old, new, box, dx, dy):
-            areas.append((box, (box[0] - dx, box[1] - dy, box[2] - dx, box[3] - dy)))
+            areas.append((box, across(box, False, -dx, -dy)))
     for box in _regions(back_marks):  # What is only on the new page and stands where nothing of the old one went
         if any(box[0] < b[2] + CELL and b[0] < box[2] + CELL and box[1] < b[3] + CELL and b[1] < box[3] + CELL for _, b in areas):
             continue
         dx, dy = step(back_used, box)
         if not _moved_a_little(new, old, box, -dx, -dy):
-            areas.append(((box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy), box))
+            areas.append((across(box, True, dx, dy), box))
     areas = _without_moved_rules(old, new, areas)
     # Words on another color are inside such an area. That is told once.
     inside = lambda box, area: area[1] <= (box["ny"] + box["nh"] / 2) * h <= area[3] and area[0] < (box["nx"] + box["nw"]) * w and box["nx"] * w < area[2]
@@ -496,6 +514,8 @@ def compare_pdfs(
 
     old_count = len(old_pages)
     new_count = len(new_pages)
+    for pages in (old_pages, new_pages):
+        set_running_apart([pg["lines"] for pg in pages])
     texts = [[PageText(pg["lines"], ignore_whitespace, pg["width"] / max(1.0, pg["height"])) for pg in pages] for pages in (old_pages, new_pages)]
     # A page put in between moves all that follow it. Those are still compared with their own older version.
     rows = pair_pages(*texts)
@@ -503,16 +523,29 @@ def compare_pdfs(
     matches = match_pages([(texts[0][i] if i is not None else None, texts[1][j] if j is not None else None) for i, j in rows])
 
     # Pages are drawn one pair at a time, so that long documents do not fill the memory.
-    def looks(*numbers: int) -> tuple[Image.Image, Image.Image]:
+    def looks(old_index: int, new_index: int, match: Match) -> tuple[tuple, tuple, list]:
+        """Both pages, both again without the frames and rules that are the same, and the areas of another size"""
         with _PDFIUM_LOCK:
-            pair = []
-            for doc, index in zip(drawn, numbers):
-                page = doc[index]
-                try:
-                    pair.append(_picture(page))
-                finally:
+            both = [doc[index] for doc, index in zip(drawn, (old_index, new_index))]
+            try:
+                whole = [_picture(page) for page in both]
+                plain = (whole[0], whole[0]), (whole[1], whole[1]), []
+                if whole[0].tobytes() == whole[1].tobytes():
+                    return plain
+                shapes = [drawn_shapes(page) for page in both]
+                if not all(shapes):
+                    return plain
+                shifts = Shifts(match.same_places())
+                pairs = same_shapes(*shapes, shifts)
+                other = resized(*shapes, pairs, shifts, (old_pages[old_index]["pictures"], new_pages[new_index]["pictures"]))
+                pairs += other
+                for side, page in enumerate(both):
+                    hide([shapes[side][pair[side]] for pair in pairs])
+                boxes = lambda shape: {"nx": shape["place"][0], "ny": shape["place"][1], "nw": shape["place"][2] - shape["place"][0], "nh": shape["place"][3] - shape["place"][1]}
+                return (whole[0], _picture(both[0])), (whole[1], _picture(both[1])), [(boxes(shapes[0][i]), boxes(shapes[1][j])) for i, j in other]
+            finally:
+                for page in both:
                     page.close()
-        return pair[0], pair[1]
 
     drawn: list[pdfium.PdfDocument] = []
     if visual_diff:
@@ -628,7 +661,7 @@ def compare_pdfs(
 
         visual_changed = turned
         if seen:
-            areas, moved = _visual_changes(*looks(old_idx, new_idx), match, [box for chg in changes for box in chg["old_boxes"]],
+            areas, moved = _visual_changes(*looks(old_idx, new_idx, match), match, [box for chg in changes for box in chg["old_boxes"]],
                                            [box for chg in changes for box in chg["new_boxes"]], (old_pg["pictures"], new_pg["pictures"]))
             visual_changed = bool(areas or moved)
             if moved:
