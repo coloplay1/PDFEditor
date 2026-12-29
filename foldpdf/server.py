@@ -44,7 +44,7 @@ from .editor_ops import (
     unload_ocr_engine,
 )
 from .line_wrap import wrap_line
-from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
+from .fonts import MissingGlyphError, default_font, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
 from .packaged import is_store_app
 from .updates import Updates, UpdateError, disabled as updates_disabled
@@ -1013,7 +1013,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/fonts":
                 refresh = (query.get("refresh") or ["0"])[0] in ("1", "true", "yes")
                 fonts = list_available_fonts(refresh=refresh)
-                self._send_json({"fonts": fonts, "count": len(fonts)})
+                self._send_json({"fonts": fonts, "count": len(fonts), "default": default_font()[0]})
                 return
 
             if path.startswith("/api/fonts/file/"):

@@ -2254,6 +2254,12 @@ html, body {
 #capture-text { width: 100%; resize: vertical; }
 .page-overlay-layer.copying, .copying :is(.shape-hit, .shape-frame, .overlay-draft-item, .reader-text, .reader-text *) { cursor: copy; }
 
+.wrap-offer {
+  position: absolute; z-index: 30; display: flex; align-items: center; gap: 6px; padding: 6px 8px; white-space: nowrap;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md); font-size: 12px; pointer-events: auto; cursor: default;
+}
+
 .draft-del-btn {
   position: absolute;
   top: -10px;

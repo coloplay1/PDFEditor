@@ -82,7 +82,7 @@ def test_the_second_line_of_an_item_starts_below_its_words(tmp_path):
 
 
 @browser_test
-def test_a_long_line_goes_on_below_while_editing(tmp_path):
+def test_going_on_in_the_next_line_is_offered(tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
     title = "範例文件管理措施及紀錄申報辦法修正說明"
@@ -91,18 +91,27 @@ def test_a_long_line_goes_on_below_while_editing(tmp_path):
         page = app.page
         page.click('#edit-rail [data-canvas-tool="text_edit"]')
 
-        def change(old, new, end="Enter"):
+        def change(old, new):
             page.locator(".overlay-text-block").nth([title, *BODY].index(old)).click()
             field = page.locator(".inline-pdf-text")
             expect(field).to_have_value(old)
             field.fill(new)
-            if end:
-                field.press(end)
+            field.press("Enter")
 
         texts = lambda: [d["text"] for d in page.evaluate("FoldPDFEditor.annotationPayload()")]
         new = BODY[0].replace("各項表單", "各項表單與說明文字")
+        offer = page.locator(".wrap-offer")
         change(BODY[0], new)
-        page.wait_for_function("FoldPDFEditor.annotationPayload().length === 3")
+        # Only this line has changed, until one asks for more.
+        expect(offer).to_contain_text("後面的 2 行")
+        assert texts() == [new]
+        offer.get_by_role("button", name="維持一行").click()
+        expect(offer).to_have_count(0)
+        assert texts() == [new]
+        page.keyboard.press("Control+z")
+        change(BODY[0], new)
+        offer.get_by_role("button", name="換到下一行").click()
+        expect(offer).to_have_count(0)
         assert "".join(texts()) == new + BODY[1] + BODY[2]
         page.wait_for_function("document.querySelectorAll('.source-edit.as-saved').length === 3")
         for box in page.locator(".source-edit.as-saved").all():
@@ -111,13 +120,15 @@ def test_a_long_line_goes_on_below_while_editing(tmp_path):
             assert shown["x"] + shown["width"] < sheet["x"] + sheet["width"] * 0.9
         # One step to undo
         page.keyboard.press("Control+z")
-        assert texts() == []
+        assert texts() == [new]
         page.keyboard.press("Control+y")
         assert len(texts()) == 3
 
-        # Written right after typing: the rest of the title stands in a line of its own.
+        # The rest of the title stands in a line of its own.
         longer = title + "以及其他補充資料一覽表"
-        change(title, longer, end=None)
+        change(title, longer)
+        expect(offer).to_contain_text("在下方多出一行")
+        offer.get_by_role("button", name="換到下一行").click()
         assert page.evaluate("FoldPDFEditor.commitAnnotations()")
         result = app.server.app_state.session.materialize_temp_pdf()
         rows = [b for b in extract_page_text_blocks(result, 0)["blocks"] if b["text"].strip()]

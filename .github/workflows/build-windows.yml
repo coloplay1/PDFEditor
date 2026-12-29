@@ -35,7 +35,23 @@ jobs:
           print("PROBE position of kaiu", files.index("kaiu.ttf") if "kaiu.ttf" in files else None, "of", len(files))
           for n in ("DFKaiShu-SB-Estd-BF","DFKai-SB","標楷體","PMingLiU","MicrosoftJhengHeiRegular","KaiTi"):
               i,b=fonts.match_font(n); e=next(x for x in L if x["id"]==i); print("PROBE", n, "->", e["label"], e["category"], fonts.resolve_font_name(i))
-          import tests.test_line_wrap as w
+          print("PROBE default", next(x["label"] for x in L if x["id"]==fonts.default_font()[0]))
+          from reportlab.pdfgen.canvas import Canvas
+          from foldpdf.editor_ops import apply_annotations, extract_page_text_blocks
+          c=Canvas("in.pdf",pagesize=(500,300)); y=250; names=("標楷體","PMingLiU","MicrosoftJhengHeiRegular")
+          for n in names:
+              c.setFont(fonts.resolve_font_name(fonts.match_font(n)[0]),16); c.drawString(50,y,"公文主旨說明事項"); y-=60
+          c.save()
+          B=extract_page_text_blocks("in.pdf",0)["blocks"]
+          for b in B: print("PROBE in", b["font_name"], "->", next(x["label"] for x in L if x["id"]==b["font_id"]))
+          apply_annotations("in.pdf","out.pdf",[dict(type="text_edit",in_place=b["text"],text="公文主旨新增資料說明事項",page_index=0,**{k:b[k] for k in ("nx","ny","nw","nh","baseline","font_id","font_size")}) for b in B])
+          for b in extract_page_text_blocks("out.pdf",0)["blocks"]: print("PROBE out", b["text"], b["font_name"])
+          import pypdfium2 as p
+          d=p.PdfDocument("out.pdf"); t=d[0].get_textpage(); import ctypes
+          for i in range(t.count_chars()):
+              u=chr(p.raw.FPDFText_GetUnicode(t,i))
+              if u in "新主":
+                  buf=ctypes.create_string_buffer(200); f=ctypes.c_int(); p.raw.FPDFText_GetFontInfo(t,i,buf,200,f); print("PROBE letter",u,buf.value)
           '@ | Set-Content -Encoding utf8 ../p.py
           $env:PYTHONPATH="."
           python ../p.py

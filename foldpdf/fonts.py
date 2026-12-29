@@ -14,6 +14,7 @@ import re
 import struct
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
@@ -274,14 +275,29 @@ def match_font(name: str, *, bold: bool = False, serif: bool = False) -> tuple[s
     if regular := next((e for e in same if not e["bold"]), None):
         return regular["id"], False
     if re.search("kai|楷", key):
-        return _installed("dfkaisb", "標楷體") or "builtin_lxgw_wenkai_tc", False
+        return _installed(*_KAI) or "builtin_lxgw_wenkai_tc", False
+    if re.search("notosans|sourcehansans|思源黑體", key):
+        return "builtin_noto_sans_tc", False
+    if re.search("notoserif|sourcehanserif|思源宋體", key):
+        return "builtin_noto_serif_tc", False
     if re.search("huninn|粉圓|圓體|yuan", key):
         return "builtin_huninn", False
     sans = re.search("sans|gothic|hei|黑|arial|helvetica|calibri|segoe|verdana|tahoma", key)
     if re.search("serif|mingliu|ming|song|sung|times|georgia|garamond|cambria|roman|明|宋", key) and not sans or (
             serif and not sans):
-        return "builtin_noto_serif_tc", False
-    return "builtin_noto_sans_tc", False
+        return _installed(*_MING) or "builtin_noto_serif_tc", False
+    if sans:
+        return _installed(*_HEI) or "builtin_noto_sans_tc", False
+    return default_font()
+
+
+# What most documents in Taiwan are written in
+_KAI, _MING, _HEI = ("dfkaisb", "標楷體"), ("pmingliu", "mingliu", "新細明體"), ("microsoftjhenghei", "微軟正黑體")
+
+
+def default_font() -> tuple[str, bool]:
+    """For text whose own font is unknown, such as scans"""
+    return _installed(*_KAI) or _installed(*_MING) or "builtin_noto_sans_tc", False
 
 
 def _system_font_dirs() -> list[Path]:
@@ -314,6 +330,16 @@ def _system_font_dirs() -> list[Path]:
 def _make_sys_font_id(path: Path) -> str:
     digest = hashlib.sha1(str(path).lower().encode("utf-8")).hexdigest()[:10]
     return f"sys_{digest}"
+
+
+def _read_font(path: Path) -> Optional[tuple[str, Optional[str], set[str]]]:
+    """Where a font is and what it is called. None for files that cannot be used."""
+    try:
+        if not path.is_file() or not _is_truetype_outline(path):
+            return None
+        return str(path.resolve()), _read_ttf_family_name(path), _font_names(path)
+    except OSError:
+        return None
 
 
 def _build_font_catalog() -> list[dict[str, Any]]:
@@ -354,25 +380,23 @@ def _build_font_catalog() -> list[dict[str, Any]]:
             iterator = font_dir.rglob("*") if sys.platform != "win32" else font_dir.iterdir()
         except OSError:
             continue
-        for p in iterator:
-            if not p.is_file():
+        files = [p for p in iterator if p.suffix.lower() in (".ttf", ".ttc")]
+        # Hundreds of small reads, each of which a virus scanner may look at
+        with ThreadPoolExecutor(8) as pool:
+            read = list(pool.map(_read_font, files))
+        for p, about in zip(files, read):
+            if about is None:
                 continue
+            resolved, parsed_name, names = about
             ext = p.suffix.lower()
-            if ext not in (".ttf", ".ttc"):
-                continue
-            resolved = str(p.resolve())
             if resolved.lower() in seen_paths:
-                continue
-            if not _is_truetype_outline(p):
                 continue
 
             fname_lower = p.name.lower()
             if fname_lower in _WIN_FRIENDLY_NAMES:
                 label, css_fam, prio = _WIN_FRIENDLY_NAMES[fname_lower]
             else:
-                parsed_name = _read_ttf_family_name(p) or p.stem
-                label = parsed_name
-                css_fam = parsed_name
+                label = css_fam = parsed_name or p.stem
                 # Slightly prioritize CJK fonts over obscure symbol fonts
                 has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in label)
                 prio = 30 if has_cjk else 60
@@ -394,15 +418,16 @@ def _build_font_catalog() -> list[dict[str, Any]]:
                         "category": "system",
                         "license": "本機系統字型",
                         "path": resolved,
-                        "subfont_index": 0,
+                        "subfont_index": 1 if fname_lower == "mingliu.ttc" else 0,  # 新細明體, as in the preview
                         "web_font_url": f"/api/fonts/file/{fid}" if ext == ".ttf" else "",
+                        "names": names,
                     },
                 )
             )
     sys_entries.sort(key=lambda t: (t[0], t[1]))
     entries.extend(item for _, _, item in sys_entries)
     for entry in entries:
-        names = {entry["label"], entry["css_family"], *_font_names(Path(entry["path"]))}
+        names = {entry["label"], entry["css_family"], *(entry.pop("names", None) or _font_names(Path(entry["path"])))}
         entry["keys"] = {_font_key(n) for n in names}
         entry["bold"] = bool(re.search("bold", entry["label"], re.I))
     return entries
