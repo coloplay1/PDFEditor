@@ -54,6 +54,7 @@ def _extract_doc_pages(path: str | Path, password: str = "") -> list[dict[str, A
                     textpage = page.get_textpage()
                     try:
                         lines = _visual_lines(textpage, page, reader=False, edges=True)
+                    letters = Counter("".join(textpage.get_text_range().split()))
                     finally:
                         textpage.close()
                     pages.append(
@@ -63,7 +64,7 @@ def _extract_doc_pages(path: str | Path, password: str = "") -> list[dict[str, A
                             "height": round(float(h), 2),
                             "lines": lines,
                             "rotation": page.get_rotation(),
-                            "letters": Counter("".join(textpage.get_text_range().split())),
+                            "letters": letters,
                             "pictures": _pictures(page),
                         }
                     )
