@@ -1420,6 +1420,7 @@
     updateSelectedBlockButtons();
     renderOverlayForPage(uid);
     syncSelectionStyle();
+    host.toast(`已選取本頁 ${blocks.length} 行，可以從上方一次更改字型、字級或顏色。要改內容請點該段文字。`);
   }
 
   function clearSelectedBlocks() {
