@@ -16,7 +16,7 @@ import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
-from . import APP_NAME, APP_VERSION, packaged
+from . import APP_NAME, APP_VERSION, opening, packaged
 from .ipc import (
     SingleInstanceGuard,
     clear_instance_info,
@@ -60,6 +60,7 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
         action="store_true",
         help="內部診斷：檢查原生桌面視窗（pywebview / pythonnet / WebView2）是否完整封裝",
     )
+    parser.add_argument("--warm-up", action="store_true", help="內部使用：安裝時先載入元件，讓第一次開啟較快")
     parser.add_argument(
         "--office-convert-worker",
         nargs=2,
@@ -410,7 +411,11 @@ def _create_window(webview, url: str, app_state: FoldPDFAppState, place: Optiona
 
         scale = ctypes.windll.user32.GetDpiForSystem() / 96
         options = dict(zip(("x", "y", "width", "height"), (round(value / scale) for value in place)))
-    win = webview.create_window(APP_NAME, url=url, min_size=(960, 620), confirm_close=False, **options)
+    from .server import _read_theme
+
+    dark = opening.is_dark(_read_theme())
+    win = webview.create_window(APP_NAME, url=url, min_size=(960, 620), confirm_close=False,
+                                background_color=opening.PAPER[dark][0], **options)
     window_ref["win"] = win
     if sys.platform == "win32":
         from .password_input import PasswordInput
@@ -462,6 +467,8 @@ def _create_window(webview, url: str, app_state: FoldPDFAppState, place: Optiona
 
     if sys.platform == "win32":
         win.events.shown += on_shown
+        if app_state.group.first is app_state:
+            opening.cover_until_loaded(win, dark)
     win.events.closed += on_closed
     return win
 
@@ -579,6 +586,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.check_webview:
         _setup_logging()
         return _check_webview_packaging()
+
+    if args.warm_up:
+        _setup_logging()
+        return opening.warm_up()
 
     mode, initial_paths = _resolve_initial_intent(args)
 

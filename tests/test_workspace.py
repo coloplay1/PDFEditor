@@ -611,3 +611,42 @@ def test_moved_pages_leave_the_source_and_one_undo_restores_both(tmp_path):
         assert not {"other", "left_behind"} & set(post(server, "doc/undo", linked_tabs=[target_id]))
     finally:
         server.stop()
+
+
+def test_the_opening_screen_goes_when_the_page_is_there(monkeypatch):
+    """It is drawn by Windows, so here only when it comes and goes is checked."""
+    from types import SimpleNamespace
+
+    from foldpdf import opening
+
+    assert opening.is_dark("dark") and not opening.is_dark("light")
+    assert opening._icon().is_file()
+
+    class Event(list):
+        def __iadd__(self, callback):
+            self.append(callback)
+            return self
+
+    done = []
+    panel = SimpleNamespace(Dispose=lambda: done.append("disposed"))
+    text = SimpleNamespace(Text="")
+    native = SimpleNamespace(BeginInvoke=lambda action: action(), Refresh=lambda: done.append("drawn"),
+                             Controls=SimpleNamespace(Remove=lambda part: done.append(part is panel)))
+    win = SimpleNamespace(native=native, events=SimpleNamespace(before_show=Event(), shown=Event(), loaded=Event()))
+    timers = []
+    monkeypatch.setattr(opening, "_cover", lambda form, dark: (panel, text))
+    monkeypatch.setattr(opening.threading, "Timer", lambda seconds, call, args: timers.append(lambda: call(*args)) or
+                        SimpleNamespace(start=lambda: None))
+    monkeypatch.setitem(__import__("sys").modules, "System", SimpleNamespace(Action=lambda call: call))
+    opening.cover_until_loaded(win, False)
+    for event in (win.events.before_show, win.events.shown):
+        for call in event:
+            call()
+    timers[0]()
+    assert "請稍候" in text.Text and not done
+    win.events.loaded[0]()
+    assert done == [True, "disposed", "drawn"]
+    for later in timers:  # Too late to do anything
+        later()
+    win.events.loaded[0]()
+    assert len(done) == 3

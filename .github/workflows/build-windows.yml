@@ -57,6 +57,19 @@ jobs:
           }
           Write-Host "Native desktop WebView2 check passed."
 
+      - name: Prepare the first start as the installer does, then open the window
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:LOCALAPPDATA "FoldPDF\logs\foldpdf.log"
+          Start-Process -FilePath "dist\FoldPDF\FoldPDF.exe" -ArgumentList "--warm-up" -Wait
+          if (-not (Select-String -Path $log -Encoding utf8 -SimpleMatch "第一次開啟的準備已完成" -Quiet)) { Get-Content $log -Encoding utf8 -Tail 60; throw "The preparation did not finish." }
+          $p = Start-Process -FilePath "dist\FoldPDF\FoldPDF.exe" -PassThru
+          foreach ($i in 1..60) { Start-Sleep 1; if (Select-String -Path $log -Encoding utf8 -SimpleMatch "畫面已載入" -Quiet) { break } }
+          Stop-Process -Id $p.Id -Force
+          Get-Content $log -Encoding utf8 | Select-String -SimpleMatch "程式啟動後"
+          if (-not (Select-String -Path $log -Encoding utf8 -SimpleMatch "畫面已載入" -Quiet)) { throw "The page did not load." }
+          if (Select-String -Path $log -Encoding utf8 -SimpleMatch "無法顯示開啟畫面" -Quiet) { Get-Content $log -Encoding utf8 -Tail 60; throw "The opening screen failed." }
+
       - name: Smoke-test packaged FoldPDF.exe server, brand assets, and concurrent PNG rendering
         shell: pwsh
         run: |

@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import gc
+import importlib.util
 import io
 import logging
 import math
@@ -52,9 +53,7 @@ _OCR_AVAILABLE_CACHE: Optional[bool] = None
 
 def _ocr_models() -> dict[str, str]:
     # Explicit local paths avoid RapidOCR's automatic model downloader.
-    import rapidocr
-
-    root = Path(rapidocr.__file__).parent / "models"
+    root = Path(importlib.util.find_spec("rapidocr").origin).parent / "models"
     models = {
         "Det.model_path": root / "PP-OCRv6_det_small.onnx",
         "Rec.model_path": root / "PP-OCRv6_rec_small.onnx",
@@ -77,11 +76,9 @@ def _offline_ocr_class():
 def is_ocr_available() -> bool:
     global _OCR_AVAILABLE_CACHE
     if _OCR_AVAILABLE_CACHE is None:
+        # Only looked for. Loading them takes seconds after Windows was started, and every start asks this.
         try:
-            _offline_ocr_class()
-
-            _ocr_models()
-            _OCR_AVAILABLE_CACHE = True
+            _OCR_AVAILABLE_CACHE = importlib.util.find_spec("onnxruntime") is not None and bool(_ocr_models())
         except Exception:
             _OCR_AVAILABLE_CACHE = False
     return _OCR_AVAILABLE_CACHE

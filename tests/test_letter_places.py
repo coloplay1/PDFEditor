@@ -513,3 +513,19 @@ def test_a_note_looks_the_same_before_and_after_saving(tmp_path):
         # Letters are drawn a little differently, areas and places are the same.
         small = [image.resize((34, 30), Image.BOX) for image in (before, after)]
         assert max(max(pixel) for pixel in ImageChops.difference(*small).getdata()) < 60
+
+
+@browser_test
+def test_the_opening_screen_does_not_wait_for_the_fonts(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, asked = app.page, []
+        page.route("**/api/info*", lambda route: asked.append(route))  # Never answered
+        page.reload()
+        expect(page.locator("#splash-overlay")).to_be_hidden(timeout=4000)
+        expect(page.locator(".page-overlay-layer").first).to_be_visible()
+        assert asked
+        for route in asked:
+            route.abort()
+        app.errors.clear()
