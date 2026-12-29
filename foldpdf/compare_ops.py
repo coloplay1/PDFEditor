@@ -6,6 +6,7 @@ import difflib
 import html
 import io
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -84,9 +85,10 @@ def _box_of(line: dict[str, Any]) -> dict[str, float]:
 
 
 SCALE = 1.5  # Pixels per point
-SHIFT = 5  # Points by which a whole page may have moved, about 1.8 mm
+SHIFT = 5  # Points by which a page without words may have moved as a whole, about 1.8 mm
 IGNORED_SHIFT = 3  # As much is left by another printer driver or export, and nobody means it
-CELL, NEAR, MOST = 8, 2, 24
+CELL, BLOCK, NEAR = 8, 24, 4  # Marks are looked for in cells, places in blocks, and marks within some cells share a frame
+MOST_PLACES = 14
 
 
 def _picture(page: pdfium.PdfPage) -> Image.Image:
@@ -97,48 +99,92 @@ def _picture(page: pdfium.PdfPage) -> Image.Image:
         bitmap.close()
 
 
-def _gray(picture: Image.Image) -> np.ndarray:
-    return np.asarray(picture.convert("L"), dtype=np.int16)
+def _around(image: np.ndarray, pick) -> np.ndarray:
+    """The darkest or brightest of a pixel and those next to it, since edges of letters fall differently on the pixels"""
+    padded = np.pad(image, 1, mode="edge")
+    rows = pick(pick(padded[:-2], padded[1:-1]), padded[2:])
+    return pick(pick(rows[:, :-2], rows[:, 1:-1]), rows[:, 2:])
 
 
-def _mismatch(old: np.ndarray, new: np.ndarray) -> np.ndarray:
-    """Where the pages differ by more than a pixel of the edges of letters can explain"""
-    def around(image, pick):
-        padded = np.pad(image, 1, mode="edge")
-        rows = pick(pick(padded[:-2], padded[1:-1]), padded[2:])
-        return pick(pick(rows[:, :-2], rows[:, 1:-1]), rows[:, 2:])
-
-    def outside(image, other):
-        return (image > around(other, np.maximum) + 55) | (image < around(other, np.minimum) - 55)
-
-    return outside(old, new) | outside(new, old)
-
-
-def _tinted(old: np.ndarray, new: np.ndarray) -> np.ndarray:
-    """Pale marks and other colors: areas, not edges, so the mean of some neighbouring letters is what counts"""
-    h, w = (side // CELL * CELL for side in old.shape[:2])
-    means = [image[:h, :w].reshape(h // CELL, CELL, w // CELL, CELL, 3).mean(axis=(1, 3)) for image in (old, new)]
-    apart = means[0] - means[1]
-    wide = np.pad(apart, ((1, 1), (1, 1), (0, 0)), mode="edge")
-    around = sum(wide[y:y + apart.shape[0], x:x + apart.shape[1]] for y in range(3) for x in range(3)) / 9
-    cells = (np.abs(around).max(axis=2) > 10) & (np.abs(apart).max(axis=2) > 10)
-    return np.repeat(np.repeat(cells, CELL, axis=0), CELL, axis=1)
-
-
-def _moved(image: np.ndarray, dx: int, dy: int) -> np.ndarray:
-    out = np.full_like(image, 255)
+def _moved(image: np.ndarray, dx: int, dy: int, empty: int = 255) -> np.ndarray:
+    if not (dx or dy):
+        return image
+    out = np.full_like(image, empty)
     h, w = image.shape[:2]
-    out[max(0, dy):h + min(0, dy), max(0, dx):w + min(0, dx)] = image[max(0, -dy):h - max(0, dy), max(0, -dx):w - max(0, dx)]
+    if abs(dx) < w and abs(dy) < h:
+        out[max(0, dy):h + min(0, dy), max(0, dx):w + min(0, dx)] = image[max(0, -dy):h - max(0, dy), max(0, -dx):w - max(0, dx)]
     return out
 
 
-def _regions(mask: np.ndarray, near: int = NEAR) -> list[tuple[int, int, int, int]]:
-    """Boxes (left, top, right, bottom) around what differs. Marks close to each other share one."""
+def _per_block(mask: np.ndarray, size: int) -> np.ndarray:
     h, w = mask.shape
-    rows, cols = -(-h // CELL), -(-w // CELL)
-    padded = np.zeros((rows * CELL, cols * CELL), dtype=bool)
+    rows, cols = -(-h // size), -(-w // size)
+    padded = np.zeros((rows * size, cols * size), dtype=np.int32)
     padded[:h, :w] = mask
-    cells = padded.reshape(rows, CELL, cols, CELL).any(axis=(1, 3))
+    return padded.reshape(rows, size, cols, size).sum(axis=(1, 3))
+
+
+def _spread(cells: np.ndarray, size: int, shape: tuple[int, int]) -> np.ndarray:
+    return np.repeat(np.repeat(cells, size, axis=0), size, axis=1)[:shape[0], :shape[1]]
+
+
+class _Look:
+    """One of the pages as a picture, with what is asked of it again and again"""
+
+    def __init__(self, picture: Image.Image, words: list[dict[str, float]], known: list[dict[str, float]]):
+        self.colors = np.asarray(picture, dtype=np.int16)
+        self.gray = np.asarray(picture.convert("L"), dtype=np.int16)
+        self.high, self.low = _around(self.gray, np.maximum), _around(self.gray, np.minimum)
+        self.words = self._area(words, 2)    # They say the same in both files, so only another color or weight counts.
+        self.known = self._area(known, CELL)  # Changed words are in the list already.
+
+    def _area(self, boxes: list[dict[str, float]], margin: int) -> np.ndarray:
+        area = np.zeros(self.gray.shape, dtype=bool)
+        h, w = area.shape
+        for box in boxes:
+            x0, y0, x1, y1 = (round(v) for v in (box["nx"] * w, box["ny"] * h, (box["nx"] + box["nw"]) * w, (box["ny"] + box["nh"]) * h))
+            area[max(0, y0 - margin):y1 + margin, max(0, x0 - margin):x1 + margin] = True
+        return area
+
+
+def _differs(one: _Look, other: _Look, dx: int, dy: int) -> np.ndarray:
+    """Where a page differs from the other one when that is moved"""
+    gray, high, low = (_moved(part, dx, dy) for part in (other.gray, other.high, other.low))
+    edges = (one.gray > high + 55) | (one.gray < low - 55) | (gray > one.high + 55) | (gray < one.low - 55)
+    edges &= ~(one.words | _moved(other.words, dx, dy, 0))
+    # Pale marks, other colors and bold letters: areas, not edges, so the mean of some neighbouring letters is what counts
+    h, w = (side // CELL * CELL for side in one.gray.shape)
+    colors = _moved(other.colors, dx, dy)
+    means = [image[:h, :w].reshape(h // CELL, CELL, w // CELL, CELL, 3).mean(axis=(1, 3)) for image in (one.colors, colors)]
+    apart = means[0] - means[1]
+    wide = np.pad(apart, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    around = sum(wide[y:y + apart.shape[0], x:x + apart.shape[1]] for y in range(3) for x in range(3)) / 9
+    tinted = _spread((np.abs(around).max(axis=2) > 12) & (np.abs(apart).max(axis=2) > 12), CELL, one.gray.shape)
+    edges[:h, :w] |= tinted[:h, :w]
+    return edges & ~(one.known | _moved(other.known, dx, dy, 0))
+
+
+def _unexplained(one: _Look, other: _Look, places: list[tuple[int, int]]) -> tuple[np.ndarray, np.ndarray]:
+    """What of a page is not on the other one, wherever it moved to. Returns the marks and the place used for every block."""
+    best = marks = used = None
+    for number, (dx, dy) in enumerate(places):
+        found = _differs(one, other, dx, dy)
+        count = _per_block(found, BLOCK)
+        if best is None:
+            best, marks, used = count, found, np.zeros_like(count)
+            if not count.any():
+                break
+            continue
+        better = count < best
+        if better.any():
+            marks = np.where(_spread(better, BLOCK, marks.shape), found, marks)
+            best, used = np.minimum(best, count), np.where(better, number, used)
+    return marks, used
+
+
+def _regions(mask: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Boxes (left, top, right, bottom) around what differs. Marks close to each other share one."""
+    cells = _per_block(mask, CELL) > 0
     left = {(int(r), int(c)) for r, c in np.argwhere(cells)}
     boxes = []
     while left:
@@ -146,25 +192,50 @@ def _regions(mask: np.ndarray, near: int = NEAR) -> list[tuple[int, int, int, in
         while todo:
             r, c = todo.pop()
             found.append((r, c))
-            for y in range(r - near, r + near + 1):
-                for x in range(c - near, c + near + 1):
+            for y in range(r - NEAR, r + NEAR + 1):
+                for x in range(c - NEAR, c + NEAR + 1):
                     if (y, x) in left:
                         left.remove((y, x))
                         todo.append((y, x))
         top, start = min(r for r, _ in found) * CELL, min(c for _, c in found) * CELL
-        part = padded[top:(max(r for r, _ in found) + 1) * CELL, start:(max(c for _, c in found) + 1) * CELL]
-        ys, xs = np.nonzero(part)
-        if len(ys) >= 10:  # Less is a speck.
-            boxes.append((start + int(xs.min()), top + int(ys.min()), start + int(xs.max()) + 1, top + int(ys.max()) + 1))
-    if len(boxes) > MOST and near < 40:
-        return _regions(mask, near * 2)
-    return sorted(boxes, key=lambda box: (box[1], box[0]))
+        ys, xs = np.nonzero(mask[top:(max(r for r, _ in found) + 1) * CELL, start:(max(c for _, c in found) + 1) * CELL])
+        if len(ys) >= 12:  # Less is a speck.
+            boxes.append([start + int(xs.min()), top + int(ys.min()), start + int(xs.max()) + 1, top + int(ys.max()) + 1])
+    # Frames that touch or lie in each other are one for the eye.
+    gap, joined = NEAR * CELL, True
+    while joined:
+        joined = False
+        for i, a in enumerate(boxes):
+            for b in boxes[i + 1:]:
+                if a[0] - gap < b[2] and b[0] - gap < a[2] and a[1] - gap < b[3] and b[1] - gap < a[3]:
+                    a[:] = min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
+                    boxes.remove(b)
+                    joined = True
+                    break
+            if joined:
+                break
+    return sorted((tuple(box) for box in boxes), key=lambda box: (box[1], box[0]))
 
 
-def _visual_changes(old_look: Image.Image, new_look: Image.Image, known: list[dict[str, float]]) -> tuple[list[tuple[dict[str, float], float]], float]:
-    """The areas that look different, with their share of the page, and how far the whole page moved in millimetres.
+def _whole_page_shift(old: np.ndarray, new: np.ndarray) -> tuple[int, int]:
+    """How far a page without words moved, in pixels"""
+    def best(a, b, ys, xs):
+        return min((float(np.abs(a - _moved(b, dx, dy)).mean()), dy, dx) for dy in ys for dx in xs)
 
-    known: boxes with changed words. They are in the list already.
+    edge = round(SHIFT * SCALE) + 1
+    half = range(-(edge // 2), edge // 2 + 1)
+    _, dy, dx = best(old[::2, ::2], new[::2, ::2], half, half)
+    rest, dy, dx = best(old, new, range(2 * dy - 1, 2 * dy + 2), range(2 * dx - 1, 2 * dx + 2))
+    return (dx, dy) if rest < np.abs(old - new).mean() * 0.6 else (0, 0)
+
+
+def _visual_changes(
+    old_look: Image.Image, new_look: Image.Image, pairs: list[tuple[dict, dict]], old_known: list[dict], new_known: list[dict]
+) -> tuple[list[tuple[dict[str, float], dict[str, float], float]], float]:
+    """The areas that look different, as boxes on both pages with their share of the page, and how far everything moved in mm.
+
+    pairs: lines that say the same in both files. They tell where things moved to: below a picture that became smaller
+    everything stands higher, and nobody would call that a change. known: changed words, which are in the list already.
     """
     w, h = old_look.size
     if max(abs(w - new_look.width), abs(h - new_look.height)) <= 2:
@@ -174,45 +245,43 @@ def _visual_changes(old_look: Image.Image, new_look: Image.Image, known: list[di
         new_look = new_look.resize((w, h), Image.Resampling.BILINEAR)
     if old_look.tobytes() == new_look.tobytes():
         return [], 0.0
-    old, new = _gray(old_look), _gray(new_look)
-    colors = [np.asarray(look, dtype=np.int16) for look in (old_look, new_look)]
-    mask, moved = _mismatch(old, new), 0.0
-    shift = 0
-    if not known and mask.any():
-        # Perhaps everything is there and only stands a little higher or further left.
-        def best(a, b, ys, xs):
-            return min((float(np.abs(a - _moved(b, dx, dy)).mean()), dy, dx) for dy in ys for dx in xs)
+    old = _Look(old_look, [a for a, _ in pairs], old_known)
+    new = _Look(new_look, [b for _, b in pairs], new_known)
+    # From the new page to the old one, the most usual first
+    steps = Counter((round((a["nx"] - b["nx"]) * w), round((a["ny"] - b["ny"]) * h)) for a, b in pairs)
+    if len(pairs) < 3:
+        steps[_whole_page_shift(old.gray, new.gray)] += 1
+    places = [(0, 0)]
+    for place, _ in steps.most_common():
+        if len(places) < MOST_PLACES and place not in places:
+            places.append(place)
+    apart = [max(abs(dx), abs(dy)) / SCALE for dx, dy in steps]
+    alike = max(steps) and all(max(abs(a - b) for a, b in zip(one, next(iter(steps)))) <= 2 for one in steps)
+    moved = min(apart) * 25.4 / 72 if alike and min(apart) > IGNORED_SHIFT else 0.0
 
-        edge = round(SHIFT * SCALE) + 1
-        half = range(-(edge // 2), edge // 2 + 1)
-        _, dy, dx = best(old[::2, ::2], new[::2, ::2], half, half)
-        rest, dy, dx = best(old, new, range(2 * dy - 1, 2 * dy + 2), range(2 * dx - 1, 2 * dx + 2))
-        if (dx or dy) and rest < np.abs(old - new).mean() * 0.6:
-            points = max(abs(dx), abs(dy)) / SCALE
-            moved = points * 25.4 / 72 if points > IGNORED_SHIFT else 0.0
-            mask = _mismatch(old, _moved(new, dx, dy))
-            colors[1] = _moved(colors[1], dx, dy)
-            colors = [image[edge:-edge, edge:-edge] for image in colors]
-            shift = edge
-            mask[:edge], mask[-edge:], mask[:, :edge], mask[:, -edge:] = False, False, False, False
-    tint = _tinted(*colors)
-    mask[shift:shift + tint.shape[0], shift:shift + tint.shape[1]] |= tint
-    for box in known:
-        # With a margin, since marks are looked for in whole cells
-        x0, y0, x1, y1 = (round(v) for v in (box["nx"] * w, box["ny"] * h, (box["nx"] + box["nw"]) * w, (box["ny"] + box["nh"]) * h))
-        mask[max(0, y0 - CELL):y1 + CELL, max(0, x0 - CELL):x1 + CELL] = False
-    found = []
-    for x0, y0, x1, y1 in _regions(mask):
-        share = (x1 - x0) * (y1 - y0) / (w * h)
+    marks, used = _unexplained(old, new, places)
+    back_marks, back_used = _unexplained(new, old, [(-dx, -dy) for dx, dy in places])
+
+    def framed(x0, y0, x1, y1):
         x0, y0, x1, y1 = max(0, x0 - 2), max(0, y0 - 2), min(w, x1 + 2), min(h, y1 + 2)
-        found.append(({"nx": round(x0 / w, 5), "ny": round(y0 / h, 5), "nw": round((x1 - x0) / w, 5), "nh": round((y1 - y0) / h, 5)}, share))
+        return {"nx": round(x0 / w, 5), "ny": round(y0 / h, 5), "nw": round(max(1, x1 - x0) / w, 5), "nh": round(max(1, y1 - y0) / h, 5)}
+
+    def step(numbers, box):
+        """How the surroundings of a box moved: by the place that explains most of its blocks"""
+        x0, y0, x1, y1 = (side // BLOCK for side in box)
+        return places[int(np.bincount(numbers[y0:y1 + 1, x0:x1 + 1].ravel()).argmax())]
+
+    found, there = [], []
+    for box in _regions(marks):
+        dx, dy = step(used, box)
+        there.append((box[0] - dx, box[1] - dy, box[2] - dx, box[3] - dy))
+        found.append((framed(*box), framed(*there[-1]), (box[2] - box[0]) * (box[3] - box[1]) / (w * h)))
+    for box in _regions(back_marks):  # What is only on the new page and stands where nothing of the old one went
+        if any(box[0] < b[2] + CELL and b[0] < box[2] + CELL and box[1] < b[3] + CELL and b[1] < box[3] + CELL for b in there):
+            continue
+        dx, dy = step(back_used, box)
+        found.append((framed(box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy), framed(*box), (box[2] - box[0]) * (box[3] - box[1]) / (w * h)))
     return found, moved
-
-
-def _same_places(old_lines: list, new_lines: list, pairs: list[tuple[int, int]], height: float) -> bool:
-    """Whether the lines that did not change still stand where they were. Otherwise all below looks different."""
-    return all(abs(old_lines[i]["ny"] - new_lines[j]["ny"]) * height < 1.5 and abs(old_lines[i]["nx"] - new_lines[j]["nx"]) < 0.003
-               for i, j in pairs)
 
 
 def _line_by_line(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int]]:
@@ -431,14 +500,15 @@ def compare_pdfs(
         moved_text, inserted, deleted = moved_text + joined, inserted - joined, deleted - joined
 
         visual_changed = False
-        same = [(i1 + k, j1 + k) for tag, i1, i2, j1, _ in matcher.get_opcodes() if tag == "equal" for k in range(i2 - i1)]
-        if visual_diff and (not changes or _same_places(old_lines, new_lines, same, old_pg["height"])):
-            known = [box for chg in changes for box in chg["old_boxes"] + chg["new_boxes"]]
-            areas, moved = _visual_changes(*looks(idx), known)
+        if visual_diff:
+            pairs = [(old_lines[i1 + k], new_lines[j1 + k]) for tag, i1, i2, j1, _ in matcher.get_opcodes() if tag == "equal" for k in range(i2 - i1)]
+            pairs += [(a, b) for chg in changes if chg["kind"] == "move" for a, b in zip(chg["old_boxes"], chg["new_boxes"])]
+            areas, moved = _visual_changes(*looks(idx), [(a, b) for a, b in pairs if a["nw"] and b["nw"]],
+                                           [box for chg in changes for box in chg["old_boxes"]], [box for chg in changes for box in chg["new_boxes"]])
             visual_changed = bool(areas or moved)
             if moved:
-                areas.insert(0, (None, 0.0))
-            for box, share in areas:
+                areas.insert(0, (None, None, 0.0))
+            for box, there, share in areas:
                 visual_only += 1
                 change_seq += 1
                 changes.append(
@@ -449,11 +519,9 @@ def compare_pdfs(
                         "old_text": f"影像或版面差異（約占頁面 {max(0.1, round(share * 100.0, 1))}%）" if box else "整頁內容的位置不同",
                         "new_text": "圖片、印章、簽名、顏色或文字樣式有變動" if box else f"整頁移動約 {moved:.1f} mm",
                         "old_boxes": [box] if box else [],
-                        "new_boxes": [box] if box else [],
+                        "new_boxes": [there] if box else [],
                     }
                 )
-        elif visual_diff:
-            visual_changed = True
 
         size_diff = (
             abs(old_pg["width"] - new_pg["width"]) > 2.0

@@ -64,7 +64,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
 - **[v1.1.14](releases/RELEASE-1.1.14.md)**（準備中）：使用者回報比對時縮放沒有反應、分割檢視圖示亮著、有些差異框選整頁、匯出報告時出現「您無法儲存到這裡」，並偶爾跳回分割畫面。
   - 比對結果改為分頁列上的 `.compare-tab`（`compareTab()`），離開後仍保留；`syncCompareBar()` 讓上方工具列只控制比對，其他按鈕設為 `inert`。縮放由 `compareZoom()`、`sizeComparePages()` 處理。
-  - `compare_ops.py`：逐頁以 1.5 倍繪製後比較，容許一個像素的邊緣差異，先找出整頁偏移，再用 `_regions()` 分別框出不同的區域，`_tinted()` 找淡色與顏色變化。改了文字但其他行位置不變的頁面，也會找其他視覺差異。
+  - `compare_ops.py`：逐頁以 1.5 倍繪製後比較，容許一個像素的邊緣差異，以兩份文件相同文字行的位移當作候選位置（`places`），每個區塊取差異最少的位移，所以只是移動的內容不列入；`_regions()` 合併相鄰的框。相同文字行只看顏色與粗細變化。47 頁手冊約 12 秒。
   - 差異清單：`differingPieces()` 標出不同的字，`compareState.only` 篩選類型，`showCompareSources()` 收合選檔區。`_line_by_line()` 逐行配對，`_join_moved()` 把同頁相同文字的刪除與新增合併為 `move`。
   - 存檔視窗：pywebview 預設使用 `HOMEPATH`（沒有磁碟機代號），Windows 可能因此開在「常用」等不能存檔的檢視。改由 `win_dialogs.save_folder()` 指定實際資料夾。
   - 「按匯出後跳回分割畫面」在 Windows 主機以 v1.1.13 實際存檔與取消各一次都沒有重現，使用者之後也無法重現，原因**待查**。

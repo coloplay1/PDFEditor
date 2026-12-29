@@ -64,6 +64,47 @@ def test_only_the_place_that_differs_is_framed(tmp_path):
     assert [c["kind"] for c in changes(tmp_path, stamp=0.9, words=True)] == ["replace", "visual"]
 
 
+def below_a_picture(path, tall, value="100", stamp=False, title=0.0):
+    """A page whose words follow a picture: when that gets smaller, all of them stand higher."""
+    c = Canvas(str(path), pagesize=(595, 842))
+    c.setFont("Helvetica-Bold", 18)
+    c.drawString(50, 780, "Templates and how to use them")
+    c.drawImage(picture(value, 90), 50, 760 - tall, 260, tall)
+    y = 740 - tall
+    for i in range(12):
+        c.setFillColorRGB(0.1, 0.35, 0.4)
+        c.circle(58, y - 24 * i + 4, 8, fill=1, stroke=0)
+        c.setFillColorRGB(title if i == 4 else 0, 0, 0)
+        c.setFont("Helvetica-Bold" if i % 3 == 0 else "Helvetica", 11)
+        c.drawString(75, y - 24 * i, f"Step {i} says in both versions the same thing")
+    c.drawImage(picture("100", 90), 350, y - 200, 200, 210)
+    c.setFillColorRGB(0.98, 0.9, 0.87)
+    c.rect(50, y - 340, 300, 40, fill=1, stroke=0)
+    if stamp:
+        c.setFillColorRGB(0.8, 0.1, 0.1)
+        c.circle(480, y - 320, 25, fill=1, stroke=0)
+    c.save()
+    return path
+
+
+def test_what_only_moved_is_not_framed(tmp_path):
+    old = below_a_picture(tmp_path / "old.pdf", 180)
+
+    def frames(**new):
+        found = compare_pdfs(old, below_a_picture(tmp_path / "new.pdf", 173, **new))["pages"][0]["changes"]
+        assert {chg["kind"] for chg in found} <= {"visual"}
+        return [[round(box[key] * size) for key, size in (("nx", 595), ("ny", 842), ("nw", 595), ("nh", 842))]
+                for chg in found for box in chg["new_boxes"]]
+
+    # The picture itself is another one now. That is one place, not twenty.
+    plain = frames()
+    assert len(plain) <= 1 and all(x >= 45 and y > 75 and x + w < 320 and y + h < 265 for x, y, w, h in plain)
+    added = [box for box in frames(stamp=True) if box not in plain]
+    assert len(added) == 1 and abs(added[0][0] - 455) < 9 and abs(added[0][1] - 570) < 12
+    red = [box for box in frames(title=0.9) if box not in plain]
+    assert len(red) == 1 and red[0][0] > 60 and red[0][3] < 26
+
+
 OLD = ["Please check who is responsible for every asset.", "The check lists risks that no control covers.",
        "This reason is filled in by itself.", "The library offers 32 templates in five layers.", "Kept.", "The last line is as before."]
 NEW = ["Please check who is the owner of every asset.", "The check lists all risks that no control covers.",
