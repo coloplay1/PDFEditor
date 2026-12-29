@@ -628,6 +628,13 @@
     });
   }
 
+  function ownFontName() {
+    const first = ed.selectedBlocks.values().next().value;
+    if (!first || first.block.font_here !== false || !first.block.font_name) return "";
+    const draft = ed.drafts.find((d) => d.sourceBlockKey === first.uid + "::" + first.block.id);
+    return (draft ? typeof draft.in_place === "string" : ed.fmt.font_id === first.block.font_id) ? first.block.font_name : "";
+  }
+
   function syncFontFormatUI() {
     const selTop = $("fmt-font-select");
     const sizes = $("fmt-font-size");
@@ -639,8 +646,10 @@
 
     const trigger = $("font-preview-trigger");
     if (trigger) {
-      trigger.textContent = getFontLabel(ed.fmt.font_id);
-      trigger.title = trigger.textContent;
+      // A line keeps the font of the document until another one is chosen, also when this computer does not have it.
+      const own = ownFontName();
+      trigger.textContent = own || getFontLabel(ed.fmt.font_id);
+      trigger.title = own ? `文件的字型是「${own}」，這台電腦沒有安裝。原本的字不變，新加的字若文件裡沒有，會用「${getFontLabel(ed.fmt.font_id)}」。` : trigger.textContent;
       trigger.style.fontFamily = getCssFontFamily(ed.fmt.font_id);
       trigger.style.fontWeight = trigger.textContent.endsWith(" Bold") ? "700" : "400";
     }

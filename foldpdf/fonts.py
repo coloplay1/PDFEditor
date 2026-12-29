@@ -262,6 +262,16 @@ def _installed(*keys: str) -> Optional[str]:
     return next((e["id"] for e in _CATALOG_CACHE or [] if e.get("category") == "system" and e["keys"] & set(keys)), None)
 
 
+def has_font(name: str) -> bool:
+    """Whether this computer has the font a document names, so that new letters look the same."""
+    key = _font_key(name or "")
+    with _FONT_LOCK:
+        if _CATALOG_CACHE is None:
+            list_available_fonts()
+        return bool(key) and (any(key in e["keys"] for e in _CATALOG_CACHE or []) or
+                              bool(re.search("^(noto(sans|serif)|sourcehan(sans|serif)|思源)", key)))
+
+
 def match_font(name: str, *, bold: bool = False, serif: bool = False) -> tuple[str, bool]:
     """The font that comes closest to one of a document, and whether it is a bold face itself."""
     key = _font_key(name or "")

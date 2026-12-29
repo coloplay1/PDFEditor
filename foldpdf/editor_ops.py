@@ -35,7 +35,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .fonts import document_font_name, draw_font_runs, font_runs, get_cjk_font_name, match_font, resolve_font_name, text_width
+from .fonts import document_font_name, draw_font_runs, font_runs, get_cjk_font_name, has_font, match_font, resolve_font_name, text_width
 from .line_edit import Fonts, Ink, PageText, Unsupported, change_line, lend, new_letters
 from .pdf_engine import (
     _PDFIUM_LOCK,
@@ -209,6 +209,20 @@ def _source_style(textpage, index):
     return style
 
 
+def _leading_letter(textpage, glyphs: Sequence[_Glyph]) -> int:
+    """The letter whose font stands for the line. Numbers and marks at its start are often in another one."""
+    wide = [g.index for g in glyphs if "\u3400" <= g.text[-1] <= "\u9fff"]
+    some = [wide[0], wide[len(wide) // 2], wide[-1]] if wide else [glyphs[0].index]
+    if len(set(some)) < 3:
+        return some[0]
+    names = []
+    for index in some:
+        name = ctypes.create_string_buffer(512)
+        pdfium.raw.FPDFText_GetFontInfo(textpage, index, name, len(name), ctypes.c_int())
+        names.append(name.value)
+    return some[1] if names[1] == names[2] else some[0]
+
+
 def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> list[dict[str, Any]]:
     """Join adjacent horizontal glyphs even when each has its own PDF text object.
 
@@ -313,7 +327,7 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
         y1 = min(ph, max(g.bottom for g in run))
         size = statistics.median(g.size for g in run)
         baseline = statistics.median(g.baseline for g in run)
-        index = run[0].index
+        index = run[0].index if reader else _leading_letter(textpage, run)
         segs = _build_reader_segments(run, size) if reader else _letter_edges(run) if edges else None
         letters = _letter_spots(run) if spots and not rotation else []
         run.clear()
@@ -375,7 +389,7 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
     return [
         dict(text=text, nx=x / pw, ny=y / ph, nw=(r - x) / pw, nh=(b - y) / ph,
              font_size=round(size, 3), baseline=(base - y) / ph,
-             **({"edges": segs} if edges else {}), **({"spots": letters} if spots else {}),
+             **({"edges": segs} if edges else {}), **({"spots": letters, "lead": index} if spots else {}),
              **({"segs": segs} if reader and segs else ({} if reader else _source_style(textpage, index))))
         for x, y, r, b, size, base, text, index, segs, letters in sorted(lines, key=lambda row: (row[1], row[0]))
     ]
@@ -383,7 +397,8 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
 
 def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password: Optional[str] = None) -> None:
     """Add the closest font there is to every line of a page. Takes the spots away again."""
-    spots = [line.pop("spots", None) for line in lines]
+    leads = [line.pop("lead", None) for line in lines]
+    spots = [(at := line.pop("spots", None)) and sorted(at, key=lambda s: s["index"] != lead) for line, lead in zip(lines, leads)]
     if any(at and line.get("font_name") == "" for line, at in zip(lines, spots)):
         # PDFium keeps quiet about fonts whose letters are drawings, which browsers often write.
         try:
@@ -400,6 +415,7 @@ def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password
         serif = line.pop("serif", False)
         if "font_name" in line:
             line["font_id"] = match_font(line["font_name"], serif=serif)[0]
+            line["font_here"] = has_font(line["font_name"])
 
 
 def recognize_line(pdf_path: str | Path, page_index: int, region: str) -> str:

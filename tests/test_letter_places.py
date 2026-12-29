@@ -216,3 +216,32 @@ def test_new_text_boxes_are_in_the_font_of_the_page(tmp_path):
         box(1, 430).fill("丁")
         page.keyboard.press("Control+Enter")
         assert fonts_now()[2:] == ["builtin_huninn", "builtin_huninn"]
+
+
+@browser_test
+def test_the_font_box_follows_the_line(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    for name, file in (("PlaceKai", "LXGWWenKaiTC"), ("PlaceSerif", "NotoSerifTC")):
+        pdfmetrics.registerFont(TTFont(name, f"foldpdf/assets/fonts/{file}-Regular.ttf"))
+    c = Canvas(str(tmp_path / "a.pdf"), pagesize=(595, 842))
+    c.setFont("PlaceSerif", 16)
+    c.drawString(72, 780, "這是標題文字")
+    c.drawString(72, 740, "1.2")  # The number is in another font than the words.
+    c.setFont("PlaceKai", 16)
+    c.drawString(98, 740, "數字後面的文字")
+    c.setFont("MSung-Light", 16)
+    c.drawString(72, 700, "電腦沒有的字型")
+    c.save()
+    with sync_playwright() as pw, App(pw, tmp_path / "a.pdf") as app:
+        page, shown = app.page, app.page.locator("#font-preview-trigger")
+        page.click('#edit-rail [data-canvas-tool="text_edit"]')
+        for number, label in ((0, "思源宋體"), (1, "霞鶩文楷"), (2, "MSung-Light"), (0, "思源宋體")):
+            page.locator(".overlay-text-block").nth(number).click()
+            expect(shown).to_contain_text(label)
+            page.keyboard.press("Escape")
+        # A chosen font takes over.
+        page.locator(".overlay-text-block").nth(2).click()
+        shown.click()
+        page.locator(".font-preview-row", has_text="粉圓體").click()
+        expect(shown).to_contain_text("粉圓體")

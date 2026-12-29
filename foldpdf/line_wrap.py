@@ -13,8 +13,8 @@ from typing import Any, Optional, Sequence
 import numpy as np
 import pypdfium2 as pdfium
 
-from .editor_ops import _PDFIUM_LOCK, _gray_page, _line_align, _line_limits, _same_line, _source_style, _visual_lines, _wrap_text_lines
-from .fonts import MissingGlyphError, match_font, resolve_font_name, text_width
+from .editor_ops import _PDFIUM_LOCK, _gray_page, _line_align, _line_limits, _name_fonts, _same_line, _visual_lines, _wrap_text_lines
+from .fonts import MissingGlyphError, default_font, resolve_font_name, text_width
 
 # Marks that never start a line, and those that never end one
 NOT_FIRST = set("，。、；：？！）」』】》〉〕］｝”’…‥・,.;:?!)]}%％")
@@ -138,7 +138,6 @@ def wrap_line(path, number: int, edit: dict[str, Any], current: Sequence[dict[st
             try:
                 lines = _visual_lines(textpage, page, spots=True)
                 line = _same_line(lines, edit)
-                look = _source_style(textpage, line["spots"][0]["index"]) if line else {}
             finally:
                 textpage.close()
                 page.close()
@@ -179,7 +178,10 @@ def wrap_line(path, number: int, edit: dict[str, Any], current: Sequence[dict[st
         pitch = (below["ny"] + below["baseline"] - family[-1]["ny"] - family[-1]["baseline"]) * height
         family.append(below)
 
-    font_id = match_font(look.get("font_name", ""), bold=bool(look.get("bold")))[0]
+    # The same font as when the line is changed. Web pages often draw their letters, and then PDFium does not know it.
+    look = {**line, "spots": list(line["spots"])}
+    _name_fonts(path, number, [look], password)
+    font_id = look.get("font_id") or default_font()[0]
     measure = _Widths(family, resolve_font_name(font_id), size)
     edits = {(round(c["nx"], 4), round(c["ny"], 4), c["in_place"]): str(c.get("text") or "") for c in current
              if isinstance(c.get("in_place"), str)}

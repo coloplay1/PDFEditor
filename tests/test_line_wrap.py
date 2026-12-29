@@ -81,6 +81,21 @@ def test_the_second_line_of_an_item_starts_below_its_words(tmp_path):
     assert abs(found["box"]["nx"] * 500 + 4 - 60 - 28) < 1
 
 
+def test_the_rest_of_a_drawn_line_has_the_font_of_the_line(monkeypatch):
+    """Web pages often draw their letters (Type 3). PDFium does not name such fonts."""
+    from foldpdf import fonts
+
+    monkeypatch.setattr(fonts, "default_font", lambda: ("builtin_huninn", False))
+    path = "docs/FoldPDF-使用手冊.pdf"
+    title = next(b for b in extract_page_text_blocks(path, 0)["blocks"] if b["text"] == "第一次使用")
+    long = dict(type="text_edit", in_place=title["text"], text=title["text"] + "說明" * 60, page_index=0,
+                **{k: title[k] for k in ("nx", "ny", "nw", "nh", "baseline")})
+    # Wherever it stands: with room for another line
+    monkeypatch.setattr("foldpdf.line_wrap._empty_below", lambda *_: True)
+    box = wrap_line(path, 0, long)["box"]
+    assert (box["font_id"], box["bold"], box["color"]) == (title["font_id"], True, title["ink_color"])
+
+
 @browser_test
 def test_going_on_in_the_next_line_is_offered(tmp_path):
     from playwright.sync_api import expect, sync_playwright
