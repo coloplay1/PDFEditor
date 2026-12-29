@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
+from foldpdf import compare_ops
 from foldpdf.compare_ops import build_compare_report_html, compare_pdfs
 from foldpdf.win_dialogs import save_folder
 from tests.test_speech import App, browser_test
@@ -45,6 +46,14 @@ def page(path, move=(0, 0), grow=1.0, value="100", quality=90, stamp=0.0, size=(
 def changes(tmp_path, **new):
     found = compare_pdfs(page(tmp_path / "old.pdf"), page(tmp_path / "new.pdf", **new))
     return found["pages"][0]["changes"]
+
+
+def test_letters_that_go_below_what_their_font_says_are_letters(tmp_path, monkeypatch):
+    # On Windows other fonts stand in, and tails of g and p stick out below the line.
+    read = compare_ops._visual_lines
+    monkeypatch.setattr(compare_ops, "_visual_lines", lambda *args, **more: [{**line, "nh": line["nh"] * 0.9} for line in read(*args, **more)])
+    for same in (dict(size=(596.2, 843)), dict(move=(0.7, 0.7)), dict(move=(0, 2.5))):
+        assert changes(tmp_path, **same) == [], same
 
 
 def test_what_nobody_changed_is_not_a_difference(tmp_path):
