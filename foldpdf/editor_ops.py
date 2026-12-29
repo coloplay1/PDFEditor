@@ -1264,6 +1264,11 @@ def _letters_of_font(fonts: Fonts, name: str, letters: set[str], keep: list) -> 
     return lend(fonts, source.pages[0])
 
 
+def _shares(color: str) -> tuple[float, float, float]:
+    """#RRGGBB as shares of red, green and blue"""
+    return tuple(part / 255 for part in _hex_to_rgb_tuple(color))
+
+
 def change_lines(input_path: str | Path, output_path: str | Path, edits: Sequence[dict[str, Any]], *,
                  password: Optional[str] = None) -> set[int]:
     """Change words of lines and keep every other letter in its own font.
@@ -1301,20 +1306,22 @@ def change_lines(input_path: str | Path, output_path: str | Path, edits: Sequenc
                     if font_id not in installed:
                         installed[font_id] = _letters_of_font(fonts, resolve_font_name(font_id), letters, keep)
                     ink = style.get("ink_color") or "#202124"
-                    return Ink(installed[font_id], style["bold"] and not real, style["italic"],
-                               tuple(int(ink[k:k + 2], 16) / 255 for k in (1, 3, 5)))
+                    return Ink(installed[font_id], style["bold"] and not real, style["italic"], chosen or _shares(ink))
 
-                changed, sheet = False, None
+                changed, sheet, chosen = False, None, None
                 for i in wanted:
                     line = _same_line(lines, edits[i])
                     if line is None:
                         continue
                     try:
                         text = str(edits[i].get("text") or "")
-                        if sheet is None and len(text) != len(line["text"]):
+                        chosen = _shares(edits[i]["new_color"]) if edits[i].get("new_color") else None
+                        size = float(edits[i].get("new_size") or 0)
+                        scale = max(4.0, min(size, 144.0)) / line["font_size"] if size else 1.0
+                        if sheet is None and (scale != 1.0 or len(text) != len(line["text"])):
                             sheet = _gray_page(doc, number)
                         limits = _line_limits(lines, line, width, left, sheet)
-                        change_line(content, line["spots"], text, borrow=borrow, limits=limits,
+                        change_line(content, line["spots"], text, borrow=borrow, limits=limits, color=chosen, scale=scale,
                                     align=_line_align(lines, line, (limits[2] - left) / width, (limits[1] - left) / width))
                     except Unsupported as reason:
                         logging.debug("A line on page %d is written again: %s", number + 1, reason)
@@ -1367,6 +1374,9 @@ def show_changed_lines(input_path: str | Path, folder: Path, edits: Sequence[dic
                          and o["nx"] >= x - 0.002 and o["text"] in text]
                 right = max([x + w] + [o["nx"] + o["nw"] for o in parts])
                 pad = 0.12 * h
+                if edit.get("new_size") and edit.get("old_size"):  # Taller letters reach further up.
+                    more = max(0.0, float(edit["new_size"]) / float(edit["old_size"]) - 1) * h
+                    y, h = y - more, h + 1.3 * more
                 box = (math.floor(max(0, x - pad * height / width) * picture.width),
                        math.floor(max(0, y - pad) * picture.height),
                        math.ceil(min(1, right + pad * height / width) * picture.width),

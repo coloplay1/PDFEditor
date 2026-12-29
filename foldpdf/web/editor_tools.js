@@ -151,7 +151,7 @@
   function togglePainter() {
     finishInline();
     if (painter) return setPainter(null);
-    if (ed.selectedBlocks.size !== 1) return host.toast("請先點選一行來源文字。");
+    if (!ed.selectedBlocks.size) return host.toast("請先點選一行來源文字。");
     const [key, { uid, block }] = ed.selectedBlocks.entries().next().value;
     const source = ed.drafts.find(d => d.sourceBlockKey === key) || blockStyle(block);
     const pageInfo = ed.pageElements.get(uid)?.pageInfo;
@@ -168,7 +168,7 @@
     checkpoint("格式刷", "第 " + (pageIndex + 1) + " 頁");
     const item = upsertTextEditForBlock(uid, pageIndex, block, { ...(old || blockStyle(block)), ...painter });
     // Expand both height and width for larger/wider painted typography while retaining the original cover mask.
-    delete item.in_place;
+    rewrite(item);
     fitLineRoom(uid, block, item, { resetSize: true });
     refitLineWhenFontReady(uid, block, item);
     ed.selectedId = null;
@@ -644,6 +644,9 @@
     if (ed.fmt.font_size && !Array.from(sizes.options).some(opt => opt.value === ed.fmt.font_size)) {
       sizes.add(new Option(ed.fmt.font_size + " pt", ed.fmt.font_size));
     }
+    // How large the letters are in the document
+    const sizesNow = new Set([...ed.selectedBlocks.values()].map(({ block }) => Math.round((block.font_size || 0) * 10) / 10).filter(Boolean));
+    sizes.options[0].textContent = sizesNow.size > 1 ? "多種（原）" : sizesNow.size ? `${[...sizesNow][0]} pt（原）` : "原字級";
     sizes.value = ed.fmt.font_size;
     if (selTop && ed.fmt.font_id) selTop.value = ed.fmt.font_id;
 
@@ -1225,6 +1228,7 @@
     bgOpacity = null,  // Only notes can be seen through.
     showBg = true,
     showFontControls = true,
+    noteBox = null,  // The size of the note: nw, nh and its page
     onConfirm,
   }) {
     $("text-edit-modal-title").textContent = title || "輸入文字";
@@ -1238,7 +1242,7 @@
     $("te-modal-opacity-wrap").classList.toggle("hidden", !note);
     $("te-modal-opacity").value = String(Math.round((bgOpacity ?? 1) * 100));
     showNoteLook = note;
-    previewNote();
+    fieldNote = noteBox;
     $("btn-te-modal-ok").textContent = text ? "確定" : "確定加入";
     if ($("te-modal-font-grid")) $("te-modal-font-grid").classList.toggle("hidden", !showFontControls);
     if ($("te-modal-biu-row")) $("te-modal-biu-row").classList.toggle("hidden", !showFontControls);
@@ -1255,6 +1259,8 @@
 
     ed.textModalCallback = onConfirm;
     $("text-edit-modal").classList.remove("hidden");
+    sizeNoteField();
+    previewNote();
     setTimeout(() => {
       const ta = $("te-modal-text");
       ta.focus();
@@ -1263,12 +1269,50 @@
   }
 
   // The field for the words of a note looks like the note.
-  let showNoteLook = false;
+  let showNoteLook = false, fieldNote = null;
+
+  // It has the size of the note as well, and can be dragged wider and taller like the note itself.
+  function sizeNoteField() {
+    const field = $("te-modal-text"), modal = $("text-edit-modal"), card = modal.querySelector(".modal-card");
+    modal.classList.toggle("for-note", Boolean(fieldNote));
+    for (const el of [field, card]) el.removeAttribute("style");
+    if (!fieldNote) return;
+    const { nw, nh, page, scale } = fieldNote;
+    // The dialog stays where it is, so that the corner follows the pointer.
+    const rest = card.offsetHeight - field.offsetHeight, left = Math.max(12, (innerWidth - card.offsetWidth) / 2);
+    const top = Math.max(12, (innerHeight - rest - 160) / 3);
+    const room = { w: innerWidth - left - 60, h: Math.max(80, innerHeight - top - rest - 24) };
+    fieldNote.scale = Math.min(Math.max(1.2, scale), room.w / (nw * page.width), room.h / (nh * page.height));
+    Object.assign(card.style, { marginLeft: left + "px", marginTop: top + "px" });
+    const points = (value) => value * fieldNote.scale + "px";
+    Object.assign(field.style, { width: points(Math.max(60, nw * page.width)), height: points(nh * page.height), minWidth: points(60),
+      maxWidth: room.w + "px", maxHeight: room.h + "px", padding: `${points(4)} ${points(6)}`, borderRadius: points(5) });
+    fieldNote.shown = { w: field.offsetWidth, h: field.offsetHeight };
+  }
+
+  // What was dragged, as shares of the page. A side that was left alone keeps its exact size.
+  function draggedNoteSize() {
+    if (!fieldNote) return {};
+    const field = $("te-modal-text"), { shown, page, scale } = fieldNote, size = {};
+    if (Math.abs(field.offsetWidth - shown.w) > 1) size.nw = Math.min(1, field.offsetWidth / scale / page.width);
+    if (Math.abs(field.offsetHeight - shown.h) > 1) size.nh = Math.min(1, field.offsetHeight / scale / page.height);
+    return size;
+  }
+
   function previewNote() {
     const field = $("te-modal-text"), opacity = Number($("te-modal-opacity").value);
     $("te-modal-opacity-value").textContent = opacity + "%";
     field.style.color = showNoteLook ? $("te-modal-fg").value : "";
     field.style.background = showNoteLook ? seeThrough($("te-modal-bg").value, opacity / 100) : "";
+    if (!fieldNote) return;
+    const size = Math.max(8, Math.min(72, Number($("te-modal-size").value) || 11));
+    Object.assign(field.style, { borderColor: darker($("te-modal-bg").value), fontSize: size * fieldNote.scale + "px", fontFamily: getCssFontFamily(fieldNote.font_id) });
+    // A longer text makes the note taller, here as on the page.
+    if (field.scrollHeight > field.clientHeight + 1 && field.offsetHeight < parseFloat(field.style.maxHeight) - 1) {
+      const dragged = Math.abs(field.offsetHeight - fieldNote.shown.h) > 1;
+      field.style.height = field.scrollHeight + field.offsetHeight - field.clientHeight + "px";
+      if (!dragged) fieldNote.shown.h = field.offsetHeight;
+    }
   }
 
   function closeTextModal() {
@@ -1431,7 +1475,7 @@
     if (size.font_size != null) item.font_size = size.font_size;
     if (size.line_width !== block.nw || size.line_height !== block.nh || size.font_size != null) {
       Object.assign(item, size);
-      delete item.in_place;
+      rewrite(item);
     } else {
       delete item.line_width;
       delete item.line_height;
@@ -1809,6 +1853,24 @@
     return created;
   }
 
+  // The line is written again in one font, as nothing else gives the chosen look.
+  function rewrite(item) {
+    for (const key of ["in_place", "new_color", "new_size", "old_size"]) delete item[key];
+  }
+
+  // Another color or size does not touch the letters: bold words stay bold, and each keeps its font.
+  function restyleInPlace(item, block, key, value) {
+    if (key === "color") item.new_color = item.color = value;
+    else if (Number(value) && Math.abs(Number(value) - block.font_size) > 0.05) {
+      Object.assign(item, { new_size: Number(value), font_size: Number(value), old_size: block.font_size });
+    } else {
+      delete item.new_size;
+      item.font_size = block.font_size;
+    }
+  }
+
+  const lineLook = (item) => [item.text, item.new_color, item.new_size].join("\n");
+
   // Only the words change. The other letters of the line stay as they are in the document,
   // unless the line is a scan or gets another look afterwards.
   function keepLetters(item, block) {
@@ -1877,7 +1939,12 @@
       return { block, key, draft, text: draft ? draft.text : block.text, ended: Boolean(draft?.ended), room: Math.max(room, block.nw) * pageWidth };
     });
     if (lines.some(({ draft }) => draft && typeof draft.in_place !== "string")) return null;
-    const style = blockStyle(lines[0].block), size = about.size;
+    // A color or size that was chosen for all of its lines. A single line with another size is edited on its own.
+    const shared = (key) => new Set(lines.map(({ draft }) => draft?.[key])).size === 1 && lines[0].draft?.[key];
+    const new_color = shared("new_color"), new_size = shared("new_size");
+    if (!new_size && lines.some(({ draft }) => draft?.new_size)) return null;
+    const look = { ...(new_color && { new_color, color: new_color }), ...(new_size && { new_size, font_size: new_size }) };
+    const style = { ...blockStyle(lines[0].block), ...look }, size = new_size ? about.size * new_size / lines[0].block.font_size : about.size;
     const face = `${style.italic ? "italic " : ""}${style.bold ? 700 : 400} 100px ${getCssFontFamily(style.font_id)}`;
     const measured = (ch) => {
       ruler().font = face;
@@ -1890,38 +1957,38 @@
     };
     const below = lines.at(-1).key, extra = ed.drafts.find((d) => d.below === below) || null;
     const now = window.paragraphFlow.join([...lines, ...(extra ? [{ text: extra.text }] : [])]);
-    return { uid, about, pageIndex: entry.pageIndex, pageWidth, pageHeight, lines, style, size, width, below, extra, ...now,
+    return { uid, about, pageIndex: entry.pageIndex, pageWidth, pageHeight, lines, style, look, size, width, below, extra, ...now,
       restRoom: (about.right - about.x) * pageWidth };
   }
 
   // Always from the lines of the document, so that only what differs from it changes, however often it is edited
-  const layParagraph = (para, text) => window.paragraphFlow.lay(para.lines.map(({ block, room }) => ({ text: block.text, room })), text,
+  const layParagraph = (para, text) => window.paragraphFlow.lay(para.lines.map(({ block, room }) => ({ text: block.text, room, resized: Boolean(para.look.new_size) })), text,
     { width: para.width, wide: para.about.wide * para.size, restRoom: para.restRoom, rows: para.about.rows });
 
   // The drafts with a paragraph that says something else. Lines that say what the document says need no draft.
   function withParagraph(drafts, para, text, found = layParagraph(para, text)) {
-    const { about, pageIndex, pageWidth, pageHeight, size, below } = para;
+    const { about, pageIndex, pageWidth, pageHeight, size, below, look } = para;
     const lines = new Map(para.lines.map((line, i) => [line.key, { ...line, now: found.lines[i] }]));
-    const changed = ({ block, now }) => now.text !== block.text || now.ended;
+    const changed = ({ block, now, draft }) => now.text !== block.text || now.ended || draft?.new_color || Object.keys(look).length > 0;
     const rest = drafts.flatMap((d) => {
       if (d.below === below) {
-        return found.rest ? [{ ...d, text: found.rest, nh: Math.max(d.nh, (8 + found.need * 1.28 * size) / pageHeight) }] : [];
+        return found.rest ? [{ ...d, text: found.rest, ...(look.color && { color: look.color }), font_size: Math.round(size * 100) / 100, nh: Math.max(d.nh, (8 + found.need * 1.28 * size) / pageHeight) }] : [];
       }
       const line = lines.get(d.sourceBlockKey);
       if (!line) return [d];
       lines.delete(d.sourceBlockKey);
-      return changed(line) ? [{ ...d, text: line.now.text, ended: line.now.ended }] : [];
+      return changed(line) ? [{ ...d, ...look, ...(look.new_size && { old_size: line.block.font_size }), text: line.now.text, ended: line.now.ended }] : [];
     });
     for (const line of lines.values()) {
       if (!changed(line)) continue;
       const { id, ...block } = line.block, { nx, ny, nw, nh, baseline } = block;
       const item = { id: "p_" + line.key, sourceBlockKey: line.key, type: "text_edit", page_index: pageIndex, nx, ny, nw, nh, baseline,
-        ...blockStyle(line.block), text: line.now.text, ended: line.now.ended };
+        ...blockStyle(line.block), ...look, ...(look.new_size && { old_size: line.block.font_size }), text: line.now.text, ended: line.now.ended };
       keepLetters(item, line.block);
       rest.push(item);
     }
     if (found.rest && !drafts.some((d) => d.below === below)) {
-      const { font_id, bold, italic, color } = blockStyle(para.lines.at(-1).block);
+      const { font_id, bold, italic, color } = { ...blockStyle(para.lines.at(-1).block), ...look };
       rest.push({ id: uidShort(), type: "textbox", below, page_index: pageIndex, text: found.rest, font_id, bold, italic, color,
         font_size: Math.round(size * 100) / 100, underline: false, align: about.centered ? "center" : "left",
         // Where the letters of a text box stand: 4 pt from its edges, the first base line 0.88 em further down
@@ -1939,7 +2006,7 @@
     const { uid, about, lines, style, pageWidth, pageHeight, size } = para, entry = ed.pageElements.get(uid), { layer } = entry;
     const image = entry.el.querySelector("img");
     lines.forEach((line) => { if (!line.block.bg_color) sampleLineColors(image, line.block); });
-    Object.assign(style, blockStyle(lines[0].block));
+    Object.assign(style, blockStyle(lines[0].block), para.look);
     const scale = layer.clientHeight / pageHeight, wide = layer.clientWidth, px = size * scale, first = lines[0].block, last = lines.at(-1).block;
     const row = (about.pitch || about.step) * scale, left = Math.min(first.nx, about.x);
     const frame = document.createElement("div"), input = document.createElement("textarea"), hint = document.createElement("div");
@@ -2091,7 +2158,7 @@
 
   function currentShot(item) {
     const shot = lineShots.get(item.id);
-    return shot?.text === item.text && shot.revision === host.getDoc().revision ? shot : null;
+    return shot?.look === lineLook(item) && shot.revision === host.getDoc().revision ? shot : null;
   }
 
   function showLine(el, item, uid) {
@@ -2136,17 +2203,17 @@
     if (!items.length) return fetchLines();
     const { revision } = host.getDoc(), tab = activeTab;
     const width = entry.el.querySelector("img")?.naturalWidth || entry.layer.clientWidth * devicePixelRatio;
-    const asked = items.map(({ id, text }) => ({ id, text }));
+    const asked = items.map((item) => ({ id: item.id, text: item.text, look: lineLook(item) }));
     lineBusy = true;
     let lines = [];
     try {
       ({ lines } = await host.apiPost("/api/doc/lines", { revision, scale: width / entry.pageInfo.width,
-        edits: items.map(({ type, page_index, nx, ny, nw, nh, baseline, text, in_place }) =>
-          ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place })) }));
+        edits: items.map(({ type, page_index, nx, ny, nw, nh, baseline, text, in_place, new_color, new_size, old_size }) =>
+          ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place, new_color, new_size, old_size })) }));
     } catch { /* The line is shown in the closest font instead. */ }
     lineBusy = false;
     if (tab === activeTab && revision === host.getDoc().revision) {
-      asked.forEach(({ id, text }, i) => lineShots.set(id, { ...lines[i], id, text, revision, width }));
+      asked.forEach((one, i) => lineShots.set(one.id, { ...lines[i], ...one, revision, width }));
       while (lineShots.size > 400) lineShots.delete(lineShots.keys().next().value);
       const layer = ed.pageElements.get(uid)?.layer;
       layer?.querySelectorAll(".source-edit").forEach(el => {
@@ -2213,18 +2280,32 @@
     }
     if (ed.selectedBlocks.size) {
       const drafts = new Map(ed.drafts.map(d => [d.sourceBlockKey, d]));
-      const resizesText = ["font_id", "font_size", "bold", "italic"].includes(key);
+      const resizesText = ["font_id", "font_size", "bold", "italic"].includes(key), resized = new Map();
       ed.selectedBlocks.forEach(({ uid, pageIndex, block }, id) => {
+        const known = drafts.get(id);
+        if (["color", "font_size"].includes(key) && (known ? typeof known.in_place === "string" : block.font_id)) {
+          const item = known || upsertTextEditForBlock(uid, pageIndex, block, blockStyle(block));
+          if (!known) keepLetters(item, block);
+          restyleInPlace(item, block, key, value);
+          const about = key === "font_size" && paragraphOf(uid, block);
+          if (about && about.lines.length > 1) resized.set(about, uid);
+          return;
+        }
         const patch = { [key]: key === "font_size" ? Number(value) || block.font_size || 12 : value };
         const old = drafts.get(id);
         const item = old
           ? Object.assign(old, patch)
           : upsertTextEditForBlock(uid, pageIndex, block, { ...blockStyle(block), ...patch });
-        delete item.in_place;
+        rewrite(item);
         if (resizesText) {
           fitLineRoom(uid, block, item, { resetSize: key === "font_size" });
           refitLineWhenFontReady(uid, block, item);
         }
+      });
+      // Larger or smaller letters need the lines of their paragraph to break elsewhere.
+      resized.forEach((uid, about) => {
+        const para = readParagraph(uid, about);
+        if (para && para.lines.every((line) => line.draft?.new_size === para.look.new_size)) ed.drafts = withParagraph(ed.drafts, para, para.text);
       });
     } else {
       selected[key] = key === "font_size" ? Number(value) || 13 : value;
@@ -2664,7 +2745,8 @@
           bgOpacity: item.type === "note" ? (item.bg_opacity ?? 1) : null,
           showBg: true,
           showFontControls: item.type !== "note",
-          onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor, bgOpacity }) => {
+          noteBox: item.type === "note" ? { nw: item.nw, nh: item.nh, font_id: item.font_id, scale: scaleFactor, page: ed.pageElements.get(uid).pageInfo } : null,
+          onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor, bgOpacity, size }) => {
             checkpoint();
             item.text = text;
             item.font_size = fontSize;
@@ -2677,7 +2759,9 @@
               item.color = color;
               item.bg_color = bgColor;
             } else {
-              Object.assign(item, { color: bgColor, text_color: color, bg_opacity: bgOpacity, border_color: darker(bgColor) });
+              Object.assign(item, { color: bgColor, text_color: color, bg_opacity: bgOpacity, border_color: darker(bgColor), ...size });
+              item.nx = Math.max(0, Math.min(1 - item.nw, item.nx));
+              item.ny = Math.max(0, Math.min(1 - item.nh, item.ny));
               Object.assign(noteLook, { bg_opacity: bgOpacity, text_color: color, font_size: fontSize });
             }
             updateFloatingBar();
@@ -3712,12 +3796,12 @@
           bgOpacity: noteLook.bg_opacity,
           showBg: true,
           showFontControls: false,
-          onConfirm: ({ text, fontSize, color, bgColor, bgOpacity }) => {
+          noteBox: { nw: 0.24, nh: 0.11, font_id: fontForNewText(uid), scale: layer.clientHeight / pageInfo.height, page: pageInfo },
+          onConfirm: ({ text, fontSize, color, bgColor, bgOpacity, size }) => {
             if (!text.trim()) return;
             $("ann-color").value = bgColor;  // Also for the next one
             Object.assign(noteLook, { bg_opacity: bgOpacity, text_color: color, font_size: fontSize });
-            const nw = 0.24;
-            const nh = 0.11;
+            const { nw, nh } = { nw: 0.24, nh: 0.11, ...size };
             checkpoint();
             ed.selectedId = uidShort();
             ed.drafts.push({
@@ -4633,7 +4717,7 @@
     $("btn-canvas-exit").addEventListener("click", () => setMode(ed.mode === "text_cover" ? "text_edit" : null));
 
     $("btn-te-modal-cancel").addEventListener("click", closeTextModal);
-    for (const id of ["te-modal-fg", "te-modal-bg", "te-modal-opacity"]) $(id).addEventListener("input", previewNote);
+    for (const id of ["te-modal-fg", "te-modal-bg", "te-modal-opacity", "te-modal-size", "te-modal-text"]) $(id).addEventListener("input", previewNote);
     $("text-edit-modal").addEventListener("click", (ev) => {
       if (ev.target.id === "text-edit-modal") closeTextModal();
     });
@@ -4650,6 +4734,7 @@
         color: $("te-modal-fg").value || "#202124",
         bgColor: $("te-modal-bg").value || "#FFFFFF",
         bgOpacity: Number($("te-modal-opacity").value) / 100,
+        size: draggedNoteSize(),
       };
       closeTextModal();
       if (cb) cb(payload);

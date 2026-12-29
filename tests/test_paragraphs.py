@@ -4,6 +4,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pypdfium2 as pdfium
 import pytest
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -388,3 +389,60 @@ def test_selected_lines_are_edited_together_from_the_menu(tmp_path):
         expect(field).to_have_value("第四點自己一行")
         page.keyboard.press("Escape")
         assert [b["text"] for b in result(app)] == ["改成比較短", "第三點自己一行", "第四點自己一行"]
+
+
+@browser_test
+def test_color_and_size_leave_the_letters_as_they_are(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from tests.test_line_edit import letters
+
+    pdfmetrics.registerFont(TTFont("WrapSerif", "foldpdf/assets/fonts/NotoSerifTC-Regular.ttf"))
+    path = tmp_path / "a.pdf"
+    c = Canvas(str(path), pagesize=(500, 400))
+    text = c.beginText(60, 300)
+    text.setFont("WrapSerif", 14)
+    text.setTextRenderMode(2)  # Bold as Word writes it
+    text.textOut("傳統防毒軟體：")
+    text.setTextRenderMode(0)
+    text.setFont("WrapKai", 14)
+    text.textOut("適合一般用戶。")
+    c.drawText(text)
+    c.setFont("WrapKai", 14)
+    for i, row in enumerate(BODY):
+        c.drawString(60, 220 - 24 * i, row)
+    c.save()
+    before = letters(path)
+    with sync_playwright() as pw, App(pw, path) as app:
+        page = app.page
+        page.click('#edit-rail [data-canvas-tool="text_edit"]')
+        sizes, color = page.locator("#fmt-font-size"), page.locator("#fmt-fg-color")
+        shown = lambda: sizes.evaluate("e => e.selectedOptions[0].textContent")
+        expect(open_line(page, 0)).to_have_value("傳統防毒軟體：適合一般用戶。")
+        assert shown() == "14 pt（原）"
+        page.keyboard.press("Escape")
+        color.fill("#22c55e")
+        page.wait_for_function("document.querySelectorAll('.source-edit.as-saved').length === 1")
+        # A word is added to the green line, then the paragraph below gets larger as a whole.
+        open_line(page, 0).fill("傳統防毒軟體：適合每個一般用戶。")
+        page.keyboard.press("Enter")
+        open_line(page, 1)
+        page.keyboard.press("Escape")
+        sizes.select_option("16")
+        assert shown() == "16 pt"
+        rows = [d for d in drafts(page) if d["type"] == "text_edit"]
+        assert len(rows) == 4 and all(isinstance(d["in_place"], str) for d in rows)
+        assert "".join(d["text"] for d in drafts(page)[1:]) == "".join(BODY) and len(rows[1]["text"]) < len(BODY[0])
+        app.page.wait_for_timeout(300)
+        assert page.evaluate("FoldPDFEditor.commitAnnotations()")
+        saved = app.server.app_state.session.materialize_temp_pdf()
+        after, blocks = letters(saved), extract_page_text_blocks(saved, 0)["blocks"]
+        doc = pdfium.PdfDocument(str(saved))
+        image = doc[0].render(scale=2).to_pil().convert("RGB").crop((100, 160, 1000, 215))
+        doc.close()
+        saved.unlink()
+    fonts = {ch: font for ch, font, *_ in after}
+    assert all(fonts[ch] == font for ch, font, *_ in before)
+    assert blocks[0]["ink_color"] == "#22c55e" and [round(b["font_size"]) for b in blocks[:3]] == [14, 16, 16]
+    # Everything in that line is green, the outline of the bold letters too.
+    assert not any(max(pixel) < 90 for pixel in image.getdata())

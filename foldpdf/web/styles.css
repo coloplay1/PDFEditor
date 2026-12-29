@@ -1574,6 +1574,10 @@ html, body {
 
 .modal-card h3 { margin: 0 0 8px; font-size: 16px; }
 .modal-card input:where(:not([type=checkbox], [type=radio])) { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 10px 0 16px; background: var(--surface-subtle); color: var(--text); }
+/* The field for a note has its size and look. */
+.modal-backdrop.for-note { align-items: flex-start; justify-content: flex-start; }
+.for-note .modal-card { width: auto; min-width: 380px; max-width: none; }
+.for-note #te-modal-text { resize: both; display: block; box-sizing: border-box; line-height: 1.32; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
 .modal-card-wide {
@@ -2514,7 +2518,7 @@ html, body {
 }
 
 .wf-size-select {
-  width: 78px;
+  width: 104px;
 }
 
 .wf-btn {
@@ -2877,7 +2881,7 @@ html, body {
 #brush-opacity { accent-color: var(--brand-primary); width: 90px; }
 #opacity-value { width: 32px; }
 #word-format-bar .wf-btn:not(.active):not(:hover) { background: transparent; border-color: transparent; }
-#word-format-bar .wf-size-select { width: 72px; }
+#word-format-bar .wf-size-select { width: 104px; }
 #word-format-bar #font-preview-trigger { width: clamp(145px, 16vw, 210px); }
 #font-preview-trigger { white-space: nowrap; overflow: hidden; }
 .history-intro { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 0 0 12px; }
@@ -5230,7 +5234,7 @@ body.is-split-pane:not(.is-pane-active) .reader-main-col:not(.pane-tools) > :is(
 .pane-tools > #word-format-bar > .wf-group:has(#font-preview-trigger) { flex: 0 1 auto; min-width: 0; }
 .pane-tools > #word-format-bar > .wf-group > :not(#font-preview-trigger) { flex-shrink: 0; }
 .pane-tools > #word-format-bar #font-preview-trigger { flex: 0 1 230px; width: 230px; min-width: 112px; font-size: 12px; }
-.pane-tools > #word-format-bar .wf-size-select { width: 70px; padding: 0 4px; }
+.pane-tools > #word-format-bar .wf-size-select { width: 88px; padding: 0 4px; }
 .pane-tools > #word-format-bar #wf-more-btn { display: inline-flex; font-weight: 700; }
 .pane-tools > #word-format-bar .wf-more { display: none; }
 .pane-tools > #word-format-bar .wf-more.open {

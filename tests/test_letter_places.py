@@ -342,6 +342,47 @@ def test_the_colors_of_a_note_can_be_changed(tmp_path):
 
 
 @browser_test
+def test_a_note_can_be_dragged_wider_while_typing(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, note, field = app.page, app.page.locator(".kind-note"), app.page.locator("#te-modal-text")
+        data = lambda: next(d for d in page.evaluate("FoldPDFEditor.annotationPayload()") if d["type"] == "note")
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(300)
+        page.locator(".page-overlay-layer").first.click(position={"x": 200, "y": 200})
+        field.press_sequentially("第一次會議的重點")
+
+        def drag(dx, dy):
+            box = field.bounding_box()
+            x, y = box["x"] + box["width"], box["y"] + box["height"]
+            page.mouse.move(x - 5, y - 5)
+            page.mouse.down()
+            page.mouse.move(x - 5 + dx, y - 5 + dy, steps=6)
+            page.mouse.up()
+            now = field.bounding_box()
+            # The corner stays under the pointer.
+            assert abs(now["x"] + now["width"] - x - dx) < 3 and abs(now["y"] + now["height"] - y - dy) < 3
+            return now["width"] / box["width"], now["height"] / box["height"]
+
+        wider, taller = drag(120, 50)
+        page.screenshot(path=str(tmp_path / "note.png"))
+        page.click("#btn-te-modal-ok")
+        assert abs(data()["nw"] - 0.24 * wider) < 0.01 and abs(data()["nh"] - 0.11 * taller) < 0.01
+        page.click('#edit-rail [data-canvas-tool=""]')
+        # Opened again it has that size. Nothing changes until it is dragged.
+        nw, nh = data()["nw"], data()["nh"]
+        note.dblclick()
+        page.click("#btn-te-modal-ok")
+        assert (data()["nw"], data()["nh"]) == (nw, nh)
+        note.dblclick()
+        narrower, _ = drag(-60, 0)
+        page.click("#btn-te-modal-ok")
+        assert abs(data()["nw"] - nw * narrower) < 0.01 and data()["nh"] == nh
+        expect(note).to_have_count(1)
+
+
+@browser_test
 def test_a_note_looks_the_same_before_and_after_saving(tmp_path):
     from PIL import Image, ImageChops
     from playwright.sync_api import sync_playwright
