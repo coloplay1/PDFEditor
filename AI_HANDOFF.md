@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。前一版為 [v1.1.14](releases/RELEASE-1.1.14.md)，本次準備 **[v1.1.15](releases/RELEASE-1.1.15.md)**（尚待使用者測試，**未核准發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。前一版為 [v1.1.14](releases/RELEASE-1.1.14.md)，本次準備 **[v1.1.15](releases/RELEASE-1.1.15.md)**（使用者 2026-12-30 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.15) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.14 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.14) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -62,7 +62,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
-- **[v1.1.15](releases/RELEASE-1.1.15.md)**（準備中）：v1.1.14 發布當天，使用者以兩份指南比對後附截圖回報，整頁往下移但內容相同時仍會誤判（頁尾「開始前」「2」與表格疊在一起、步驟編號 1 到 4 被列為刪除與新增）。
+- **[v1.1.15](releases/RELEASE-1.1.15.md)**（[PR #59](https://github.com/coloplay1/PDFEditor/pull/59)，完整本機測試 481 項通過）：v1.1.14 發布當天，使用者以兩份指南比對後附截圖回報，整頁往下移但內容相同時仍會誤判（頁尾「開始前」「2」與表格疊在一起、步驟編號 1 到 4 被列為刪除與新增）。
   - 原因是讀取順序依高低決定，字只要高一點或低一點就會排到別的位置。`set_running_apart()` 找出多頁同一高度的頁首頁尾，單獨成段，`Match._running()` 以位置配對。`Match._alone()` 配對剩下的短字：位移要和附近的字一致（`Shifts.fits()`），或三個以上不同的短字保持相對順序。是／否互換仍會列出。
   - 表格：同一欄起點有三行以上就視為欄位（`_rows()` 的 `column`），同一列有其他欄且行距較大時逐格分段（`_blocks()` 的 `cell`）。
   - 新增 `compare_shapes.py`：讀出頁面上的外框、線條與色塊，兩頁相同的（`same_shapes()`）在繪製前以 `FPDFPageObj_SetIsActive` 關閉，不參與畫面比較。沒有文字或圖片可以解釋大小改變的色塊由 `resized()` 列出（長條圖）。每頁超過 2,000 個圖形時不使用。
@@ -109,7 +109,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 
 ## 接下來怎麼做
 
-1. `v1.1.15` 測試版：請使用者用原本兩份指南再比對一次。若仍有誤判，請先取得是哪一句，用合成資料重現後加入 `tests/test_compare_text.py`。
+1. `v1.1.15` 發布後：使用者若再回報比對有誤，請先取得是哪一句，用合成資料重現後加入 `tests/test_compare_text.py`。
    `v1.1.13` 發布後，請使用者留意公司電腦第一次開啟的時間（記錄檔有「程式啟動後 x 秒」）。使用者自行上傳 Store 版。「便利貼儲存後可再編輯」已提議，尚未核准。
    `v1.1.11` 發布後確認使用者的 Windows 使用情形：合併清單拖曳排序、合併後更新預覽、清空與還原。使用者打算之後累積幾次小更新才更新 Store 版。「儲存後仍可編輯標註」經討論後先不做。
    `v1.1.9` 發布後確認使用者的 Windows 使用情形：子選單是否好點、選取文字的圖示與開關。
