@@ -68,6 +68,8 @@ def _follows(line: dict[str, Any], below: dict[str, Any], pitch: Optional[float]
         return False
     if pitch is None and first and below["nw"] > line["nw"] + 1.7 * em and below["nx"] > line["nx"] - 0.6 * em:
         return False  # The first word of a longer line would have fit above.
+    if line["text"][0] == below["text"][0] and unicodedata.category(line["text"][0])[0] in "SC":  # The same mark before each
+        return False
     if any(line.get(key) != below.get(key) for key in ("bold", "font_id", "ink_color")):
         return False
     if pitch and abs(step - pitch) > 0.15 * pitch:

@@ -623,6 +623,14 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
     first, last = spots[0], spots[-1]
     # Spaces and repeated layers that the text of the line does not mention
     known = {id(a) for found in row for a in found}
+    # PDFium leaves out some of several icons that lie on top of each other. They go where the others go.
+    for spot, found in zip(spots, row):
+        if spot.get("icon") and found:
+            for a in content.row(spot["y"], size * 0.5):
+                if id(a) not in known and a.show.font is found[0].show.font and (
+                        spot["x"] - 1.2 * size <= a.x <= spot["right"] + 0.2 * size):
+                    found.append(a)
+                    known.add(id(a))
     right = last["right"]
     more: list[_Letter] = []
     for letter in sorted((a for a in content.row(last["y"], size * 0.03) if a.x > last["x"] + 0.01), key=lambda a: a.x):
@@ -663,8 +671,9 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
         if (a, c) == (len(old), len(new)):
             break
         text = new[c:d]
-        near = next((i for i in list(range(a, b)) + list(range(a - 1, -1, -1)) + list(range(b, len(old)))
-                    if i in solid))
+        around = [i for i in list(range(a, b)) + list(range(a - 1, -1, -1)) + list(range(b, len(old))) if i in solid]
+        # New words look like the words of the line, not like an icon between them.
+        near = next((i for i in around if not spots[i].get("icon")), around[0])
         letter, spot = row[near][-1] if len(row[near]) == 1 else row[near][0], spots[near]
         show = letter.show
         # All in one font: a word with letters of two fonts looks worse than one in a similar font.
@@ -724,6 +733,16 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
             show.added.append(_Letter(code, x, y, step, show, 0.0, place(x), squeeze(x),
                                       font=None if font is show.font else font, ink=ink))
             x += step
+
+
+def can_change(content: PageText, spots: list[dict[str, Any]]) -> bool:
+    """Whether all letters of a line are known, so that they can be moved"""
+    try:
+        # Asked for what the line says already, nothing is changed after the letters were found.
+        change_line(content, spots, "".join(s["text"] for s in spots), limits=(0.0, 0.0, 0.0), align=0.0, borrow=lambda *_: Ink({}))
+    except Unsupported:
+        return False
+    return True
 
 
 def _find(fonts: list[_Font], text: str) -> Optional[list[tuple[_Font, bytes]]]:

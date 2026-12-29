@@ -108,22 +108,41 @@ def watermarked(path):
     return path
 
 
-def test_icons_and_bold_words_in_a_row_do_not_end_a_paragraph(tmp_path):
-    pdfmetrics.registerFont(TTFont("WrapIcons", "foldpdf/assets/fonts/NotoSerifTC-Regular.ttf"))
-    rows = ["作為一款採用深度學習技術的端點安全解決方案，並且", "主要針對企業級客戶，提供對未知威脅和零時差攻擊的預防能力。", "根據資料，每一套的授權價格會隨著採購的數量級距而有所不同，",
-            "請洽業務人員。"]
-    c = Canvas(str(tmp_path / "a.pdf"), pagesize=(500, 400))
-    c.setFont("WrapIcons", 14)
-    c.drawString(40, 303, "範例產品")  # Another size and font, then an icon that is set off
-    for x, y in ((104, 304), (40 + 12 * len(rows[1]) + 2, 285)):
-        c.setFont("WrapIcons", 16)
-        c.drawString(x, y, "■")
-    for i, (x, row) in enumerate(zip((122, 40, 40, 40), rows)):
+def with_icons(path):
+    """Bold words, icons from another font that lie on top of each other, then the text"""
+    pdfmetrics.registerFont(TTFont("WrapSerif", "foldpdf/assets/fonts/NotoSerifTC-Regular.ttf"))
+    rows = ["此類軟體通常面向個人用戶或中小型企業，價格相對親民。", "例如，範例公司的防毒版三年一台標準盒裝的建議售價為新臺", "幣九百九十元。"]
+    c = Canvas(str(path), pagesize=(500, 400))
+    c.setFont("WrapSerif", 12)
+    c.drawString(40, 300, "傳統防毒軟體：")
+    for x, y in ((124, 303), (120, 303), (128, 303), (44, 285), (40, 285)):
+        c.setFont("WrapSerif", 12)
+        c.drawString(x, y, "\u25a0")
+    for i, (x, row) in enumerate(zip((144, 58, 40), rows)):
         c.setFont("WrapKai", 12)
         c.drawString(x, 300 - 18 * i, row)
     c.save()
-    groups, _ = told(tmp_path / "a.pdf")
-    assert rows in groups
+    return path, rows
+
+
+def test_icons_between_words_are_part_of_the_line(tmp_path):
+    path, rows = with_icons(tmp_path / "a.pdf")
+    groups, _ = told(path)
+    lines = next(g for g in groups if rows[2] in g)
+    assert lines[0].startswith("傳統防毒軟體：") and lines[0].endswith(rows[0]) and "\u25a0" in lines[0]
+    assert lines[1].endswith(rows[1]) and lines[1].startswith("\u25a0") and len(lines) == 3
+    # New words push them aside. The letters keep their fonts, and new ones look like the text, not like the icon.
+    old = next(b for b in extract_page_text_blocks(path, 0)["blocks"] if b["text"] == lines[0])
+    new = lines[0].replace("此類軟體通常", "全新軟體")
+    apply_annotations(path, tmp_path / "b.pdf", [dict(type="text_edit", in_place=lines[0], text=new, page_index=0,
+                                                      **{k: old[k] for k in ("nx", "ny", "nw", "nh", "baseline")})])
+    blocks = extract_page_text_blocks(tmp_path / "b.pdf", 0)["blocks"]
+    assert blocks[0]["text"] == new
+    from tests.test_line_edit import letters
+
+    seen = {ch: font for ch, font, _, y in letters(tmp_path / "b.pdf") if y > 299}
+    assert "WenKai" in seen["全"] and "WenKai" in seen["新"]
+    assert "Serif" in seen["傳"]
 
 
 def test_a_watermark_does_not_come_between_lines(tmp_path):

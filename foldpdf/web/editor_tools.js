@@ -1940,7 +1940,10 @@
     const gap = lines.some((line) => /[\u4e00-\u9fff]/.test(line.text)) ? about.wide - letterRuler.measureText("國").width / 100 : 0;
     const box = letterRuler.measureText("國"), rise = (box.fontBoundingBoxAscent + box.fontBoundingBoxDescent) / 100;
     const baseline = (row - rise * px) / 2 + box.fontBoundingBoxAscent / 100 * px;
-    Object.assign(input.style, { color: style.color, background: style.bg_color, lineHeight: row + "px", letterSpacing: gap * px + "px",
+    // Words of the first row that belong to something else stay in sight.
+    const indent = Math.max(0, (first.nx - left) * wide), paper = `linear-gradient(${style.bg_color}, ${style.bg_color}) no-repeat`;
+    Object.assign(input.style, { color: style.color, background: indent > 2 * px ?
+      `${paper} ${indent}px 0 / 100% ${row}px, ${paper} 0 ${row - 1}px / 100% 100%` : style.bg_color, lineHeight: row + "px", letterSpacing: gap * px + "px",
       paddingLeft: 2 + (about.x - left) * wide + "px", textIndent: (first.nx - about.x) * wide + "px" });
     const top = (first.ny + first.baseline) * layer.clientHeight - baseline, end = (last.ny + last.nh) * layer.clientHeight;
     // A little wider than the lines, since the font on the screen may be wider than that of the document
