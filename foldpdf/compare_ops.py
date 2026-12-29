@@ -215,6 +215,61 @@ def _same_places(old_lines: list, new_lines: list, pairs: list[tuple[int, int]],
                for i, j in pairs)
 
 
+def _line_by_line(old: list[str], new: list[str]) -> list[tuple[str, int, int, int, int]]:
+    """Splits lines that changed together into one change for every line that still resembles its old self.
+
+    Returns steps like those of difflib, counted from the start of both lists.
+    """
+    whole = [("replace", 0, len(old), 0, len(new))]
+    if len(old) * len(new) < 2 or len(old) * len(new) > 1600:
+        return whole
+    alike = [[0.0] * len(new) for _ in old]
+    for j, after in enumerate(new):
+        matcher = difflib.SequenceMatcher(None, b=after, autojunk=False)
+        for i, before in enumerate(old):
+            matcher.set_seq1(before)
+            if matcher.real_quick_ratio() > 0.5 and matcher.quick_ratio() > 0.5:
+                share = matcher.ratio()
+                alike[i][j] = share if share > 0.5 else 0.0
+    best = [[0.0] * (len(new) + 1) for _ in range(len(old) + 1)]
+    for i in range(len(old) - 1, -1, -1):
+        for j in range(len(new) - 1, -1, -1):
+            pair = best[i + 1][j + 1] + alike[i][j] if alike[i][j] else 0.0
+            best[i][j] = max(best[i + 1][j], best[i][j + 1], pair)
+    steps, i, j, from_i, from_j = [], 0, 0, 0, 0
+
+    def between(to_i, to_j):
+        if to_i > from_i or to_j > from_j:
+            steps.append(("insert" if to_i == from_i else "delete" if to_j == from_j else "replace", from_i, to_i, from_j, to_j))
+
+    while i < len(old) and j < len(new):
+        if alike[i][j] and best[i][j] == best[i + 1][j + 1] + alike[i][j]:
+            between(i, j)
+            steps.append(("replace", i, i + 1, j, j + 1))
+            i, j = i + 1, j + 1
+            from_i, from_j = i, j
+        elif best[i + 1][j] >= best[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    between(len(old), len(new))
+    return steps
+
+
+def _join_moved(changes: list[dict[str, Any]]) -> int:
+    """The same words taken out here and put in there were moved. Joins such pairs of a page and returns how many."""
+    plain = lambda text: "".join(text.split())
+    moved = 0
+    for gone in [chg for chg in changes if chg["kind"] == "delete"]:
+        words = plain(gone["old_text"])
+        there = next((chg for chg in changes if chg["kind"] == "insert" and len(words) > 1 and plain(chg["new_text"]) == words), None)
+        if there:
+            gone.update(kind="move", new_text=there["new_text"], new_boxes=there["new_boxes"])
+            changes.remove(there)
+            moved += 1
+    return moved
+
+
 def compare_pdfs(
     old_path: str | Path,
     new_path: str | Path,
@@ -259,6 +314,7 @@ def compare_pdfs(
     inserted = 0
     deleted = 0
     visual_only = 0
+    moved_text = 0
     added_pages = 0
     removed_pages = 0
     pages_changed = 0
@@ -339,9 +395,13 @@ def compare_pdfs(
 
         matcher = difflib.SequenceMatcher(None, old_keys, new_keys, autojunk=False)
         changes: list[dict[str, Any]] = []
+        steps = []
         for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-            if tag == "equal":
-                continue
+            if tag == "replace":
+                steps += [(kind, i1 + a, i1 + b, j1 + c, j1 + d) for kind, a, b, c, d in _line_by_line(old_keys[i1:i2], new_keys[j1:j2])]
+            elif tag != "equal":
+                steps.append((tag, i1, i2, j1, j2))
+        for tag, i1, i2, j1, j2 in steps:
             old_slice = old_lines[i1:i2]
             new_slice = new_lines[j1:j2]
             old_txt = " ".join(ln["text"].strip() for ln in old_slice if ln["text"].strip())
@@ -366,6 +426,9 @@ def compare_pdfs(
                     "new_boxes": [_box_of(ln) for ln in new_slice],
                 }
             )
+
+        joined = _join_moved(changes)
+        moved_text, inserted, deleted = moved_text + joined, inserted - joined, deleted - joined
 
         visual_changed = False
         same = [(i1 + k, j1 + k) for tag, i1, i2, j1, _ in matcher.get_opcodes() if tag == "equal" for k in range(i2 - i1)]
@@ -433,7 +496,7 @@ def compare_pdfs(
     with _PDFIUM_LOCK:
         for doc in drawn:
             doc.close()
-    total_changes = replaced + inserted + deleted + visual_only
+    total_changes = replaced + inserted + deleted + moved_text + visual_only
     return {
         "old_name": old_name or old_p.name,
         "new_name": new_name or new_p.name,
@@ -446,6 +509,7 @@ def compare_pdfs(
             "replaced": replaced,
             "inserted": inserted,
             "deleted": deleted,
+            "moved": moved_text,
             "visual_only": visual_only,
             "pages_changed": pages_changed,
             "added_pages": added_pages,
@@ -464,6 +528,7 @@ def build_compare_report_html(result: dict[str, Any]) -> str:
         "replace": ("修改", "#b45309", "#fef3c7"),
         "insert": ("新增", "#047857", "#d1fae5"),
         "delete": ("刪除", "#b91c1c", "#fee2e2"),
+        "move": ("移動", "#6d28d9", "#ede9fe"),
         "visual": ("視覺差異", "#1d4ed8", "#dbeafe"),
     }
 
@@ -522,7 +587,7 @@ def build_compare_report_html(result: dict[str, Any]) -> str:
     <div class="stats">
       <div class="stat"><span>差異總數</span><strong>{int(summary.get('total_changes', 0))} 處</strong></div>
       <div class="stat"><span>變更頁數</span><strong>{int(summary.get('pages_changed', 0))} / {int(result.get('total_pages', 0))} 頁</strong></div>
-      <div class="stat"><span>修改 / 新增 / 刪除</span><strong>{int(summary.get('replaced', 0))} / {int(summary.get('inserted', 0))} / {int(summary.get('deleted', 0))}</strong></div>
+      <div class="stat"><span>修改 / 新增 / 刪除 / 移動</span><strong>{int(summary.get('replaced', 0))} / {int(summary.get('inserted', 0))} / {int(summary.get('deleted', 0))} / {int(summary.get('moved', 0))}</strong></div>
       <div class="stat"><span>純視覺差異</span><strong>{int(summary.get('visual_only', 0))} 處</strong></div>
     </div>
     <table>

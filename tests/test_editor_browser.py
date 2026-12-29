@@ -2755,6 +2755,7 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
             assert rep.value.ok
 
             # One-click clear both compare files resets selections, file badges, and comparison stage.
+            page.click("#btn-cmp-choose")
             loc("#cmp-old-source").select_option("file")
             loc("#cmp-new-source").select_option("file")
             loc("#input-cmp-old").set_input_files(str(old_pdf))

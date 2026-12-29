@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
-from foldpdf.compare_ops import compare_pdfs
+from foldpdf.compare_ops import build_compare_report_html, compare_pdfs
 from foldpdf.win_dialogs import save_folder
 from tests.test_speech import App, browser_test
 
@@ -64,10 +64,84 @@ def test_only_the_place_that_differs_is_framed(tmp_path):
     assert [c["kind"] for c in changes(tmp_path, stamp=0.9, words=True)] == ["replace", "visual"]
 
 
+OLD = ["Please check who is responsible for every asset.", "The check lists risks that no control covers.",
+       "This reason is filled in by itself.", "The library offers 32 templates in five layers.", "Kept.", "The last line is as before."]
+NEW = ["Please check who is the owner of every asset.", "The check lists all risks that no control covers.",
+       "The library offers 28 templates in four layers.", "Something only the new version says.", "Kept.", "The last line is as before.",
+       "This reason is filled in by itself."]
+
+
+def rows(path, lines, pages=1):
+    c = Canvas(str(path), pagesize=(595, 842))
+    for _ in range(pages):
+        c.setFont("Helvetica", 12)
+        for i, line in enumerate(lines):
+            c.drawString(50, 760 - 30 * i, line)
+        c.showPage()
+    c.save()
+    return path
+
+
+def test_every_changed_line_is_told_and_moved_ones_are_moved(tmp_path):
+    found = compare_pdfs(rows(tmp_path / "old.pdf", OLD), rows(tmp_path / "new.pdf", NEW), visual_diff=False)
+    told = [(c["kind"], c["old_text"], c["new_text"]) for c in found["pages"][0]["changes"]]
+    assert sorted(told) == sorted([("replace", OLD[0], NEW[0]), ("replace", OLD[1], NEW[1]), ("replace", OLD[3], NEW[2]),
+                                   ("insert", "", NEW[3]), ("move", OLD[2], OLD[2])])
+    total = found["summary"]
+    assert (total["total_changes"], total["replaced"], total["inserted"], total["deleted"], total["moved"]) == (5, 3, 1, 0, 1)
+    assert "移動" in build_compare_report_html(found)
+    # Lines without anything in common stay one change.
+    found = compare_pdfs(rows(tmp_path / "old.pdf", ["abc def", "end"]), rows(tmp_path / "new.pdf", ["12345 67890", "end"]), visual_diff=False)
+    assert [c["kind"] for c in found["pages"][0]["changes"]] == ["replace"]
+
+
 def test_a_save_window_opens_in_a_real_folder(tmp_path):
     assert save_folder(str(tmp_path / "gone"), str(tmp_path)) == str(tmp_path)
     for none in ("", "\\Users\\somebody", str(tmp_path / "gone")):
         assert os.path.isabs(save_folder(none)) and os.path.isdir(save_folder(none))
+
+
+@browser_test
+def test_the_list_of_differences_is_easy_to_read(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, rows(tmp_path / "old.pdf", OLD, 4)) as app:
+        ui, loc = app.page, app.page.locator
+        app.server.app_state.open_in_new_tab(rows(tmp_path / "new.pdf", NEW, 4))
+        ui.reload()
+        ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        ui.click("#btn-run-compare")
+        items = loc(".cmp-diff-item")
+        expect(items).to_have_count(20)
+        # What was chosen makes room, and the list goes down to the end of the panel.
+        expect(loc("#cmp-source-card")).to_be_hidden()
+        expect(loc("#cmp-chosen-old")).to_have_text("old.pdf")
+        lists, panel = loc("#cmp-diff-list").bounding_box(), loc("#right-pane").bounding_box()
+        assert lists["height"] > 380 and lists["y"] + lists["height"] > panel["y"] + panel["height"] - 90
+        expect(loc(".cmp-diff-page")).to_have_count(4)
+        assert items.first.locator(".cmp-diff-line > span").first.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= 13
+        # Only what differs is marked.
+        lines = items.first.locator(".cmp-diff-line")
+        assert "asset" not in "".join(lines.nth(0).locator("mark").all_inner_texts()) and "owner" in "".join(lines.nth(1).locator("mark").all_inner_texts())
+        assert [line.locator("span").first.evaluate("e => e.textContent") for line in lines.all()] == [OLD[0], NEW[0]]
+        # One kind at a time, in the list, on the pages and for the next difference
+        expect(loc(".cmp-filter")).to_have_text(["全部 20", "修改 12", "新增 4", "移動 4"])
+        loc('.cmp-filter[data-kind="move"]').click()
+        expect(items).to_have_count(4)
+        shown = lambda: ui.evaluate("[...document.querySelectorAll('#cmp-scroll-old .diff-box')].filter((e) => e.offsetParent).length")
+        assert shown() == 4
+        expect(loc("#cmp-page-indicator")).to_have_text("第 1 / 4 頁")
+        ui.click("#btn-cmp-next-diff")
+        expect(loc(".cmp-diff-item.active .cmp-tag")).to_have_text("移動")
+        expect(loc("#cmp-page-indicator")).to_have_text("第 2 / 4 頁")
+        loc('.cmp-filter[data-kind=""]').click()
+        expect(items).to_have_count(20)
+        # Other files can be chosen without leaving.
+        ui.click("#btn-cmp-choose")
+        expect(loc("#btn-run-compare")).to_be_visible()
+        ui.click("#btn-run-compare")
+        expect(loc("#cmp-source-card")).to_be_hidden()
+        expect(items).to_have_count(20)
 
 
 @browser_test

@@ -1135,7 +1135,11 @@
 
             <!-- Drawer: Compare Two PDFs -->
             <div class="drawer-section" id="drawer-compare">
-              <div class="sub-card">
+              <div class="cmp-chosen" id="cmp-chosen" hidden>
+                <div><small>舊版</small><span id="cmp-chosen-old"></span><small>新版</small><span id="cmp-chosen-new"></span></div>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-cmp-choose">更換檔案</button>
+              </div>
+              <div class="sub-card" id="cmp-source-card">
                 <h4>選擇要比對的兩份 PDF</h4>
                 <p class="muted drawer-help" style="margin:0 0 10px;">100% 本機離線比對文字增刪改與影像變動，不修改原始檔案。</p>
 
@@ -1171,10 +1175,11 @@
 
               <div class="sub-card hidden" id="cmp-summary-card">
                 <h4>比對結果與差異清單</h4>
-                <div class="muted" id="cmp-summary-text" style="margin-bottom:6px;">—</div>
+                <div class="muted" id="cmp-summary-text">—</div>
+                <div class="cmp-filters" id="cmp-filters" role="group" aria-label="只看一種差異"></div>
                 <div class="cmp-diff-list" id="cmp-diff-list"></div>
                 <div class="btn-row" style="margin-top:6px;">
-                  <button type="button" class="btn btn-secondary" id="btn-cmp-export-report" style="flex:1;">匯出報告（HTML）</button>
+                  <button type="button" class="btn btn-secondary" id="btn-cmp-export-report" style="flex:1;" title="存成網頁（HTML），可以用瀏覽器開啟">匯出報告</button>
                   <button type="button" class="btn btn-ghost" id="btn-cmp-clear">結束比對</button>
                 </div>
               </div>
@@ -2483,6 +2488,7 @@
           <li>比對結果有自己的分頁，可以先去看其他文件再回來。</li>
           <li>比對時可以縮放、適合頁寬或適合整頁，兩側一起變化。</li>
           <li>只框出真正不同的地方，不會因為些微偏移就框選整頁。</li>
+          <li>差異清單變大，標出不同的字，並可依修改、新增、刪除、移動篩選。</li>
           <li>提示訊息的字更大、停留更久，也可以自己關閉，不再蓋住右側工具。</li>
           <li>修正存檔時出現「您無法儲存到這裡」，存檔視窗會直接開在文件所在的資料夾。</li>
         </ul>
