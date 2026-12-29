@@ -122,11 +122,27 @@ def installed(tmp_path, monkeypatch):
     fonts._CATALOG_CACHE = None
 
 
+def test_the_usual_fonts_of_windows_stand_in_for_missing_ones(monkeypatch):
+    entry = lambda id, *names: dict(id=id, label=names[0], category="system", bold=False, keys={fonts._font_key(n) for n in names})
+    ming, hei = entry("ming", "新細明體", "PMingLiU", "MingLiU"), entry("hei", "微軟正黑體", "Microsoft JhengHei")
+    monkeypatch.setattr(fonts, "_CATALOG_CACHE", [ming, hei])
+    assert fonts.default_font() == ("ming", False)
+    for name, best in (("PMingLiU", "ming"), ("MingLiU", "ming"), ("STSong", "ming"), ("FZShuSong", "ming"), ("SimHei", "hei"),
+                       ("HeitiTC", "hei"), ("ABCUnknown", "ming"), ("NotoSerifCJKtc-Regular", "builtin_noto_serif_tc")):
+        assert fonts.match_font(name) == (best, False), name
+    monkeypatch.setattr(fonts, "_CATALOG_CACHE", [hei])
+    assert fonts.default_font() == ("builtin_noto_sans_tc", False)
+
+
 def test_the_font_of_the_document_is_found_among_many(installed, tmp_path):
     kai = next(f for f in fonts.list_available_fonts() if f["label"] == "標楷體")
     assert len(fonts.list_available_fonts()) > 200
     for name in ("DFKaiShu-SB-Estd-BF", "DFKai-SB", "標楷體", "DFKaiShu-SB-Estd-BF,Bold", "BiauKai", "KaiTi"):
         assert fonts.match_font(name) == (kai["id"], False), name
+
+    # A font nobody knows, and scans, which have none. Others stay with what looks like them.
+    assert fonts.match_font("ABCUnknown")[0] == fonts.default_font()[0] == kai["id"]
+    assert fonts.match_font("SourceHanSansTC-Regular")[0] == "builtin_noto_sans_tc"
 
     # Named in the code page of Windows, not embedded, as older programs write it
     pdf = pikepdf.new()

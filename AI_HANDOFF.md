@@ -57,7 +57,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.11](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.11) 已由 [PR #54](https://github.com/coloplay1/PDFEditor/pull/54) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52242573658)與回下載驗證。內容：**[v1.1.11](releases/RELEASE-1.1.11.md)**：使用者測試時指出合併後出現兩個「儲存」，並要求合併後保留右側清單、以拖曳取代箭頭、有變更時提示重新合併，以及修正關閉縮圖畫面後清單被清空。提示列（`preview-banner`）全面移除儲存與列印；`syncMergeStatus` 判斷預覽與清單是否一致；`MergeQueue.keep()` 對未變更的清單保留「已合併」狀態，下次右鍵合併仍是新清單。使用者的發布方式：GitHub 版先更新，累積幾次小更新後再送 Microsoft Store。
 - **[v1.1.12](releases/RELEASE-1.1.12.md)**（準備中）：公司使用者開始使用後回報的問題。
   - **選取範圍偏移**：`_build_reader_segments()` 原本把字和後面的空隙當成一段，瀏覽器按自己字型的空白寬度分配，字就被擠向左邊。現在空隙自成一段，字的位置與 PDF 相同。測試 `tests/test_letter_places.py`（舊程式偏移約四分之一個字）。使用者回報與螢幕解析度有關，測試中 1、1.5 倍密度結果相同，待使用者在原本的電腦確認。
-  - **找不到標楷體**：`_build_font_catalog()` 每個資料夾只收前 160 套，`kaiu.ttf` 按字母排在後面。已取消上限。`document_font_name()` 處理 Big5 字型名稱。
+  - **找不到標楷體**：`_build_font_catalog()` 每個資料夾只收前 160 套，`kaiu.ttf` 按字母排在後面。已取消上限。`document_font_name()` 處理 Big5 字型名稱。使用者指定：先用文件本身的字型，沒有就以標楷體或新細明體為預設（`match_font()`、`default_font()`）；看得出是黑體的用微軟正黑體。Windows 測試機安裝標楷體後，三套都找得到。
   - **改字換行**：`foldpdf/line_wrap.py` 的 `wrap_line()` 判斷同一段的後續各行、量測字寬並重新分配，剩下的放進文字框（`below` 記住它屬於哪一行）。只在頁面空白處加行，否則回傳 `full`，維持縮窄字寬。使用者擔心自動換行會讓整頁變動，因此改為詢問：前端 `offerWrap()` 先算好，顯示 `.wrap-offer`，按「換到下一行」才由 `applyWrap()` 套用，並自成一個復原步驟。掃描辨識的行、改過字型或大小的行、旋轉的頁面、靠右的數字，以及「搜尋取代」不換行。輸入時編輯框仍是一行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
 

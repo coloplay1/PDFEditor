@@ -275,14 +275,29 @@ def match_font(name: str, *, bold: bool = False, serif: bool = False) -> tuple[s
     if regular := next((e for e in same if not e["bold"]), None):
         return regular["id"], False
     if re.search("kai|楷", key):
-        return _installed("dfkaisb", "標楷體") or "builtin_lxgw_wenkai_tc", False
+        return _installed(*_KAI) or "builtin_lxgw_wenkai_tc", False
+    if re.search("notosans|sourcehansans|思源黑體", key):
+        return "builtin_noto_sans_tc", False
+    if re.search("notoserif|sourcehanserif|思源宋體", key):
+        return "builtin_noto_serif_tc", False
     if re.search("huninn|粉圓|圓體|yuan", key):
         return "builtin_huninn", False
     sans = re.search("sans|gothic|hei|黑|arial|helvetica|calibri|segoe|verdana|tahoma", key)
     if re.search("serif|mingliu|ming|song|sung|times|georgia|garamond|cambria|roman|明|宋", key) and not sans or (
             serif and not sans):
-        return "builtin_noto_serif_tc", False
-    return "builtin_noto_sans_tc", False
+        return _installed(*_MING) or "builtin_noto_serif_tc", False
+    if sans:
+        return _installed(*_HEI) or "builtin_noto_sans_tc", False
+    return default_font()
+
+
+# What most documents in Taiwan are written in
+_KAI, _MING, _HEI = ("dfkaisb", "標楷體"), ("pmingliu", "mingliu", "新細明體"), ("microsoftjhenghei", "微軟正黑體")
+
+
+def default_font() -> tuple[str, bool]:
+    """For text whose own font is unknown, such as scans"""
+    return _installed(*_KAI) or _installed(*_MING) or "builtin_noto_sans_tc", False
 
 
 def _system_font_dirs() -> list[Path]:
@@ -403,7 +418,7 @@ def _build_font_catalog() -> list[dict[str, Any]]:
                         "category": "system",
                         "license": "本機系統字型",
                         "path": resolved,
-                        "subfont_index": 0,
+                        "subfont_index": 1 if fname_lower == "mingliu.ttc" else 0,  # 新細明體, as in the preview
                         "web_font_url": f"/api/fonts/file/{fid}" if ext == ".ttf" else "",
                         "names": names,
                     },

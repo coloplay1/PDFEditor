@@ -423,7 +423,7 @@
       ed.fonts.filter((f) => f.category === "builtin").forEach((f) => ensureWebFontLoaded(f.id));
 
       if (!ed.fontsById.has(ed.fmt.font_id) && ed.fonts.length) {
-        ed.fmt.font_id = ed.fonts[0].id;
+        ed.fmt.font_id = ed.fontsById.has(res.default) ? res.default : ed.fonts[0].id;
       }
       populateAllFontPickers();
       syncFontFormatUI();
