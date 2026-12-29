@@ -55,7 +55,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.9](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.9) 已由 [PR #51](https://github.com/coloplay1/PDFEditor/pull/51) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52070185980)與回下載驗證。
 - [v1.1.10](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.10) 已由 [PR #52](https://github.com/coloplay1/PDFEditor/pull/52) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52112059318)與回下載驗證。
 - [v1.1.11](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.11) 已由 [PR #54](https://github.com/coloplay1/PDFEditor/pull/54) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52242573658)與回下載驗證。內容：**[v1.1.11](releases/RELEASE-1.1.11.md)**：使用者測試時指出合併後出現兩個「儲存」，並要求合併後保留右側清單、以拖曳取代箭頭、有變更時提示重新合併，以及修正關閉縮圖畫面後清單被清空。提示列（`preview-banner`）全面移除儲存與列印；`syncMergeStatus` 判斷預覽與清單是否一致；`MergeQueue.keep()` 對未變更的清單保留「已合併」狀態，下次右鍵合併仍是新清單。使用者的發布方式：GitHub 版先更新，累積幾次小更新後再送 Microsoft Store。
-- **[v1.1.12](releases/RELEASE-1.1.12.md)**：公司使用者開始使用後回報的問題。
+- [v1.1.12](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.12) 已由 [PR #56](https://github.com/coloplay1/PDFEditor/pull/56) 於 2026-12-29 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52450227434)，回下載的 SHA-256 與發布頁相同。內容（[更新說明](releases/RELEASE-1.1.12.md)）：公司使用者開始使用後回報的問題。
   - **選取範圍偏移**：`_build_reader_segments()` 原本把字和後面的空隙當成一段，瀏覽器按自己字型的空白寬度分配，字就被擠向左邊。現在空隙自成一段，字的位置與 PDF 相同。測試 `tests/test_letter_places.py`（舊程式偏移約四分之一個字）。使用者回報與螢幕解析度有關，測試中 1、1.5 倍密度結果相同，待使用者在原本的電腦確認。
   - **找不到標楷體**：`_build_font_catalog()` 每個資料夾只收前 160 套，`kaiu.ttf` 按字母排在後面。已取消上限。`document_font_name()` 處理 Big5 字型名稱。使用者指定：先用文件本身的字型，沒有就以標楷體或新細明體為預設（`match_font()`、`default_font()`）；看得出是黑體的用微軟正黑體。一行的字型以中文字為準（`_leading_letter()`），電腦沒有時字型框顯示文件的字型名稱（`font_here`、`ownFontName()`）。文字框預設用該頁文字的字型（`findPageFont()`、`fontForNewText()`）。Windows 測試機安裝標楷體後，三套都找得到。
   - **整段改字**（使用者要求像 Word 一樣框選整段、邊打邊換行，2026-12-29 同意製作）：`foldpdf/paragraphs.py` 的 `add_paragraphs()` 隨 `/text_blocks` 回傳每一段的行、右邊界、字寬與下方可多出的行數；`foldpdf/web/paragraph.js` 的 `lay()` 把文字重新排到各行，`tests/paragraph_flow.js` 以 Node 驗證（含 3,000 次隨機修改不掉字）。一律從文件原本的各行算起，所以改回原文就沒有變更。前端 `openParagraphEditor()`、`withParagraph()`；多出的文字放進文字框（`below` 記住屬於哪一段），`ended` 記住自己按的換行。清空的行由 `change_line()` 直接移除文字。
@@ -78,6 +78,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - 使用者決定先以「私人對象」送出，自己從 Store 安裝測試，再改成公開。公開後不能改回私人。
 - 2026-12-28 使用者送出 Submission 1（套件 `1.1.10.0`），約 35 分鐘後通過認證（含 `runFullTrust`），開始發布給測試群組。通過後從 `https://apps.microsoft.com/detail/restricted/9PKD6GRZH926` 安裝測試，需登入測試群組內的帳戶。下次上傳的套件版本要比 `1.1.10.0` 新。使用者已從商店安裝，右鍵合併、Word 合併、朗讀（Yating）、列印與「開啟所在資料夾」五項都正常。
 - 套件 `1.1.11.0` 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/52247595486) 建置並通過安裝測試。使用者上傳後通過審核，並回報可以從商店更新。2026-12-28 使用者已送出改為公開對象的提交，2026-12-29 確認已公開。發行者名稱「Jia Rong」使用者決定不改。公開後要確認未登入時能否開啟商店頁面與安裝。README 與作品集已加上商店連結；線上手冊的安裝說明已隨 v1.1.12 補上。
+- 套件 `1.1.12.0` 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/52450242158) 建置，安裝與檔案總管測試全部通過，認證工具只有選用的「Blocked executables」未過（與前幾版相同）。**待使用者上傳並送出**；下次的版本要比 `1.1.12.0` 新。
 - 製作截圖時發現批次浮水印的「字型」欄是空白（實際會用預設字型），已改為顯示正在使用的字型。
 
 ## 接下來怎麼做
