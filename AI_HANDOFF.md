@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-29（台灣）。前一版為 [v1.1.13](releases/RELEASE-1.1.13.md)，本次準備 **[v1.1.14](releases/RELEASE-1.1.14.md)**（尚待使用者測試，**未核准發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。前一版為 [v1.1.13](releases/RELEASE-1.1.13.md)，本次準備 **[v1.1.14](releases/RELEASE-1.1.14.md)**（使用者 2026-12-30 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.14) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.13 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.13) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -62,7 +62,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
-- **[v1.1.14](releases/RELEASE-1.1.14.md)**（準備中）：使用者回報比對時縮放沒有反應、分割檢視圖示亮著、有些差異框選整頁、匯出報告時出現「您無法儲存到這裡」，並偶爾跳回分割畫面。
+- **[v1.1.14](releases/RELEASE-1.1.14.md)**（[PR #58](https://github.com/coloplay1/PDFEditor/pull/58)）：使用者回報比對時縮放沒有反應、分割檢視圖示亮著、有些差異框選整頁、匯出報告時出現「您無法儲存到這裡」，並偶爾跳回分割畫面。
   - 比對結果改為分頁列上的 `.compare-tab`（`compareTab()`），離開後仍保留；`syncCompareBar()` 讓上方工具列只控制比對，其他按鈕設為 `inert`。縮放由 `compareZoom()`、`sizeComparePages()` 處理。
   - 使用者再回報「好幾個字一樣的被設為差異，判讀的句子有點問題」。原因是文字一行對一行比對。新增 `compare_text.py`：`PageText` 把同一欄相鄰的行接成段落，再切成字詞與句子。`match_pages()` 依序比對：同頁相同的整句 → 同頁換了位置的整句 → 前後頁相同的整句 → 剩下的逐字比對 → 前後頁剩下的片段。`Match.changes()` 依句子輸出差異，框只圍住不同的字。`pair_pages()` 以每頁用字的重疊程度對齊頁面，`rows` 不一定等於頁碼，所以每列多了 `label`（`page_number` 是列的順序）。
   - `compare_ops.py`：文字先以周圍底色抹掉（`_Look.wipe()`），其餘以 1.5 倍繪製後比較，容許一個像素的邊緣差異。相同文字的位移當作候選位置（`places`），每個區塊取差異最少的。相同文字只看顏色與粗細（`_styles()`）。圖片以物件比對（`_pictures()` 含裁切範圍、`_compare_pictures()`）。表格線與外框只移動幾點時不列入（`_moved_a_little()`、`_without_moved_rules()`）。`_told_once()` 把每頁相同的頁首頁尾變更合成一筆（`on_pages`、`repeat_of`）。
@@ -104,7 +104,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 
 ## 接下來怎麼做
 
-1. `v1.1.14` 測試版：請使用者用原本兩份使用指南再比對一次，確認差異清單的句子、框選範圍、縮放與匯出。
+1. `v1.1.14` 發布後：使用者若再回報比對有誤，請先取得是哪一句，用合成資料重現後加入 `tests/test_compare_text.py`。
    `v1.1.13` 發布後，請使用者留意公司電腦第一次開啟的時間（記錄檔有「程式啟動後 x 秒」）。使用者自行上傳 Store 版。「便利貼儲存後可再編輯」已提議，尚未核准。
    `v1.1.11` 發布後確認使用者的 Windows 使用情形：合併清單拖曳排序、合併後更新預覽、清空與還原。使用者打算之後累積幾次小更新才更新 Store 版。「儲存後仍可編輯標註」經討論後先不做。
    `v1.1.9` 發布後確認使用者的 Windows 使用情形：子選單是否好點、選取文字的圖示與開關。
