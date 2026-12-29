@@ -5890,6 +5890,7 @@ def test_dropped_folder_adds_its_files(tmp_path):
                 for kind in ("dragEnter", "dragOver", "drop"):
                     cdp.send("Input.dispatchDragEvent", {
                         "type": kind, **spot, "data": {"items": [], "files": [str(path)], "dragOperationsMask": 1}})
+                    page.wait_for_timeout(80)  # Nobody drags and lets go in the same instant.
 
             page.click('#tool-rail-list [data-open-drawer="batch"]')
             names = loc(".batch-file-title")
