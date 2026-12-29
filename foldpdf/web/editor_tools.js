@@ -206,6 +206,9 @@
       if (old) drafts[i] = item;
       else drafts.push(item);
     }
+    if (inlinePara?.tab === tab && inlinePara.input.value !== inlinePara.para.text) {
+      return { drafts: withParagraph(drafts, inlinePara.para, inlinePara.input.value), redactions: data?.redactions || [] };
+    }
     return { drafts, redactions: data?.redactions || [] };
   }
 
@@ -412,6 +415,8 @@
     return entry ? entry.label : "預設繁中字型";
   }
 
+  let defaultFont = "";
+
   async function loadFontCatalog(refresh = false) {
     try {
       const res = await host.apiGet(refresh ? "/api/fonts?refresh=1" : "/api/fonts");
@@ -422,8 +427,9 @@
       // Preload bundled open-source fonts for instant WYSIWYG canvas rendering
       ed.fonts.filter((f) => f.category === "builtin").forEach((f) => ensureWebFontLoaded(f.id));
 
+      defaultFont = res.default || "";
       if (!ed.fontsById.has(ed.fmt.font_id) && ed.fonts.length) {
-        ed.fmt.font_id = ed.fonts[0].id;
+        ed.fmt.font_id = ed.fontsById.has(res.default) ? res.default : ed.fonts[0].id;
       }
       populateAllFontPickers();
       syncFontFormatUI();
@@ -625,6 +631,13 @@
     });
   }
 
+  function ownFontName() {
+    const first = ed.selectedBlocks.values().next().value;
+    if (!first || first.block.font_here !== false || !first.block.font_name) return "";
+    const draft = ed.drafts.find((d) => d.sourceBlockKey === first.uid + "::" + first.block.id);
+    return (draft ? typeof draft.in_place === "string" : ed.fmt.font_id === first.block.font_id) ? first.block.font_name : "";
+  }
+
   function syncFontFormatUI() {
     const selTop = $("fmt-font-select");
     const sizes = $("fmt-font-size");
@@ -636,8 +649,10 @@
 
     const trigger = $("font-preview-trigger");
     if (trigger) {
-      trigger.textContent = getFontLabel(ed.fmt.font_id);
-      trigger.title = trigger.textContent;
+      // A line keeps the font of the document until another one is chosen, also when this computer does not have it.
+      const own = ownFontName();
+      trigger.textContent = own || getFontLabel(ed.fmt.font_id);
+      trigger.title = own ? `文件的字型是「${own}」，這台電腦沒有安裝。原本的字不變，新加的字若文件裡沒有，會用「${getFontLabel(ed.fmt.font_id)}」。` : trigger.textContent;
       trigger.style.fontFamily = getCssFontFamily(ed.fmt.font_id);
       trigger.style.fontWeight = trigger.textContent.endsWith(" Bold") ? "700" : "400";
     }
@@ -758,6 +773,51 @@
   // The closest font to that of the line. Scanned lines do not have one.
   function matchFont(block) {
     return block.font_id || ed.fmt.font_id;
+  }
+
+  // New text on a page looks like the text that is there: the font most of its letters are in. Scans have none.
+  const pageFonts = new Map(), pickedFonts = new Map();
+
+  function findPageFont(uid) {
+    if (!uid) return Promise.resolve("");
+    const key = uid + ":" + host.getDoc().revision;
+    if (!pageFonts.has(key)) {
+      if (pageFonts.size > 300) pageFonts.clear();
+      const tab = activeTab;
+      const asked = Promise.resolve(ed.textBlocksByUid.get(uid) ||
+        host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks`).then((res) => res.blocks || [])).then((blocks) => {
+        const letters = new Map(), chinese = (text) => /[\u4e00-\u9fff]/.test(text);
+        // A font for numbers and English does not have the Chinese letters, so lines with them decide.
+        const some = blocks.some((b) => b.font_id && chinese(b.text));
+        for (const { font_id, text } of blocks) if (font_id && (!some || chinese(text))) letters.set(font_id, (letters.get(font_id) || 0) + text.length);
+        const font = [...letters].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+        pageFonts.set(key, { font, tab });
+        return font;
+      }).catch(() => { pageFonts.delete(key); return ""; });
+      pageFonts.set(key, { asked, tab });
+    }
+    const found = pageFonts.get(key);
+    return found.asked || Promise.resolve(found.font);
+  }
+
+  // What was picked for the last text box of this document, else the font of the page or of another page of it
+  function fontForNewText(uid) {
+    const found = pageFonts.get(uid + ":" + host.getDoc().revision)?.font ||
+      [...pageFonts.values()].findLast((page) => page.tab === activeTab && page.font)?.font;
+    return [pickedFonts.get(activeTab), found, defaultFont].find((id) => ed.fontsById.has(id)) || ed.fmt.font_id;
+  }
+
+  // The page was not read yet when the box was drawn.
+  async function followPageFont(item, uid) {
+    const before = item.font_id;
+    await findPageFont(uid);
+    const font = fontForNewText(uid);
+    if (item.font_id !== before || font === before || !ed.drafts.includes(item)) return;
+    item.font_id = font;
+    item.summaryLabel = `文字方塊 (${getFontLabel(font)})`;
+    if (inlineBoxEdit?.item === item) inlineBoxEdit.textarea.style.fontFamily = getCssFontFamily(font);
+    else renderOverlayForPage(uid);
+    syncSelectionStyle();
   }
 
   function blockStyle(block) {
@@ -1012,6 +1072,7 @@
       else if (ed.mode === "note") colInput.value = "#FEF08A";
     }
 
+    if (["textbox", "text_cover"].includes(ed.mode)) findPageFont(host.getCurrentUid());
     if (ed.mode === "text_edit") {
       ed.pageElements.forEach(watchPage);
     } else {
@@ -1217,6 +1278,7 @@
         if (ed.loadingTextUids.get(uid) !== request) return null;
         const blocks = res.blocks || [];
         ed.textBlocksByUid.set(uid, blocks);
+        paragraphsOf.set(blocks, res.paragraphs || []);
         if (blocks[0]?.id.startsWith("ocr_")) {
           window.dispatchEvent(new CustomEvent("foldpdf-ocr-lines", { detail: { uid, blocks } }));
         }
@@ -1466,6 +1528,7 @@
 
   function finishInline(cancel = false) {
     finishInlineTextBox(cancel);
+    finishParagraph(cancel);
     if (!inlineEdit) return;
     const { input, frame, uid, pageIndex, block, tab, previous, size } = inlineEdit;
     const changed = inlineChanged(inlineEdit);
@@ -1484,6 +1547,7 @@
     });
     if (!old) keepLetters(item, block);
     saveLineSize(item, block, size);
+    if (item.text.length > block.text.length && typeof item.in_place === "string") offerWrap(item, uid, block);
     syncSelectionStyle();
     updateFloatingBar();
     // Keep the next click target alive when leaving an inline field.
@@ -1608,6 +1672,12 @@
     finishInline();
     const entry = ed.pageElements.get(uid);
     if (!entry) return;
+    if (wrapOffer) {
+      wrapOffer = null;
+      document.querySelector(".wrap-offer")?.remove();
+    }
+    const about = paragraphOf(uid, block), para = about?.lines.length > 1 && readParagraph(uid, about);
+    if (para) return openParagraphEditor(para, block, clientX);
     const existing = ed.drafts.find(d => d.sourceBlockKey === uid + "::" + block.id);
     const style = existing || blockStyle(block);
     const input = document.createElement("input");
@@ -1727,6 +1797,233 @@
     if (!block.font_id) return;
     item.in_place = block.text;
     item.summaryLabel = "修改文字";
+  }
+
+  // --- Paragraphs. The server tells which lines belong together, paragraph.js spreads the words over them ---
+  const paragraphsOf = new WeakMap();  // By the list of lines of a page
+  let inlinePara = null, wrapOffer = null;
+
+  function paragraphOf(uid, block) {
+    const blocks = ed.textBlocksByUid.get(uid), i = blocks?.indexOf(block) ?? -1;
+    return i < 0 ? null : paragraphsOf.get(blocks)?.find((p) => p.lines.includes(i)) || null;
+  }
+
+  let rulerContext = null;
+  const ruler = () => (rulerContext ||= document.createElement("canvas").getContext("2d"));
+  const isWideLetter = (ch) => ch.codePointAt(0) >= 0x2e80;
+
+  // A paragraph as it is now. Null when a line of it was given another look, since then its letters are not known.
+  function readParagraph(uid, about) {
+    const entry = ed.pageElements.get(uid), blocks = ed.textBlocksByUid.get(uid);
+    if (!entry || !blocks) return null;
+    const { width: pageWidth, height: pageHeight } = entry.pageInfo;
+    const lines = about.lines.map((at, i) => {
+      const block = blocks[at], key = uid + "::" + block.id, draft = ed.drafts.find((d) => d.sourceBlockKey === key);
+      const middle = block.nx + block.nw / 2;
+      const room = about.centered ? 2 * Math.min(about.right - middle, middle - 1 + about.right) : about.ends[i] - block.nx;
+      return { block, key, draft, text: draft ? draft.text : block.text, ended: Boolean(draft?.ended), room: Math.max(room, block.nw) * pageWidth };
+    });
+    if (lines.some(({ draft }) => draft && typeof draft.in_place !== "string")) return null;
+    const style = blockStyle(lines[0].block), size = about.size;
+    const face = `${style.italic ? "italic " : ""}${style.bold ? 700 : 400} 100px ${getCssFontFamily(style.font_id)}`;
+    const measured = (ch) => {
+      ruler().font = face;
+      return ruler().measureText(ch).width / 100;
+    };
+    const own = new Map(Object.entries(about.known));
+    const width = (ch) => {
+      if (!own.has(ch)) own.set(ch, isWideLetter(ch) ? about.wide : measured(ch));
+      return own.get(ch) * size;
+    };
+    const below = lines.at(-1).key, extra = ed.drafts.find((d) => d.below === below) || null;
+    const now = window.paragraphFlow.join([...lines, ...(extra ? [{ text: extra.text }] : [])]);
+    return { uid, about, pageIndex: entry.pageIndex, pageWidth, pageHeight, lines, style, size, width, below, extra, ...now,
+      restRoom: (about.right - about.x) * pageWidth };
+  }
+
+  // Always from the lines of the document, so that only what differs from it changes, however often it is edited
+  const layParagraph = (para, text) => window.paragraphFlow.lay(para.lines.map(({ block, room }) => ({ text: block.text, room })), text,
+    { width: para.width, wide: para.about.wide * para.size, restRoom: para.restRoom, rows: para.about.rows });
+
+  // The drafts with a paragraph that says something else. Lines that say what the document says need no draft.
+  function withParagraph(drafts, para, text, found = layParagraph(para, text)) {
+    const { about, pageIndex, pageWidth, pageHeight, size, below } = para;
+    const lines = new Map(para.lines.map((line, i) => [line.key, { ...line, now: found.lines[i] }]));
+    const changed = ({ block, now }) => now.text !== block.text || now.ended;
+    const rest = drafts.flatMap((d) => {
+      if (d.below === below) {
+        return found.rest ? [{ ...d, text: found.rest, nh: Math.max(d.nh, (8 + found.need * 1.28 * size) / pageHeight) }] : [];
+      }
+      const line = lines.get(d.sourceBlockKey);
+      if (!line) return [d];
+      lines.delete(d.sourceBlockKey);
+      return changed(line) ? [{ ...d, text: line.now.text, ended: line.now.ended }] : [];
+    });
+    for (const line of lines.values()) {
+      if (!changed(line)) continue;
+      const { id, ...block } = line.block, { nx, ny, nw, nh, baseline } = block;
+      const item = { id: "p_" + line.key, sourceBlockKey: line.key, type: "text_edit", page_index: pageIndex, nx, ny, nw, nh, baseline,
+        ...blockStyle(line.block), text: line.now.text, ended: line.now.ended };
+      keepLetters(item, line.block);
+      rest.push(item);
+    }
+    if (found.rest && !drafts.some((d) => d.below === below)) {
+      const { font_id, bold, italic, color } = blockStyle(para.lines.at(-1).block);
+      rest.push({ id: uidShort(), type: "textbox", below, page_index: pageIndex, text: found.rest, font_id, bold, italic, color,
+        font_size: Math.round(size * 100) / 100, underline: false, align: about.centered ? "center" : "left",
+        // Where the letters of a text box stand: 4 pt from its edges, the first base line 0.88 em further down
+        nx: Math.max(0, about.x - 4 / pageWidth), ny: about.foot + (about.step - 4 - 0.88 * size) / pageHeight,
+        nw: Math.min(1 - about.x + 4 / pageWidth, (para.restRoom + 8.5) / pageWidth), nh: (8 + found.need * 1.28 * size) / pageHeight,
+        bg_color: "transparent", border_color: "transparent", summaryLabel: "換到下一行的文字" });
+    }
+    return rest;
+  }
+
+  const FULL = "這一段下方沒有空白，放不下的文字已縮窄字寬留在最後一行。";
+
+  function openParagraphEditor(para, block, clientX) {
+    finishInline();
+    const { uid, about, lines, style, pageWidth, pageHeight, size } = para, entry = ed.pageElements.get(uid), { layer } = entry;
+    const image = entry.el.querySelector("img");
+    lines.forEach((line) => { if (!line.block.bg_color) sampleLineColors(image, line.block); });
+    Object.assign(style, blockStyle(lines[0].block));
+    const scale = layer.clientHeight / pageHeight, wide = layer.clientWidth, px = size * scale, first = lines[0].block, last = lines.at(-1).block;
+    const row = (about.pitch || about.step) * scale, left = Math.min(first.nx, about.x);
+    const frame = document.createElement("div"), input = document.createElement("textarea"), hint = document.createElement("div");
+    frame.className = "inline-line-frame inline-paragraph";
+    input.className = "inline-pdf-text";
+    input.setAttribute("aria-label", "編輯這一段文字");
+    input.spellcheck = false;
+    input.value = para.text;
+    applyTypographyCss(input, { ...style, font_size: size, align: about.centered ? "center" : "left" }, scale);
+    // Spaced as in the document, so that the lines break nearly where they will in the end
+    const letterRuler = ruler();
+    letterRuler.font = `${style.bold ? 700 : 400} 100px ${getCssFontFamily(style.font_id)}`;
+    const gap = lines.some((line) => /[\u4e00-\u9fff]/.test(line.text)) ? about.wide - letterRuler.measureText("國").width / 100 : 0;
+    const box = letterRuler.measureText("國"), rise = (box.fontBoundingBoxAscent + box.fontBoundingBoxDescent) / 100;
+    const baseline = (row - rise * px) / 2 + box.fontBoundingBoxAscent / 100 * px;
+    Object.assign(input.style, { color: style.color, background: style.bg_color, lineHeight: row + "px", letterSpacing: gap * px + "px",
+      paddingLeft: 2 + (about.x - left) * wide + "px", textIndent: (first.nx - about.x) * wide + "px" });
+    const top = (first.ny + first.baseline) * layer.clientHeight - baseline, end = (last.ny + last.nh) * layer.clientHeight;
+    // A little wider than the lines, since the font on the screen may be wider than that of the document
+    Object.assign(frame.style, { left: left * wide - 2 + "px", top: top + "px", width: (about.right - left) * wide + px * 0.3 + 4 + "px" });
+    hint.className = "paragraph-hint";
+    frame.append(input, hint);
+    const hidden = [...layer.querySelectorAll(".source-edit, .kind-textbox")].filter((el) => el.dataset.id === para.extra?.id ||
+      lines.some((line) => line.draft?.id === el.dataset.id));
+    hidden.forEach((el) => { el.style.visibility = "hidden"; });
+    const fit = () => {
+      if (!frame.isConnected) return;
+      input.style.height = "0";
+      const height = Math.max(input.scrollHeight, end - top);
+      input.style.height = frame.style.height = height + "px";
+      const found = layParagraph(para, input.value), before = para.extra ? window.paragraphFlow.rowsOf(para.extra.text, para.restRoom, para.width) : 0;
+      frame.classList.toggle("is-full", found.full);
+      hint.textContent = found.full ? "這一段下方沒有空白，再加字會縮窄字寬。" :
+        found.need > before ? `下方會多出 ${found.need} 行。` : "點一下框外完成，Esc 取消。";
+    };
+    inlinePara = { para, frame, input, hidden, tab: activeTab };
+    input.addEventListener("input", fit);
+    input.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    input.addEventListener("click", (ev) => ev.stopPropagation());
+    input.addEventListener("blur", () => finishInline());
+    input.addEventListener("keydown", (ev) => {
+      if (ev.isComposing || ev.keyCode === 229) return void ev.stopPropagation();
+      if (ev.key === "Escape" || (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey))) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        finishInline(ev.key === "Escape");
+      } else if ((ev.ctrlKey || ev.metaKey) && ["s", "p"].includes(ev.key.toLowerCase())) finishInline();
+    });
+    lines.forEach((line) => ed.selectedBlocks.set(line.key, { uid, pageIndex: para.pageIndex, block: line.block }));
+    layer.querySelectorAll(".overlay-text-block").forEach((node) => node.classList.toggle("selected", ed.selectedBlocks.has(node.dataset.key)));
+    layer.appendChild(frame);
+    fit();
+    document.fonts.ready.then(fit);
+    input.focus({ preventScroll: true });
+    // The letter that was clicked
+    const at = lines.findIndex((line) => line.block === block), line = lines[at], x = (clientX - layer.getBoundingClientRect().left) / wide;
+    let place = block.nx * pageWidth, caret = para.starts[at];
+    for (const ch of line.text) {
+      const step = para.width(ch);
+      if (x * pageWidth < place + step / 2) break;
+      place += step;
+      caret += ch.length;
+    }
+    input.setSelectionRange(caret, caret);
+  }
+
+  function finishParagraph(cancel) {
+    if (!inlinePara) return;
+    const { para, frame, input, hidden, tab } = inlinePara;
+    inlinePara = null;
+    frame.remove();
+    hidden.forEach((el) => { el.style.visibility = ""; });
+    if (cancel || tab !== activeTab || input.value === para.text) return;
+    checkpoint("修改文字", "第 " + (para.pageIndex + 1) + " 頁");
+    const found = layParagraph(para, input.value);
+    ed.drafts = withParagraph(ed.drafts, para, input.value, found);
+    showParagraph(para.uid);
+    if (found.full) host.toast(FULL, "info");
+  }
+
+  // Not the whole layer at once, since the next click may already be on its way to something in it
+  function showParagraph(uid) {
+    syncSelectionStyle();
+    updateFloatingBar();
+    const { layer, pageInfo, pageIndex } = ed.pageElements.get(uid) || {};
+    if (!layer) return;
+    layer.querySelectorAll(".source-edit, .kind-textbox").forEach((el) => el.remove());
+    for (const item of ed.drafts) {
+      if (item.page_index !== pageIndex || !["text_edit", "textbox"].includes(item.type)) continue;
+      const el = createDraggableBoxElement(item, false, layer.clientHeight / pageInfo.height, layer, uid);
+      if (item.sourceBlockKey) el.classList.add("source-edit");
+      layer.appendChild(el);
+    }
+  }
+
+  // --- A single line that got too long can go on below. This is offered and never done by itself ---
+  function offerWrap(item, uid, block) {
+    const about = paragraphOf(uid, block);
+    if (!about || about.lines.length > 1) return;
+    const para = readParagraph(uid, about);
+    if (!para) return;
+    const found = layParagraph(para, para.text);
+    if (found.full) return void host.toast("文字超出這一行。下方沒有空白可以換行，已縮窄字寬。", "info");
+    if (!found.rest) return;
+    wrapOffer = { uid, para, found, text: item.text, id: item.id, tab: activeTab };
+    renderOverlayForPage(uid);
+  }
+
+  function showWrapOffer(layer, uid) {
+    const offer = wrapOffer;
+    if (!offer || offer.uid !== uid) return;
+    const item = ed.drafts.find((d) => d.id === offer.id);
+    if (ed.mode !== "text_edit" || offer.tab !== activeTab || item?.text !== offer.text) return void (wrapOffer = null);
+    const bar = document.createElement("div");
+    bar.className = "wrap-offer";
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "文字超出這一行");
+    Object.assign(bar.style, { left: item.nx * 100 + "%", top: `calc(${(item.ny + item.nh) * 100}% + 6px)` });
+    const text = document.createElement("span");
+    text.textContent = "文字超出這一行。換行會在下方多出一行。";
+    const go = document.createElement("button"), close = document.createElement("button");
+    go.type = close.type = "button";
+    go.className = "btn btn-primary btn-xs";
+    go.textContent = "換到下一行";
+    go.addEventListener("click", () => {
+      wrapOffer = null;
+      checkpoint("換到下一行", "第 " + (offer.para.pageIndex + 1) + " 頁");
+      ed.drafts = withParagraph(ed.drafts, offer.para, offer.para.text, offer.found);
+      renderOverlayForPage(uid);
+      updateFloatingBar();
+    });
+    close.className = "btn btn-ghost btn-xs";
+    close.textContent = "維持一行";
+    close.addEventListener("click", () => { wrapOffer = null; bar.remove(); });
+    for (const kind of ["mousedown", "pointerdown", "click"]) bar.addEventListener(kind, (ev) => ev.stopPropagation());
+    bar.append(text, go, close);
+    layer.appendChild(bar);
   }
 
   const lineShots = new Map();  // How changed lines will look in the saved file, by draft
@@ -2038,7 +2335,7 @@
         strokeElement(svg, d, pageInfo);
       } else return;
       const shape = svg.lastElementChild;
-      if (!ed.mode && d.type !== "textmark") {  // The words below a mark can still be selected. See bindMarks.
+      if (!ed.mode && !onWords(d)) {  // The words below a mark can still be selected. See bindMarks.
         // Thin lines are hard to hit, so what takes the click is wider than what is drawn.
         const hit = shape.cloneNode();
         const scale = (layer.clientWidth || pageInfo.width) / pageInfo.width;
@@ -2046,8 +2343,9 @@
         hit.setAttribute("stroke", "transparent");
         hit.setAttribute("stroke-width", Math.max(d.stroke_width || 1, 12 / scale));
         hit.removeAttribute("stroke-dasharray");
-        if (d.type === "highlight") hit.setAttribute("fill", "transparent");
-        hit.style.pointerEvents = d.type === "highlight" ? "all" : "stroke";
+        const filled = ["highlight", "textmark"].includes(d.type);
+        if (filled) hit.setAttribute("fill", "transparent");
+        hit.style.pointerEvents = filled ? "all" : "stroke";
         hit.addEventListener("mousedown", (ev) => dragObject(ev, d, uid));
         svg.appendChild(hit);
       }
@@ -2061,7 +2359,7 @@
       frame.className = "shape-frame";
       Object.assign(frame.style, { left: `${b.nx * 100}%`, top: `${b.ny * 100}%`, width: `${b.nw * 100}%`, height: `${b.nh * 100}%` });
       if (!ed.mode) {
-        if (chosen.type !== "textmark") {
+        if (!onWords(chosen)) {
           frame.classList.add("can-move");
           frame.addEventListener("mousedown", (ev) => dragObject(ev, chosen, uid));
         }
@@ -2076,10 +2374,11 @@
         frame.appendChild(del);
       }
       // With its tool in hand a line can be bent at once. Its ends are left alone, since the next line may start there.
-      if (chosen.type !== "textmark" && (!ed.mode || ["line", "arrow"].includes(ed.mode))) addGrips(frame, chosen, uid);
+      if (!onWords(chosen) && (!ed.mode || ["line", "arrow"].includes(ed.mode))) addGrips(frame, chosen, uid);
       layer.appendChild(frame);
     }
 
+    showWrapOffer(layer, uid);
     if (ed.mode === "capture" && capture?.pageIndex === pageIndex) showCapture(layer);
 
     // 4. Draggable / Resizable box items (textbox, note, stamp, signature, image, text_edit)
@@ -2159,7 +2458,7 @@
       });
       showLine(el, item, uid);
     } else if (item.type === "textbox") {
-      el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : "rgba(255,255,255,0.88)";
+      el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : item.below ? "transparent" : "rgba(255,255,255,0.88)";
       el.style.color = item.color || "#202124";
       applyTypographyCss(el, item, scaleFactor);
       const content = document.createElement("div");
@@ -2360,8 +2659,10 @@
       const dx = mv.clientX - ev.clientX, dy = mv.clientY - ev.clientY;
       if (!moved && Math.hypot(dx, dy) < 3) return;
       if (!moved) {
-        if (ev.ctrlKey || ev.metaKey) leaveCopy(item);
-        else checkpoint("移動物件");
+        if (ev.ctrlKey || ev.metaKey) {
+          leaveCopy(item);
+          if (item.type === "textmark") item.free = true;
+        } else checkpoint("移動物件");
         moved = true;
         updateFloatingBar();
       }
@@ -2571,10 +2872,13 @@
         y >= b.ny * page.height - near && y <= (b.ny + b.nh) * page.height + near;
     };
     const here = ed.drafts.filter((d) => d.page_index === pageIndex && DRAWING_MODES.includes(d.type));
-    return here.find((d) => d.id === ed.selectedId && hit(d)) || here.reverse().find(hit) || null;
+    return here.find((d) => d.id === ed.selectedId && hit(d)) || here.reverse().find(hit) || markAt(uid, ev.clientX, ev.clientY);
   }
 
   // --- Marks on selected words. They belong to the words, so they are neither moved nor resized ---
+  // A copy of one is free: it can be put anywhere, like a drawn object.
+  const onWords = (item) => item.type === "textmark" && !item.free;
+
   const MARKS = {
     highlight: { label: "螢光筆", color: "#FDE047", opacity: 0.4 },
     underline: { label: "底線", color: "#E11D48", opacity: 1 },
@@ -2634,6 +2938,14 @@
   }
 
   function bindMarks(pageEl, uid) {
+    // Ctrl pulls a copy out of a mark. Without it the drag selects the words below.
+    const underCtrl = (ev) => (ev.ctrlKey || ev.metaKey) && !ed.mode &&
+      !ev.target.closest(".shape-hit, .shape-grip, .overlay-draft-item, input, select, textarea, button") ? markAt(uid, ev.clientX, ev.clientY) : null;
+    pageEl.addEventListener("mousedown", (ev) => {
+      const item = ev.button === 0 && underCtrl(ev);
+      if (item) dragObject(ev, item, uid);
+    }, true);
+    pageEl.addEventListener("pointermove", (ev) => pageEl.classList.toggle("copying", Boolean(underCtrl(ev))));
     pageEl.addEventListener("click", (ev) => {
       if (ed.mode || ev.button || !(window.getSelection()?.isCollapsed ?? true) ||
         ev.target.closest(".shape-hit, .shape-frame, .overlay-draft-item, input, select, textarea, button")) return;
@@ -2698,7 +3010,7 @@
     if (ed.mode) setMode(null);  // What was pasted can be put in its place right away
     // The same size on paper, whatever the size of the other page
     const sx = width / page.width, sy = height / page.height, b = objectBounds(item);
-    const copy = { ...item, id: uidShort(), page_index: pageIndex };
+    const copy = { ...item, id: uidShort(), page_index: pageIndex, ...(item.type === "textmark" && { free: true }) };
     const resized = ([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy];
     if (item.points) Object.assign(copy, { points: item.points.map(resized), ...(item.bend && { bend: resized(item.bend) }) });
     else Object.assign(copy, { nw: Math.min(1, item.nw * sx), nh: Math.min(1, item.nh * sy) });
@@ -2920,7 +3232,7 @@
         return true;
       }
       const item = selectedObject();
-      if (!item || item.type === "textmark" || !(window.getSelection()?.isCollapsed ?? true)) return false;
+      if (!item || !(window.getSelection()?.isCollapsed ?? true)) return false;
       copyObject(item, type === "cut");
       data.setData(OBJECT_TYPE, clipboard().id);
       return true;
@@ -2998,7 +3310,7 @@
 
   // The keys for the selected object. Null when the key is for something else.
   function objectsReady(el) {
-    if (inlineEdit || inlineBoxEdit || !hasDoc() || !$("stage-reader").classList.contains("active")) return false;
+    if (inlineEdit || inlinePara || inlineBoxEdit || !hasDoc() || !$("stage-reader").classList.contains("active")) return false;
     return !(el.isContentEditable || ["TEXTAREA", "SELECT"].includes(el.tagName) || el.closest?.("dialog, [role=menu]") ||
       (el.tagName === "INPUT" && !["color", "range", "checkbox", "radio"].includes(el.type)));
   }
@@ -3027,7 +3339,7 @@
       };
     }
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
-    if (!way || el.type === "range" || item.type === "textmark") return null;
+    if (!way || el.type === "range" || onWords(item)) return null;
     const step = ev.shiftKey ? 10 : 1;
     return () => nudgeObject(item, way[0] * step, way[1] * step);
   }
@@ -3398,6 +3710,7 @@
             const boxY = isClick ? Math.max(0, Math.min(1 - boxH, startNy)) : Math.max(0, Math.min(1 - boxH, ny));
             const preSnapshot = snapshot();
             const fontSize = ed.fmt.font_size ? Number(ed.fmt.font_size) : 13;
+            const font = fontForNewText(uid);
             const item = {
               id: uidShort(),
               type: "textbox",
@@ -3408,7 +3721,7 @@
               nh: boxH,
               text: "",
               font_size: fontSize,
-              font_id: ed.fmt.font_id,
+              font_id: font,
               bold: Boolean(ed.fmt.bold),
               italic: Boolean(ed.fmt.italic),
               underline: Boolean(ed.fmt.underline),
@@ -3416,12 +3729,13 @@
               color: ed.fmt.color || "#202124",
               bg_color: "#FFFFFF",
               border_color: "#00B8A5",
-              summaryLabel: `文字方塊 (${getFontLabel(ed.fmt.font_id)})`,
+              summaryLabel: `文字方塊 (${getFontLabel(font)})`,
             };
             ed.drafts.push(item);
             ed.selectedId = item.id;
             renderOverlayForPage(uid);
             openInlineTextBoxEditor(item, uid, { isNew: true, preSnapshot });
+            followPageFont(item, uid);
             return;
           }
 
@@ -3481,7 +3795,7 @@
               title: "區域遮蓋（底色將覆蓋整個選取範圍）",
               text: "",
               fontSize: estFs,
-              fontId: ed.fmt.font_id,
+              fontId: fontForNewText(uid),
               bold: ed.fmt.bold,
               italic: ed.fmt.italic,
               underline: ed.fmt.underline,
@@ -3983,7 +4297,7 @@
         ev.preventDefault();
         return;
       }
-      if (inlineEdit && !inlineEdit.frame.contains(ev.target)) finishInline();
+      if ((inlineEdit && !inlineEdit.frame.contains(ev.target)) || (inlinePara && !inlinePara.frame.contains(ev.target))) finishInline();
       if (inlineBoxEdit && !inlineBoxEdit.boxEl.contains(ev.target) && !ev.target.closest("#word-format-bar, #font-preview-menu")) {
         const clickedOtherDraft = Boolean(ev.target.closest(".overlay-draft-item"));
         finishInlineTextBox(false);
@@ -4026,6 +4340,9 @@
     });
     const format = (key, value, continuing = false) => {
       ed.fmt[key] = value;
+      if (key === "font_id" && (ed.mode === "textbox" || ed.drafts.some((d) => d.id === ed.selectedId && d.type === "textbox"))) {
+        pickedFonts.set(activeTab, value);
+      }
       syncFontFormatUI();
       applyFormatToSelectedBlocks(key, continuing);
     };

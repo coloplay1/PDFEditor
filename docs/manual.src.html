@@ -671,7 +671,7 @@
         <a class="toc-sub" href="#find">依需求查找</a>
         <a class="toc-sub" href="#flows">常見工作範例</a>
         <a class="toc-link" href="#ch1"><span class="toc-num">1</span>安裝與認識畫面</a>
-        <a class="toc-sub" href="#install">安裝版與免安裝版</a>
+        <a class="toc-sub" href="#install">Store 版、安裝版與免安裝版</a>
         <a class="toc-sub" href="#home">首頁</a>
         <a class="toc-sub" href="#open">開啟檔案的幾種方式</a>
         <a class="toc-sub" href="#screen">閱讀與編輯畫面</a>
@@ -793,7 +793,7 @@
             </ol></li>
           <li><a class="contents-chapter" href="#ch1"><span>第 1 章　安裝與認識畫面</span><span data-page="ch1"></span></a>
             <ol>
-              <li><a href="#install"><span>1.1 安裝版與免安裝版</span><span data-page="install"></span></a></li>
+              <li><a href="#install"><span>1.1 Store 版、安裝版與免安裝版</span><span data-page="install"></span></a></li>
               <li><a href="#home"><span>1.2 首頁</span><span data-page="home"></span></a></li>
               <li><a href="#open"><span>1.3 開啟檔案的幾種方式</span><span data-page="open"></span></a></li>
               <li><a href="#screen"><span>1.4 閱讀與編輯畫面</span><span data-page="screen"></span></a></li>
@@ -974,15 +974,16 @@
           <h2>安裝與認識畫面</h2>
         </div>
         <section class="topic" id="install">
-        <h3>1.1 安裝版與免安裝版</h3>
+        <h3>1.1 Store 版、安裝版與免安裝版</h3>
         <table class="info-table cols-3">
           <thead><tr><th>版本</th><th>適合誰</th><th>怎麼開始</th></tr></thead>
           <tbody>
-            <tr><td><strong>安裝版（建議）</strong> <code>FoldPDF-Setup.exe</code></td><td>一般使用。會建立桌面捷徑、檔案總管右鍵選單與「傳送到」。</td><td>點兩下執行，不需要系統管理員權限，只安裝給目前的 Windows 使用者。</td></tr>
+            <tr><td><strong>Microsoft Store 版（建議）</strong></td><td>一般使用。由 Microsoft 簽章，會自動更新，右鍵選單隨安裝加入。</td><td>在 Microsoft Store 搜尋 FoldPDF，按「取得」或「安裝」。</td></tr>
+            <tr><td><strong>安裝版</strong> <code>FoldPDF-Setup.exe</code></td><td>想先使用新功能，或電腦不能使用 Microsoft Store。會建立桌面捷徑、檔案總管右鍵選單與「傳送到」。</td><td>點兩下執行，不需要系統管理員權限，只安裝給目前的 Windows 使用者。</td></tr>
             <tr><td><strong>免安裝版</strong> <code>FoldPDF-win64-portable.zip</code></td><td>不方便安裝，或想先試用。</td><td>解壓縮到固定的資料夾，再執行 <code>FoldPDF.exe</code>。右鍵選單可在設定中啟用。</td></tr>
           </tbody>
         </table>
-        <p>安裝時可以選擇的項目：</p>
+        <p>安裝版可以選擇的項目：</p>
         <ul class="points">
           <li><span><strong>建立桌面捷徑</strong></span></li>
           <li><span><strong>加入檔案總管右鍵選單</strong>：對 PDF 按右鍵可直接開啟，選取多個檔案可直接合併。</span></li>
@@ -991,7 +992,7 @@
         </ul>
         <div class="callout callout-warn">
           <strong class="callout-title">第一次執行時出現「Windows 已保護您的電腦」</strong>
-          FoldPDF 沒有購買程式碼簽章憑證，所以 Windows 會提醒。確認檔案是從 FoldPDF 的 GitHub 下載後，按「其他資訊」，再按「仍要執行」。
+          從 GitHub 下載的安裝檔沒有程式碼簽章，所以 Windows 會提醒。從 Microsoft Store 安裝不會出現。確認檔案是從 FoldPDF 的 GitHub 下載後，按「其他資訊」，再按「仍要執行」。
         </div>
         <div class="callout callout-tip">
           <strong class="callout-title">更新到新版</strong>
@@ -1456,15 +1457,16 @@
           <figcaption class="figure-caption">
             <div class="figure-title">圖 5-1：改字、簽名與印章</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span>改字：點一行文字就能直接修改，上方會出現字型、字級與顏色設定。</span></li>
+              <li><span class="num-dot">1</span><span>改字：點一下文字就能直接修改，段落會整段框起來，上方會出現字型、字級與顏色設定。</span></li>
               <li><span class="num-dot">2</span><span>圖片與手寫簽名：從左側開啟。</span></li>
               <li><span class="num-dot">3</span><span>印章與簽核：請看 <a class="ref" href="#stamp">6.1 公司章與職章</a>。</span></li>
             </ul>
           </figcaption>
         </figure>
         <ol class="steps">
-          <li><span>按左側「改字」，點一下要修改的那一行。</span></li>
-          <li><span>直接修改內容，按 <kbd>Enter</kbd> 確認，按 <kbd>Esc</kbd> 取消。</span></li>
+          <li><span>按左側「改字」，點一下要修改的文字。</span></li>
+          <li><span>段落會整段框起來，直接加字或刪字，放不下時會自動換行，按 <kbd>Enter</kbd> 可以自己換行。標題、表格等只有一行的文字，按 <kbd>Enter</kbd> 就是確認。</span></li>
+          <li><span>點一下框外完成，按 <kbd>Esc</kbd> 取消。</span></li>
           <li><span>從上方調整字型、字級、粗體、斜體、底線、顏色與對齊。畫面較窄時，部分選項會收在 ⋯ 裡。</span></li>
         </ol>
         <table class="info-table cols-2">
@@ -1480,6 +1482,9 @@
         </table>
         <h4>其它字會保持原樣</h4>
         <p>只改文字時，FoldPDF 只更動有改到的字，同一行其它字的字型、粗細、顏色與背景都不變。字數不同時，後面的字會跟著移動，空間不夠才會稍微壓縮字寬。文件內嵌的字型沒有新字時，會改用最接近的字型。底線、框線等圖形不會跟著移動。</p>
+        <h4>文字變長時</h4>
+        <p>只有需要變動的行會改變，其他行和其他段落不會動。段落下方有空白時，會多出幾行，之後再點這一段，仍然是一整段。下方沒有空白時，編輯框會先提醒，並縮窄字寬。</p>
+        <p>只有一行的文字太長時，旁邊會出現提示，可以選「換到下一行」或「維持一行」。改完按 <kbd>Ctrl+Z</kbd> 可以一次復原。</p>
         <h4>掃描檔怎麼改字</h4>
         <p>掃描檔沒有真正的文字，請先按「辨識本頁文字」，再點選要修改的那一行。辨識結果與畫面不同時，按「重新辨識此行」，核對後按「套用到編輯框」。</p>
         <div class="callout callout-warn">
@@ -1531,6 +1536,7 @@
           <thead><tr><th>想做的事</th><th>做法</th></tr></thead>
           <tbody>
             <tr><td>換顏色或不透明度</td><td>點一下標示，在出現的設定列更改。下一次會沿用</td></tr>
+            <tr><td>複製標示</td><td>按住 <kbd>Ctrl</kbd> 拖曳標示，拉出一份。原本的留在文字上，複製的可以移動和調整大小</td></tr>
             <tr><td>刪除標示</td><td>點一下標示後按 <kbd>Delete</kbd>，或按右上角的 ✕</td></tr>
             <tr><td>移動圖示列</td><td>拖曳圖示列左側的點。之後會固定在那裡，下次也會記得</td></tr>
             <tr><td>讓圖示列回到文字旁邊</td><td>在左側的點按兩下</td></tr>

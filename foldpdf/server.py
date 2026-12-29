@@ -43,7 +43,8 @@ from .editor_ops import (
     search_pdf_text,
     unload_ocr_engine,
 )
-from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
+from .paragraphs import add_paragraphs
+from .fonts import MissingGlyphError, default_font, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
 from .packaged import is_store_app
 from .updates import Updates, UpdateError, disabled as updates_disabled
@@ -1012,7 +1013,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if path == "/api/fonts":
                 refresh = (query.get("refresh") or ["0"])[0] in ("1", "true", "yes")
                 fonts = list_available_fonts(refresh=refresh)
-                self._send_json({"fonts": fonts, "count": len(fonts)})
+                self._send_json({"fonts": fonts, "count": len(fonts), "default": default_font()[0]})
                 return
 
             if path.startswith("/api/fonts/file/"):
@@ -1120,7 +1121,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     if "line" in query:
                         self._send_json({"uid": uid, "text": recognize_line(snap, idx, query["line"][0])})
                         return
-                    blocks = extract_page_text_blocks(snap, idx, ocr=query.get("ocr") == ["1"])
+                    scanned = query.get("ocr") == ["1"]
+                    blocks = extract_page_text_blocks(snap, idx, ocr=scanned, spots=not scanned)
+                    add_paragraphs(snap, idx, blocks)
                     blocks["uid"] = uid
                     self._send_json(blocks)
                 finally:
