@@ -14,6 +14,7 @@ import re
 import struct
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
@@ -316,6 +317,16 @@ def _make_sys_font_id(path: Path) -> str:
     return f"sys_{digest}"
 
 
+def _read_font(path: Path) -> Optional[tuple[str, Optional[str], set[str]]]:
+    """Where a font is and what it is called. None for files that cannot be used."""
+    try:
+        if not path.is_file() or not _is_truetype_outline(path):
+            return None
+        return str(path.resolve()), _read_ttf_family_name(path), _font_names(path)
+    except OSError:
+        return None
+
+
 def _build_font_catalog() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
@@ -354,25 +365,23 @@ def _build_font_catalog() -> list[dict[str, Any]]:
             iterator = font_dir.rglob("*") if sys.platform != "win32" else font_dir.iterdir()
         except OSError:
             continue
-        for p in iterator:
-            if not p.is_file():
+        files = [p for p in iterator if p.suffix.lower() in (".ttf", ".ttc")]
+        # Hundreds of small reads, each of which a virus scanner may look at
+        with ThreadPoolExecutor(8) as pool:
+            read = list(pool.map(_read_font, files))
+        for p, about in zip(files, read):
+            if about is None:
                 continue
+            resolved, parsed_name, names = about
             ext = p.suffix.lower()
-            if ext not in (".ttf", ".ttc"):
-                continue
-            resolved = str(p.resolve())
             if resolved.lower() in seen_paths:
-                continue
-            if not _is_truetype_outline(p):
                 continue
 
             fname_lower = p.name.lower()
             if fname_lower in _WIN_FRIENDLY_NAMES:
                 label, css_fam, prio = _WIN_FRIENDLY_NAMES[fname_lower]
             else:
-                parsed_name = _read_ttf_family_name(p) or p.stem
-                label = parsed_name
-                css_fam = parsed_name
+                label = css_fam = parsed_name or p.stem
                 # Slightly prioritize CJK fonts over obscure symbol fonts
                 has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in label)
                 prio = 30 if has_cjk else 60
@@ -396,13 +405,14 @@ def _build_font_catalog() -> list[dict[str, Any]]:
                         "path": resolved,
                         "subfont_index": 0,
                         "web_font_url": f"/api/fonts/file/{fid}" if ext == ".ttf" else "",
+                        "names": names,
                     },
                 )
             )
     sys_entries.sort(key=lambda t: (t[0], t[1]))
     entries.extend(item for _, _, item in sys_entries)
     for entry in entries:
-        names = {entry["label"], entry["css_family"], *_font_names(Path(entry["path"]))}
+        names = {entry["label"], entry["css_family"], *(entry.pop("names", None) or _font_names(Path(entry["path"])))}
         entry["keys"] = {_font_key(n) for n in names}
         entry["bold"] = bool(re.search("bold", entry["label"], re.I))
     return entries
