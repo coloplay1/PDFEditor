@@ -6,19 +6,37 @@ permissions:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: coloplay1/PDFEditor
+          ref: fix-1.1.12
+          path: app
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - shell: pwsh
         run: |
           [Console]::OutputEncoding=[Text.Encoding]::UTF8
-          winget --version
-          winget show 9PKD6GRZH926 --source msstore --accept-source-agreements --disable-interactivity
-          "show exit $LASTEXITCODE"
-          winget search FoldPDF --source msstore --accept-source-agreements --disable-interactivity
-          "search exit $LASTEXITCODE"
-          winget install 9PKD6GRZH926 --source msstore --accept-source-agreements --accept-package-agreements --disable-interactivity
-          "install exit $LASTEXITCODE"
-          powershell -NoProfile -Command "Get-AppxPackage *FoldPDF* | Select-Object Name,Version,SignatureKind,Status | Format-List"
-          $f = powershell -NoProfile -Command "(Get-AppxPackage *FoldPDF*).PackageFamilyName"
-          if ($f) { explorer.exe "shell:AppsFolder\$f!FoldPDF"; Start-Sleep 25; Get-Process FoldPDF -ErrorAction SilentlyContinue | Select-Object Id,MainWindowTitle,Path | Format-List }
+          $env:PYTHONUTF8="1"
+          "before: $((Get-ChildItem C:\Windows\Fonts -Include *.ttf,*.ttc -Recurse).Count) kaiu: $(Test-Path C:\Windows\Fonts\kaiu.ttf)"
+          try { Add-WindowsCapability -Online -Name "Language.Fonts.Hant~~~und-HANT~0.0.1.0" | Out-String } catch { "cap failed: $_" }
+          "after: $((Get-ChildItem C:\Windows\Fonts -Include *.ttf,*.ttc -Recurse).Count) kaiu: $(Test-Path C:\Windows\Fonts\kaiu.ttf)"
+          cd app
+          pip install -q -r requirements.txt
+          @'
+          import time, os
+          from pathlib import Path
+          from foldpdf import fonts
+          t=time.time(); L=fonts.list_available_fonts(); print("PROBE fonts", len(L), "seconds", round(time.time()-t,2))
+          files=[p.name.lower() for p in Path(r"C:\Windows\Fonts").iterdir() if p.suffix.lower() in (".ttf",".ttc")]
+          print("PROBE position of kaiu", files.index("kaiu.ttf") if "kaiu.ttf" in files else None, "of", len(files))
+          for n in ("DFKaiShu-SB-Estd-BF","DFKai-SB","標楷體","PMingLiU","MicrosoftJhengHeiRegular","KaiTi"):
+              i,b=fonts.match_font(n); e=next(x for x in L if x["id"]==i); print("PROBE", n, "->", e["label"], e["category"], fonts.resolve_font_name(i))
+          import tests.test_line_wrap as w
+          '@ | Set-Content -Encoding utf8 ../p.py
+          $env:PYTHONPATH="."
+          python ../p.py
           exit 0

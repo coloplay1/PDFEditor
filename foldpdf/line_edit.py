@@ -19,6 +19,8 @@ import pikepdf
 from pikepdf import Array, Dictionary, Name, Operator, String
 from reportlab.pdfbase import pdfmetrics
 
+from .fonts import document_font_name
+
 MAX_DEPTH = 6
 
 
@@ -59,6 +61,15 @@ def _unicode_map(data: bytes) -> dict[bytes, str]:
     return found
 
 
+def _font_name(name: Any) -> str:
+    """Names from older programs are not UTF-8, so they cannot be read as text directly."""
+    if name is None:
+        return ""
+    raw = re.sub(rb"#([0-9A-Fa-f]{2})", lambda m: bytes([int(m[1], 16)]), name.unparse()) if isinstance(
+        name, pikepdf.Name) else bytes(name)
+    return document_font_name(raw.lstrip(b"/"))
+
+
 class _Font:
     """Just enough of a font to tell where each letter of a text stands."""
 
@@ -95,7 +106,7 @@ class _Font:
         about = inner.get("/FontDescriptor") or Dictionary()
         if not self.wide:
             self.missing = float(about.get("/MissingWidth", 0))
-        self.name = str(about.get("/FontName") or obj.get("/BaseFont") or "").lstrip("/")
+        self.name = _font_name(about.get("/FontName") or obj.get("/BaseFont"))
         self.family = str(about.get("/FontFamily") or "")
         weight = about.get("/FontWeight")
         self.weight = float(weight) if weight is not None else 0.0
@@ -127,7 +138,7 @@ class _Font:
         return self.widths.get(int.from_bytes(code, "big"), self.missing)
 
     def look(self) -> dict[str, Any]:
-        name = re.sub(r"^[A-Z]{6}\+", "", self.name)
+        name = self.name
         return dict(font_name=name or self.family,
                     bold=self.weight >= 600 or bool(re.search("bold|black|heavy", name, re.I)),
                     italic=bool(self.flags & 64 or re.search("italic|oblique", name, re.I)),
