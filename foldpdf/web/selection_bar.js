@@ -11,9 +11,10 @@ window.createSelectionBar = function ({ Editor, speech, copy, closeMenu, shownBy
   // Also for the tools at the left: with words selected they mark them instead of asking for a frame.
   function markSelection(style) {
     const pages = Editor.getMode() ? null : speech.selection();
-    if (!pages) return false;
+    if (!pages || (style === "text_edit" && pages[0].rotation)) return false;
     hide();
-    Editor.markText(style, pages);
+    if (style === "text_edit") Editor.editWords(pages);  // As with the right button
+    else Editor.markText(style, pages);
     return true;
   }
 

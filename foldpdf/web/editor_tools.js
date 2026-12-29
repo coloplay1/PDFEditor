@@ -4613,7 +4613,7 @@
     document.querySelectorAll("[data-canvas-tool]").forEach(btn => {
       btn.addEventListener("click", () => {
         const next = ed.mode === btn.dataset.canvasTool ? null : btn.dataset.canvasTool;
-        if (!ed.mode && ["highlight", "underline"].includes(next) && host.markSelection?.(next)) return;
+        if (!ed.mode && ["highlight", "underline", "text_edit"].includes(next) && host.markSelection?.(next)) return;
         setMode(next);
       });
     });
