@@ -53,6 +53,12 @@ def _preferences(data):
         clean["speechRate"] = round(data["speechRate"], 1)
     if isinstance(data.get("speechVoice"), str) and len(data["speechVoice"]) <= 200:
         clean["speechVoice"] = data["speechVoice"]
+    note = data.get("noteLook")  # How the last sticky note looked. An empty font follows the document.
+    if (isinstance(note, dict) and all(re.fullmatch("#[0-9a-fA-F]{6}", str(note.get(key))) for key in ("color", "text_color"))
+            and isinstance(note.get("font_id"), str) and len(note["font_id"]) <= 200
+            and all(type(note.get(key)) in (int, float) and low <= note[key] <= high
+                    for key, low, high in (("bg_opacity", 0, 1), ("font_size", 6, 72)))):
+        clean["noteLook"] = {key: note[key] for key in ("color", "text_color", "font_id", "bg_opacity", "font_size")}
     place = data.get("selectionBarPlace")  # Shares of the window, or empty to stay beside the words
     if isinstance(place, list) and (not place or len(place) == 2 and all(
             type(v) in (int, float) and 0 <= v <= 1 for v in place)):

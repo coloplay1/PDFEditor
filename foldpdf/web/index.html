@@ -2485,7 +2485,7 @@
           <li>改文字顏色或字級時，保留每個字原本的字型和粗細，字級欄會顯示目前大小。</li>
           <li>表格的每一列、清單的每一項，不會被當成同一段。</li>
           <li>文字框輸入完就只留下文字，存檔後不再有綠色外框。</li>
-          <li>便利貼可以修改底色、透明度與文字顏色，輸入時就能調整寬度與高度。</li>
+          <li>便利貼可以修改底色、透明度與文字顏色，並記住上次的樣式。輸入時就能調整寬度與高度。</li>
         </ul>
       </div>
     </section>
@@ -2759,7 +2759,7 @@
           <label for="te-modal-font">字型</label>
           <select id="te-modal-font" data-font-picker></select>
         </div>
-        <div class="form-field">
+        <div class="form-field" id="te-modal-align-wrap">
           <label for="te-modal-align">對齊方式</label>
           <select id="te-modal-align">
             <option value="left" selected>靠左對齊</option>
@@ -2792,6 +2792,7 @@
         <input type="range" id="te-modal-opacity" min="0" max="100" step="5" value="100" />
       </div>
       <div class="modal-actions">
+        <button class="btn btn-ghost hidden" id="btn-te-modal-reset" title="字型跟著文件，底色、文字顏色、字級與透明度回到預設">還原預設</button>
         <button class="btn btn-secondary" id="btn-te-modal-cancel">取消</button>
         <button class="btn btn-primary" id="btn-te-modal-ok">確定加入</button>
       </div>

@@ -8513,6 +8513,8 @@
   if (Editor) {
     Editor.init({
       draftsChanged: syncEditControls,
+      prefs,
+      savePrefs: (change) => workspace.savePrefs(change),
       apiGet,
       apiPost,
       followProgress,

@@ -1577,6 +1577,8 @@ html, body {
 /* The field for a note has its size and look. */
 .modal-backdrop.for-note { align-items: flex-start; justify-content: flex-start; }
 .for-note .modal-card { width: auto; min-width: 380px; max-width: none; }
+.for-note #te-modal-font-grid { grid-template-columns: 1fr; }
+#btn-te-modal-reset { margin-right: auto; }
 .for-note #te-modal-text { resize: both; display: block; box-sizing: border-box; line-height: 1.32; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
@@ -2286,6 +2288,11 @@ html, body {
   opacity: 1;
 }
 
+/* The right and the lower edge can be dragged as well, and the corner takes a little more than what is seen of it. */
+.draft-edge-handle { position: absolute; z-index: 3; }
+.draft-edge-handle.for-width { top: 0; bottom: 8px; right: -6px; width: 9px; cursor: ew-resize; }
+.draft-edge-handle.for-height { left: 0; right: 8px; bottom: -6px; height: 9px; cursor: ns-resize; }
+.draft-resize-handle::after { content: ""; position: absolute; inset: -9px; }
 .draft-resize-handle {
   position: absolute;
   right: -5px;

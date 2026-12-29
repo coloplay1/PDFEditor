@@ -1072,7 +1072,7 @@
       else if (ed.mode === "underline" || ed.mode === "ink") colInput.value = "#E11D48";
       else if (ed.mode === "rect") colInput.value = "#00695F";
       else if (ed.mode === "textbox") colInput.value = ed.fmt.color || "#202124";
-      else if (ed.mode === "note") colInput.value = "#FEF08A";
+      else if (ed.mode === "note") colInput.value = noteLook().color;
     }
 
     if (["textbox", "text_cover", "note"].includes(ed.mode)) findPageFont(host.getCurrentUid());
@@ -1244,7 +1244,9 @@
     showNoteLook = note;
     fieldNote = noteBox;
     $("btn-te-modal-ok").textContent = text ? "確定" : "確定加入";
-    if ($("te-modal-font-grid")) $("te-modal-font-grid").classList.toggle("hidden", !showFontControls);
+    $("te-modal-font-grid").classList.toggle("hidden", !showFontControls && !note);
+    $("te-modal-align-wrap").classList.toggle("hidden", !showFontControls);
+    $("btn-te-modal-reset").classList.toggle("hidden", !note);
     if ($("te-modal-biu-row")) $("te-modal-biu-row").classList.toggle("hidden", !showFontControls);
 
     const fSel = $("te-modal-font");
@@ -1306,13 +1308,21 @@
     field.style.background = showNoteLook ? seeThrough($("te-modal-bg").value, opacity / 100) : "";
     if (!fieldNote) return;
     const size = Math.max(8, Math.min(72, Number($("te-modal-size").value) || 11));
-    Object.assign(field.style, { borderColor: darker($("te-modal-bg").value), fontSize: size * fieldNote.scale + "px", fontFamily: getCssFontFamily(fieldNote.font_id) });
+    Object.assign(field.style, { borderColor: darker($("te-modal-bg").value), fontSize: size * fieldNote.scale + "px", fontFamily: getCssFontFamily($("te-modal-font").value) });
     // A longer text makes the note taller, here as on the page.
     if (field.scrollHeight > field.clientHeight + 1 && field.offsetHeight < parseFloat(field.style.maxHeight) - 1) {
       const dragged = Math.abs(field.offsetHeight - fieldNote.shown.h) > 1;
       field.style.height = field.scrollHeight + field.offsetHeight - field.clientHeight + "px";
       if (!dragged) fieldNote.shown.h = field.offsetHeight;
     }
+  }
+
+  // Only when it is confirmed, this is also how the next note begins.
+  function resetNoteLook() {
+    fieldNote.plainFont = fieldNote.font_id;
+    for (const [id, value] of [["te-modal-font", fieldNote.font_id], ["te-modal-size", PLAIN_NOTE.font_size], ["te-modal-fg", PLAIN_NOTE.text_color],
+      ["te-modal-bg", PLAIN_NOTE.color], ["te-modal-opacity", 100]]) $(id).value = value;
+    previewNote();
   }
 
   function closeTextModal() {
@@ -2558,8 +2568,15 @@
   const seeThrough = (hex, opacity) => hex + Math.round(Math.max(0, Math.min(1, opacity)) * 255).toString(16).padStart(2, "0");
   // The edge of a note is a darker shade of its color.
   const darker = (hex) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.72).toString(16).padStart(2, "0")).join("");
-  // How the last note looked, for the next one
-  const noteLook = { bg_opacity: 1, text_color: "#1F2937", font_size: 11 };
+  // How the last note looked, for the next one, also after a restart. Without a chosen font it follows the document.
+  const PLAIN_NOTE = { color: "#FEF08A", text_color: "#1F2937", font_id: "", bg_opacity: 1, font_size: 11 };
+  const noteLook = () => ({ ...PLAIN_NOTE, ...host.prefs?.noteLook });
+  const noteFont = (uid) => (ed.fontsById.has(noteLook().font_id) ? noteLook().font_id : fontForNewText(uid));
+
+  function rememberNote({ fontId, fontSize, color, bgColor, bgOpacity, plainFont }, offered) {
+    const font_id = plainFont === fontId ? "" : fontId !== offered ? fontId : noteLook().font_id;
+    host.savePrefs({ noteLook: { color: bgColor, text_color: color, font_id, bg_opacity: bgOpacity, font_size: Math.max(6, Math.min(72, fontSize)) } });
+  }
 
   function createDraggableBoxElement(item, isRedact, scaleFactor, layer, uid) {
     const el = document.createElement("div");
@@ -2646,14 +2663,15 @@
     if ((1 - item.ny - item.nh) * layer.clientHeight < 7) handle.style.bottom = "0";
     if ((1 - item.nx - item.nw) * layer.clientWidth < 7) handle.style.right = "0";
     handle.title = "拖曳調整大小";
-    handle.addEventListener("mousedown", (ev) => {
+    const resize = (ev, wide, high) => {
       ev.preventDefault();
       ev.stopPropagation();
       const rect = layer.getBoundingClientRect();
       const startX = ev.clientX;
       const startY = ev.clientY;
       const origW = item.nw;
-      const origH = item.nh;
+      // A note with much text is taller than its frame.
+      const isNote = item.type === "note", origH = isNote ? el.offsetHeight / Math.max(1, layer.clientHeight) : item.nh;
       let moved = false;
       const onMove = (mv) => {
         const dx = (mv.clientX - startX) / Math.max(1, rect.width);
@@ -2666,10 +2684,10 @@
           updateFloatingBar();
         }
         if (!moved) return;
-        item.nw = Math.max(0.025, Math.min(1 - item.nx, origW + dx));
-        item.nh = Math.max(0.016, Math.min(1 - item.ny, origH + dy));
+        if (wide) item.nw = Math.max(0.025, Math.min(1 - item.nx, origW + dx));
+        if (high) item.nh = Math.max(0.016, Math.min(1 - item.ny, origH + dy));
         el.style.width = `${item.nw * 100}%`;
-        el.style.height = `${item.nh * 100}%`;
+        el.style[isNote ? "minHeight" : "height"] = `${item.nh * 100}%`;
       };
       const onUp = () => {
         window.removeEventListener("mousemove", onMove);
@@ -2677,11 +2695,20 @@
       };
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
-    });
+    };
+    handle.addEventListener("mousedown", (ev) => resize(ev, true, true));
     el.appendChild(handle);
+    if (["note", "textbox"].includes(item.type)) {
+      for (const side of ["width", "height"]) {
+        const edge = document.createElement("div");
+        edge.className = "draft-edge-handle for-" + side;
+        edge.addEventListener("mousedown", (ev) => resize(ev, side === "width", side === "height"));
+        el.appendChild(edge);
+      }
+    }
 
     el.addEventListener("mousedown", (ev) => {
-      if (ev.target === delBtn || ev.target === handle || ev.target.classList?.contains("inline-textbox-input")) return;
+      if (ev.target === delBtn || ev.target === handle || ev.target.classList?.contains("draft-edge-handle") || ev.target.classList?.contains("inline-textbox-input")) return;
       ev.preventDefault();
       ev.stopPropagation();
       const prevSelected = ed.drafts.find(d => d.id === ed.selectedId);
@@ -2745,8 +2772,8 @@
           bgOpacity: item.type === "note" ? (item.bg_opacity ?? 1) : null,
           showBg: true,
           showFontControls: item.type !== "note",
-          noteBox: item.type === "note" ? { nw: item.nw, nh: item.nh, font_id: item.font_id, scale: scaleFactor, page: ed.pageElements.get(uid).pageInfo } : null,
-          onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor, bgOpacity, size }) => {
+          noteBox: item.type === "note" ? { nw: item.nw, nh: item.nh, font_id: fontForNewText(uid), scale: scaleFactor, page: ed.pageElements.get(uid).pageInfo } : null,
+          onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor, bgOpacity, size, plainFont }) => {
             checkpoint();
             item.text = text;
             item.font_size = fontSize;
@@ -2762,7 +2789,8 @@
               Object.assign(item, { color: bgColor, text_color: color, bg_opacity: bgOpacity, border_color: darker(bgColor), ...size });
               item.nx = Math.max(0, Math.min(1 - item.nw, item.nx));
               item.ny = Math.max(0, Math.min(1 - item.nh, item.ny));
-              Object.assign(noteLook, { bg_opacity: bgOpacity, text_color: color, font_size: fontSize });
+              rememberNote({ fontId, fontSize, color, bgColor, bgOpacity, plainFont }, item.font_id);
+              item.font_id = fontId;
             }
             updateFloatingBar();
             renderOverlayForPage(uid);
@@ -3782,25 +3810,26 @@
       if (ed.mode === "note") {
         ev.preventDefault();
         ev.stopPropagation();
+        const offered = noteFont(uid);
         openTextModal({
           title: "新增便利貼",
           text: "",
-          fontSize: noteLook.font_size,
-          fontId: ed.fmt.font_id,
+          fontSize: noteLook().font_size,
+          fontId: noteFont(uid),
           bold: false,
           italic: false,
           underline: false,
           align: "left",
-          color: noteLook.text_color,
+          color: noteLook().text_color,
           bgColor: $("ann-color").value || "#FEF08A",
-          bgOpacity: noteLook.bg_opacity,
+          bgOpacity: noteLook().bg_opacity,
           showBg: true,
           showFontControls: false,
           noteBox: { nw: 0.24, nh: 0.11, font_id: fontForNewText(uid), scale: layer.clientHeight / pageInfo.height, page: pageInfo },
-          onConfirm: ({ text, fontSize, color, bgColor, bgOpacity, size }) => {
+          onConfirm: ({ text, fontSize, fontId, color, bgColor, bgOpacity, size, plainFont }) => {
             if (!text.trim()) return;
             $("ann-color").value = bgColor;  // Also for the next one
-            Object.assign(noteLook, { bg_opacity: bgOpacity, text_color: color, font_size: fontSize });
+            rememberNote({ fontId, fontSize, color, bgColor, bgOpacity, plainFont }, offered);
             const { nw, nh } = { nw: 0.24, nh: 0.11, ...size };
             checkpoint();
             ed.selectedId = uidShort();
@@ -3814,7 +3843,7 @@
               nh,
               text,
               font_size: fontSize,
-              font_id: fontForNewText(uid),
+              font_id: fontId,
               bold: false,
               italic: false,
               underline: false,
@@ -4717,10 +4746,11 @@
     $("btn-canvas-exit").addEventListener("click", () => setMode(ed.mode === "text_cover" ? "text_edit" : null));
 
     $("btn-te-modal-cancel").addEventListener("click", closeTextModal);
-    for (const id of ["te-modal-fg", "te-modal-bg", "te-modal-opacity", "te-modal-size", "te-modal-text"]) $(id).addEventListener("input", previewNote);
+    for (const id of ["te-modal-fg", "te-modal-bg", "te-modal-opacity", "te-modal-size", "te-modal-text", "te-modal-font"]) $(id).addEventListener("input", previewNote);
     $("text-edit-modal").addEventListener("click", (ev) => {
       if (ev.target.id === "text-edit-modal") closeTextModal();
     });
+    $("btn-te-modal-reset").addEventListener("click", resetNoteLook);
     $("btn-te-modal-ok").addEventListener("click", () => {
       const cb = ed.textModalCallback;
       const payload = {
@@ -4735,6 +4765,7 @@
         bgColor: $("te-modal-bg").value || "#FFFFFF",
         bgOpacity: Number($("te-modal-opacity").value) / 100,
         size: draggedNoteSize(),
+        plainFont: fieldNote?.plainFont,
       };
       closeTextModal();
       if (cb) cb(payload);

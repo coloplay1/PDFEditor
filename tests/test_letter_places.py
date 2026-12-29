@@ -383,6 +383,103 @@ def test_a_note_can_be_dragged_wider_while_typing(tmp_path):
 
 
 @browser_test
+def test_a_note_can_be_resized_with_its_tool_in_hand(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, note = app.page, app.page.locator(".kind-note")
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(300)
+        page.locator(".page-overlay-layer").first.click(position={"x": 200, "y": 160})
+        page.fill("#te-modal-text", "111")
+        page.click("#btn-te-modal-ok")
+
+        def drag(place, dx, dy):
+            box = note.bounding_box()
+            x, y = place(box)
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + dx, y + dy, steps=6)
+            page.mouse.up()
+            now = note.bounding_box()
+            expect(page.locator("#text-edit-modal")).to_be_hidden()
+            return round(now["width"] - box["width"]), round(now["height"] - box["height"])
+
+        corner = lambda b: (b["x"] + b["width"], b["y"] + b["height"])
+        near = lambda got, want: all(abs(a - b) <= 2 for a, b in zip(got, want))
+        # Smaller at once, not only after another tool was chosen
+        assert near(drag(corner, -60, -70), (-60, -70)) and near(drag(corner, 90, 40), (90, 40))
+        assert near(drag(lambda b: (b["x"] + b["width"] + 3, b["y"] + 20), 30, 25), (30, 0))
+        assert near(drag(lambda b: (b["x"] + 30, b["y"] + b["height"] + 3), 25, 30), (0, 30))
+        # Slightly beside the corner
+        assert near(drag(lambda b: (b["x"] + b["width"] + 8, b["y"] + b["height"] + 8), 20, 20), (20, 20))
+
+
+@browser_test
+def test_the_look_of_a_note_is_remembered(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.workspace import _preferences
+
+    good = {"color": "#8cffda", "text_color": "#cc0000", "font_id": "", "bg_opacity": 0.4, "font_size": 16}
+    assert _preferences({"noteLook": good}) == {"noteLook": good}
+    assert _preferences({"noteLook": {**good, "color": "red"}}) == _preferences({"noteLook": {**good, "font_size": True}}) == {}
+
+    fields = ("font", "size", "fg", "bg", "opacity")
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page = app.page
+        look = lambda: [page.locator("#te-modal-" + key).input_value() for key in fields]
+        kept = lambda: app.server.app_state.workspace.prefs.get("noteLook")
+
+        def add(y):
+            page.locator(".page-overlay-layer").first.click(position={"x": 600, "y": y})
+            expect(page.locator("#text-edit-modal")).to_be_visible()
+
+        def confirm():
+            page.fill("#te-modal-text", "記得")
+            page.click("#btn-te-modal-ok")
+
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(500)
+        add(60)
+        plain = look()
+        assert plain[1:] == ["11", "#1f2937", "#fef08a", "100"]
+        field = page.locator("#te-modal-text")
+        font = lambda: field.evaluate("e => [parseFloat(getComputedStyle(e).fontSize), getComputedStyle(e).fontFamily]")
+        size, family = font()
+        page.locator("#te-modal-size").fill("22")
+        assert abs(font()[0] / size - 2) < 0.02  # At once
+        page.select_option("#te-modal-font", "builtin_noto_serif_tc")
+        assert font()[1] != family
+        page.fill("#te-modal-fg", "#cc0000")
+        page.fill("#te-modal-bg", "#8cffda")
+        page.locator("#te-modal-opacity").fill("40")
+        chosen = look()
+        confirm()
+        page.wait_for_function("true")
+        assert next(d for d in page.evaluate("FoldPDFEditor.annotationPayload()"))["font_id"] == "builtin_noto_serif_tc"
+        # Also after another tool, and when the program is opened again
+        page.click('#edit-rail [data-canvas-tool=""]')
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        add(300)
+        assert look() == chosen
+        page.wait_for_timeout(300)
+        assert kept()["font_id"] == "builtin_noto_serif_tc" and kept()["color"] == "#8cffda"
+        # The plain look is only kept when the note is added.
+        page.click("#btn-te-modal-reset")
+        assert look() == plain
+        page.click("#btn-te-modal-cancel")
+        add(300)
+        assert look() == chosen
+        page.click("#btn-te-modal-reset")
+        confirm()
+        page.wait_for_timeout(300)
+        assert kept()["font_id"] == "" and kept()["bg_opacity"] == 1
+        add(500)
+        assert look() == plain
+
+
+@browser_test
 def test_a_note_looks_the_same_before_and_after_saving(tmp_path):
     from PIL import Image, ImageChops
     from playwright.sync_api import sync_playwright
