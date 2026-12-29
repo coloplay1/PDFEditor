@@ -56,8 +56,14 @@ for at, im in frames:
     d = 99 if prev is None else sum(ImageStat.Stat(ImageChops.difference(im, prev)).mean)
     if d > 3: steps.append((at, round(d), tuple(round(v) for v in ImageStat.Stat(im).mean)))
     prev = im
-seen["steps"] = steps[:14] + steps[-3:]
-print("PROBE", tag, json.dumps(seen), flush=True); print("PROBE", tag, json.dumps(last), flush=True)
+seen["steps"] = steps[:12]
+seen["log"] = [l[24:120] for l in open(Path(os.environ["LOCALAPPDATA"]) / "FoldPDF/logs/foldpdf.log", encoding="utf-8").read().splitlines()[-40:] if "程式啟動" in l or "WARN" in l or "ERR" in l or "Trace" in l][-6:]
+print("PROBE", tag, json.dumps(seen), flush=True); print("PROBE", tag, json.dumps(last)[:260], flush=True)
+if len(frames) > 3:
+    for want in (steps[0][0] + .3, steps[0][0] + 3.2):
+        at, im = min(frames, key=lambda f: abs(f[0] - want)); g = im.convert("L").crop((40, 25, 120, 75)).resize((80, 25)); lo, hi = g.getextrema()
+        print("PROBE view", at, lo, hi)
+        for y in range(25): print("PROBE |" + "".join("#" if (hi - g.getpixel((x, y))) > (hi - lo) * .35 else "." if (hi - g.getpixel((x, y))) > (hi - lo) * .12 else " " for x in range(80)))
 if tag == "second":
     try:
         info = next(json.loads(f.read_text("utf-8")) for f in Path(os.environ["LOCALAPPDATA"]).glob("FoldPDF/**/instance.json"))

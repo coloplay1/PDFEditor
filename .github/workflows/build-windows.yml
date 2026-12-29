@@ -4,24 +4,42 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  build:
     runs-on: windows-latest
-    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q -r requirements-win.txt -r requirements-dev.txt
+      - run: python scripts/smoke_windows.py
+      - run: python scripts/download_fonts.py --strict
+      - shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          python scripts/build_windows.py
+      - uses: actions/upload-artifact@v4
+        with: { name: setup, path: dist/FoldPDF-Setup.exe }
+  measure:
+    needs: build
+    runs-on: windows-latest
+    strategy: { matrix: { way: [cold, warmed] } }
     steps:
       - uses: actions/checkout@v4
         with: { sparse-checkout: startup_probe.py, sparse-checkout-cone-mode: false }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: setup }
       - shell: pwsh
         run: |
+          $env:PYTHONUTF8="1"
           pip install -q websocket-client pillow
-          try { Set-MpPreference -DisableRealtimeMonitoring $false; (Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled,AMServiceEnabled | Out-String) } catch { "defender: $_" }
-          Invoke-WebRequest https://github.com/coloplay1/PDFEditor/releases/download/v1.1.12/FoldPDF-Setup.exe -OutFile setup.exe
-          Start-Process .\setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
-          $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs","C:\Program Files" -Filter FoldPDF.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-          "exe $exe"
-          Get-Process FoldPDF -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Process .\FoldPDF-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\FoldPDF\FoldPDF.exe"
+          if ("${{ matrix.way }}" -eq "warmed") {
+            foreach ($i in 1,2) { $t = Measure-Command { $p = Start-Process $exe -ArgumentList "--warm-up" -Wait -PassThru }; "PROBE warm-up $($t.TotalSeconds) exit $($p.ExitCode)" }
+            Get-Content "$env:LOCALAPPDATA\FoldPDF\logs\foldpdf.log" -Encoding utf8 -Tail 12 | % { "PROBE log $_" }
+          }
           python startup_probe.py $exe first
           python startup_probe.py $exe second
-          python startup_probe.py $exe covered cover
           exit 0

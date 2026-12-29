@@ -135,6 +135,7 @@ Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge"; ValueT
 Root: HKCU; Subkey: "Software\\Classes\\Directory\\shell\\FoldPDF.Merge\\command"; ValueType: string; ValueName: ""; ValueData: """{{app}}\\{APP_NAME}.exe"" --merge ""%1"""; Tasks: contextmenu
 
 [Run]
+Filename: "{{app}}\\{APP_NAME}.exe"; Parameters: "--warm-up"; StatusMsg: "正在準備第一次開啟…"; Flags: runhidden skipifsilent runasoriginaluser
 Filename: "ms-settings:defaultapps?registeredAppUser={APP_NAME}"; Flags: shellexec nowait skipifsilent; Tasks: defaultpdf; Check: not IsAdminInstallMode
 Filename: "ms-settings:defaultapps?registeredAppMachine={APP_NAME}"; Flags: shellexec nowait skipifsilent; Tasks: defaultpdf; Check: IsAdminInstallMode
 Filename: "{{app}}\\{APP_NAME}.exe"; Description: "安裝完成後立即啟動 {APP_NAME}"; Flags: nowait postinstall skipifsilent

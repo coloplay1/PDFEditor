@@ -8767,9 +8767,9 @@
       if (split) await showSplit(split);
     };
     started = start();
-    const initPromise = Promise.all([refreshSystemInfo(), started]);
+    refreshSystemInfo();  // Looks at every font of the computer, so the page does not wait for it.
     window.addEventListener("focus", () => syncWindows(true));
-    if (Anim) Anim.dismissSplashWhenReady(initPromise);
+    if (Anim) Anim.dismissSplashWhenReady(started);
     setInterval(() => syncServerState(false), 450);
   }
 })();
