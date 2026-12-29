@@ -12,11 +12,24 @@ from typing import Any, NamedTuple, Optional, Sequence
 
 import numpy as np
 
+from .compare_shapes import Shifts
+
 _WORD = re.compile(r"[A-Za-z0-9\u00c0-\u024f]+(?:[.,:/'’_-][A-Za-z0-9\u00c0-\u024f]+)*|\s+|.", re.S)
 _TAILS = set("gjpqyQJ,;()[]{}|/_ç（），；")
 _END = set("。！？!?；;")
 LEAST = 4  # So many words in a row were moved. Fewer are found anywhere.
 SHORT = 3  # Sentences with fewer words are in every table and say nothing about where they belong.
+
+
+def set_running_apart(pages: Sequence[Sequence[dict[str, Any]]]) -> None:
+    """Marks headers and footers, which stand at one height on many pages. Long text may run into them and is not one with them."""
+    foot = lambda line: line["ny"] + line.get("baseline", line["nh"])
+    heights = [{round(foot(line) * 400) for line in lines if not 0.07 < line["ny"] + line["nh"] / 2 < 0.93} for lines in pages]
+    often = Counter(at for page in heights for at in page)
+    for lines, own in zip(pages, heights):
+        for line in lines:
+            at = round(foot(line) * 400)
+            line["running"] = at in own and max(often[at - 1], often[at], often[at + 1]) >= max(2, 0.3 * len(pages))
 
 
 class Word(NamedTuple):
@@ -56,13 +69,18 @@ class PageText:
     def _rows(self) -> list[dict[str, Any]]:
         """Pieces that stand on one line. Keys and links in the middle of a sentence are pieces of their own."""
         rows: list[dict[str, Any]] = []
+        starts = Counter(round(line["nx"] * 500) for line in self.lines)
+        # Where three lines begin, a column does, however little room there is between the cells.
+        column = lambda line, gap: gap > 0.4 * line["nh"] and starts[round(line["nx"] * 500)] >= 3
         foot = lambda line: line["ny"] + line.get("baseline", line["nh"])
         for i, line in sorted(enumerate(self.lines), key=lambda row: (row[1]["nx"], row[1]["ny"])):
             tall = line["nh"]
-            row = next((r for r in rows if abs(r["foot"] - foot(line)) < 0.22 * min(tall, r["nh"])
+            # The number of a step stands beside its text, and is read before or after it by a hair.
+            apart = lambda r: len(r["at"]) == 1 and self.lines[r["at"][0]]["text"].isdecimal() and (line["nx"] - r["nx"] - r["nw"]) * self.wide > 0.4 * tall
+            row = next((r for r in rows if r["running"] == line.get("running", False) and not apart(r) and not column(line, (line["nx"] - r["nx"] - r["nw"]) * self.wide) and abs(r["foot"] - foot(line)) < 0.22 * min(tall, r["nh"])
                         and -0.5 * tall < (line["nx"] - r["nx"] - r["nw"]) * self.wide < 1.15 * max(tall, r["nh"])), None)
             if row is None:
-                rows.append({"foot": foot(line), "at": [i], **{key: line[key] for key in ("nx", "ny", "nw", "nh")}})
+                rows.append({"foot": foot(line), "at": [i], "running": line.get("running", False), **{key: line[key] for key in ("nx", "ny", "nw", "nh")}})
                 continue
             row["at"].append(i)
             bottom = max(row["ny"] + row["nh"], line["ny"] + tall)
@@ -73,19 +91,34 @@ class PageText:
     def _blocks(self) -> list[list[int]]:
         """Rows right below each other in the same column, so that a sentence goes on in the next one"""
         blocks: list[list[dict[str, Any]]] = []
-        for row in self._rows():
+        rows = self._rows()
+        beside = Counter(round(row["foot"] * 600) for row in rows)
+        for row in rows:
             best = None
-            for block in blocks:
+            # Cells of a table stand in one line, and further below the last ones than the lines of a text.
+            cell = max(beside[round(row["foot"] * 600) + k] for k in (-1, 0, 1)) > 1
+            for block in () if row["running"] else blocks:
                 last = block[-1]
+                if last["running"]:
+                    continue
                 gap, tall = row["ny"] - last["ny"] - last["nh"], min(row["nh"], last["nh"])
                 shared = min(row["nx"] + row["nw"], last["nx"] + last["nw"]) - max(row["nx"], last["nx"])
-                if (-0.45 * tall < gap < 1.1 * tall and shared > 0.5 * min(row["nw"], last["nw"])
+                if (-0.45 * tall < gap < (0.46 if cell else 1.1) * tall and shared > 0.5 * min(row["nw"], last["nw"])
                         and max(row["nh"], last["nh"]) < 1.45 * tall and (best is None or gap < best[0])):
                     best = (gap, block)
             if best:
                 best[1].append(row)
             else:
                 blocks.append([row])
+        self.ends: set[int] = set()  # Lines after which there was room for the next word: the text ended there.
+        for block in blocks:
+            right = max(row["nx"] + row["nw"] for row in block)
+            for row, after in zip(block, block[1:]):
+                first = self.lines[after["at"][0]]
+                word = _WORD.match(first["text"])
+                share = min(1.0, len(word.group()) / max(1, len(first["text"]))) if word else 0
+                if row["nx"] + row["nw"] + share * first["nw"] + 2.5 * row["nh"] / self.wide < right:
+                    self.ends.add(row["at"][-1])
         return [[i for row in block for i in row["at"]] for block in blocks]
 
     def _read(self, number: int, block: list[int], ignore_space: bool) -> None:
@@ -117,6 +150,8 @@ class PageText:
                 said += part
                 if part in _END:
                     close()
+            if at in self.ends:
+                close()
             if not ignore_space:
                 self.words.append(Word("\n", at, line["nx"] + line["nw"], line["nx"] + line["nw"], number, sentence))
         close()
@@ -129,6 +164,12 @@ class PageText:
                 for box in self.boxes([i]):
                     found.append({**box, "ny": box["ny"] + box["nh"], "nh": 0.2 * box["nh"]})
         return found
+
+    def crossed(self, box: dict[str, float]) -> bool:
+        """Whether other text is printed over the words in a box"""
+        over = lambda line: (min(line["nx"] + line["nw"], box["nx"] + box["nw"]) - max(line["nx"], box["nx"]) > 0
+                             and min(line["ny"] + line["nh"], box["ny"] + box["nh"]) - max(line["ny"], box["ny"]) > 0.15 * min(line["nh"], box["nh"]))
+        return sum(map(over, self.lines)) > 1
 
     def boxes(self, numbers: Sequence[int]) -> list[dict[str, float]]:
         """The places of some words, those next to each other in one box"""
@@ -145,6 +186,15 @@ class PageText:
             last = i
         return [{"nx": round(left, 5), "ny": round(self.lines[line]["ny"], 5), "nw": round(right - left, 5),
                  "nh": round(self.lines[line]["nh"], 5)} for line, left, right in found]
+
+
+def _joined(sentences: Sequence[str]) -> str:
+    """Sentences in a row. Where a Chinese one merely went on in the next line, nothing comes in between."""
+    text = ""
+    for sentence in sentences:
+        wide = text and sentence and ord(text[-1]) > 0x2E7F and ord(sentence[0]) > 0x2E7F and text[-1] not in _END
+        text += ("" if wide or not text else " ") + sentence
+    return text
 
 
 def _runs(free: list[int]) -> list[list[int]]:
@@ -192,8 +242,16 @@ class Match:
         self.stayed: list[tuple[int, int]] = []
         self.moved: list[tuple[int, int]] = []
         self.gone_on: list[set[int]] = [set(), set()]  # Words that went on to another page or came from one
+        self._running()
         # Whole sentences first. In a list whose lines resemble each other, the longest run of words may join two halves.
         parts = [[tuple(page.keys[a:b]) for a, b in page.spans] for page in (old, new)]
+        kept = {j for j in self.where if j is not None}
+        for s, (a, _) in enumerate(old.spans):
+            if self.where[a] is not None:
+                parts[0][s] = ("old", s)
+        for t, (b, _) in enumerate(new.spans):
+            if b in kept:
+                parts[1][t] = ("new", t)
         for tag, s1, s2, t1, _ in difflib.SequenceMatcher(None, *parts, autojunk=False).get_opcodes():
             for s, t in zip(range(s1, s2), range(t1, len(new.spans))) if tag == "equal" else ():
                 if len(parts[0][s]) >= SHORT:
@@ -210,6 +268,63 @@ class Match:
                 self.moved += pairs
                 for i, j in pairs:
                     self.where[i] = j
+
+    def _running(self) -> None:
+        """Headers and footers stay with those at the same place, whatever the page between them does"""
+        words = [defaultdict(list), defaultdict(list)]
+        for page, found in zip((self.old, self.new), words):
+            for i, word in enumerate(page.words):
+                if page.lines[word.line].get("running"):
+                    found[word.line].append(i)
+        for line, one in words[0].items():
+            a = self.old.lines[line]
+            for other, two in words[1].items():
+                b = self.new.lines[other]
+                if abs(a["nx"] - b["nx"]) < 0.02 and abs(a["ny"] - b["ny"]) < 0.01 and [self.old.keys[i] for i in one] == [self.new.keys[j] for j in two]:
+                    for i, j in zip(one, two):
+                        self.where[i] = j
+                    del words[1][other]
+                    break
+
+    def _alone(self) -> None:
+        """A number or a word for itself, like that of a step in its circle. A little higher or lower it is read before or after
+        the text beside it. It is the same when it went along with what is around it."""
+        shifts = None
+        # First all that belongs to one sentence, then what is on one line, as the cells of a column may be read as one.
+        for level in ("sentence", "line"):
+            sides = []
+            for page, free in zip((self.old, self.new), self.free()):
+                found = []
+                for run in _runs(free):
+                    ends = [n for n in range(1, len(run)) if getattr(page.words[run[n]], level) != getattr(page.words[run[n - 1]], level)]
+                    for n, end in zip([0, *ends], [*ends, len(run)]):
+                        if end - n <= LEAST:
+                            word = page.words[run[n]]
+                            found.append((tuple(page.keys[i] for i in run[n:end]), run[n], run[end - 1] + 1, (word.left, page.lines[word.line]["ny"])))
+                sides.append(found)
+            if not all(sides):
+                return
+            shifts = shifts or Shifts(self.same_places())
+            for text, a, b, here in list(sides[0]):
+                fits = [part for part in sides[1] if part[0] == text and shifts.fits(here, part[3])]
+                if fits:
+                    part = min(fits, key=lambda p: abs(p[3][0] - here[0]) + abs(p[3][1] - here[1]))
+                    sides[1].remove(part)
+                    sides[0].remove((text, a, b, here))
+                    self._pair(a, b, part[1])
+        # Several of them, all different, that kept their order among each other moved as a group, like the numbers on a picture.
+        left = sides[0]
+        once = {part[0]: part for part in sides[1]}
+        group = [(part, once[part[0]]) for part in left if part[0] in once]
+        if len(group) >= 3 and len(group) == len(left) == len(sides[1]) == len(once) == len({part[0] for part in left}):
+            order = lambda p, q, k: 0 if abs(p[3][k] - q[3][k]) < 0.012 else (1 if p[3][k] > q[3][k] else -1)
+            if all(order(p, q, k) * order(r, s, k) >= 0 for n, (p, r) in enumerate(group) for q, s in group[n + 1:] for k in (0, 1)):
+                for one, other in group:
+                    self._pair(one[1], one[2], other[1])
+
+    def _pair(self, a: int, b: int, there: int) -> None:
+        for i in range(a, b):
+            self.where[i] = there + i - a
 
     def _keep(self, pairs) -> None:
         for i, j in pairs:
@@ -239,6 +354,7 @@ class Match:
         self.moved += more
         for i, j in more:
             self.where[i] = j
+        self._alone()
 
     def free(self) -> tuple[list[int], list[int]]:
         taken = {j for j in self.where if j is not None}
@@ -342,7 +458,7 @@ class Match:
                 kind = "replace"
             else:
                 kind = "delete" if olds else "insert"
-            join = lambda page, numbers: " ".join(page.sentences[s] for s in sorted(numbers) if s < len(page.sentences))
+            join = lambda page, numbers: _joined([page.sentences[s] for s in sorted(numbers) if s < len(page.sentences)])
             found.append(dict(kind=kind, old_text=join(old, olds) if olds else "", new_text=join(new, news) if news else "",
                               gone=gone, come=come))
         found = self._beside(found)
@@ -368,7 +484,7 @@ class Match:
             for chg in sorted((c for c in found if c["kind"] == kind), key=lambda c: c[key][0]):
                 if last and chg[key][0] == last[key][-1] + 1 and page.words[chg[key][0]].block == page.words[last[key][-1]].block:
                     last[key] += chg[key]
-                    last[text] += " " + chg[text]
+                    last[text] = _joined([last[text], chg[text]])
                 else:
                     out.append(chg)
                     last = chg
@@ -377,7 +493,9 @@ class Match:
             i, k = gone["gone"][0] - 1, gone["gone"][-1] + 1
             for come in [c for c in out if c["kind"] == "insert"]:
                 j, m = come["come"][0] - 1, come["come"][-1] + 1
-                if (i < 0 and j < 0 or after.get(i) == j and i >= 0) and (after.get(k) == m or k == len(self.old.words) and m == len(self.new.words)):
+                a, b = self.old.words[gone["gone"][0]], self.new.words[come["come"][0]]
+                spot = max(abs(a.left - b.left), abs(self.old.lines[a.line]["ny"] - self.new.lines[b.line]["ny"])) < 0.004  # A new number in the old place
+                if spot or (i < 0 and j < 0 or after.get(i) == j and i >= 0) and (after.get(k) == m or k == len(self.old.words) and m == len(self.new.words)):
                     gone.update(kind="replace", new_text=come["new_text"], come=come["come"])
                     out.remove(come)
                     break
