@@ -1825,11 +1825,14 @@
     });
     if (lines.some(({ draft }) => draft && typeof draft.in_place !== "string")) return null;
     const style = blockStyle(lines[0].block), size = about.size;
-    const letterRuler = ruler();
-    letterRuler.font = `${style.italic ? "italic " : ""}${style.bold ? 700 : 400} 100px ${getCssFontFamily(style.font_id)}`;
+    const face = `${style.italic ? "italic " : ""}${style.bold ? 700 : 400} 100px ${getCssFontFamily(style.font_id)}`;
+    const measured = (ch) => {
+      ruler().font = face;
+      return ruler().measureText(ch).width / 100;
+    };
     const own = new Map(Object.entries(about.known));
     const width = (ch) => {
-      if (!own.has(ch)) own.set(ch, isWideLetter(ch) ? about.wide : letterRuler.measureText(ch).width / 100);
+      if (!own.has(ch)) own.set(ch, isWideLetter(ch) ? about.wide : measured(ch));
       return own.get(ch) * size;
     };
     const below = lines.at(-1).key, extra = ed.drafts.find((d) => d.below === below) || null;
