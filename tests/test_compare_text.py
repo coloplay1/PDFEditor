@@ -139,6 +139,21 @@ def test_a_page_in_between_is_one_difference(tmp_path):
     assert (result["pages"][2]["old_page_index"], result["pages"][2]["new_page_index"], result["pages"][2]["page_number"]) == (1, 2, 3)
 
 
+def test_pages_that_are_not_alike_are_one_difference(tmp_path):
+    def paper(name, words, turn=0):
+        c = Canvas(str(tmp_path / name), pagesize=(595, 842))
+        c.setPageRotation(turn)
+        for i in range(14):
+            c.drawString(60, 760 - 30 * i, " ".join(f"{words}{i * 7 + k}" for k in range(6)))
+        c.save()
+        return tmp_path / name
+
+    old = paper("old.pdf", "word")
+    for other, kind, text in ((paper("new.pdf", "other"), "replace", "整頁內容不同"), (paper("turned.pdf", "word", 90), "visual", "頁面的方向不同")):
+        change, = compare_pdfs(old, other)["pages"][0]["changes"]
+        assert change["kind"] == kind and change["new_text"].startswith(text) and change["new_boxes"][0]["nw"] > 0.9
+
+
 def test_spaces_count_when_they_should(tmp_path):
     for path, text in (("old.pdf", "A word  apart and one more"), ("new.pdf", "A word apart and one more")):
         c = Canvas(str(tmp_path / path))

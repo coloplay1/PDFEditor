@@ -54,6 +54,7 @@ def _extract_doc_pages(path: str | Path, password: str = "") -> list[dict[str, A
                     textpage = page.get_textpage()
                     try:
                         lines = _visual_lines(textpage, page, reader=False, edges=True)
+                        letters = Counter("".join(textpage.get_text_range().split()))
                     finally:
                         textpage.close()
                     pages.append(
@@ -62,6 +63,8 @@ def _extract_doc_pages(path: str | Path, password: str = "") -> list[dict[str, A
                             "width": round(float(w), 2),
                             "height": round(float(h), 2),
                             "lines": lines,
+                            "rotation": page.get_rotation(),
+                            "letters": letters,
                             "pictures": _pictures(page),
                         }
                     )
@@ -388,8 +391,8 @@ def _visual_changes(
     if old_look.tobytes() == new_look.tobytes():
         return [], 0.0
     pairs = match.same_places()
-    old = _Look(old_look, match.old.boxes(range(len(match.old.words))), old_known)
-    new = _Look(new_look, match.new.boxes(range(len(match.new.words))), new_known)
+    old = _Look(old_look, match.old.boxes(range(len(match.old.words))) + match.old.tails(), old_known)
+    new = _Look(new_look, match.new.boxes(range(len(match.new.words))) + match.new.tails(), new_known)
     clean = lambda box: {key: round(box[key], 5) for key in ("nx", "ny", "nw", "nh")}
     told: list[tuple[str, list[dict], list[dict]]] = []
     for a, b in _styles(old, new, pairs):
@@ -449,6 +452,11 @@ def _visual_changes(
     told = [item for item in told if item[0] != STYLED or not all(any(inside(box, area) for _, area in areas) for box in item[2])]
     told += [("線條、圖案或底色有變動", [framed(*there)], [framed(*here)]) for there, here in areas]
     return told, moved
+
+
+def _same_letters(old: Counter, new: Counter) -> bool:
+    """Whether two pages have the same letters. Lines are not found on a page that lies on its side."""
+    return bool(old) and (old & new).total() >= 0.95 * max(old.total(), new.total())
 
 
 def _told_once(pages: list[dict[str, Any]]) -> Counter:
@@ -599,7 +607,17 @@ def compare_pdfs(
 
         assert old_pg is not None and new_pg is not None
         changes: list[dict[str, Any]] = []
-        for chg in match.changes(new_idx - old_idx):
+        whole = {"nx": 0.02, "ny": 0.02, "nw": 0.96, "nh": 0.96}
+        turned = old_pg["rotation"] != new_pg["rotation"] and _same_letters(old_pg["letters"], new_pg["letters"])
+        if turned:
+            found, seen = [{"kind": "visual", "old_text": "", "new_text": "頁面的方向不同", "old_boxes": [whole], "new_boxes": [whole]}], False
+        elif match.unlike():
+            says = ["整頁內容不同：" + " ".join(page.sentences)[:80] + "…" for page in (match.old, match.new)]
+            found, seen = [{"kind": "replace", "old_text": says[0], "new_text": says[1], "old_boxes": [whole], "new_boxes": [whole]}], False
+        else:
+            found, seen = match.changes(new_idx - old_idx), visual_diff
+        visual_only += turned
+        for chg in found:
             change_seq += 1
             replaced += chg["kind"] == "replace"
             inserted += chg["kind"] == "insert"
@@ -608,8 +626,8 @@ def compare_pdfs(
             changes.append({"id": f"chg_{change_seq}", "page_number": page_num, **chg,
                             "old_text": chg["old_text"][:MOST_TEXT], "new_text": chg["new_text"][:MOST_TEXT]})
 
-        visual_changed = False
-        if visual_diff:
+        visual_changed = turned
+        if seen:
             areas, moved = _visual_changes(*looks(old_idx, new_idx), match, [box for chg in changes for box in chg["old_boxes"]],
                                            [box for chg in changes for box in chg["new_boxes"]], (old_pg["pictures"], new_pg["pictures"]))
             visual_changed = bool(areas or moved)

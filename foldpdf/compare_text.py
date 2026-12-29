@@ -13,6 +13,7 @@ from typing import Any, NamedTuple, Optional, Sequence
 import numpy as np
 
 _WORD = re.compile(r"[A-Za-z0-9\u00c0-\u024f]+(?:[.,:/'’_-][A-Za-z0-9\u00c0-\u024f]+)*|\s+|.", re.S)
+_TAILS = set("gjpqyQJ,;()[]{}|/_ç（），；")
 _END = set("。！？!?；;")
 LEAST = 4  # So many words in a row were moved. Fewer are found anywhere.
 SHORT = 3  # Sentences with fewer words are in every table and say nothing about where they belong.
@@ -119,6 +120,15 @@ class PageText:
             if not ignore_space:
                 self.words.append(Word("\n", at, line["nx"] + line["nw"], line["nx"] + line["nw"], number, sentence))
         close()
+
+    def tails(self) -> list[dict[str, float]]:
+        """Right below words with a letter like g or p. How far a font says its letters go down is often less than they do."""
+        found = []
+        for i, word in enumerate(self.words):
+            if _TAILS.intersection(word.text):
+                for box in self.boxes([i]):
+                    found.append({**box, "ny": box["ny"] + box["nh"], "nh": 0.2 * box["nh"]})
+        return found
 
     def boxes(self, numbers: Sequence[int]) -> list[dict[str, float]]:
         """The places of some words, those next to each other in one box"""
@@ -234,6 +244,12 @@ class Match:
         taken = {j for j in self.where if j is not None}
         return ([i for i, j in enumerate(self.where) if j is None and i not in self.gone_on[0]],
                 [j for j in range(len(self.new.words)) if j not in taken and j not in self.gone_on[1]])
+
+    def unlike(self) -> bool:
+        """Whether two pages have so little in common that a list of what differs would help nobody"""
+        sizes = len(self.old.words), len(self.new.words)
+        kept = [size - len(free) for size, free in zip(sizes, self.free())]
+        return min(sizes) >= 40 and max(kept) < 0.2 * min(sizes)
 
     def same_places(self) -> list[tuple[dict[str, float], dict[str, float]]]:
         """Where the same words stand on both pages, in pieces that lie on one line in both"""

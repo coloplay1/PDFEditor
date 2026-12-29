@@ -66,7 +66,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 比對結果改為分頁列上的 `.compare-tab`（`compareTab()`），離開後仍保留；`syncCompareBar()` 讓上方工具列只控制比對，其他按鈕設為 `inert`。縮放由 `compareZoom()`、`sizeComparePages()` 處理。
   - 使用者再回報「好幾個字一樣的被設為差異，判讀的句子有點問題」。原因是文字一行對一行比對。新增 `compare_text.py`：`PageText` 把同一欄相鄰的行接成段落，再切成字詞與句子。`match_pages()` 依序比對：同頁相同的整句 → 同頁換了位置的整句 → 前後頁相同的整句 → 剩下的逐字比對 → 前後頁剩下的片段。`Match.changes()` 依句子輸出差異，框只圍住不同的字。`pair_pages()` 以每頁用字的重疊程度對齊頁面，`rows` 不一定等於頁碼，所以每列多了 `label`（`page_number` 是列的順序）。
   - `compare_ops.py`：文字先以周圍底色抹掉（`_Look.wipe()`），其餘以 1.5 倍繪製後比較，容許一個像素的邊緣差異。相同文字的位移當作候選位置（`places`），每個區塊取差異最少的。相同文字只看顏色與粗細（`_styles()`）。圖片以物件比對（`_pictures()` 含裁切範圍、`_compare_pictures()`）。表格線與外框只移動幾點時不列入（`_moved_a_little()`、`_without_moved_rules()`）。`_told_once()` 把每頁相同的頁首頁尾變更合成一筆（`on_pages`、`repeat_of`）。
-  - 測試 `tests/test_compare_text.py`（合成資料）。47 頁手冊與前一版比對約 18 秒，差異由 60 多筆降為 18 筆。圖片縮放後的小字改動可能漏掉。
+  - 測試 `tests/test_compare_text.py`（合成資料）。47 頁手冊與前一版比對約 18 秒，差異由 60 多筆降為 18 筆。圖片縮放後的小字改動可能漏掉。Windows 建置曾因替代字型的 g、p 尾端超出文字框而失敗，已由 `PageText.tails()` 處理並加入測試。相同字少於兩成的頁面只列「整頁內容不同」，轉向的頁面只列「頁面的方向不同」。完整本機測試 476 項通過（之後的修正另跑比對與瀏覽器測試，並在 Windows 跑過比對測試）。
   - 差異清單：`differingPieces()` 標出不同的字，`compareState.only` 篩選類型，`showCompareSources()` 收合選檔區。
   - 存檔視窗：pywebview 預設使用 `HOMEPATH`（沒有磁碟機代號），Windows 可能因此開在「常用」等不能存檔的檢視。改由 `win_dialogs.save_folder()` 指定實際資料夾。
   - 「按匯出後跳回分割畫面」在 Windows 主機以 v1.1.13 實際存檔與取消各一次都沒有重現，使用者之後也無法重現，原因**待查**。
