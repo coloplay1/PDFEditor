@@ -7162,6 +7162,7 @@ def test_batch_preview_has_a_scroll_bar_for_all_pages(tmp_path):
             # The bar follows buttons and the page number.
             page.click("#batch-next")
             share(0.02, 0.03)
+            expect(number).to_have_value("2")
             number.fill("40")
             number.press("Enter")
             share(0.999, 1)

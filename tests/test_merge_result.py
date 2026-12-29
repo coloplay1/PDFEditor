@@ -52,7 +52,9 @@ def test_list_stays_and_updates_the_result(tmp_path):
             return state.session.get_state()["page_count"], state.active_tab_id
 
         def drag(start, end, share):
-            a, b = rows.nth(start).bounding_box(), rows.nth(end).bounding_box()
+            a = b = None
+            while not (a and b):  # The list may just be drawn again.
+                a, b = rows.nth(start).bounding_box(), rows.nth(end).bounding_box()
             page.mouse.move(a["x"] + 60, a["y"] + 10)
             page.mouse.down()
             page.mouse.move(a["x"] + 62, a["y"] + 16, steps=3)
@@ -126,6 +128,7 @@ def test_list_stays_and_updates_the_result(tmp_path):
 
         # A result that was changed is not replaced, and the panel says that beforehand.
         page.click("#btn-rotate-right")
+        page.wait_for_timeout(500)
         drag(0, 2, .9)
         expect(note).to_contain_text("會開在新分頁")
         run.click()
