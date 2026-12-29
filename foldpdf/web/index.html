@@ -1135,7 +1135,11 @@
 
             <!-- Drawer: Compare Two PDFs -->
             <div class="drawer-section" id="drawer-compare">
-              <div class="sub-card">
+              <div class="cmp-chosen" id="cmp-chosen" hidden>
+                <div><small>舊版</small><span id="cmp-chosen-old"></span><small>新版</small><span id="cmp-chosen-new"></span></div>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-cmp-choose">更換檔案</button>
+              </div>
+              <div class="sub-card" id="cmp-source-card">
                 <h4>選擇要比對的兩份 PDF</h4>
                 <p class="muted drawer-help" style="margin:0 0 10px;">100% 本機離線比對文字增刪改與影像變動，不修改原始檔案。</p>
 
@@ -1171,10 +1175,11 @@
 
               <div class="sub-card hidden" id="cmp-summary-card">
                 <h4>比對結果與差異清單</h4>
-                <div class="muted" id="cmp-summary-text" style="margin-bottom:6px;">—</div>
+                <div class="muted" id="cmp-summary-text">—</div>
+                <div class="cmp-filters" id="cmp-filters" role="group" aria-label="只看一種差異"></div>
                 <div class="cmp-diff-list" id="cmp-diff-list"></div>
                 <div class="btn-row" style="margin-top:6px;">
-                  <button type="button" class="btn btn-secondary" id="btn-cmp-export-report" style="flex:1;">匯出報告（HTML）</button>
+                  <button type="button" class="btn btn-secondary" id="btn-cmp-export-report" style="flex:1;" title="存成網頁（HTML），可以用瀏覽器開啟">匯出報告</button>
                   <button type="button" class="btn btn-ghost" id="btn-cmp-clear">結束比對</button>
                 </div>
               </div>
@@ -2477,16 +2482,16 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.13">
-        <strong>本次更新項目 <span class="muted">v1.1.13</span></strong>
+      <div id="whats-new" data-version="1.1.14">
+        <strong>本次更新項目 <span class="muted">v1.1.14</span></strong>
         <ul>
-          <li>選取文字後按右鍵或左側的「改字」，選到的那幾行會當成同一段來編輯。</li>
-          <li>行裡有圖示、粗體字，或頁面有浮水印時，段落不會再被拆成一行一行。</li>
-          <li>第一次開啟程式更快，等待時會顯示「正在開啟…」，不再是空白畫面。</li>
-          <li>改文字顏色或字級時，保留每個字原本的字型和粗細，字級欄會顯示目前大小。</li>
-          <li>表格的每一列、清單的每一項，不會被當成同一段。</li>
-          <li>文字框輸入完就只留下文字，存檔後不再有綠色外框。</li>
-          <li>便利貼可以修改底色、透明度與文字顏色，並記住上次的樣式。輸入時就能調整寬度與高度。</li>
+          <li>比對結果有自己的分頁，可以先去看其他文件再回來。</li>
+          <li>比對時可以縮放、適合頁寬或適合整頁，兩側一起變化。</li>
+          <li>文字以整句比對，換行位置不同、移到另一欄或下一頁都不會算成差異。</li>
+          <li>圖片整張比對，插入一頁時後面的頁面仍會對到原本那一頁。</li>
+          <li>差異清單變大，標出不同的字，並可依修改、新增、刪除、移動篩選。</li>
+          <li>提示訊息的字更大、停留更久，也可以自己關閉，不再蓋住右側工具。</li>
+          <li>修正存檔時出現「您無法儲存到這裡」，存檔視窗會直接開在文件所在的資料夾。</li>
         </ul>
       </div>
     </section>

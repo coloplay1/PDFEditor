@@ -2755,6 +2755,7 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
             assert rep.value.ok
 
             # One-click clear both compare files resets selections, file badges, and comparison stage.
+            page.click("#btn-cmp-choose")
             loc("#cmp-old-source").select_option("file")
             loc("#cmp-new-source").select_option("file")
             loc("#input-cmp-old").set_input_files(str(old_pdf))
@@ -2873,6 +2874,8 @@ def test_window_wide_drop_on_bookmarks_and_top_edit_bar(tmp_path, monkeypatch):
             # Open left sidebar -> Bookmarks tab on a new blank sheet.
             page.click("#btn-home-new-blank")
             page.click("#btn-toggle-left")
+            # Its tabs move until the panel is open.
+            loc("#left-pane").evaluate("e => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => 0)))")
             page.click('[data-left-tab="bookmarks"]')
             expect(loc("#bookmark-list")).to_be_visible()
 
@@ -5887,6 +5890,7 @@ def test_dropped_folder_adds_its_files(tmp_path):
                 for kind in ("dragEnter", "dragOver", "drop"):
                     cdp.send("Input.dispatchDragEvent", {
                         "type": kind, **spot, "data": {"items": [], "files": [str(path)], "dragOperationsMask": 1}})
+                    page.wait_for_timeout(80)  # Nobody drags and lets go in the same instant.
 
             page.click('#tool-rail-list [data-open-drawer="batch"]')
             names = loc(".batch-file-title")

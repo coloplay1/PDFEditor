@@ -9,16 +9,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with: { sparse-checkout: export_probe.py, sparse-checkout-cone-mode: false }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - shell: pwsh
         run: |
           $env:PYTHONUTF8="1"
-          pip install -q websocket-client reportlab
-          Invoke-WebRequest https://github.com/coloplay1/PDFEditor/releases/download/v1.1.13/FoldPDF-Setup.exe -OutFile setup.exe
-          Start-Process .\setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
-          $exe = "$env:LOCALAPPDATA\Programs\FoldPDF\FoldPDF.exe"
-          python export_probe.py $exe enter
-          python export_probe.py $exe cancel
+          pip install -q -r requirements.txt pytest reportlab
+          python probe_look.py
+          python -m pytest -q tests/test_compare.py tests/test_compare_text.py
           exit 0
