@@ -35,7 +35,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
-from .fonts import draw_font_runs, font_runs, get_cjk_font_name, match_font, resolve_font_name, text_width
+from .fonts import document_font_name, draw_font_runs, font_runs, get_cjk_font_name, match_font, resolve_font_name, text_width
 from .line_edit import Fonts, Ink, PageText, Unsupported, change_line, lend, new_letters
 from .pdf_engine import (
     _PDFIUM_LOCK,
@@ -198,7 +198,7 @@ def _source_style(textpage, index):
             return {}  # An invisible OCR layer does not describe the visible ink.
     name, flags = ctypes.create_string_buffer(512), ctypes.c_int()
     raw.FPDFText_GetFontInfo(textpage, index, name, len(name), flags)
-    family = re.sub(r"^[A-Z]{6}\+", "", name.value.decode("utf8", "replace"))
+    family = document_font_name(name.value)
     style = dict(font_name=family,
                  bold=raw.FPDFText_GetFontWeight(textpage, index) >= 600 or
                  bool(re.search("bold|black|heavy", family, re.I)),
@@ -255,10 +255,16 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
             core = g.text[1:] if has_sp else g.text
             sc = _char_script(core[-1]) if core else "other"
             if has_sp:
-                if cur_txt:
-                    segs.append([cur_txt + " ", round(cur_l / pw, 6), round(max(0.0, max(cur_r, g.left) - cur_l) / pw, 6)])
+                gap = g.left - cur_r
+                # A usual space between two words is measured together with the first one. A wider or narrower one, as in
+                # justified text, gets a place of its own: browsers would push the letters before it aside.
+                if cur_txt and cur_script == sc == "ascii" and 0.2 * line_size < gap < 0.34 * line_size:
+                    segs.append([cur_txt + " ", round(cur_l / pw, 6), round(max(0.0, g.left - cur_l) / pw, 6)])
                     cur_txt = ""
                 else:
+                    if cur_txt:
+                        segs.append([cur_txt, round(cur_l / pw, 6), round(max(0.0, cur_r - cur_l) / pw, 6)])
+                        cur_txt = ""
                     sp_l = min(prev_r, g.left)
                     sp_r = max(prev_r, g.left)
                     segs.append([" ", round(sp_l / pw, 6), round(max(0.0, sp_r - sp_l) / pw, 6)])

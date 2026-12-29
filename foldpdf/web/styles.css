@@ -2252,7 +2252,7 @@ html, body {
 #capture-bar .btn-primary:hover { background: var(--brand-secondary-hover); }
 #capture-bar[hidden] { display: none; }
 #capture-text { width: 100%; resize: vertical; }
-.page-overlay-layer.copying, .copying :is(.shape-hit, .shape-frame, .overlay-draft-item) { cursor: copy; }
+.page-overlay-layer.copying, .copying :is(.shape-hit, .shape-frame, .overlay-draft-item, .reader-text, .reader-text *) { cursor: copy; }
 
 .draft-del-btn {
   position: absolute;

@@ -43,6 +43,7 @@ from .editor_ops import (
     search_pdf_text,
     unload_ocr_engine,
 )
+from .line_wrap import wrap_line
 from .fonts import MissingGlyphError, get_font_file_path, get_font_info, list_available_fonts
 from .ipc import get_runtime_dir
 from .packaged import is_store_app
@@ -2480,6 +2481,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             try:
                 return {"lines": show_changed_lines(snap, self.app_state.export_dir, edits,
                                                     min(4.0, max(1.0, float(body.get("scale") or 2))))}
+            finally:
+                snap.unlink(missing_ok=True)
+
+        if path == "/api/doc/wrap":
+            with session._lock:
+                if session.revision != body.get("revision"):
+                    raise PDFEngineError("頁面已變更。")
+                snap = session.materialize_temp_pdf()
+            try:
+                edit = body.get("edit") or {}
+                return wrap_line(snap, int(edit.get("page_index", 0)), edit, body.get("current") or [],
+                                 extra=body.get("extra") or []) or {}
             finally:
                 snap.unlink(missing_ok=True)
 

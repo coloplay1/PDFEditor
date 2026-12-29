@@ -238,9 +238,27 @@ def _font_names(path: Path) -> set[str]:
     return names
 
 
+def document_font_name(raw: bytes) -> str:
+    """The name of a font as a document writes it. Older programs use the code page of Windows, not UTF-8."""
+    name = ""
+    for coding in ("utf-8", "cp950", "gb18030"):
+        try:
+            name = raw.decode(coding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        name = raw.decode("utf-8", "replace")
+    return re.sub(r"^[A-Z]{6}\+", "", name).lstrip("@")
+
+
 def _font_key(name: str) -> str:
     key = re.sub(r"[\s,_()（）-]", "", name.lower().removeprefix("foldfont_")).replace("cjk", "")
     return re.sub(r"(regular|roman|bold|italic|oblique|medium|semi|demi|light|black|heavy|ps|mt)+$", "", key) or key
+
+
+def _installed(*keys: str) -> Optional[str]:
+    return next((e["id"] for e in _CATALOG_CACHE or [] if e.get("category") == "system" and e["keys"] & set(keys)), None)
 
 
 def match_font(name: str, *, bold: bool = False, serif: bool = False) -> tuple[str, bool]:
@@ -256,7 +274,7 @@ def match_font(name: str, *, bold: bool = False, serif: bool = False) -> tuple[s
     if regular := next((e for e in same if not e["bold"]), None):
         return regular["id"], False
     if re.search("kai|楷", key):
-        return "builtin_lxgw_wenkai_tc", False
+        return _installed("dfkaisb", "標楷體") or "builtin_lxgw_wenkai_tc", False
     if re.search("huninn|粉圓|圓體|yuan", key):
         return "builtin_huninn", False
     sans = re.search("sans|gothic|hei|黑|arial|helvetica|calibri|segoe|verdana|tahoma", key)
@@ -381,9 +399,6 @@ def _build_font_catalog() -> list[dict[str, Any]]:
                     },
                 )
             )
-            if len(sys_entries) >= 160:
-                break
-
     sys_entries.sort(key=lambda t: (t[0], t[1]))
     entries.extend(item for _, _, item in sys_entries)
     for entry in entries:

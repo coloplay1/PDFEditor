@@ -429,3 +429,56 @@ def test_the_saved_place_of_the_icons_is_checked():
     keep = lambda value: _preferences({"selectionBarPlace": value}).get("selectionBarPlace")
     assert keep([0.25, 1]) == [0.25, 1] and keep([]) == []
     assert [keep(v) for v in ([0.5], [2, 0], [0, -1], ["a", 0], [True, 0], None, "x")] == [None] * 7
+
+
+@browser_test
+@pytest.mark.parametrize("style", ["highlight", "underline", "strike"])
+def test_marks_on_words_are_copied_with_ctrl_like_drawn_objects(tmp_path, style):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, make(tmp_path / "a.pdf", LINES)) as app:
+        page = app.page
+        expect(page.locator(".reader-text span").first).to_be_visible()
+        drag(page, spot(page, "第1頁的第1個", 0.02), spot(page, "第1頁的第1個", 0.6))
+        page.click(f"#selection-bar [data-mark={style}]")
+        page.wait_for_timeout(200)
+        first = drafts(page)[0]
+
+        def middle(mark):
+            box = page.locator(".page-overlay-layer").first.bounding_box()
+            return (box["x"] + (mark["nx"] + mark["nw"] / 2) * box["width"], box["y"] + (mark["ny"] + mark["nh"] / 2) * box["height"])
+
+        def pull(mark, dx, dy, ctrl=True):
+            x, y = middle(mark)
+            if ctrl:
+                page.keyboard.down("Control")
+            drag(page, (x, y), (x + dx, y + dy))
+            if ctrl:
+                page.keyboard.up("Control")
+
+        # Selected or not, Ctrl pulls out a copy. The first one stays on its words.
+        pull(first, 60, 120)
+        marks = drafts(page)
+        assert len(marks) == 2 and {k: v for k, v in marks[0].items() if k != "id"} == {k: v for k, v in first.items() if k != "id"}
+        assert marks[1]["nx"] > first["nx"] + 0.02 and marks[1]["ny"] > first["ny"] + 0.05 and marks[1]["parts"] == first["parts"]
+        page.keyboard.press("Escape")
+        expect(page.locator(".shape-frame")).to_have_count(0)
+        pull(marks[0], 0, 200)
+        assert len(drafts(page)) == 3
+        # A copy can be moved with the mouse and the arrow keys, and copied again.
+        copy = drafts(page)[2]
+        pull(copy, 40, 0, ctrl=False)
+        moved = drafts(page)
+        assert len(moved) == 3 and moved[2]["nx"] > copy["nx"] + 0.02
+        page.keyboard.press("ArrowDown")
+        assert drafts(page)[2]["ny"] > moved[2]["ny"]
+        page.keyboard.press("Control+c")
+        page.keyboard.press("Control+v")
+        assert len(drafts(page)) == 4 and drafts(page)[3]["style"] == style
+        for _ in range(5):
+            page.keyboard.press("Control+z")
+        assert len(drafts(page)) == 1
+        # Without Ctrl the words below can still be selected.
+        page.keyboard.press("Escape")
+        drag(page, spot(page, "第1頁的第1個", 0.02), spot(page, "第1頁的第1個", 0.6))
+        assert "第1頁的第1個" in page.evaluate("getSelection().toString()") and len(drafts(page)) == 1

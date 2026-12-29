@@ -1467,10 +1467,11 @@
   function finishInline(cancel = false) {
     finishInlineTextBox(cancel);
     if (!inlineEdit) return;
-    const { input, frame, uid, pageIndex, block, tab, previous, size } = inlineEdit;
+    const { input, frame, uid, pageIndex, block, tab, previous, size, original } = inlineEdit;
     const changed = inlineChanged(inlineEdit);
     inlineEdit.sizeHint.remove();
     inlineEdit = null;
+    if (longLines.size) setTimeout(spreadLines);
     clearLineSuggestion();
     $("btn-line-ocr").disabled = true;
     $("btn-line-ocr").textContent = "重新辨識此行";
@@ -1484,6 +1485,10 @@
     });
     if (!old) keepLetters(item, block);
     saveLineSize(item, block, size);
+    if (item.text.length > (previous ? original : block.text).length && typeof item.in_place === "string") {
+      longLines.add(item.id);
+      spreadLines();
+    }
     syncSelectionStyle();
     updateFloatingBar();
     // Keep the next click target alive when leaving an inline field.
@@ -1727,6 +1732,74 @@
     if (!block.font_id) return;
     item.in_place = block.text;
     item.summaryLabel = "修改文字";
+  }
+
+  // --- Lines that got too long go on in the next one. The server knows the letters and the empty places of the page ---
+  const longLines = new Set();
+  let spreading = null;
+
+  function spreadLines() {
+    if (longLines.size) spreading ||= spreadAll().finally(() => { spreading = null; });
+    return spreading;
+  }
+
+  async function spreadAll() {
+    while (longLines.size && !inlineEdit && !inlineBoxEdit) {
+      const id = longLines.values().next().value;
+      longLines.delete(id);
+      try {
+        if (await spreadLine(id) === "later") longLines.add(id);
+      } catch { /* The line stays as long as it is. */ }
+    }
+  }
+
+  async function spreadLine(id) {
+    const item = ed.drafts.find((d) => d.id === id);
+    if (!item || typeof item.in_place !== "string" || !item.sourceBlockKey) return;
+    const { revision } = host.getDoc(), tab = activeTab, uid = item.sourceBlockKey.split("::")[0];
+    const place = ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place }) =>
+      ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place });
+    const here = () => ed.drafts.filter((d) => d.page_index === item.page_index);
+    const state = () => JSON.stringify(here().map((d) => [d.id, d.text, d.in_place]));
+    const before = state();
+    const found = await host.apiPost("/api/doc/wrap", { revision, edit: place(item),
+      current: here().filter((d) => d !== item && typeof d.in_place === "string").map(place),
+      extra: here().filter((d) => d.below).map((d) => ({ ...d.below, text: d.text })) });
+    if (tab !== activeTab || revision !== host.getDoc().revision || !ed.drafts.includes(item)) return;
+    if (inlineEdit || inlineBoxEdit || state() !== before) return "later";
+    if (found.full) return host.toast("下方沒有空白可以換行，這一行已縮窄字寬。", "info");
+    if (!found.lines) return;
+    const same = (a, b) => a.before === b.before && Math.abs(a.nx - b.nx) < 0.002 && Math.abs(a.ny - b.ny) < 0.002;
+    const blocks = ed.textBlocksByUid.get(uid) || [];
+    const lines = found.lines.map((line) => {
+      const block = blocks.find((b) => same({ ...b, before: b.text }, line));
+      return { block, text: line.text, draft: block && ed.drafts.find((d) => d.sourceBlockKey === uid + "::" + block.id) };
+    });
+    // A line below that was given another look is left alone.
+    if (lines.some(({ block, draft }) => !block || (draft && typeof draft.in_place !== "string"))) return;
+    for (const { block, text, draft } of lines) {
+      if (draft) draft.text = text;
+      else {
+        sampleLineColors(ed.pageElements.get(uid)?.el.querySelector("img"), block);
+        keepLetters(upsertTextEditForBlock(uid, item.page_index, block, { ...blockStyle(block), text }), block);
+      }
+    }
+    if (found.box) {
+      const box = here().find((d) => d.below && same(d.below, found.box.below));
+      if (box) Object.assign(box, { text: found.box.text, nh: Math.max(box.nh, found.box.nh) });
+      else ed.drafts.push({ id: uidShort(), type: "textbox", page_index: item.page_index, ...found.box, underline: false,
+        bg_color: "transparent", border_color: "transparent", summaryLabel: "換到下一行的文字" });
+    }
+    renderOverlayForPage(uid);
+    updateFloatingBar();
+    host.draftsChanged?.();
+    host.toast("文字太長，已換到下一行。", "info");
+  }
+
+  // Before the edits are written: what is still being typed, and lines that are being spread
+  async function settleLines() {
+    finishInline();
+    while (longLines.size || spreading) await spreadLines();
   }
 
   const lineShots = new Map();  // How changed lines will look in the saved file, by draft
@@ -2038,7 +2111,7 @@
         strokeElement(svg, d, pageInfo);
       } else return;
       const shape = svg.lastElementChild;
-      if (!ed.mode && d.type !== "textmark") {  // The words below a mark can still be selected. See bindMarks.
+      if (!ed.mode && !onWords(d)) {  // The words below a mark can still be selected. See bindMarks.
         // Thin lines are hard to hit, so what takes the click is wider than what is drawn.
         const hit = shape.cloneNode();
         const scale = (layer.clientWidth || pageInfo.width) / pageInfo.width;
@@ -2046,8 +2119,9 @@
         hit.setAttribute("stroke", "transparent");
         hit.setAttribute("stroke-width", Math.max(d.stroke_width || 1, 12 / scale));
         hit.removeAttribute("stroke-dasharray");
-        if (d.type === "highlight") hit.setAttribute("fill", "transparent");
-        hit.style.pointerEvents = d.type === "highlight" ? "all" : "stroke";
+        const filled = ["highlight", "textmark"].includes(d.type);
+        if (filled) hit.setAttribute("fill", "transparent");
+        hit.style.pointerEvents = filled ? "all" : "stroke";
         hit.addEventListener("mousedown", (ev) => dragObject(ev, d, uid));
         svg.appendChild(hit);
       }
@@ -2061,7 +2135,7 @@
       frame.className = "shape-frame";
       Object.assign(frame.style, { left: `${b.nx * 100}%`, top: `${b.ny * 100}%`, width: `${b.nw * 100}%`, height: `${b.nh * 100}%` });
       if (!ed.mode) {
-        if (chosen.type !== "textmark") {
+        if (!onWords(chosen)) {
           frame.classList.add("can-move");
           frame.addEventListener("mousedown", (ev) => dragObject(ev, chosen, uid));
         }
@@ -2076,7 +2150,7 @@
         frame.appendChild(del);
       }
       // With its tool in hand a line can be bent at once. Its ends are left alone, since the next line may start there.
-      if (chosen.type !== "textmark" && (!ed.mode || ["line", "arrow"].includes(ed.mode))) addGrips(frame, chosen, uid);
+      if (!onWords(chosen) && (!ed.mode || ["line", "arrow"].includes(ed.mode))) addGrips(frame, chosen, uid);
       layer.appendChild(frame);
     }
 
@@ -2159,7 +2233,7 @@
       });
       showLine(el, item, uid);
     } else if (item.type === "textbox") {
-      el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : "rgba(255,255,255,0.88)";
+      el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : item.below ? "transparent" : "rgba(255,255,255,0.88)";
       el.style.color = item.color || "#202124";
       applyTypographyCss(el, item, scaleFactor);
       const content = document.createElement("div");
@@ -2360,8 +2434,10 @@
       const dx = mv.clientX - ev.clientX, dy = mv.clientY - ev.clientY;
       if (!moved && Math.hypot(dx, dy) < 3) return;
       if (!moved) {
-        if (ev.ctrlKey || ev.metaKey) leaveCopy(item);
-        else checkpoint("移動物件");
+        if (ev.ctrlKey || ev.metaKey) {
+          leaveCopy(item);
+          if (item.type === "textmark") item.free = true;
+        } else checkpoint("移動物件");
         moved = true;
         updateFloatingBar();
       }
@@ -2571,10 +2647,13 @@
         y >= b.ny * page.height - near && y <= (b.ny + b.nh) * page.height + near;
     };
     const here = ed.drafts.filter((d) => d.page_index === pageIndex && DRAWING_MODES.includes(d.type));
-    return here.find((d) => d.id === ed.selectedId && hit(d)) || here.reverse().find(hit) || null;
+    return here.find((d) => d.id === ed.selectedId && hit(d)) || here.reverse().find(hit) || markAt(uid, ev.clientX, ev.clientY);
   }
 
   // --- Marks on selected words. They belong to the words, so they are neither moved nor resized ---
+  // A copy of one is free: it can be put anywhere, like a drawn object.
+  const onWords = (item) => item.type === "textmark" && !item.free;
+
   const MARKS = {
     highlight: { label: "螢光筆", color: "#FDE047", opacity: 0.4 },
     underline: { label: "底線", color: "#E11D48", opacity: 1 },
@@ -2634,6 +2713,14 @@
   }
 
   function bindMarks(pageEl, uid) {
+    // Ctrl pulls a copy out of a mark. Without it the drag selects the words below.
+    const underCtrl = (ev) => (ev.ctrlKey || ev.metaKey) && !ed.mode &&
+      !ev.target.closest(".shape-hit, .shape-grip, .overlay-draft-item, input, select, textarea, button") ? markAt(uid, ev.clientX, ev.clientY) : null;
+    pageEl.addEventListener("mousedown", (ev) => {
+      const item = ev.button === 0 && underCtrl(ev);
+      if (item) dragObject(ev, item, uid);
+    }, true);
+    pageEl.addEventListener("pointermove", (ev) => pageEl.classList.toggle("copying", Boolean(underCtrl(ev))));
     pageEl.addEventListener("click", (ev) => {
       if (ed.mode || ev.button || !(window.getSelection()?.isCollapsed ?? true) ||
         ev.target.closest(".shape-hit, .shape-frame, .overlay-draft-item, input, select, textarea, button")) return;
@@ -2698,7 +2785,7 @@
     if (ed.mode) setMode(null);  // What was pasted can be put in its place right away
     // The same size on paper, whatever the size of the other page
     const sx = width / page.width, sy = height / page.height, b = objectBounds(item);
-    const copy = { ...item, id: uidShort(), page_index: pageIndex };
+    const copy = { ...item, id: uidShort(), page_index: pageIndex, ...(item.type === "textmark" && { free: true }) };
     const resized = ([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy];
     if (item.points) Object.assign(copy, { points: item.points.map(resized), ...(item.bend && { bend: resized(item.bend) }) });
     else Object.assign(copy, { nw: Math.min(1, item.nw * sx), nh: Math.min(1, item.nh * sy) });
@@ -2920,7 +3007,7 @@
         return true;
       }
       const item = selectedObject();
-      if (!item || item.type === "textmark" || !(window.getSelection()?.isCollapsed ?? true)) return false;
+      if (!item || !(window.getSelection()?.isCollapsed ?? true)) return false;
       copyObject(item, type === "cut");
       data.setData(OBJECT_TYPE, clipboard().id);
       return true;
@@ -3027,7 +3114,7 @@
       };
     }
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
-    if (!way || el.type === "range" || item.type === "textmark") return null;
+    if (!way || el.type === "range" || onWords(item)) return null;
     const step = ev.shiftKey ? 10 : 1;
     return () => nudgeObject(item, way[0] * step, way[1] * step);
   }
@@ -3562,6 +3649,7 @@
   async function commitAnnotations({ settle = true } = {}) {
     if (!ed.drafts.length) return true;
     if (settle && host.settle && !await host.settle()) return false;
+    await settleLines();
     const tab = activeTab;
     host.setLoading(true, `正在寫入 ${ed.drafts.length} 項編輯…`);
     try {
@@ -4352,7 +4440,7 @@
     objectAction,
     clipboardEvent,
     pasteAt, markText, markAt, removeObject: removeDraftById,
-    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, settleLines, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,
