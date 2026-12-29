@@ -1808,7 +1808,8 @@
     return i < 0 ? null : paragraphsOf.get(blocks)?.find((p) => p.lines.includes(i)) || null;
   }
 
-  const letterRuler = document.createElement("canvas").getContext("2d");
+  let rulerContext = null;
+  const ruler = () => (rulerContext ||= document.createElement("canvas").getContext("2d"));
   const isWideLetter = (ch) => ch.codePointAt(0) >= 0x2e80;
 
   // A paragraph as it is now. Null when a line of it was given another look, since then its letters are not known.
@@ -1824,6 +1825,7 @@
     });
     if (lines.some(({ draft }) => draft && typeof draft.in_place !== "string")) return null;
     const style = blockStyle(lines[0].block), size = about.size;
+    const letterRuler = ruler();
     letterRuler.font = `${style.italic ? "italic " : ""}${style.bold ? 700 : 400} 100px ${getCssFontFamily(style.font_id)}`;
     const own = new Map(Object.entries(about.known));
     const width = (ch) => {
@@ -1892,6 +1894,7 @@
     input.value = para.text;
     applyTypographyCss(input, { ...style, font_size: size, align: about.centered ? "center" : "left" }, scale);
     // Spaced as in the document, so that the lines break nearly where they will in the end
+    const letterRuler = ruler();
     letterRuler.font = `${style.bold ? 700 : 400} 100px ${getCssFontFamily(style.font_id)}`;
     const gap = lines.some((line) => /[\u4e00-\u9fff]/.test(line.text)) ? about.wide - letterRuler.measureText("國").width / 100 : 0;
     const box = letterRuler.measureText("國"), rise = (box.fontBoundingBoxAscent + box.fontBoundingBoxDescent) / 100;
