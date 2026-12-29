@@ -150,26 +150,48 @@ def _decode_data_url_or_b64(raw: str) -> bytes:
     return base64.b64decode(cleaned)
 
 
+# Marks that never start a line, and those that never end one, as on the screen (see foldpdf/web/paragraph.js)
+_NOT_FIRST = set("，。、；：？！）」』】》〉〕］｝”’…‥・,.;:?!)]}%％")
+_NOT_LAST = set("（「『【《〈〔［｛“‘([{")
+
+
+def _unbroken(text: str) -> list[str]:
+    """The parts between which a line may be broken. Spaces stay with the word before them."""
+    parts: list[str] = []
+    for ch in text:
+        last = parts[-1][-1] if parts else ""
+        if last and (ch in _NOT_FIRST or ch == " " or last in _NOT_LAST or (
+                ord(ch) < 0x2E80 and ord(last) < 0x2E80 and last not in " -")):
+            parts[-1] += ch
+        else:
+            parts.append(ch)
+    return parts
+
+
 def _wrap_text_lines(text: str, font_name: str, font_size: float, max_width: float) -> list[str]:
     """Wrap CJK/Latin text cleanly to fit within max_width points."""
     out: list[str] = []
     max_w = max(24.0, float(max_width))
     for para in (text or "").replace("\r\n", "\n").split("\n"):
-        if not para:
-            out.append("")
-            continue
-        cur = ""
-        width = 0.0
-        for ch in para:
-            advance = text_width(ch, font_name, font_size)
-            if cur and width + advance > max_w:
-                out.append(cur)
-                cur = ""
-                width = 0.0
-            cur += ch
+        cur, width = "", 0.0
+        for part in _unbroken(para):
+            advance = text_width(part, font_name, font_size)
+            if cur and width + text_width(part.rstrip(), font_name, font_size) > max_w:
+                out.append(cur.rstrip())
+                cur, width = "", 0.0
+            if advance > max_w and text_width(part.rstrip(), font_name, font_size) > max_w:
+                # A word that is longer than the line is broken where the line ends.
+                for ch in part:
+                    step = text_width(ch, font_name, font_size)
+                    if cur and width + step > max_w:
+                        out.append(cur)
+                        cur, width = "", 0.0
+                    cur += ch
+                    width += step
+                continue
+            cur += part
             width += advance
-        if cur:
-            out.append(cur)
+        out.append(cur.rstrip() if cur else "")
     return out or [""]
 
 
