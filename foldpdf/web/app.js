@@ -236,12 +236,32 @@
   }
 
   function toast(message, type = "info") {
-    const stack = $("toast-stack");
-    const el = document.createElement("div");
+    const stack = $("toast-stack"), error = type === "error", text = String(message ?? "");
+    // The same message again only starts anew.
+    [...stack.children].find((old) => old.classList.contains(type) && old.textContent === text)?.remove();
+    const el = document.createElement("div"), words = document.createElement("span"), close = document.createElement("button");
     el.className = `toast ${type}`;
-    el.textContent = message;
+    el.setAttribute("role", error ? "alert" : "status");
+    words.textContent = text;
+    close.type = "button";
+    close.className = "toast-close";
+    close.title = "關閉";
+    close.setAttribute("aria-label", "關閉訊息");
+    close.onclick = () => el.remove();
+    el.append(words, close);
+    // Beside the panel with the tools, so that its buttons stay free
+    const stage = document.querySelector(".center-stage")?.getBoundingClientRect();
+    stack.style.right = `${Math.max(0, stage?.width > 480 ? innerWidth - stage.right : 0) + 16}px`;
+    stack.classList.toggle("above-notice", !$("saved-notice").classList.contains("hidden"));
     stack.appendChild(el);
-    setTimeout(() => el.remove(), 3600);
+    while (stack.children.length > 3) stack.firstElementChild.remove();
+    // Long enough to be read, longer for problems, and as long as the pointer is on it.
+    const time = Math.min(12000, Math.max(error ? 7000 : 3600, 1800 + text.length * 130));
+    let timer = 0;
+    const wait = () => { clearTimeout(timer); timer = setTimeout(() => el.remove(), time); };
+    el.onpointerenter = () => clearTimeout(timer);
+    el.onpointerleave = wait;
+    wait();
     return el;
   }
 

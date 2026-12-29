@@ -1833,23 +1833,37 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
 .toast-stack {
   position: fixed;
   right: 16px;
-  bottom: 16px;
+  bottom: 40px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  align-items: flex-end;
+  gap: 8px;
   z-index: 170;
 }
 
+.toast-stack.above-notice { bottom: 118px; }
 .toast {
   background: var(--brand-dark);
   color: var(--brand-white);
   border: 1px solid var(--border-strong);
-  padding: 9px 14px;
+  padding: 12px 10px 12px 16px;
   border-radius: var(--radius-md);
-  font-size: 12px;
+  font-size: 14px;
+  line-height: 1.55;
   box-shadow: var(--shadow-md);
-  max-width: 360px;
+  max-width: min(440px, calc(100vw - 32px));
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
 }
+.toast > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.toast::before { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255, 255, 255, .2); font: 700 13px/1 system-ui, sans-serif; content: "i"; }
+.toast.success::before { content: "✓"; }
+.toast.error::before { content: "!"; }
+.toast-close { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: .75; cursor: pointer; }
+.toast-close::before { content: "✕"; font-size: 12px; }
+.toast-close:is(:hover, :focus-visible) { opacity: 1; background: rgba(255, 255, 255, .18); }
 /* After saving: which file, and the way to it */
 .saved-notice {
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 171;

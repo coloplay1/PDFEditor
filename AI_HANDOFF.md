@@ -67,6 +67,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - `compare_ops.py`：逐頁以 1.5 倍繪製後比較，容許一個像素的邊緣差異，先找出整頁偏移，再用 `_regions()` 分別框出不同的區域，`_tinted()` 找淡色與顏色變化。改了文字但其他行位置不變的頁面，也會找其他視覺差異。
   - 存檔視窗：pywebview 預設使用 `HOMEPATH`（沒有磁碟機代號），Windows 可能因此開在「常用」等不能存檔的檢視。改由 `win_dialogs.save_folder()` 指定實際資料夾。
   - 「按匯出後跳回分割畫面」在 Windows 主機以 v1.1.13 實際存檔與取消各一次都沒有重現，使用者之後也無法重現，原因**待查**。
+  - 提示訊息（`toast()`）放大為 14 px，停留時間依字數調整，可關閉，位置改在文件區右下角。
 - 參考 Acrobat、Draftable、Foxit 後的建議（尚未核准）：差異類型篩選、匯出並排標示的 PDF 報告、單頁或重疊檢視。
 - **[v1.1.13](releases/RELEASE-1.1.13.md)**（[PR #57](https://github.com/coloplay1/PDFEditor/pull/57)，2026-12-29 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52513794995)，三份下載檔案已回下載核對。Store 套件 1.1.13.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52514931220)，待使用者上傳）：使用者回報有些行被當成獨立一行，並建議選取後從右鍵改字。
   - 選取文字後按左側「改字」與右鍵「改字」相同，都走 `editWords()`（`selection_bar.js` 的 `markSelection("text_edit")`，分割檢視也適用）。改字工具裡拖曳框選的行由 `framedLines()` 提供給右鍵選單。
