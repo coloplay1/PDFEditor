@@ -8,6 +8,7 @@ inside pywebview, Edge --app mode, or a local browser window.
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -56,6 +57,35 @@ if sys.platform == "win32":
     _comdlg32.GetOpenFileNameW.restype = wintypes.BOOL
     _comdlg32.GetSaveFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
     _comdlg32.GetSaveFileNameW.restype = wintypes.BOOL
+
+
+def documents_folder() -> str:
+    """The documents of the user, also where OneDrive or an administrator moved them. Empty when there is none."""
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+                folder = os.path.expandvars(winreg.QueryValueEx(key, "Personal")[0])
+            if os.path.isdir(folder):
+                return folder
+        except OSError:
+            pass
+    home = Path.home()
+    return next((str(folder) for folder in (home / "Documents", home) if folder.is_dir()), "")
+
+
+def save_folder(*wanted: str) -> str:
+    """The first of these folders that can be written to, else the documents.
+
+    A window that is not told a real folder may open in one of the views of Windows, such as Home,
+    where it answers every file name with "You can't save here".
+    """
+    for folder in wanted:
+        if folder and os.path.isabs(folder) and os.path.isdir(folder) and os.access(folder, os.W_OK):
+            return folder
+    return documents_folder()
 
 
 def _make_filter(pairs: list[tuple[str, str]]) -> str:
@@ -133,6 +163,9 @@ def save_file_dialog(default_filename: str = "FoldPDF_輸出.pdf") -> Optional[s
     elif lower_name.endswith(".zip"):
         filters = [("ZIP 壓縮檔 (*.zip)", "*.zip"), ("所有檔案 (*.*)", "*.*")]
         def_ext = "zip"
+    elif lower_name.endswith(".html"):
+        filters = [("網頁報告 (*.html)", "*.html"), ("所有檔案 (*.*)", "*.*")]
+        def_ext = "html"
     elif lower_name.endswith(".png"):
         filters = [("PNG 圖片 (*.png)", "*.png"), ("所有檔案 (*.*)", "*.*")]
         def_ext = "png"
@@ -152,6 +185,7 @@ def save_file_dialog(default_filename: str = "FoldPDF_輸出.pdf") -> Optional[s
     ofn.lpstrFile = ctypes.cast(file_buf, wintypes.LPWSTR)
     ofn.nMaxFile = 4096
     ofn.lpstrTitle = "另存新檔 — FoldPDF"
+    ofn.lpstrInitialDir = documents_folder() or None  # Windows goes on from here to the folder used last.
     ofn.lpstrDefExt = def_ext
     ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
 

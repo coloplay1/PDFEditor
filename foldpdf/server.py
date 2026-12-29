@@ -236,6 +236,7 @@ class FoldPDFAppState:
         self.exit_allowed = threading.Event()
         self.destroy_window = None
         self.compare_state: Optional[dict[str, Any]] = None
+        self.last_save_folder = ""
         self.window_handle: Optional[Callable[[], int]] = None
         # Along with the mouse while its button is held. Returns the window it was let go over, and where in it.
         self.move_window: Optional[Callable[..., Optional[tuple["FoldPDFAppState", int]]]] = None

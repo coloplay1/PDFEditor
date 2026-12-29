@@ -86,3 +86,38 @@ def test_saving_shows_the_name_and_the_folder(tmp_path, monkeypatch):
         with pytest.raises(urllib.error.HTTPError) as refused:
             urllib.request.urlopen(request)
         assert "找不到這次儲存的檔案" in refused.value.read().decode() and shown == [str(target)]
+
+
+@browser_test
+def test_messages_can_be_read_in_peace(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from reportlab.pdfgen.canvas import Canvas
+
+    from tests.test_speech import App as Reader
+
+    c = Canvas(str(tmp_path / "a.pdf"))
+    c.drawString(50, 700, "One line")
+    c.save()
+    with sync_playwright() as pw, Reader(pw, tmp_path / "a.pdf") as app:
+        page, note = app.page, app.page.locator(".toast")
+        page.click('#edit-rail [data-canvas-tool="text_edit"]')
+        expect(page.locator(".overlay-text-block").first).to_be_visible()
+        page.click("#btn-te-select-page")
+        expect(note).to_contain_text("要改內容請點該段文字。")
+        # It does not cover the tools on the right.
+        panel, box = page.locator("#right-pane").bounding_box(), note.bounding_box()
+        assert box["x"] + box["width"] <= panel["x"]
+        assert note.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= 14
+        # The same message does not pile up.
+        page.click("#btn-te-select-page")
+        page.wait_for_timeout(200)
+        expect(note).to_have_count(1)
+        # Longer than a short message, and as long as the pointer is on it
+        page.wait_for_timeout(4500)
+        expect(note).to_have_count(1)
+        note.hover()
+        page.wait_for_timeout(6000)
+        expect(note).to_have_count(1)
+        note.locator(".toast-close").click()
+        expect(note).to_have_count(0)
