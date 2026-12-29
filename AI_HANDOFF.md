@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-29（台灣）。前一版為 [v1.1.11](releases/RELEASE-1.1.11.md)，本次準備 **[v1.1.12](releases/RELEASE-1.1.12.md)**（使用者試用測試版後，於 2026-12-29 同意發布到 GitHub 與 Microsoft Store）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-29（台灣）。前一版為 [v1.1.12](releases/RELEASE-1.1.12.md)，本次準備 **[v1.1.13](releases/RELEASE-1.1.13.md)**（尚待使用者測試，**未核准發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.12) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.11 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.11) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.13) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.12 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.12) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -62,6 +62,9 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
+- **[v1.1.13](releases/RELEASE-1.1.13.md)**（準備中）：使用者回報有些行被當成獨立一行，並建議選取後從右鍵改字。
+  - `paragraphs.py`：`_laid_over()` 略過浮水印的大字；`_reach()` 把同一列的圖示與前面的粗體字算進這一行的左右端；`_parted()` 以列與列之間的橫線、各項前面的符號分開表格與清單；右邊界改由段落自己的行推算。
+  - 選取改字：`Editor.editWords()` 對應到文字行，以 `/text_blocks?together=` 請伺服器把這幾行當成一段（`chosenLines` 在頁面沒有變動時會記住）。
 
 ## Microsoft Store 版（2026-12-29 公開上架）
 
@@ -83,7 +86,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 
 ## 接下來怎麼做
 
-1. `v1.1.12` 測試版：請使用者在原本回報的電腦確認選取範圍、標楷體、改字換行與標示複製。
+1. `v1.1.13` 測試版：請使用者用附截圖的兩份文件確認段落範圍，並試右鍵「改字」。
    `v1.1.11` 發布後確認使用者的 Windows 使用情形：合併清單拖曳排序、合併後更新預覽、清空與還原。使用者打算之後累積幾次小更新才更新 Store 版。「儲存後仍可編輯標註」經討論後先不做。
    `v1.1.9` 發布後確認使用者的 Windows 使用情形：子選單是否好點、選取文字的圖示與開關。
    `v1.1.8` 發布後確認使用者的 Windows 實際使用情形：各種區塊版面的朗讀順序、選取文字朗讀、最愛的 `✦`（最後一版才改，使用者尚未在 Windows 看過）。

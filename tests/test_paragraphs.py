@@ -88,6 +88,69 @@ def test_text_beside_a_picture_is_a_paragraph_too(tmp_path):
     assert abs(about[beside[0]]["right"] * 620 - 60 - 13 * len(beside[0])) < 1
 
 
+BESIDE = ["不需註冊、不會上傳。換電腦或清除瀏覽資料前，請到", "「專案管理」匯出專案檔。修改累積到比較多的時候，畫", "面上方會提醒備份。"]
+
+
+def watermarked(path):
+    """A narrow column with little else on the page, and the letters of a watermark between its lines"""
+    c = Canvas(str(path), pagesize=(500, 400))
+    c.setFont("WrapKai", 11)
+    for i, row in enumerate(BESIDE):
+        c.drawString(60, 300 - 18 * i, row)
+    c.drawString(60, 220, "下一段的文字在這裡")
+    c.setFillColorRGB(0.6, 0.6, 0.6)
+    c.setFillAlpha(0.35)
+    c.translate(230, 260)
+    c.rotate(40)
+    c.setFont("WrapKai", 48)
+    c.drawCentredString(0, 0, "內部文件")
+    c.save()
+    return path
+
+
+def test_icons_and_bold_words_in_a_row_do_not_end_a_paragraph(tmp_path):
+    pdfmetrics.registerFont(TTFont("WrapIcons", "foldpdf/assets/fonts/NotoSerifTC-Regular.ttf"))
+    rows = ["作為一款採用深度學習技術的端點安全解決方案，並且", "主要針對企業級客戶，提供對未知威脅和零時差攻擊的預防能力。", "根據資料，每一套的授權價格會隨著採購的數量級距而有所不同，",
+            "請洽業務人員。"]
+    c = Canvas(str(tmp_path / "a.pdf"), pagesize=(500, 400))
+    c.setFont("WrapIcons", 14)
+    c.drawString(40, 303, "範例產品")  # Another size and font, then an icon that is set off
+    for x, y in ((104, 304), (40 + 12 * len(rows[1]) + 2, 285)):
+        c.setFont("WrapIcons", 16)
+        c.drawString(x, y, "■")
+    for i, (x, row) in enumerate(zip((122, 40, 40, 40), rows)):
+        c.setFont("WrapKai", 12)
+        c.drawString(x, 300 - 18 * i, row)
+    c.save()
+    groups, _ = told(tmp_path / "a.pdf")
+    assert rows in groups
+
+
+def test_a_watermark_does_not_come_between_lines(tmp_path):
+    groups, about = told(watermarked(tmp_path / "a.pdf"))
+    assert BESIDE in groups and about[BESIDE[0]]["rows"] >= 1
+
+
+def test_chosen_lines_belong_together(tmp_path):
+    rows = [(60, 100, 14, "甲欄位的內容"), (60, 124, 14, "乙欄位的內容"), (60, 148, 11, "丙欄位的內容"), (300, 100, 14, "別欄的文字")]
+    path = write(tmp_path / "a.pdf", rows)
+
+    def groups(*chosen):
+        page = extract_page_text_blocks(path, 0, spots=True)
+        texts = [b["text"][0] for b in page["blocks"]]
+        add_paragraphs(path, 0, page, chosen=[[texts.index(ch) for ch in group] for group in chosen])
+        return ["".join(texts[i] for i in p["lines"]) for p in page["paragraphs"]]
+
+    assert sorted(groups()) == sorted("甲乙丙別")
+    assert groups("乙甲丙")[0] == "甲乙丙"
+    assert "甲別" not in groups("甲別") and len(groups("甲別")) == 4  # Side by side is not a paragraph.
+    # Lines can be taken out of a paragraph as well.
+    path = paragraph(tmp_path / "b.pdf")
+    page = extract_page_text_blocks(path, 0, spots=True)
+    add_paragraphs(path, 0, page, chosen=[[2, 3]])
+    assert sorted(p["lines"] for p in page["paragraphs"]) == [[0], [1], [2, 3], [4]]
+
+
 def test_a_line_can_become_empty(tmp_path):
     path, out = paragraph(tmp_path / "a.pdf"), tmp_path / "b.pdf"
     line = next(b for b in extract_page_text_blocks(path, 0)["blocks"] if b["text"] == BODY[2])
@@ -265,3 +328,44 @@ def test_more_text_has_the_look_of_its_paragraph(tmp_path):
         box = next(d for d in drafts(app.page) if d["type"] == "textbox")
         assert (box["font_id"], box["color"], box["font_size"]) == ("builtin_noto_serif_tc", "#666666", 14)
         assert re.sub(r"\s", "", "".join(b["text"] for b in result(app))) == "".join(BODY) * 2
+
+
+@browser_test
+def test_selected_lines_are_edited_together_from_the_menu(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    rows = [(60, 100, 14, "第一點沒有寫完"), (60, 124, 14, "第二點也是一樣"), (60, 148, 14, "第三點自己一行"), (60, 172, 14, "第四點自己一行")]
+    with sync_playwright() as pw, App(pw, write(tmp_path / "a.pdf", rows)) as app:
+        page, field = app.page, app.page.locator(".inline-pdf-text")
+        expect(page.locator(".reader-text .reader-line").first).to_be_visible()
+
+        def menu(first, last):
+            a, b = (page.locator(".reader-text .reader-line", has_text=text).bounding_box() for text in (first, last))
+            page.mouse.move(a["x"] + 2, a["y"] + a["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(b["x"] + b["width"] * 0.7, b["y"] + b["height"] / 2, steps=8)
+            page.mouse.up()
+            page.mouse.click(b["x"] + 20, b["y"] + b["height"] / 2, button="right")
+            page.locator(".ctx-item", has_text="改字").click()
+
+        menu("第一點", "第二點")
+        expect(field).to_have_value("第一點沒有寫完第二點也是一樣")
+        assert page.evaluate("FoldPDFEditor.getMode()") == "text_edit"
+        assert field.evaluate("e => e.selectionStart") in (12, 13)
+        page.keyboard.press("Control+a")
+        page.keyboard.type("改成比較短")
+        page.keyboard.press("Control+Enter")
+        assert [d["text"] for d in drafts(page)] == ["改成比較短", ""]
+        # A click finds the same lines again. The others are still on their own.
+        open_line(page, 1)
+        expect(field).to_have_value("改成比較短")
+        page.keyboard.press("Escape")
+        open_line(page, 2)
+        expect(field).to_have_value("第三點自己一行")
+        page.keyboard.press("Escape")
+        # A single line
+        page.click('#edit-rail [data-canvas-tool=""]')
+        menu("第四點", "第四點")
+        expect(field).to_have_value("第四點自己一行")
+        page.keyboard.press("Escape")
+        assert [b["text"] for b in result(app)] == ["改成比較短", "第三點自己一行", "第四點自己一行"]

@@ -1273,7 +1273,8 @@
   async function fetchTextBlocksForUid(uid, ocr = false) {
     if (!ocr && ed.textBlocksByUid.has(uid)) return ed.textBlocksByUid.get(uid);
     if (ed.loadingTextUids.has(uid)) return ed.loadingTextUids.get(uid);
-    const request = host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks` + (ocr ? "?ocr=1" : ""))
+    const own = chosenLines.get(uid), together = own && own.revision === host.getDoc().revision ? "?together=" + own.groups.map((g) => g.join(",")).join(";") : "";
+    const request = host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks` + (ocr ? "?ocr=1" : together))
       .then(res => {
         if (ed.loadingTextUids.get(uid) !== request) return null;
         const blocks = res.blocks || [];
@@ -1808,6 +1809,41 @@
     return i < 0 ? null : paragraphsOf.get(blocks)?.find((p) => p.lines.includes(i)) || null;
   }
 
+  // Lines that someone has put together by selecting them, by page and as long as the page stays the same
+  const chosenLines = new Map();
+
+  // pages: what speech.selection() found. The lines with the selected words are edited as one paragraph.
+  async function editWords(pages) {
+    const { uid, lines, rotation } = pages[0], tab = activeTab;
+    if (rotation) return host.toast("旋轉過的頁面請按左側「改字」，再點要修改的文字。");
+    setMode("text_edit");
+    const blocks = await fetchTextBlocksForUid(uid);
+    if (tab !== activeTab || ed.mode !== "text_edit" || !blocks) return;
+    const has = (block) => lines.some((line) => Math.abs(line.ny + line.nh / 2 - block.ny - block.nh / 2) < 0.4 * Math.min(line.nh, block.nh) &&
+      Math.abs(line.nh / block.nh - 1) < 0.5 && Math.min(line.nx + line.nw, block.nx + block.nw) - Math.max(line.nx, block.nx) > 0.2 * Math.min(line.nw, block.nw));
+    const chosen = blocks.flatMap((block, i) => (has(block) ? [i] : []));
+    if (!chosen.length) return host.toast("這裡沒有可以直接修改的文字。掃描檔請先按「辨識本頁文字」。");
+    const { revision } = host.getDoc(), before = chosenLines.get(uid);
+    const groups = (before?.revision === revision ? before.groups : []).filter((group) => !group.some((i) => chosen.includes(i)));
+    groups.push(chosen);
+    const res = await host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks?together=` + groups.map((g) => g.join(",")).join(";"));
+    if (tab !== activeTab || ed.mode !== "text_edit" || ed.textBlocksByUid.get(uid) !== blocks || res.blocks?.length !== blocks.length) return;
+    const paragraphs = res.paragraphs || [], about = paragraphs.find((p) => p.lines.some((i) => chosen.includes(i)));
+    if (!about || (chosen.length > 1 && about.lines.length < 2)) return host.toast("請選取上下相連、屬於同一段的幾行文字。");
+    chosenLines.set(uid, { revision, groups });
+    paragraphsOf.set(blocks, paragraphs);
+    renderOverlayForPage(uid);
+    const entry = ed.pageElements.get(uid), last = blocks[about.lines.at(-1)], end = lines.at(-1);
+    if (!entry) return;
+    ed.selectedBlocks.clear();
+    ed.selectedBlocks.set(uid + "::" + last.id, { uid, pageIndex: entry.pageIndex, block: last });
+    sampleLineColors(entry.el.querySelector("img"), last);
+    syncSelectionStyle();
+    const box = entry.layer.getBoundingClientRect();
+    openSingleBlockEditor(uid, entry.pageIndex, last, box.left + (end.nx + end.nw) * box.width);
+    if (about.lines.length > 1 && !inlinePara) host.toast("這幾行有改過字型或字級，只能一次改一行。");
+  }
+
   let rulerContext = null;
   const ruler = () => (rulerContext ||= document.createElement("canvas").getContext("2d"));
   const isWideLetter = (ch) => ch.codePointAt(0) >= 0x2e80;
@@ -2247,6 +2283,7 @@
     if (ed.mode === "text_edit") {
       const blocks = ed.textBlocksByUid.get(uid) || [];
       const edited = new Map(pageDrafts.map(d => [d.sourceBlockKey, d]));
+      const usual = blocks.map((b) => b.nh).sort((a, b) => a - b)[blocks.length >> 1];
       blocks.forEach((b) => {
         const bKey = `${uid}::${b.id}`;
         const el = document.createElement("div");
@@ -2255,6 +2292,7 @@
         el.title = "單擊編輯這行文字 · Ctrl 點選多行";
         el.style.left = `${b.nx * 100}%`;
         el.style.top = `${b.ny * 100}%`;
+        if (b.nh > 2.2 * usual) el.style.zIndex = -1;  // The large letters of a watermark do not get in the way of the text.
         const draft = edited.get(bKey);
         setLineSize(el, draft?.line_width ? draft : { line_width: b.nw, line_height: b.nh });
         el.addEventListener("mousedown", (ev) => ev.stopPropagation());
@@ -4668,7 +4706,7 @@
     getCssFontFamily, editedLines, lineEdges, replaceLines, setHistoryLimit,
     objectAction,
     clipboardEvent,
-    pasteAt, markText, markAt, removeObject: removeDraftById,
+    pasteAt, markText, markAt, editWords, removeObject: removeDraftById,
     activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,

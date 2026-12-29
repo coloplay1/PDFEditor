@@ -1123,7 +1123,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         return
                     scanned = query.get("ocr") == ["1"]
                     blocks = extract_page_text_blocks(snap, idx, ocr=scanned, spots=not scanned)
-                    add_paragraphs(snap, idx, blocks)
+                    chosen = [[int(i) for i in group.split(",") if i.isdigit()]
+                              for group in (query.get("together") or [""])[0].split(";")[:200] if group]
+                    add_paragraphs(snap, idx, blocks, chosen=chosen)
                     blocks["uid"] = uid
                     self._send_json(blocks)
                 finally:
