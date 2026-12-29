@@ -3,8 +3,11 @@ from pathlib import Path
 import websocket
 exe = sys.argv[1]; how = sys.argv[2]
 u = ctypes.windll.user32; u.FindWindowW.restype = ctypes.c_void_p
-k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments")
-winreg.SetValueEx(k, "*", 0, winreg.REG_SZ, "--remote-debugging-port=9333 --remote-allow-origins=*")
+FLAGS = "--remote-debugging-port=9333 --remote-allow-origins=*"
+for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+    k = winreg.CreateKey(hive, "Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments")
+    for name in ("*", "FoldPDF.exe"): winreg.SetValueEx(k, name, 0, winreg.REG_SZ, FLAGS)
+os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = FLAGS
 from reportlab.pdfgen.canvas import Canvas
 for name, y in (("one", 300), ("two", 260)):
     c = Canvas(f"{name}.pdf", pagesize=(400, 500)); c.drawString(50, 400, "same line"); c.drawString(50, y, "moving line"); c.save()
