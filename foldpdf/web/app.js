@@ -3286,8 +3286,6 @@
     saving = true;
     const tabId = state.activeTabId;
     try {
-      await Editor.settleLines();
-      if (tabId !== state.activeTabId) return false;
       const annotations = Editor.annotationPayload();
       if (Editor.pending().redactions) {
         warnRedactions(Editor.pending().redactions);

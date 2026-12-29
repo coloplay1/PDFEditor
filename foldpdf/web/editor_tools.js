@@ -1467,11 +1467,10 @@
   function finishInline(cancel = false) {
     finishInlineTextBox(cancel);
     if (!inlineEdit) return;
-    const { input, frame, uid, pageIndex, block, tab, previous, size, original } = inlineEdit;
+    const { input, frame, uid, pageIndex, block, tab, previous, size } = inlineEdit;
     const changed = inlineChanged(inlineEdit);
     inlineEdit.sizeHint.remove();
     inlineEdit = null;
-    if (longLines.size) setTimeout(spreadLines);
     clearLineSuggestion();
     $("btn-line-ocr").disabled = true;
     $("btn-line-ocr").textContent = "重新辨識此行";
@@ -1485,10 +1484,7 @@
     });
     if (!old) keepLetters(item, block);
     saveLineSize(item, block, size);
-    if (item.text.length > (previous ? original : block.text).length && typeof item.in_place === "string") {
-      longLines.add(item.id);
-      spreadLines();
-    }
+    if (item.text.length > block.text.length && typeof item.in_place === "string") offerWrap(item, uid);
     syncSelectionStyle();
     updateFloatingBar();
     // Keep the next click target alive when leaving an inline field.
@@ -1613,6 +1609,10 @@
     finishInline();
     const entry = ed.pageElements.get(uid);
     if (!entry) return;
+    if (wrapOffer) {
+      wrapOffer = null;
+      document.querySelector(".wrap-offer")?.remove();
+    }
     const existing = ed.drafts.find(d => d.sourceBlockKey === uid + "::" + block.id);
     const style = existing || blockStyle(block);
     const input = document.createElement("input");
@@ -1734,72 +1734,83 @@
     item.summaryLabel = "修改文字";
   }
 
-  // --- Lines that got too long go on in the next one. The server knows the letters and the empty places of the page ---
-  const longLines = new Set();
-  let spreading = null;
+  // --- A line that got too long can go on in the next one. This is offered and never done by itself, since the
+  // other lines of the paragraph change with it. The server knows the letters and the empty places of the page ---
+  let wrapOffer = null;
 
-  function spreadLines() {
-    if (longLines.size) spreading ||= spreadAll().finally(() => { spreading = null; });
-    return spreading;
-  }
+  const draftsOn = (index) => ed.drafts.filter((d) => d.page_index === index);
+  const linesNow = (index) => JSON.stringify(draftsOn(index).map((d) => [d.id, d.text, d.in_place]));
+  const sameLine = (a, b) => a.before === b.before && Math.abs(a.nx - b.nx) < 0.002 && Math.abs(a.ny - b.ny) < 0.002;
 
-  async function spreadAll() {
-    while (longLines.size && !inlineEdit && !inlineBoxEdit) {
-      const id = longLines.values().next().value;
-      longLines.delete(id);
-      try {
-        if (await spreadLine(id) === "later") longLines.add(id);
-      } catch { /* The line stays as long as it is. */ }
-    }
-  }
-
-  async function spreadLine(id) {
-    const item = ed.drafts.find((d) => d.id === id);
-    if (!item || typeof item.in_place !== "string" || !item.sourceBlockKey) return;
-    const { revision } = host.getDoc(), tab = activeTab, uid = item.sourceBlockKey.split("::")[0];
+  async function offerWrap(item, uid) {
+    const { revision } = host.getDoc(), tab = activeTab, index = item.page_index, now = linesNow(index);
     const place = ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place }) =>
       ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place });
-    const here = () => ed.drafts.filter((d) => d.page_index === item.page_index);
-    const state = () => JSON.stringify(here().map((d) => [d.id, d.text, d.in_place]));
-    const before = state();
-    const found = await host.apiPost("/api/doc/wrap", { revision, edit: place(item),
-      current: here().filter((d) => d !== item && typeof d.in_place === "string").map(place),
-      extra: here().filter((d) => d.below).map((d) => ({ ...d.below, text: d.text })) });
-    if (tab !== activeTab || revision !== host.getDoc().revision || !ed.drafts.includes(item)) return;
-    if (inlineEdit || inlineBoxEdit || state() !== before) return "later";
-    if (found.full) return host.toast("下方沒有空白可以換行，這一行已縮窄字寬。", "info");
+    let found;
+    try {
+      found = await host.apiPost("/api/doc/wrap", { revision, edit: place(item),
+        current: draftsOn(index).filter((d) => d !== item && typeof d.in_place === "string").map(place),
+        extra: draftsOn(index).filter((d) => d.below).map((d) => ({ ...d.below, text: d.text })) });
+    } catch { return; }  // The line stays as it is.
+    if (tab !== activeTab || revision !== host.getDoc().revision || inlineEdit || linesNow(index) !== now) return;
+    if (found.full) return host.toast("文字超出這一行。下方沒有空白可以換行，已縮窄字寬。", "info");
     if (!found.lines) return;
-    const same = (a, b) => a.before === b.before && Math.abs(a.nx - b.nx) < 0.002 && Math.abs(a.ny - b.ny) < 0.002;
     const blocks = ed.textBlocksByUid.get(uid) || [];
     const lines = found.lines.map((line) => {
-      const block = blocks.find((b) => same({ ...b, before: b.text }, line));
+      const block = blocks.find((b) => sameLine({ ...b, before: b.text }, line));
       return { block, text: line.text, draft: block && ed.drafts.find((d) => d.sourceBlockKey === uid + "::" + block.id) };
     });
     // A line below that was given another look is left alone.
     if (lines.some(({ block, draft }) => !block || (draft && typeof draft.in_place !== "string"))) return;
+    wrapOffer = { uid, index, now, tab, revision, item, lines, box: found.box };
+    renderOverlayForPage(uid);
+  }
+
+  function showWrapOffer(layer, uid) {
+    const offer = wrapOffer;
+    if (!offer || offer.uid !== uid) return;
+    if (ed.mode !== "text_edit" || offer.tab !== activeTab || offer.revision !== host.getDoc().revision ||
+      linesNow(offer.index) !== offer.now) return void (wrapOffer = null);
+    const { item, lines, box } = offer, others = lines.filter(({ block }) => item.sourceBlockKey !== uid + "::" + block.id).length;
+    const bar = document.createElement("div");
+    bar.className = "wrap-offer";
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "文字超出這一行");
+    Object.assign(bar.style, { left: item.nx * 100 + "%", top: `calc(${(item.ny + item.nh) * 100}% + 6px)` });
+    const text = document.createElement("span");
+    text.textContent = "文字超出這一行。" + (others ? `換行會一起調整這一段後面的 ${others} 行${box ? "，並多出一行" : ""}。` : "換行會在下方多出一行。");
+    const go = document.createElement("button"), close = document.createElement("button");
+    go.type = close.type = "button";
+    go.className = "btn btn-primary btn-xs";
+    go.textContent = "換到下一行";
+    go.addEventListener("click", () => applyWrap(offer));
+    close.className = "btn btn-ghost btn-xs";
+    close.textContent = "維持一行";
+    close.addEventListener("click", () => { wrapOffer = null; bar.remove(); });
+    for (const kind of ["mousedown", "pointerdown", "click"]) bar.addEventListener(kind, (ev) => ev.stopPropagation());
+    bar.append(text, go, close);
+    layer.appendChild(bar);
+  }
+
+  function applyWrap({ uid, index, now, lines, box }) {
+    wrapOffer = null;
+    if (linesNow(index) !== now) return renderOverlayForPage(uid);
+    checkpoint("換到下一行", "第 " + (index + 1) + " 頁");
     for (const { block, text, draft } of lines) {
       if (draft) draft.text = text;
       else {
         sampleLineColors(ed.pageElements.get(uid)?.el.querySelector("img"), block);
-        keepLetters(upsertTextEditForBlock(uid, item.page_index, block, { ...blockStyle(block), text }), block);
+        keepLetters(upsertTextEditForBlock(uid, index, block, { ...blockStyle(block), text }), block);
       }
     }
-    if (found.box) {
-      const box = here().find((d) => d.below && same(d.below, found.box.below));
-      if (box) Object.assign(box, { text: found.box.text, nh: Math.max(box.nh, found.box.nh) });
-      else ed.drafts.push({ id: uidShort(), type: "textbox", page_index: item.page_index, ...found.box, underline: false,
+    if (box) {
+      const old = draftsOn(index).find((d) => d.below && sameLine(d.below, box.below));
+      if (old) Object.assign(old, { text: box.text, nh: Math.max(old.nh, box.nh) });
+      else ed.drafts.push({ id: uidShort(), type: "textbox", page_index: index, ...box, underline: false,
         bg_color: "transparent", border_color: "transparent", summaryLabel: "換到下一行的文字" });
     }
     renderOverlayForPage(uid);
     updateFloatingBar();
-    host.draftsChanged?.();
-    host.toast("文字太長，已換到下一行。", "info");
-  }
-
-  // Before the edits are written: what is still being typed, and lines that are being spread
-  async function settleLines() {
-    finishInline();
-    while (longLines.size || spreading) await spreadLines();
   }
 
   const lineShots = new Map();  // How changed lines will look in the saved file, by draft
@@ -2154,6 +2165,7 @@
       layer.appendChild(frame);
     }
 
+    showWrapOffer(layer, uid);
     if (ed.mode === "capture" && capture?.pageIndex === pageIndex) showCapture(layer);
 
     // 4. Draggable / Resizable box items (textbox, note, stamp, signature, image, text_edit)
@@ -3649,7 +3661,6 @@
   async function commitAnnotations({ settle = true } = {}) {
     if (!ed.drafts.length) return true;
     if (settle && host.settle && !await host.settle()) return false;
-    await settleLines();
     const tab = activeTab;
     host.setLoading(true, `正在寫入 ${ed.drafts.length} 項編輯…`);
     try {
@@ -4440,7 +4451,7 @@
     objectAction,
     clipboardEvent,
     pasteAt, markText, markAt, removeObject: removeDraftById,
-    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, settleLines, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

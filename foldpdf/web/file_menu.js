@@ -555,7 +555,6 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     directPrinting = true;
     toast("正在開啟系統列印視窗…", "info");
     try {
-      await Editor.settleLines();
       const job = await apiPost("/api/doc/print_preview", {
         expected_tab_id: state.activeTabId,
         revision: state.doc.revision,

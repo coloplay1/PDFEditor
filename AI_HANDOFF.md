@@ -58,7 +58,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **[v1.1.12](releases/RELEASE-1.1.12.md)**（準備中）：公司使用者開始使用後回報的問題。
   - **選取範圍偏移**：`_build_reader_segments()` 原本把字和後面的空隙當成一段，瀏覽器按自己字型的空白寬度分配，字就被擠向左邊。現在空隙自成一段，字的位置與 PDF 相同。測試 `tests/test_letter_places.py`（舊程式偏移約四分之一個字）。使用者回報與螢幕解析度有關，測試中 1、1.5 倍密度結果相同，待使用者在原本的電腦確認。
   - **找不到標楷體**：`_build_font_catalog()` 每個資料夾只收前 160 套，`kaiu.ttf` 按字母排在後面。已取消上限。`document_font_name()` 處理 Big5 字型名稱。
-  - **改字換行**：`foldpdf/line_wrap.py` 的 `wrap_line()` 判斷同一段的後續各行、量測字寬並重新分配，剩下的放進文字框（`below` 記住它屬於哪一行）。只在頁面空白處加行，否則回傳 `full`，維持縮窄字寬。前端 `spreadLines()`，存檔與列印前以 `settleLines()` 等待。掃描辨識的行、改過字型或大小的行、旋轉的頁面、靠右的數字，以及「搜尋取代」不換行。輸入時編輯框仍是一行，按 Enter 後才換行。
+  - **改字換行**：`foldpdf/line_wrap.py` 的 `wrap_line()` 判斷同一段的後續各行、量測字寬並重新分配，剩下的放進文字框（`below` 記住它屬於哪一行）。只在頁面空白處加行，否則回傳 `full`，維持縮窄字寬。使用者擔心自動換行會讓整頁變動，因此改為詢問：前端 `offerWrap()` 先算好，顯示 `.wrap-offer`，按「換到下一行」才由 `applyWrap()` 套用，並自成一個復原步驟。掃描辨識的行、改過字型或大小的行、旋轉的頁面、靠右的數字，以及「搜尋取代」不換行。輸入時編輯框仍是一行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
 
 ## Microsoft Store 版（2026-12-29 公開上架）
@@ -98,7 +98,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 書籤與裁切縮放 | `foldpdf/pdf_engine.py`（`_write_bookmarks`、`merge_files`、`crop_pdf_pages`、`normalize_page_sizes`、`ensure_pdfium_readable`、`read_pdf_metadata`、`update_pdf_metadata`）、`foldpdf/session.py`（`page_uid` 書籤錨定與歷史快照）、`foldpdf/server.py`（`/api/doc/bookmarks`、`/api/doc/metadata`、`/api/tools/crop_resize`）。 |
 | PDF 差異比對 | `foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare` 連續多頁捲動與等比例鎖定、`scrollToComparePage`、`#drawer-compare` 一鍵清空、`file_menu.js`）。 |
 | 多檔批次處理 | `foldpdf/batch_ops.py`（`BatchManager`、`PIPELINE_ORDER` 含首步 `unlock`、`normalize_batch_steps`、`process_batch_pipeline_file`、`process_single_batch_file`）、`foldpdf/workspace.py`（`batch_presets` 無密碼範本持久化）、`foldpdf/server.py`（`/api/batch/*`、`/api/batch/presets`、`/api/dialogs/pick_batch_*`）、`foldpdf/web/batch_center.js`、`foldpdf/web/batch_preview.js`、`#stage-batch`、`#drawer-batch`。使用獨立 `batch_work_dir`（與 `export_dir` 分離），逐檔依序串接並在單檔完成後清理中間暫存，絕不覆蓋原檔。 |
-| 改字換行 | `foldpdf/line_wrap.py`、`/api/doc/wrap`，前端 `spreadLine`、`settleLines`。 |
+| 改字換行 | `foldpdf/line_wrap.py`、`/api/doc/wrap`，前端 `offerWrap`、`applyWrap`。 |
 | 只改幾個字 | `foldpdf/line_edit.py`（`PageText` 讀出每個字的位置，`change_line()` 移動、移除或加入字）、`editor_ops.change_lines()`、`show_changed_lines()`、`/api/doc/lines`，前端 `keepLetters`、`showLine`、`fetchLines`。做不到時丟出 `Unsupported`，改用底色遮蓋。 |
 | 行內改字與文字框 | 前端 `sampleLineColors`、`openSingleBlockEditor`、`openInlineTextBoxEditor`、`finishInline`、`fitLineRoom` 及後端 `foldpdf/editor_ops.py`。原始 nw、nh 用於遮蓋與重新辨識，line_width、line_height 是調整後的頁面比例。 |
 | 資源管理 | `foldpdf/session.py` 維護來源、歷程（預設 40 步，可在進階調整 40／10／1）及 PNG 快取（預設 80 張／64 MiB，省記憶體模式 20 張／16 MiB），切換時清前一分頁快取；`editor_ops.py` 提供 `unload_ocr_engine()` 釋放 OCR 模型。 |
