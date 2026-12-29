@@ -54,7 +54,7 @@ def _extract_doc_pages(path: str | Path, password: str = "") -> list[dict[str, A
                     textpage = page.get_textpage()
                     try:
                         lines = _visual_lines(textpage, page, reader=False, edges=True)
-                    letters = Counter("".join(textpage.get_text_range().split()))
+                        letters = Counter("".join(textpage.get_text_range().split()))
                     finally:
                         textpage.close()
                     pages.append(
