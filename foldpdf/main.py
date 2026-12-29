@@ -371,19 +371,28 @@ def _create_window(webview, url: str, app_state: FoldPDFAppState, place: Optiona
             file_types = ("Word 文件 (*.docx)",)
         elif lower.endswith(".zip"):
             file_types = ("ZIP 壓縮檔 (*.zip)", "所有檔案 (*.*)")
+        elif lower.endswith(".html"):
+            file_types = ("網頁報告 (*.html)", "所有檔案 (*.*)")
         elif lower.endswith(".png"):
             file_types = ("PNG 圖片 (*.png)", "所有檔案 (*.*)")
         elif lower.endswith((".jpg", ".jpeg")):
             file_types = ("JPEG 圖片 (*.jpg)", "所有檔案 (*.*)")
         else:
             file_types = ("PDF 檔案 (*.pdf)", "所有檔案 (*.*)")
+        from .win_dialogs import save_folder
+
+        # Without a folder pywebview passes one that lacks its drive.
+        origin = app_state.session.origin_path
         res = win.create_file_dialog(
             dlg_save,
+            directory=save_folder(app_state.last_save_folder, os.path.dirname(origin) if origin else ""),
             save_filename=default_filename,
             file_types=file_types,
         )
         if isinstance(res, (list, tuple)):
-            return res[0] if res else None
+            res = res[0] if res else None
+        if res:
+            app_state.last_save_folder = os.path.dirname(res)
         return res
 
     def activate_window():

@@ -1332,7 +1332,7 @@
         const split = unpackTabs(handoff);
         // They go to the place in the tab bar where they were let go.
         const at = x / devicePixelRatio;
-        const next = [...document.querySelectorAll("#doc-tabs-strip > *")].find((el) => {
+        const next = [...document.querySelectorAll("#doc-tabs-strip > *:not(.compare-tab)")].find((el) => {
           const box = el.getBoundingClientRect();
           return at < box.left + box.width / 2;
         });
@@ -1718,6 +1718,7 @@
       strip.appendChild(el);
     });
     pairs.filter((pair) => !rendered.has(pair)).forEach(appendSplitGroup);
+    if (!IS_SPLIT_PANE && compareState.result) strip.appendChild(compareTab());
 
     layoutTabs(before !== strip.querySelector(".active")?.dataset.tabId, previousLeft);
     syncDrawerTarget();
@@ -1726,6 +1727,23 @@
       if (state.tabs.length < 2) $("tab-search").close();
       else renderTabResults();
     }
+  }
+
+  // The result of a comparison stays open like a document until it is closed.
+  function compareTab() {
+    const el = document.createElement("div"), { old_name: before, new_name: after } = compareState.result;
+    el.className = "doc-tab compare-tab" + (state.centerView === "compare" ? " active" : "");
+    el.setAttribute("role", "tab");
+    el.title = `比對結果：${before} 與 ${after}`;
+    el.innerHTML = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v14H4zM14 5h6v14h-6zM10 12h4"/></svg>
+      <span class="doc-tab-title">比對：${escapeHtml(before)} ↔ ${escapeHtml(after)}</span>
+      <button class="tab-close" type="button" title="結束比對">✕</button>`;
+    el.addEventListener("click", () => { if (state.centerView !== "compare") setCenterView("compare"); });
+    el.querySelector(".tab-close").addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      exitCompareMode();
+    });
+    return el;
   }
 
   async function restoreSplitPair(focusSide = "left", pair = state.splitPair) {
@@ -1906,6 +1924,7 @@
       state.readerObserver?.disconnect();
     }
     if (state.centerView === "batch" && viewName !== "batch") batchCenter?.onClosed();
+    const compared = state.centerView === "compare";
     state.centerView = viewName;
     ["home", "tools", "reader", "organize", "compare", "batch"].forEach((v) => {
       $(`stage-${v}`)?.classList.toggle("active", v === viewName);
@@ -1917,7 +1936,8 @@
     if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onChildView?.(splitPinnedTabId, viewName);
     renderDocTabs();
     // Views without the right document control the left one, so the shared toolbar follows what is on screen.
-    if (!IS_SPLIT_PANE && state.splitOpen) syncSharedActionBar();
+    if (!IS_SPLIT_PANE && (state.splitOpen || compared || viewName === "compare")) syncSharedActionBar();
+    if (viewName === "compare") sizeComparePages();
 
     if (viewName !== "batch" && state.activeDrawer === "batch") openRightDrawer(null);
     if (viewName === "reader") {
@@ -2010,6 +2030,7 @@
 
   // "in" and "out" go to the next full 10%, so every step shows a round number.
   function setZoom(value) {
+    if (comparing()) return setCompareZoom(value);
     if (!state.doc.has_document) return;
     if (value === "fit-width" || value === "fit-page") {
       state.zoomMode = value;
@@ -2024,6 +2045,10 @@
   }
 
   function zoomInfo() {
+    if (comparing()) {
+      const percent = Math.round(compareZoom(compareState.result.pages[compareState.pageIndex]) * 100);
+      return { value: compareState.zoomMode === "custom" ? String(percent) : compareState.zoomMode, percent, open: true };
+    }
     const percent = Math.round(state.zoom * 100);
     return { value: state.zoomMode === "custom" ? String(percent) : state.zoomMode, percent, open: Boolean(state.doc.has_document) };
   }
@@ -2287,6 +2312,7 @@
     }
 
     syncSplitView();
+    syncCompareBar();
     if (hasDoc && showTools) revealDocumentTools();
     renderDocTabs();
     renderBookmarks();
@@ -4180,7 +4206,87 @@
     activeChangeId: "",
     syncingScroll: false,
     observers: [],
+    zoomMode: "fit-width",
+    zoom: 1,
   };
+
+  const comparing = () => state.centerView === "compare" && Boolean(compareState.result?.pages?.length);
+  const comparePanes = () => [$("cmp-scroll-old"), $("cmp-scroll-new")];
+
+  // Both sides share one zoom, so equal letters are equally large.
+  function compareZoom(page) {
+    if (compareState.zoomMode === "custom") return compareState.zoom;
+    const panes = comparePanes(), wide = Math.max(page.old_width, page.new_width) || 595, tall = Math.max(page.old_height, page.new_height) || 842;
+    const fit = Math.max(200, Math.min(...panes.map((el) => el.clientWidth)) - 40) / wide;
+    const whole = Math.max(200, Math.min(...panes.map((el) => el.clientHeight)) - 56) / tall;
+    return Math.max(0.02, Math.min(MAX_ZOOM / 100, compareState.zoomMode === "fit-page" ? Math.min(fit, whole) : fit));
+  }
+
+  function setCompareZoom(value) {
+    if (value === "fit-width" || value === "fit-page") compareState.zoomMode = value;
+    else {
+      const now = Math.round(compareZoom(compareState.result.pages[compareState.pageIndex]) * 100);
+      const percent = value === "in" ? Math.floor(now / 10 + 1) * 10 : value === "out" ? Math.ceil(now / 10 - 1) * 10 : Number(value);
+      if (!Number.isFinite(percent)) return;
+      compareState.zoomMode = "custom";
+      compareState.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, percent)) / 100;
+    }
+    sizeComparePages();
+  }
+
+  // Gives the pages their size. What is at the top of the view stays there.
+  function sizeComparePages() {
+    const panes = comparePanes();
+    if (!comparing() || !panes[0].clientWidth) return;
+    const slotOf = (pane) => pane.querySelector(`.compare-page-slot[data-page-index="${compareState.pageIndex}"]`);
+    const held = panes.map((pane) => {
+      const slot = slotOf(pane), spare = pane.scrollWidth - pane.clientWidth;
+      return { down: slot ? (pane.scrollTop - slot.offsetTop) / slot.offsetHeight : 0, across: spare > 4 ? pane.scrollLeft / spare : 0.5 };
+    });
+    compareState.result.pages.forEach((page, i) => {
+      const zoom = compareZoom(page), sides = [["old", page.old_width, page.old_height], ["new", page.new_width, page.new_height]];
+      const size = sides.map(([, w, h]) => [Math.round((w || page.old_width || page.new_width || 595) * zoom), Math.round((h || page.old_height || page.new_height || 842) * zoom)]);
+      const tall = Math.max(size[0][1], size[1][1]);
+      panes.forEach((pane, side) => {
+        const slot = pane.children[i], sheet = slot?.querySelector(".compare-canvas-wrap, .compare-empty-page");
+        if (!sheet) return;
+        slot.style.minHeight = `${tall + 28}px`;
+        sheet.style.width = `${size[side][0]}px`;
+        if (sheet.classList.contains("compare-empty-page")) return void (sheet.style.minHeight = `${tall}px`);
+        const img = sheet.querySelector("img"), src = compareRenderUrl(sides[side][0], page[`${sides[side][0]}_page_index`], zoom);
+        if (img.dataset.src === src) return;
+        img.dataset.src = src;
+        img.dataset.loaded = "";
+      });
+    });
+    compareState.syncingScroll = true;
+    panes.forEach((pane, side) => {
+      const slot = slotOf(pane);
+      if (slot) pane.scrollTop = slot.offsetTop + held[side].down * slot.offsetHeight;
+      pane.scrollLeft = held[side].across * (pane.scrollWidth - pane.clientWidth);
+    });
+    setTimeout(() => { compareState.syncingScroll = false; }, 60);
+    loadComparePageImages(compareState.pageIndex);
+    syncZoomControl();
+  }
+
+  // While comparing, the toolbar pages and zooms the comparison. The rest of it belongs to documents that are not on screen.
+  const NOT_FOR_COMPARING = ["btn-find", "btn-speech", "btn-undo", "btn-redo", "btn-two-page", "btn-cover-page", "btn-split-view",
+    "btn-rotate-left", "btn-rotate-right", "btn-insert-blank", "btn-insert-file", "btn-history"];
+  function syncCompareBar() {
+    if (IS_SPLIT_PANE) return;
+    const on = comparing();
+    document.body.classList.toggle("is-comparing", on);
+    for (const id of NOT_FOR_COMPARING) $(id).inert = on;
+    if (!on) return;
+    const at = compareState.pageIndex + 1, total = compareState.result.pages.length;
+    for (const id of ["input-page-jump", "btn-fit-page", "btn-fit-width"]) $(id).disabled = false;
+    if (document.activeElement !== $("input-page-jump")) $("input-page-jump").value = String(at);
+    $("page-total-label").textContent = String(total);
+    $("btn-prev-page").disabled = at <= 1;
+    $("btn-next-page").disabled = at >= total;
+    syncZoomControl();
+  }
 
   function disconnectCompareObservers() {
     for (const obs of compareState.observers || []) {
@@ -4252,15 +4358,19 @@
     }
   }
 
-  function compareRenderUrl(side, pageIndex) {
-    const scale = state.advanced?.lowMemoryPreview ? 1.1 : 1.45;
+  function compareRenderUrl(side, pageIndex, zoom = 1) {
+    const sharp = zoom * devicePixelRatio, scale = state.advanced?.lowMemoryPreview ? 1.1 : [1.45, 2.2].find((s) => s >= sharp * 0.95) || 3;
     return `/api/compare/render?id=${encodeURIComponent(compareState.compareId)}&side=${side}&page=${pageIndex}&scale=${scale}&token=${encodeURIComponent(BOOT.token)}`;
   }
 
   function loadCompareImage(img) {
     if (!img || !img.dataset.src || img.dataset.loaded === "1") return;
     img.dataset.loaded = "1";
-    img.src = img.dataset.src;
+    if (!img.src) return void (img.src = img.dataset.src);
+    // A sharper picture takes the place of the old one when it is there.
+    const next = new Image(), src = img.dataset.src;
+    next.onload = () => { if (img.dataset.src === src) img.src = src; };
+    next.src = src;
   }
 
   function loadComparePageImages(centerPageIndex) {
@@ -4309,13 +4419,13 @@
     };
     setSideMeta("old");
     setSideMeta("new");
+    syncCompareBar();
   }
 
-  function buildComparePageSlot(side, pageInfo, pageIndex, dispW, slotInnerH, eagerLoad) {
+  function buildComparePageSlot(side, pageInfo, pageIndex) {
     const slot = document.createElement("div");
     slot.className = "compare-page-slot";
     slot.dataset.pageIndex = String(pageIndex);
-    slot.style.minHeight = `${slotInnerH + 28}px`;
 
     const tag = document.createElement("div");
     tag.className = "compare-page-tag";
@@ -4348,8 +4458,6 @@
     if (pageIdx === null || pageIdx === undefined) {
       const empty = document.createElement("div");
       empty.className = "compare-empty-page";
-      empty.style.width = `${dispW}px`;
-      empty.style.minHeight = `${slotInnerH}px`;
       empty.textContent = side === "old"
         ? `第 ${pageInfo.page_number} 頁於舊版不存在（新版新增頁面）`
         : `第 ${pageInfo.page_number} 頁已於新版刪除`;
@@ -4359,18 +4467,15 @@
 
     const wrap = document.createElement("div");
     wrap.className = "compare-canvas-wrap";
-    wrap.style.width = `${dispW}px`;
     wrap.style.aspectRatio = `${w || 595} / ${h || 842}`;
 
     const img = document.createElement("img");
     img.alt = `${side === "old" ? "舊版" : "新版"}第 ${pageIdx + 1} 頁`;
-    img.dataset.src = compareRenderUrl(side, pageIdx);
     img.addEventListener("load", () => {
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         wrap.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
       }
     });
-    if (eagerLoad) loadCompareImage(img);
     wrap.appendChild(img);
 
     const overlay = document.createElement("div");
@@ -4415,32 +4520,18 @@
     oldScroll.replaceChildren();
     newScroll.replaceChildren();
 
-    const availW = Math.max(
-      240,
-      Math.min(oldScroll.clientWidth || 560, newScroll.clientWidth || 560) - 36
-    );
     const clampedInit = Math.max(0, Math.min(res.pages.length - 1, initialPage));
 
     const oldFrag = document.createDocumentFragment();
     const newFrag = document.createDocumentFragment();
     res.pages.forEach((pageInfo, idx) => {
-      const oldW = pageInfo.old_width || pageInfo.new_width || 595;
-      const oldH = pageInfo.old_height || pageInfo.new_height || 842;
-      const newW = pageInfo.new_width || pageInfo.old_width || 595;
-      const newH = pageInfo.new_height || pageInfo.old_height || 842;
-
-      const oldDispW = Math.min(availW, Math.max(260, Math.round(oldW * 0.95)));
-      const oldDispH = Math.max(160, Math.round(oldDispW * (oldH / oldW)));
-      const newDispW = Math.min(availW, Math.max(260, Math.round(newW * 0.95)));
-      const newDispH = Math.max(160, Math.round(newDispW * (newH / newW)));
-      const slotInnerH = Math.max(oldDispH, newDispH);
-      const eager = Math.abs(idx - clampedInit) <= 1;
-
-      oldFrag.appendChild(buildComparePageSlot("old", pageInfo, idx, oldDispW, slotInnerH, eager));
-      newFrag.appendChild(buildComparePageSlot("new", pageInfo, idx, newDispW, slotInnerH, eager));
+      oldFrag.appendChild(buildComparePageSlot("old", pageInfo, idx));
+      newFrag.appendChild(buildComparePageSlot("new", pageInfo, idx));
     });
     oldScroll.appendChild(oldFrag);
     newScroll.appendChild(newFrag);
+    compareState.pageIndex = clampedInit;
+    sizeComparePages();
 
     if (typeof IntersectionObserver !== "undefined") {
       [oldScroll, newScroll].forEach((scrollEl) => {
@@ -4457,6 +4548,17 @@
         scrollEl.querySelectorAll(".compare-page-slot").forEach((slot) => obs.observe(slot));
         compareState.observers.push(obs);
       });
+    }
+    if (typeof ResizeObserver !== "undefined") {
+      // The panel beside it was opened or the window changed its size.
+      let width = oldScroll.clientWidth;
+      const obs = new ResizeObserver(() => {
+        if (!oldScroll.clientWidth || compareState.zoomMode === "custom" || Math.abs(oldScroll.clientWidth - width) < 8) return;
+        width = oldScroll.clientWidth;
+        sizeComparePages();
+      });
+      obs.observe(oldScroll);
+      compareState.observers.push(obs);
     }
 
     updateCompareHeaderForPage(clampedInit);
@@ -4566,9 +4668,11 @@
         0,
         refScroll.scrollTop + (boxRect.top - scrollRect.top) - Math.max(40, refScroll.clientHeight * 0.35)
       );
+      // On an enlarged page it may be beside what is on screen.
+      const past = boxRect.left - scrollRect.left, outside = past < 0 || boxRect.right > scrollRect.right;
+      const targetLeft = outside ? refScroll.scrollLeft + past - Math.max(20, (refScroll.clientWidth - boxRect.width) / 2) : refScroll.scrollLeft;
       compareState.syncingScroll = true;
-      if (oldScroll) oldScroll.scrollTop = targetTop;
-      if (newScroll) newScroll.scrollTop = targetTop;
+      for (const pane of comparePanes()) Object.assign(pane, { scrollTop: targetTop, scrollLeft: targetLeft });
       requestAnimationFrame(() => { compareState.syncingScroll = false; });
     } else {
       scrollToComparePage(targetIdx, { smooth: false });
@@ -4731,8 +4835,8 @@
     clearText("cmp-new-page-meta", "");
     clearText("cmp-stage-meta", "");
     if (state.centerView === "compare") {
-      setCenterView(state.doc.has_document ? "reader" : "home");
-    }
+      setCenterView(state.doc.has_document || state.splitOpen ? "reader" : "home");
+    } else renderDocTabs();
     toast("已清空兩份比對檔案。", "info");
   }
 
@@ -4747,7 +4851,8 @@
     $("cmp-scroll-new")?.replaceChildren();
     $("cmp-summary-card")?.classList.add("hidden");
     apiPost("/api/compare/clear", {}).catch(() => {});
-    setCenterView(state.doc.has_document ? "reader" : "home");
+    if (state.centerView === "compare") setCenterView(state.doc.has_document || state.splitOpen ? "reader" : "home");
+    else renderDocTabs();
   }
 
   let passwordBusy = false;
@@ -4835,6 +4940,8 @@
 
   function syncSharedActionBar() {
     if (IS_SPLIT_PANE) return;
+    syncCompareBar();
+    if (comparing()) return;
     syncSplitPagers();
     document.body.classList.toggle("no-document", !state.doc.has_document && !state.splitOpen);
     const rightFocused = isRightPaneActive();
@@ -7171,11 +7278,13 @@
     $("btn-zoom-in").addEventListener("click", () => applyZoom("in"));
     $("btn-fit-page").addEventListener("click", () => {
       if (forwardIfRightFocused("fit_page")) return;
+      if (comparing()) return setZoom("fit-page");
       state.zoomMode = "fit-page";
       renderMainPreview(false, { scrollToCurrent: true });
     });
     $("btn-fit-width").addEventListener("click", () => {
       if (forwardIfRightFocused("fit_width")) return;
+      if (comparing()) return setZoom("fit-width");
       state.zoomMode = "fit-width";
       renderMainPreview(false, { scrollToCurrent: true });
     });
@@ -7861,6 +7970,13 @@
         requestAnimationFrame(() => { compareState.syncingScroll = false; });
       }, { passive: true });
     };
+    for (const pane of comparePanes()) {
+      pane.addEventListener("wheel", (ev) => {
+        if (!ev.ctrlKey || !comparing()) return;
+        ev.preventDefault();
+        setZoom(ev.deltaY < 0 ? "in" : "out");
+      }, { passive: false });
+    }
     bindSyncScroll($("cmp-scroll-old"), $("cmp-scroll-new"));
     bindSyncScroll($("cmp-scroll-new"), $("cmp-scroll-old"));
 
@@ -8494,7 +8610,8 @@
       }
       if (ev.target.tagName === "TEXTAREA" || (ev.target.tagName === "INPUT" &&
           !["color", "range"].includes(ev.target.type))) return;
-      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+      if ((ev.ctrlKey || ev.metaKey) && comparing() && ["z", "y"].includes(ev.key.toLowerCase())) ev.preventDefault();
+      else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
         ev.preventDefault();
         if (ev.shiftKey) {
           if (!$("btn-redo").disabled) doRedo();

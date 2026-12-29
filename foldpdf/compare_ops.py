@@ -9,8 +9,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pypdfium2 as pdfium
-from PIL import Image, ImageChops
+from PIL import Image
 
 from .editor_ops import _visual_lines
 from .pdf_engine import _PDFIUM_LOCK, PDFEngineError, PasswordRequiredError, _open_pikepdf
@@ -37,8 +38,8 @@ def _open_pdfium(path: str | Path, password: str = "") -> pdfium.PdfDocument:
             raise PDFEngineError(f"無法讀取 PDF「{p.name}」：檔案不是有效的 PDF 或內容已損壞。") from repair_exc
 
 
-def _extract_doc_pages(path: str | Path, password: str = "", *, need_images: bool = True) -> list[dict[str, Any]]:
-    """Extract per-page visual dimensions, text lines, and optional low-res grayscale images."""
+def _extract_doc_pages(path: str | Path, password: str = "") -> list[dict[str, Any]]:
+    """Extract per-page visual dimensions, and text lines."""
     pages: list[dict[str, Any]] = []
     with _PDFIUM_LOCK:
         doc = _open_pdfium(path, password=password)
@@ -52,17 +53,12 @@ def _extract_doc_pages(path: str | Path, password: str = "", *, need_images: boo
                         lines = _visual_lines(textpage, page, reader=False)
                     finally:
                         textpage.close()
-                    thumb_img = None
-                    if need_images:
-                        bitmap = page.render(scale=0.55)
-                        thumb_img = bitmap.to_pil().convert("L")
                     pages.append(
                         {
                             "index": idx,
                             "width": round(float(w), 2),
                             "height": round(float(h), 2),
                             "lines": lines,
-                            "gray": thumb_img,
                         }
                     )
                 finally:
@@ -87,36 +83,136 @@ def _box_of(line: dict[str, Any]) -> dict[str, float]:
     }
 
 
-def _detect_visual_diff(old_img: Image.Image | None, new_img: Image.Image | None) -> dict[str, Any] | None:
-    if old_img is None or new_img is None:
-        return None
-    w = max(1, old_img.width)
-    h = max(1, old_img.height)
-    if new_img.size != (w, h):
-        new_cmp = new_img.resize((w, h), Image.Resampling.BILINEAR)
+SCALE = 1.5  # Pixels per point
+SHIFT = 5  # Points by which a whole page may have moved, about 1.8 mm
+IGNORED_SHIFT = 3  # As much is left by another printer driver or export, and nobody means it
+CELL, NEAR, MOST = 8, 2, 24
+
+
+def _picture(page: pdfium.PdfPage) -> Image.Image:
+    bitmap = page.render(scale=SCALE)
+    try:
+        return bitmap.to_pil().convert("RGB")
+    finally:
+        bitmap.close()
+
+
+def _gray(picture: Image.Image) -> np.ndarray:
+    return np.asarray(picture.convert("L"), dtype=np.int16)
+
+
+def _mismatch(old: np.ndarray, new: np.ndarray) -> np.ndarray:
+    """Where the pages differ by more than a pixel of the edges of letters can explain"""
+    def around(image, pick):
+        padded = np.pad(image, 1, mode="edge")
+        rows = pick(pick(padded[:-2], padded[1:-1]), padded[2:])
+        return pick(pick(rows[:, :-2], rows[:, 1:-1]), rows[:, 2:])
+
+    def outside(image, other):
+        return (image > around(other, np.maximum) + 55) | (image < around(other, np.minimum) - 55)
+
+    return outside(old, new) | outside(new, old)
+
+
+def _tinted(old: np.ndarray, new: np.ndarray) -> np.ndarray:
+    """Pale marks and other colors: areas, not edges, so the mean of some neighbouring letters is what counts"""
+    h, w = (side // CELL * CELL for side in old.shape[:2])
+    means = [image[:h, :w].reshape(h // CELL, CELL, w // CELL, CELL, 3).mean(axis=(1, 3)) for image in (old, new)]
+    apart = means[0] - means[1]
+    wide = np.pad(apart, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    around = sum(wide[y:y + apart.shape[0], x:x + apart.shape[1]] for y in range(3) for x in range(3)) / 9
+    cells = (np.abs(around).max(axis=2) > 10) & (np.abs(apart).max(axis=2) > 10)
+    return np.repeat(np.repeat(cells, CELL, axis=0), CELL, axis=1)
+
+
+def _moved(image: np.ndarray, dx: int, dy: int) -> np.ndarray:
+    out = np.full_like(image, 255)
+    h, w = image.shape[:2]
+    out[max(0, dy):h + min(0, dy), max(0, dx):w + min(0, dx)] = image[max(0, -dy):h - max(0, dy), max(0, -dx):w - max(0, dx)]
+    return out
+
+
+def _regions(mask: np.ndarray, near: int = NEAR) -> list[tuple[int, int, int, int]]:
+    """Boxes (left, top, right, bottom) around what differs. Marks close to each other share one."""
+    h, w = mask.shape
+    rows, cols = -(-h // CELL), -(-w // CELL)
+    padded = np.zeros((rows * CELL, cols * CELL), dtype=bool)
+    padded[:h, :w] = mask
+    cells = padded.reshape(rows, CELL, cols, CELL).any(axis=(1, 3))
+    left = {(int(r), int(c)) for r, c in np.argwhere(cells)}
+    boxes = []
+    while left:
+        todo, found = [left.pop()], []
+        while todo:
+            r, c = todo.pop()
+            found.append((r, c))
+            for y in range(r - near, r + near + 1):
+                for x in range(c - near, c + near + 1):
+                    if (y, x) in left:
+                        left.remove((y, x))
+                        todo.append((y, x))
+        top, start = min(r for r, _ in found) * CELL, min(c for _, c in found) * CELL
+        part = padded[top:(max(r for r, _ in found) + 1) * CELL, start:(max(c for _, c in found) + 1) * CELL]
+        ys, xs = np.nonzero(part)
+        if len(ys) >= 10:  # Less is a speck.
+            boxes.append((start + int(xs.min()), top + int(ys.min()), start + int(xs.max()) + 1, top + int(ys.max()) + 1))
+    if len(boxes) > MOST and near < 40:
+        return _regions(mask, near * 2)
+    return sorted(boxes, key=lambda box: (box[1], box[0]))
+
+
+def _visual_changes(old_look: Image.Image, new_look: Image.Image, known: list[dict[str, float]]) -> tuple[list[tuple[dict[str, float], float]], float]:
+    """The areas that look different, with their share of the page, and how far the whole page moved in millimetres.
+
+    known: boxes with changed words. They are in the list already.
+    """
+    w, h = old_look.size
+    if max(abs(w - new_look.width), abs(h - new_look.height)) <= 2:
+        w, h = min(w, new_look.width), min(h, new_look.height)
+        old_look, new_look = old_look.crop((0, 0, w, h)), new_look.crop((0, 0, w, h))  # Rounded sizes. Scaling would blur every letter.
     else:
-        new_cmp = new_img
-    diff = ImageChops.difference(old_img, new_cmp)
-    mask = diff.point(lambda p: 255 if p > 22 else 0)
-    bbox = mask.getbbox()
-    if not bbox:
-        return None
-    hist = mask.histogram()
-    changed_pixels = hist[255] if len(hist) > 255 else 0
-    ratio = changed_pixels / float(w * h)
-    if ratio < 0.0015:
-        return None
-    x0, y0, x1, y1 = bbox
-    box = {
-        "nx": round(x0 / float(w), 5),
-        "ny": round(y0 / float(h), 5),
-        "nw": round(max(1, x1 - x0) / float(w), 5),
-        "nh": round(max(1, y1 - y0) / float(h), 5),
-    }
-    return {
-        "ratio": round(ratio, 4),
-        "box": box,
-    }
+        new_look = new_look.resize((w, h), Image.Resampling.BILINEAR)
+    if old_look.tobytes() == new_look.tobytes():
+        return [], 0.0
+    old, new = _gray(old_look), _gray(new_look)
+    colors = [np.asarray(look, dtype=np.int16) for look in (old_look, new_look)]
+    mask, moved = _mismatch(old, new), 0.0
+    shift = 0
+    if not known and mask.any():
+        # Perhaps everything is there and only stands a little higher or further left.
+        def best(a, b, ys, xs):
+            return min((float(np.abs(a - _moved(b, dx, dy)).mean()), dy, dx) for dy in ys for dx in xs)
+
+        edge = round(SHIFT * SCALE) + 1
+        half = range(-(edge // 2), edge // 2 + 1)
+        _, dy, dx = best(old[::2, ::2], new[::2, ::2], half, half)
+        rest, dy, dx = best(old, new, range(2 * dy - 1, 2 * dy + 2), range(2 * dx - 1, 2 * dx + 2))
+        if (dx or dy) and rest < np.abs(old - new).mean() * 0.6:
+            points = max(abs(dx), abs(dy)) / SCALE
+            moved = points * 25.4 / 72 if points > IGNORED_SHIFT else 0.0
+            mask = _mismatch(old, _moved(new, dx, dy))
+            colors[1] = _moved(colors[1], dx, dy)
+            colors = [image[edge:-edge, edge:-edge] for image in colors]
+            shift = edge
+            mask[:edge], mask[-edge:], mask[:, :edge], mask[:, -edge:] = False, False, False, False
+    tint = _tinted(*colors)
+    mask[shift:shift + tint.shape[0], shift:shift + tint.shape[1]] |= tint
+    for box in known:
+        # With a margin, since marks are looked for in whole cells
+        x0, y0, x1, y1 = (round(v) for v in (box["nx"] * w, box["ny"] * h, (box["nx"] + box["nw"]) * w, (box["ny"] + box["nh"]) * h))
+        mask[max(0, y0 - CELL):y1 + CELL, max(0, x0 - CELL):x1 + CELL] = False
+    found = []
+    for x0, y0, x1, y1 in _regions(mask):
+        share = (x1 - x0) * (y1 - y0) / (w * h)
+        x0, y0, x1, y1 = max(0, x0 - 2), max(0, y0 - 2), min(w, x1 + 2), min(h, y1 + 2)
+        found.append(({"nx": round(x0 / w, 5), "ny": round(y0 / h, 5), "nw": round((x1 - x0) / w, 5), "nh": round((y1 - y0) / h, 5)}, share))
+    return found, moved
+
+
+def _same_places(old_lines: list, new_lines: list, pairs: list[tuple[int, int]], height: float) -> bool:
+    """Whether the lines that did not change still stand where they were. Otherwise all below looks different."""
+    return all(abs(old_lines[i]["ny"] - new_lines[j]["ny"]) * height < 1.5 and abs(old_lines[i]["nx"] - new_lines[j]["nx"]) < 0.003
+               for i, j in pairs)
 
 
 def compare_pdfs(
@@ -133,12 +229,30 @@ def compare_pdfs(
     """Compare two PDFs page-by-page using text line diff + optional visual pixel diff."""
     old_p = Path(old_path)
     new_p = Path(new_path)
-    old_pages = _extract_doc_pages(old_p, password=old_password, need_images=visual_diff)
-    new_pages = _extract_doc_pages(new_p, password=new_password, need_images=visual_diff)
+    old_pages = _extract_doc_pages(old_p, password=old_password)
+    new_pages = _extract_doc_pages(new_p, password=new_password)
 
     old_count = len(old_pages)
     new_count = len(new_pages)
     total_pages = max(old_count, new_count)
+
+    # Pages are drawn one pair at a time, so that long documents do not fill the memory.
+    def looks(index: int) -> tuple[Image.Image, Image.Image]:
+        with _PDFIUM_LOCK:
+            pair = []
+            for doc in drawn:
+                page = doc[index]
+                try:
+                    pair.append(_picture(page))
+                finally:
+                    page.close()
+        return pair[0], pair[1]
+
+    drawn: list[pdfium.PdfDocument] = []
+    if visual_diff:
+        with _PDFIUM_LOCK:
+            drawn.append(_open_pdfium(old_p, password=old_password))
+            drawn.append(_open_pdfium(new_p, password=new_password))
 
     pages_out: list[dict[str, Any]] = []
     replaced = 0
@@ -254,25 +368,29 @@ def compare_pdfs(
             )
 
         visual_changed = False
-        if visual_diff:
-            vdiff = _detect_visual_diff(old_pg["gray"], new_pg["gray"])
-            if vdiff is not None:
-                visual_changed = True
-                if not changes:
-                    visual_only += 1
-                    change_seq += 1
-                    pct = max(0.1, round(vdiff["ratio"] * 100.0, 1))
-                    changes.append(
-                        {
-                            "id": f"chg_{change_seq}",
-                            "kind": "visual",
-                            "page_number": page_num,
-                            "old_text": f"版面／影像差異（約 {pct}% 畫面區域不同）",
-                            "new_text": "印章、簽名、圖片或掃描內容有變動",
-                            "old_boxes": [vdiff["box"]],
-                            "new_boxes": [vdiff["box"]],
-                        }
-                    )
+        same = [(i1 + k, j1 + k) for tag, i1, i2, j1, _ in matcher.get_opcodes() if tag == "equal" for k in range(i2 - i1)]
+        if visual_diff and (not changes or _same_places(old_lines, new_lines, same, old_pg["height"])):
+            known = [box for chg in changes for box in chg["old_boxes"] + chg["new_boxes"]]
+            areas, moved = _visual_changes(*looks(idx), known)
+            visual_changed = bool(areas or moved)
+            if moved:
+                areas.insert(0, (None, 0.0))
+            for box, share in areas:
+                visual_only += 1
+                change_seq += 1
+                changes.append(
+                    {
+                        "id": f"chg_{change_seq}",
+                        "kind": "visual",
+                        "page_number": page_num,
+                        "old_text": f"影像或版面差異（約占頁面 {max(0.1, round(share * 100.0, 1))}%）" if box else "整頁內容的位置不同",
+                        "new_text": "圖片、印章、簽名、顏色或文字樣式有變動" if box else f"整頁移動約 {moved:.1f} mm",
+                        "old_boxes": [box] if box else [],
+                        "new_boxes": [box] if box else [],
+                    }
+                )
+        elif visual_diff:
+            visual_changed = True
 
         size_diff = (
             abs(old_pg["width"] - new_pg["width"]) > 2.0
@@ -312,6 +430,9 @@ def compare_pdfs(
             }
         )
 
+    with _PDFIUM_LOCK:
+        for doc in drawn:
+            doc.close()
     total_changes = replaced + inserted + deleted + visual_only
     return {
         "old_name": old_name or old_p.name,
