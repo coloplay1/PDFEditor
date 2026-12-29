@@ -2194,19 +2194,11 @@ html, body {
   color: rgba(32, 33, 36, 0.42);
 }
 
-.overlay-draft-item.kind-note {
-  border: 1px solid #CA8A04;
-  border-radius: 5px;
-  padding: 4px 6px;
-  line-height: 1.32;
-  box-shadow: var(--shadow-sm);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
+/* Sizes and colors follow the item, see createDraggableBoxElement. */
+.overlay-draft-item.kind-note { border-style: solid; line-height: 1.32; white-space: pre-wrap; word-break: break-word; }
 
 /* Only the text ends at the frame. The buttons at its corners stand out. */
 .note-content, .overlay-draft-item.kind-textbox .textbox-content { overflow: hidden; }
-.note-content { height: 100%; }
 
 .overlay-draft-item img {
   width: 100%;

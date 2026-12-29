@@ -971,6 +971,10 @@ def _draw_styled_text_line(
             c.restoreState()
 
 
+# Of a sticky note, in points: the least width, and the space around its text
+NOTE_WIDTH, NOTE_SIDE, NOTE_TOP = 60.0, 7.0, 5.0
+
+
 def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, h: float, default_font_name: str) -> None:
     kind = str(ann.get("type") or "").strip().lower()
     nx = float(ann.get("nx", 0.0))
@@ -1099,37 +1103,32 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                 )
 
         elif kind == "note":
+            # Drawn like the note on the screen: see .kind-note and createDraggableBoxElement.
             text = str(ann.get("text") or "").strip()
-            bg_col = _safe_hex_color(ann.get("color"), "#FEF08A")
-            border_col = _safe_hex_color(ann.get("border_color"), "#CA8A04")
-            note_w = max(90.0, rect_w)
-            font_size = max(8.0, min(float(ann.get("font_size", 10.5)), 24.0))
-            lines = _wrap_text_lines(text or "便利貼", font_name, font_size, note_w - 14.0)
+            opacity = max(0.0, min(float(ann.get("bg_opacity", 1.0)), 1.0))
+            note_w = max(NOTE_WIDTH, rect_w)
+            font_size = max(8.0, min(float(ann.get("font_size", 10.5)), 72.0))
+            lines = _wrap_text_lines(text, font_name, font_size, note_w - 2 * NOTE_SIDE)
             line_h = font_size * 1.32
-            note_h = max(rect_h, 22.0 + len(lines) * line_h + 8.0)
-            note_y = max(4.0, h - ny * h - note_h)
-            c.setFillColor(bg_col)
-            c.setFillAlpha(0.95)
-            c.setStrokeColor(border_col)
-            c.setLineWidth(1.0)
-            c.roundRect(x, note_y, note_w, note_h, 5, fill=1, stroke=1)
-            # Top accent header bar
-            c.setFillColor(border_col)
-            c.setFillAlpha(0.22)
-            c.rect(x, note_y + note_h - 15.0, note_w, 15.0, fill=1, stroke=0)
+            note_h = max(rect_h, 2 * NOTE_TOP + len(lines) * line_h)
+            top = max(note_h + 4.0, h - ny * h)
+            if opacity:
+                c.setFillColor(_safe_hex_color(ann.get("color"), "#FEF08A"))
+                c.setFillAlpha(opacity)
+                c.setStrokeColor(_safe_hex_color(ann.get("border_color"), "#CA8A04"))
+                c.setStrokeAlpha(opacity)
+                c.setLineWidth(1.0)
+                c.roundRect(x + 0.5, top - note_h + 0.5, note_w - 1.0, note_h - 1.0, 5, fill=1, stroke=1)
             c.setFillAlpha(1.0)
-            c.setFillColor(_safe_hex_color("#422006", "#422006"))
-            c.setFont(font_name, 8.0)
-            draw_font_runs(c, "便利貼", x + 7.0, note_y + note_h - 11.0, font_name, 8.0)
-            start_y = note_y + note_h - 19.0 - font_size * 0.85
+            c.setStrokeAlpha(1.0)
             note_fg = _safe_hex_color(ann.get("text_color"), "#1F2937")
             for idx, ln in enumerate(lines):
                 _draw_styled_text_line(
                     c,
                     ln,
-                    x + 7.0,
-                    start_y - idx * line_h,
-                    note_w - 14.0,
+                    x + NOTE_SIDE,
+                    top - NOTE_TOP - font_size * 1.05 - idx * line_h,
+                    note_w - 2 * NOTE_SIDE,
                     font_name,
                     font_size,
                     note_fg,

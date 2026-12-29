@@ -1072,7 +1072,7 @@
       else if (ed.mode === "note") colInput.value = "#FEF08A";
     }
 
-    if (["textbox", "text_cover"].includes(ed.mode)) findPageFont(host.getCurrentUid());
+    if (["textbox", "text_cover", "note"].includes(ed.mode)) findPageFont(host.getCurrentUid());
     if (ed.mode === "text_edit") {
       ed.pageElements.forEach(watchPage);
     } else {
@@ -1222,6 +1222,7 @@
     align = "left",
     color = "#202124",
     bgColor = "#FFFFFF",
+    bgOpacity = null,  // Only notes can be seen through.
     showBg = true,
     showFontControls = true,
     onConfirm,
@@ -1232,7 +1233,12 @@
     $("te-modal-fg").value = color;
     $("te-modal-bg").value = bgColor;
     $("te-modal-bg-wrap").classList.toggle("hidden", !showBg);
-    $("te-modal-bg-label").textContent = title.includes("便利貼") ? "便利貼底色" : "遮罩底色";
+    const note = bgOpacity !== null;
+    $("te-modal-bg-label").textContent = note ? "便利貼底色" : "遮罩底色";
+    $("te-modal-opacity-wrap").classList.toggle("hidden", !note);
+    $("te-modal-opacity").value = String(Math.round((bgOpacity ?? 1) * 100));
+    showNoteLook = note;
+    previewNote();
     $("btn-te-modal-ok").textContent = text ? "確定" : "確定加入";
     if ($("te-modal-font-grid")) $("te-modal-font-grid").classList.toggle("hidden", !showFontControls);
     if ($("te-modal-biu-row")) $("te-modal-biu-row").classList.toggle("hidden", !showFontControls);
@@ -1254,6 +1260,15 @@
       ta.focus();
       ta.select();
     }, 30);
+  }
+
+  // The field for the words of a note looks like the note.
+  let showNoteLook = false;
+  function previewNote() {
+    const field = $("te-modal-text"), opacity = Number($("te-modal-opacity").value);
+    $("te-modal-opacity-value").textContent = opacity + "%";
+    field.style.color = showNoteLook ? $("te-modal-fg").value : "";
+    field.style.background = showNoteLook ? seeThrough($("te-modal-bg").value, opacity / 100) : "";
   }
 
   function closeTextModal() {
@@ -2459,6 +2474,12 @@
     }
   }
 
+  const seeThrough = (hex, opacity) => hex + Math.round(Math.max(0, Math.min(1, opacity)) * 255).toString(16).padStart(2, "0");
+  // The edge of a note is a darker shade of its color.
+  const darker = (hex) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.72).toString(16).padStart(2, "0")).join("");
+  // How the last note looked, for the next one
+  const noteLook = { bg_opacity: 1, text_color: "#1F2937", font_size: 11 };
+
   function createDraggableBoxElement(item, isRedact, scaleFactor, layer, uid) {
     const el = document.createElement("div");
     el.dataset.id = item.id;
@@ -2510,11 +2531,15 @@
       el.appendChild(content);
     } else if (item.type === "note") {
       el.style.background = item.color || "#FEF08A";
-      el.style.color = item.text_color || "#1F2937";
-      el.style.fontSize = `${Math.max(8, Math.min(24, item.font_size || 10.5)) * scaleFactor}px`;  // As in the saved file
+      // Drawn like the saved note, see _draw_single_annotation.
+      const strength = item.bg_opacity ?? 1, px = (points) => points * scaleFactor + "px";
+      applyTypographyCss(el, { ...item, font_size: Math.max(8, Math.min(72, item.font_size || 10.5)) }, scaleFactor);
+      Object.assign(el.style, { color: item.text_color || "#1F2937", background: seeThrough(item.color || "#FEF08A", strength),
+        borderWidth: px(1), borderColor: seeThrough(item.border_color || "#CA8A04", strength), borderRadius: px(5),
+        padding: `${px(4)} ${px(6)}`, height: "auto", minHeight: `${item.nh * 100}%`, minWidth: px(60) });
       const content = document.createElement("div");
       content.className = "note-content";
-      content.textContent = `📌 ${item.text || "便利貼"}`;
+      content.textContent = item.text;
       el.appendChild(content);
     }
 
@@ -2636,9 +2661,10 @@
           align: item.align || "left",
           color: item.type === "note" ? (item.text_color || "#1F2937") : (item.color || "#202124"),
           bgColor: item.type === "note" ? (item.color || "#FEF08A") : (item.bg_color || "#FFFFFF"),
+          bgOpacity: item.type === "note" ? (item.bg_opacity ?? 1) : null,
           showBg: true,
           showFontControls: item.type !== "note",
-          onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor }) => {
+          onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor, bgOpacity }) => {
             checkpoint();
             item.text = text;
             item.font_size = fontSize;
@@ -2650,7 +2676,10 @@
               item.align = align;
               item.color = color;
               item.bg_color = bgColor;
-            } else Object.assign(item, { color: bgColor, text_color: color });
+            } else {
+              Object.assign(item, { color: bgColor, text_color: color, bg_opacity: bgOpacity, border_color: darker(bgColor) });
+              Object.assign(noteLook, { bg_opacity: bgOpacity, text_color: color, font_size: fontSize });
+            }
             updateFloatingBar();
             renderOverlayForPage(uid);
           },
@@ -3249,7 +3278,10 @@
     // Dragging through the colors is one step to undo.
     if (restyling !== item.id + control) checkpoint("變更" + objectName(item) + "樣式", "第 " + (item.page_index + 1) + " 頁");
     restyling = item.id + control;
-    if (control === "ann-color") item.color = style.color;
+    if (control === "ann-color") {
+      item.color = style.color;
+      if (item.type === "note") item.border_color = darker(item.color);
+    }
     if (control === "brush-opacity") item.opacity = style.opacity;
     if (control === "brush-pattern") item.dashed = style.dashed;
     if (item.type === "textmark") Object.assign(MARKS[item.style], { color: item.color, opacity: item.opacity });  // Also for the next one
@@ -3669,19 +3701,21 @@
         openTextModal({
           title: "新增便利貼",
           text: "",
-          fontSize: 11,
+          fontSize: noteLook.font_size,
           fontId: ed.fmt.font_id,
           bold: false,
           italic: false,
           underline: false,
           align: "left",
-          color: "#1F2937",
+          color: noteLook.text_color,
           bgColor: $("ann-color").value || "#FEF08A",
+          bgOpacity: noteLook.bg_opacity,
           showBg: true,
           showFontControls: false,
-          onConfirm: ({ text, fontSize, color, bgColor }) => {
+          onConfirm: ({ text, fontSize, color, bgColor, bgOpacity }) => {
             if (!text.trim()) return;
             $("ann-color").value = bgColor;  // Also for the next one
+            Object.assign(noteLook, { bg_opacity: bgOpacity, text_color: color, font_size: fontSize });
             const nw = 0.24;
             const nh = 0.11;
             checkpoint();
@@ -3696,14 +3730,15 @@
               nh,
               text,
               font_size: fontSize,
-              font_id: ed.fmt.font_id,
+              font_id: fontForNewText(uid),
               bold: false,
               italic: false,
               underline: false,
               align: "left",
               color: bgColor,
               text_color: color,
-              border_color: "#CA8A04",
+              bg_opacity: bgOpacity,
+              border_color: darker(bgColor),
               summaryLabel: "便利貼",
             });
             syncSelectionStyle();
@@ -4598,6 +4633,7 @@
     $("btn-canvas-exit").addEventListener("click", () => setMode(ed.mode === "text_cover" ? "text_edit" : null));
 
     $("btn-te-modal-cancel").addEventListener("click", closeTextModal);
+    for (const id of ["te-modal-fg", "te-modal-bg", "te-modal-opacity"]) $(id).addEventListener("input", previewNote);
     $("text-edit-modal").addEventListener("click", (ev) => {
       if (ev.target.id === "text-edit-modal") closeTextModal();
     });
@@ -4613,6 +4649,7 @@
         align: ($("te-modal-align") && $("te-modal-align").value) || "left",
         color: $("te-modal-fg").value || "#202124",
         bgColor: $("te-modal-bg").value || "#FFFFFF",
+        bgOpacity: Number($("te-modal-opacity").value) / 100,
       };
       closeTextModal();
       if (cb) cb(payload);

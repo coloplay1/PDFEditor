@@ -1,4 +1,5 @@
 """Letters that are selected on the screen are where the document shows them, however wide the text is spaced."""
+import io
 import re
 
 import pikepdf
@@ -338,3 +339,39 @@ def test_the_colors_of_a_note_can_be_changed(tmp_path):
         doc.close()
         saved.unlink()
         assert sum(b > 200 and r < 60 for r, g, b in seen) > 2000 and any(r > 180 and b < 40 and g < 40 for r, g, b in seen)
+
+
+@browser_test
+def test_a_note_looks_the_same_before_and_after_saving(tmp_path):
+    from PIL import Image, ImageChops
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page = app.page
+        page.click('#edit-rail [data-canvas-tool="note"]')
+        page.wait_for_timeout(500)
+        page.locator(".page-overlay-layer").first.click(position={"x": 200, "y": 160})
+        page.fill("#te-modal-text", "便利貼的內容比較長，會自動換行，也看得到底下的文字")
+        page.fill("#te-modal-bg", "#8cffda")
+        page.locator("#te-modal-opacity").fill("40")
+        assert page.locator("#te-modal-opacity-value").inner_text() == "40%"
+        page.fill("#te-modal-size", "14")
+        page.click("#btn-te-modal-ok")
+        page.click('#edit-rail [data-canvas-tool=""]')
+        page.keyboard.press("Escape")
+        assert page.evaluate("FoldPDFEditor.annotationPayload()")[0]["bg_opacity"] == 0.4
+
+        def shot():
+            page.mouse.move(700, 810)
+            page.evaluate("document.getElementById('reader-scroll').scrollTop = 0")
+            page.wait_for_timeout(700)
+            box = page.locator(".page-overlay-layer").first.bounding_box()
+            return Image.open(io.BytesIO(page.screenshot(clip=dict(x=box["x"] + 180, y=box["y"] + 140, width=340, height=300)))).convert("RGB")
+
+        before = shot()
+        assert page.evaluate("FoldPDFEditor.commitAnnotations()")
+        page.wait_for_timeout(1200)
+        after = shot()
+        # Letters are drawn a little differently, areas and places are the same.
+        small = [image.resize((34, 30), Image.BOX) for image in (before, after)]
+        assert max(max(pixel) for pixel in ImageChops.difference(*small).getdata()) < 60

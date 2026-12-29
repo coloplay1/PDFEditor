@@ -2484,7 +2484,7 @@
           <li>行裡有圖示、粗體字，或頁面有浮水印時，段落不會再被拆成一行一行。</li>
           <li>表格的每一列、清單的每一項，不會被當成同一段。</li>
           <li>文字框輸入完就只留下文字，存檔後不再有綠色外框。</li>
-          <li>便利貼可以修改底色與文字顏色。</li>
+          <li>便利貼可以修改底色、透明度與文字顏色，存檔前後的樣子相同。</li>
         </ul>
       </div>
     </section>
@@ -2785,6 +2785,10 @@
           <label for="te-modal-bg" id="te-modal-bg-label">遮罩底色</label>
           <input type="color" id="te-modal-bg" value="#FFFFFF" />
         </div>
+      </div>
+      <div class="form-field hidden" id="te-modal-opacity-wrap">
+        <label for="te-modal-opacity">底色不透明度 <output id="te-modal-opacity-value" for="te-modal-opacity">100%</output></label>
+        <input type="range" id="te-modal-opacity" min="0" max="100" step="5" value="100" />
       </div>
       <div class="modal-actions">
         <button class="btn btn-secondary" id="btn-te-modal-cancel">取消</button>
