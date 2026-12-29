@@ -6,10 +6,19 @@ permissions:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: export_probe.py, sparse-checkout-cone-mode: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
       - shell: pwsh
         run: |
-          try { $r = Invoke-RestMethod "https://storeedgefd.dsx.mp.microsoft.com/v9.0/packageManifests/9PKD6GRZH926"; "PROBE manifest " + ($r | ConvertTo-Json -Depth 12 -Compress).Substring(0,900) } catch { "PROBE manifest failed $_" }
-          try { $r = Invoke-RestMethod "https://displaycatalog.mp.microsoft.com/v7.0/products/9PKD6GRZH926?market=TW&languages=zh-TW"; $r.Product.DisplaySkuAvailabilities.Sku.Properties.Packages | % { "PROBE package " + $_.PackageFullName }; "PROBE modified " + $r.Product.LastModifiedDate } catch { "PROBE catalog failed $_" }
+          $env:PYTHONUTF8="1"
+          pip install -q websocket-client reportlab
+          Invoke-WebRequest https://github.com/coloplay1/PDFEditor/releases/download/v1.1.13/FoldPDF-Setup.exe -OutFile setup.exe
+          Start-Process .\setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\FoldPDF\FoldPDF.exe"
+          python export_probe.py $exe enter
+          python export_probe.py $exe cancel
           exit 0

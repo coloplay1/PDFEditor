@@ -688,8 +688,8 @@ html, body {
   justify-self: center;
 }
 
-#btn-two-page[aria-pressed="true"],
-#btn-cover-page[aria-pressed="true"] {
+body:not(.is-comparing) #btn-two-page[aria-pressed="true"],
+body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent-text);
   border-color: var(--brand-primary);
@@ -3774,12 +3774,13 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
   padding: 16px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 18px;
 }
 .compare-page-slot {
   flex: 0 0 auto;
-  width: 100%;
+  width: max-content;  /* A page larger than its half can be scrolled to both of its edges. */
+  min-width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3818,8 +3819,9 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
   box-shadow: var(--shadow-md);
   border-radius: 3px;
   overflow: hidden;
-  max-width: 100%;
 }
+.compare-tab .ico { width: 14px; height: 14px; flex: none; }
+.is-comparing .btn[inert] { opacity: .38; }
 .compare-canvas-wrap > img {
   display: block;
   width: 100%;
@@ -3861,7 +3863,7 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 }
 .compare-empty-page {
   flex: 0 0 auto;
-  max-width: 100%;
+  box-sizing: border-box;
   padding: 36px 20px;
   border: 1.5px dashed var(--border-strong);
   border-radius: var(--radius-md);
@@ -4962,7 +4964,7 @@ body:has(#stage-batch.active) .toast-stack { bottom: 64px; pointer-events: none;
 }
 
 /* Dual-Pane Live Split Editor (Two Different PDFs Side-by-Side) */
-#btn-split-view[aria-pressed="true"] {
+body:not(.is-comparing) #btn-split-view[aria-pressed="true"] {
   background: var(--accent-soft);
   color: var(--accent-text);
   border-color: var(--brand-primary);
