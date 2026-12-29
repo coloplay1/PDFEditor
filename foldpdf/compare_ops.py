@@ -113,7 +113,7 @@ SHIFT = 5  # Points by which a page without words may have moved as a whole, abo
 IGNORED_SHIFT = 3  # As much is left by another printer driver or export, and nobody means it
 CELL, BLOCK, NEAR = 8, 24, 4  # Marks are looked for in cells, places in blocks, and marks within some cells share a frame
 MOST_PLACES = 14
-MOST_TEXT = 600
+MOST_TEXT, MOST_BLOCK = 600, 2000
 STYLED = "文字相同，但顏色、粗細或大小不同"
 
 
@@ -477,6 +477,14 @@ def _same_letters(old: Counter, new: Counter) -> bool:
     return bool(old) and (old & new).total() >= 0.95 * max(old.total(), new.total())
 
 
+def _entry(chg: dict[str, Any], number: str, page: int) -> dict[str, Any]:
+    most = MOST_BLOCK if chg.get("block") else MOST_TEXT
+    entry = {"id": number, "page_number": page, **chg, "old_text": chg["old_text"][:most], "new_text": chg["new_text"][:most]}
+    if chg.get("parts"):
+        entry["parts"] = [_entry(part, f"{number}_{n}", page) for n, part in enumerate(chg["parts"], 1)]
+    return entry
+
+
 def _told_once(pages: list[dict[str, Any]]) -> Counter:
     """A header or footer that changed is one difference, not one for every page. Returns how many of a kind are repeats."""
     seen: dict[tuple, list[dict[str, Any]]] = {}
@@ -656,8 +664,7 @@ def compare_pdfs(
             inserted += chg["kind"] == "insert"
             deleted += chg["kind"] == "delete"
             moved_text += chg["kind"] == "move"
-            changes.append({"id": f"chg_{change_seq}", "page_number": page_num, **chg,
-                            "old_text": chg["old_text"][:MOST_TEXT], "new_text": chg["new_text"][:MOST_TEXT]})
+            changes.append(_entry(chg, f"chg_{change_seq}", page_num))
 
         visual_changed = turned
         if seen:
@@ -760,6 +767,7 @@ def build_compare_report_html(result: dict[str, Any]) -> str:
             if chg.get("repeat_of"):
                 continue
             label, fg, bg = kind_labels.get(chg.get("kind", "replace"), ("變更", "#374151", "#f3f4f6"))
+            label = f"整段{label}" if chg.get("block") else label
             rows.append(
                 f"<tr>"
                 f"<td class='num'>{esc(pg.get('label') or f"第 {int(pg['page_number'])} 頁").replace("、", "<br />")}{f"<br />等 {int(chg['on_pages'])} 頁" if chg.get("on_pages") else ""}</td>"

@@ -3880,6 +3880,7 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 #stage-compare[data-only="delete"] .diff-box:not(.diff-delete),
 #stage-compare[data-only="move"] .diff-box:not(.diff-move),
 #stage-compare[data-only="visual"] .diff-box:not(.diff-visual) { display: none; }
+.diff-box.is-block { background: transparent; outline-width: 2px; outline-offset: 3px; border-radius: 4px; }
 .diff-box.is-focused {
   box-shadow: 0 0 0 3px var(--brand-primary);
   z-index: 4;
@@ -3916,6 +3917,8 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 .cmp-chosen small { color: var(--muted); font-size: 11px; }
 .cmp-chosen span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmp-chosen .btn { flex: none; }
+#cmp-detail { margin-top: 8px; }
+#cmp-detail[hidden] { display: none; }
 .cmp-filters { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .cmp-filters:empty { display: none; }
 .cmp-filter { padding: 3px 9px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text); font: 600 12px/1.5 inherit; font-family: inherit; cursor: pointer; }

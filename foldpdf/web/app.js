@@ -4229,9 +4229,34 @@
     zoomMode: "fit-width",
     zoom: 1,
     only: "",  // One kind of differences, or all
+    words: Boolean(prefs.compareWords),  // Also marks single words where a whole paragraph is another one
   };
   const DIFF_KINDS = { replace: "修改", insert: "新增", delete: "刪除", move: "移動", visual: "視覺" };
   const shownChanges = () => compareState.flatChanges.filter((chg) => !compareState.only || chg.kind === compareState.only);
+
+  // A paragraph that is mostly another one is one change. Word by word, what it consists of takes its place.
+  const inWords = () => compareState.words;
+  const pageChanges = (page) => (page.changes || []).flatMap((chg) => (inWords() && chg.parts?.length ? chg.parts : [chg]));
+  function gatherChanges() {
+    // A header that changed on every page is told once.
+    compareState.flatChanges = (compareState.result.pages || []).flatMap(pageChanges).filter((chg) => !chg.repeat_of);
+    const blocks = compareState.result.pages.some((page) => page.changes?.some((chg) => chg.parts?.length));
+    $("cmp-detail").hidden = !blocks;
+    for (const input of $("cmp-detail").querySelectorAll("input")) input.checked = (input.value === "words") === inWords();
+  }
+
+  function setCompareDetail(words) {
+    const page = compareState.pageIndex, chosen = compareState.flatChanges.find((chg) => chg.id === compareState.activeChangeId);
+    workspace.savePrefs({ compareWords: words });
+    compareState.words = words;
+    gatherChanges();
+    // The same place stays chosen, as a whole or by its first word.
+    const ids = compareState.flatChanges.map((chg) => chg.id), id = chosen?.id || "";
+    compareState.activeChangeId = ids.find((other) => other === id || other.startsWith(`${id}_`) || id.startsWith(`${other}_`)) || ids[0] || "";
+    renderCompareDiffList();
+    renderAllComparePages(page);
+    if (compareState.activeChangeId) focusCompareChange(compareState.activeChangeId, { scrollDiffList: true });
+  }
 
   // After comparing, the list takes the place of what was chosen for it.
   function showCompareSources(open) {
@@ -4283,8 +4308,9 @@
     const line = document.createElement("div"), name = document.createElement("small"), words = document.createElement("span");
     line.className = "cmp-diff-line";
     name.textContent = label;
-    pieces.forEach(({ equal, text }, i) => {
-      if (!equal) {
+    pieces.forEach(({ equal, plain, text }, i) => {
+      if (plain) words.append(text);
+      else if (!equal) {
         const mark = document.createElement("mark");
         mark.textContent = text;
         words.append(mark);
@@ -4525,7 +4551,7 @@
     tag.appendChild(numSpan);
 
     const badge = document.createElement("span");
-    const changeCount = (pageInfo.changes || []).length;
+    const changeCount = pageChanges(pageInfo).length;
     if (pageInfo.status === "added") {
       badge.className = "cmp-page-badge has-diff";
       badge.textContent = "新版新增頁";
@@ -4571,7 +4597,7 @@
 
     const overlay = document.createElement("div");
     overlay.className = "compare-overlay";
-    for (const chg of pageInfo.changes || []) {
+    for (const chg of pageChanges(pageInfo)) {
       const boxes = side === "old" ? chg.old_boxes : chg.new_boxes;
       const cls = chg.kind === "visual"
         ? "diff-visual"
@@ -4582,13 +4608,13 @@
             : chg.kind === "move" ? "diff-move" : "diff-replace";
       for (const box of boxes || []) {
         const el = document.createElement("div");
-        el.className = `diff-box ${cls}` + (chg.id === compareState.activeChangeId ? " is-focused" : "");
+        el.className = `diff-box ${cls}` + (chg.block ? " is-block" : "") + (chg.id === compareState.activeChangeId ? " is-focused" : "");
         el.dataset.changeId = chg.id;
         el.style.left = `${Math.max(0, box.nx * 100)}%`;
         el.style.top = `${Math.max(0, box.ny * 100)}%`;
         el.style.width = `${Math.max(0.8, box.nw * 100)}%`;
         el.style.height = `${Math.max(1.2, box.nh * 100)}%`;
-        const tip = chg.kind === "replace"
+        const tip = chg.block ? `整段${DIFF_KINDS[chg.kind]}` : chg.kind === "replace"
           ? `舊：${chg.old_text}\n新：${chg.new_text}`
           : (chg.old_text || chg.new_text || "差異區塊");
         el.title = tip;
@@ -4786,17 +4812,17 @@
     if (!res || !card || !listEl) return;
     card.classList.remove("hidden");
     const s = res.summary || {};
+    const counts = new Map();
+    for (const { kind } of compareState.flatChanges) counts.set(kind, (counts.get(kind) || 0) + 1);
     const metaText = s.identical
       ? "兩份 PDF 內容完全一致（0 處差異）"
-      : `共 ${s.total_changes} 處差異（修改 ${s.replaced} · 新增 ${s.inserted} · 刪除 ${s.deleted}${s.moved ? ` · 移動 ${s.moved}` : ""}${s.visual_only ? ` · 視覺 ${s.visual_only}` : ""}），影響 ${s.pages_changed} / ${res.total_pages} 頁`;
+      : `共 ${compareState.flatChanges.length} 處差異（${Object.entries(DIFF_KINDS).filter(([kind]) => counts.has(kind)).map(([kind, name]) => `${name} ${counts.get(kind)}`).join(" · ")}），影響 ${s.pages_changed} / ${res.total_pages} 頁`;
     if (summaryEl) summaryEl.textContent = metaText;
     const stageMeta = $("cmp-stage-meta");
     if (stageMeta) stageMeta.textContent = metaText;
     if (summaryEl && !s.identical) summaryEl.textContent = `影響 ${s.pages_changed} / ${res.total_pages} 頁`;
 
     // The kinds that there are, each with how many. Choosing one leaves out the others, also on the pages and for 上／下個差異.
-    const counts = new Map();
-    for (const { kind } of compareState.flatChanges) counts.set(kind, (counts.get(kind) || 0) + 1);
     if (!counts.has(compareState.only)) compareState.only = "";
     $("cmp-filters").replaceChildren(...(counts.size > 1 ? ["", ...Object.keys(DIFF_KINDS).filter((kind) => counts.has(kind))] : []).map((kind) => {
       const chip = document.createElement("button");
@@ -4836,10 +4862,11 @@
       btn.dataset.changeId = chg.id;
       const tag = document.createElement("span");
       tag.className = `cmp-tag ${chg.kind}`;
-      tag.textContent = DIFF_KINDS[chg.kind] || "變更";
+      tag.textContent = `${chg.block ? "整段" : ""}${DIFF_KINDS[chg.kind] || "變更"}`;
       btn.appendChild(tag);
       if (chg.kind === "replace") {
-        const [before, after] = differingPieces(chg.old_text, chg.new_text);
+        // Of a paragraph that is another one, no single word is marked.
+        const [before, after] = chg.block ? [chg.old_text, chg.new_text].map((text) => [{ equal: false, plain: true, text }]) : differingPieces(chg.old_text, chg.new_text);
         btn.append(differenceLine("舊", before), differenceLine("新", after));
       } else {
         const text = document.createElement("div");
@@ -4890,11 +4917,7 @@
       const res = await apiPost("/api/compare/run", payload);
       compareState.compareId = res.compare_id;
       compareState.result = res;
-      compareState.flatChanges = [];
-      for (const pg of res.pages || []) {
-        // A header that changed on every page is told once.
-        for (const chg of pg.changes || []) if (!chg.repeat_of) compareState.flatChanges.push(chg);
-      }
+      gatherChanges();
       compareState.activeChangeId = compareState.flatChanges[0]?.id || "";
       compareState.only = "";
       showCompareSources(false);
@@ -4903,7 +4926,7 @@
       renderCompareDiffList();
       renderAllComparePages(firstPage);
       toast(
-        res.summary?.identical ? "比對完成：兩份文件內容一致。" : `比對完成：共發現 ${res.summary.total_changes} 處差異。`,
+        res.summary?.identical ? "比對完成：兩份文件內容一致。" : `比對完成：共發現 ${compareState.flatChanges.length} 處差異。`,
         "success"
       );
     } catch (err) {
@@ -8083,6 +8106,7 @@
     });
     $("btn-run-compare")?.addEventListener("click", runComparePdfs);
     $("btn-cmp-clear-files")?.addEventListener("click", clearCompareFiles);
+    $("cmp-detail").addEventListener("change", (ev) => setCompareDetail(ev.target.value === "words"));
     $("btn-cmp-choose").addEventListener("click", () => { showCompareSources(true); $("cmp-old-source").focus(); });
     $("btn-cmp-stage-clear-files")?.addEventListener("click", clearCompareFiles);
     $("btn-cmp-prev-page")?.addEventListener("click", () => scrollToComparePage(compareState.pageIndex - 1, { smooth: true }));

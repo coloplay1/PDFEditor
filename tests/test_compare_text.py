@@ -238,3 +238,34 @@ def test_frames_follow_their_text_and_what_changed_among_them_is_found(tmp_path)
         for new in (dict(tick=3), dict(bar=90), dict(rule=False), dict(tint=(0.99, 0.85, 0.8))):
             changes = found(room=room, **new)
             assert 1 <= len(changes) <= 2 and all(chg["kind"] == "visual" for chg in changes), (room, new, changes)
+
+
+OTHER = "申請人應於活動開始前兩週提出計畫書。內容包含預算表與工作分配。主辦單位審查後以書面通知結果。"
+AGAIN = "欲借用場地者請先完成線上預約。使用當天憑證件領取鑰匙。結束後須恢復原狀並拍照回報。"
+
+
+def test_a_rewritten_paragraph_is_one_change_and_a_word_is_a_word():
+    change = lambda old, new: match_pages([(PageText(old), PageText(new))])[0].changes()
+    top, end = block(STEPS, 20), lambda y: block(SIDE, 20, y=y)
+    # Most of it is another text: one entry with one frame, and what it consists of for those who want to know.
+    entry, = change(top + block(OTHER, 20, y=0.3) + end(0.6), top + block(AGAIN, 20, y=0.3) + end(0.6))
+    assert (entry["kind"], entry["block"], entry["old_text"], entry["new_text"]) == ("replace", True, OTHER.replace("。", "。 ").strip(), AGAIN.replace("。", "。 ").strip())
+    assert len(entry["old_boxes"]) == len(entry["new_boxes"]) == 1 and entry["parts"] and not any(part.get("block") for part in entry["parts"])
+    assert abs(entry["new_boxes"][0]["ny"] - 0.3) < 1e-4 and all(0.29 < box["ny"] < 0.42 for part in entry["parts"] for box in part["new_boxes"])
+    # One word in it: the sentence with that word
+    entry, = change(top + block(OTHER, 20, y=0.3), top + block(OTHER.replace("兩週", "三週"), 20, y=0.3))
+    assert not entry.get("block") and entry["new_text"] == "申請人應於活動開始前三週提出計畫書。"
+    # Paragraphs one below the other that are all new are one addition, as far as nothing that stayed is in between.
+    new = block(OTHER, 20, y=0.3) + block(AGAIN, 20, y=0.38)
+    entry, = change(top + end(0.6), top + new + end(0.6))
+    assert (entry["kind"], entry["block"], len(entry["new_boxes"]), len(entry["parts"])) == ("insert", True, 1, 2)
+    assert len(change(top + end(0.4), top + block(OTHER, 20, y=0.3) + end(0.4) + block(AGAIN, 20, y=0.5))) == 2
+
+
+def test_every_changed_cell_of_a_table_is_told():
+    def table(prices):
+        cell = lambda text, x, y: dict(text=text, nx=x, ny=y, nw=0.012 * len(text), nh=0.014)
+        return [part for i, price in enumerate(prices) for part in (cell(f"品項{'甲乙丙丁戊己'[i]}的名稱", 0.1, 0.2 + 0.03 * i), cell(price, 0.6, 0.2 + 0.03 * i))]
+
+    old, new = ["1,200", "350", "4,800", "90", "760", "15"], ["1,300", "360", "4,900", "95", "780", "18"]
+    assert told(table(old), table(new)) == [("replace", a, b) for a, b in zip(old, new)]

@@ -272,3 +272,44 @@ def test_the_result_has_its_own_tab_zoom_and_toolbar(tmp_path):
         expect(tab).to_have_count(0)
         expect(loc("#stage-reader")).to_be_visible()
         expect(loc(".split-half")).to_have_count(2)
+
+
+@browser_test
+def test_a_rewritten_paragraph_can_be_seen_as_a_whole_or_word_by_word(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    def paper(name, middle):
+        c = Canvas(str(tmp_path / name), pagesize=(595, 842))
+        for y, lines in ((760, ["The first paragraph stays as it has always been.", "Nobody changed a word of it at any time."]), (640, middle),
+                         (480, ["At the end there is a paragraph that stays too.", "It closes the page with the same words as before."])):
+            for i, line in enumerate(lines):
+                c.drawString(60, y - 15 * i, line)
+        c.save()
+        return tmp_path / name
+
+    old = paper("old.pdf", ["Visitors must register at the gate two days earlier.", "A badge will then be sent to them by mail.", "Parking is available behind the main hall."])
+    new = paper("new.pdf", ["Guests simply scan their invitation when arriving.", "Our staff accompanies everyone upstairs afterwards.", "Please use public transport if possible."])
+    with sync_playwright() as pw, App(pw, old) as app:
+        ui, loc = app.page, app.page.locator
+        app.server.app_state.open_in_new_tab(new)
+        ui.reload()
+        ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        ui.click("#btn-run-compare")
+        items, frames = loc(".cmp-diff-item"), loc("#cmp-scroll-new .diff-box")
+        expect(items).to_have_count(1)
+        expect(items.first.locator(".cmp-tag")).to_have_text("整段修改")
+        expect(items.locator("mark")).to_have_count(0)
+        expect(frames).to_have_count(1)
+        assert frames.first.bounding_box()["height"] > 30
+        loc("#cmp-detail label", has_text="逐字比較").click()
+        expect(frames.first).not_to_have_class("is-block")
+        assert items.count() > 1 or frames.count() > 1
+        assert loc(".cmp-diff-item mark, .cmp-diff-item .cmp-diff-snippet").count() > 1
+        ui.click("#btn-cmp-next-diff")
+        # It is remembered.
+        ui.click("#btn-cmp-choose")
+        ui.click("#btn-run-compare")
+        expect(loc('#cmp-detail input[value="words"]')).to_be_checked()
+        loc("#cmp-detail label", has_text="合併大區塊").click()
+        expect(items).to_have_count(1)
+        expect(loc(".cmp-diff-item.active")).to_have_count(1)

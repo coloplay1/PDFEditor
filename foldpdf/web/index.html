@@ -1176,6 +1176,10 @@
               <div class="sub-card hidden" id="cmp-summary-card">
                 <h4>比對結果與差異清單</h4>
                 <div class="muted" id="cmp-summary-text">—</div>
+                <div class="segmented" id="cmp-detail" role="group" aria-label="差異的細節" hidden>
+                  <label title="大部分都改了的段落只框一整塊"><input type="radio" name="cmp-detail" value="blocks" checked /><span>合併大區塊</span></label>
+                  <label title="大區塊裡改了哪些字也逐一標出"><input type="radio" name="cmp-detail" value="words" /><span>逐字比較</span></label>
+                </div>
                 <div class="cmp-filters" id="cmp-filters" role="group" aria-label="只看一種差異"></div>
                 <div class="cmp-diff-list" id="cmp-diff-list"></div>
                 <div class="btn-row" style="margin-top:6px;">
@@ -2482,13 +2486,13 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.15">
-        <strong>本次更新項目 <span class="muted">v1.1.15</span></strong>
+      <div id="whats-new" data-version="1.1.16">
+        <strong>本次更新項目 <span class="muted">v1.1.16</span></strong>
         <ul>
-          <li>比對兩份 PDF 時，整頁往下移或行距變大，不會再把相同的字列為刪除和新增。</li>
-          <li>內容和頁尾疊在一起時，仍能認出頁尾與頁碼。</li>
-          <li>外框、表格線和底色只是跟著文字變高或移動時，不再列為視覺差異。</li>
-          <li>表格的差異會逐格列出。長條圖的長短改變會標示。</li>
+          <li>比對時，大部分都改了的段落只列一筆「整段修改」，頁面上框一整塊。</li>
+          <li>連續新增或刪除的段落會合成一筆。</li>
+          <li>想看細節時，可以切換為「逐字比較」，下次比對會記住。</li>
+          <li>表格裡的數字與短欄位仍會逐格列出。</li>
         </ul>
       </div>
     </section>
