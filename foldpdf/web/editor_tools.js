@@ -202,7 +202,7 @@
         nx: block.nx, ny: block.ny, nw: block.nw, nh: block.nh, baseline: block.baseline,
         ...(old || blockStyle(block)), text: input.value };
       if (!old) keepLetters(item, block);
-      saveLineSize(item, block, inlineEdit.size);
+      saveLineSize(item, block, inlineEdit);
       if (old) drafts[i] = item;
       else drafts.push(item);
     }
@@ -646,7 +646,7 @@
     }
     // How large the letters are in the document
     const sizesNow = new Set([...ed.selectedBlocks.values()].map(({ block }) => Math.round((block.font_size || 0) * 10) / 10).filter(Boolean));
-    sizes.options[0].textContent = sizesNow.size > 1 ? "多種（原）" : sizesNow.size ? `${[...sizesNow][0]} pt（原）` : "原字級";
+    sizes.options[0].textContent = sizesNow.size > 1 ? "多種字級" : sizesNow.size ? `原 ${[...sizesNow][0]} pt` : "原字級";
     sizes.value = ed.fmt.font_size;
     if (selTop && ed.fmt.font_id) selTop.value = ed.fmt.font_id;
 
@@ -1481,11 +1481,12 @@
       edit.size.line_height !== edit.startHeight || edit.size.font_size != null;
   }
 
-  function saveLineSize(item, block, size) {
+  function saveLineSize(item, block, { size, startWidth, startHeight }) {
     if (size.font_size != null) item.font_size = size.font_size;
     if (size.line_width !== block.nw || size.line_height !== block.nh || size.font_size != null) {
       Object.assign(item, size);
-      rewrite(item);
+      // Larger letters have a larger frame. Only one that was dragged gives them another shape.
+      if (size.font_size != null || size.line_width !== startWidth || size.line_height !== startHeight) rewrite(item);
     } else {
       delete item.line_width;
       delete item.line_height;
@@ -1602,7 +1603,7 @@
     finishInlineTextBox(cancel);
     finishParagraph(cancel);
     if (!inlineEdit) return;
-    const { input, frame, uid, pageIndex, block, tab, previous, size } = inlineEdit;
+    const edit = inlineEdit, { input, frame, uid, pageIndex, block, tab, previous, size } = edit;
     const changed = inlineChanged(inlineEdit);
     inlineEdit.sizeHint.remove();
     inlineEdit = null;
@@ -1618,7 +1619,7 @@
       ...(old || blockStyle(block)), text: input.value,
     });
     if (!old) keepLetters(item, block);
-    saveLineSize(item, block, size);
+    saveLineSize(item, block, edit);
     if (item.text.length > block.text.length && typeof item.in_place === "string") offerWrap(item, uid, block);
     syncSelectionStyle();
     updateFloatingBar();
@@ -2006,6 +2007,10 @@
         nw: Math.min(1 - about.x + 4 / pageWidth, (para.restRoom + 8.5) / pageWidth), nh: (8 + found.need * 1.28 * size) / pageHeight,
         bg_color: "transparent", border_color: "transparent", summaryLabel: "換到下一行的文字" });
     }
+    if (look.new_size) {
+      const blocks = new Map(para.lines.map((line) => [line.key, line.block]));
+      for (const item of rest) if (blocks.has(item.sourceBlockKey)) fitLineRoom(para.uid, blocks.get(item.sourceBlockKey), item, { resetSize: true });
+    }
     return rest;
   }
 
@@ -2297,6 +2302,10 @@
           const item = known || upsertTextEditForBlock(uid, pageIndex, block, blockStyle(block));
           if (!known) keepLetters(item, block);
           restyleInPlace(item, block, key, value);
+          if (key === "font_size") {
+            fitLineRoom(uid, block, item, { resetSize: true });
+            refitLineWhenFontReady(uid, block, item);
+          }
           const about = key === "font_size" && paragraphOf(uid, block);
           if (about && about.lines.length > 1) resized.set(about, uid);
           return;

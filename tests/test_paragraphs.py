@@ -419,7 +419,7 @@ def test_color_and_size_leave_the_letters_as_they_are(tmp_path):
         sizes, color = page.locator("#fmt-font-size"), page.locator("#fmt-fg-color")
         shown = lambda: sizes.evaluate("e => e.selectedOptions[0].textContent")
         expect(open_line(page, 0)).to_have_value("傳統防毒軟體：適合一般用戶。")
-        assert shown() == "14 pt（原）"
+        assert shown() == "原 14 pt"
         page.keyboard.press("Escape")
         color.fill("#22c55e")
         page.wait_for_function("document.querySelectorAll('.source-edit.as-saved').length === 1")
@@ -432,6 +432,15 @@ def test_color_and_size_leave_the_letters_as_they_are(tmp_path):
         assert shown() == "16 pt"
         rows = [d for d in drafts(page) if d["type"] == "text_edit"]
         assert len(rows) == 4 and all(isinstance(d["in_place"], str) for d in rows)
+        # A line with larger letters can still be edited letter by letter.
+        page.keyboard.press("Escape")
+        open_line(page, 0)
+        page.keyboard.press("Escape")
+        sizes.select_option("20")
+        open_line(page, 0).fill("傳統防毒軟體：適合每個用戶。")
+        page.keyboard.press("Enter")
+        rows = [d for d in drafts(page) if d["type"] == "text_edit"]
+        assert rows[0]["in_place"] and rows[0]["new_size"] == 20 and rows[0]["new_color"] == "#22c55e"
         assert "".join(d["text"] for d in drafts(page)[1:]) == "".join(BODY) and len(rows[1]["text"]) < len(BODY[0])
         app.page.wait_for_timeout(300)
         assert page.evaluate("FoldPDFEditor.commitAnnotations()")
@@ -442,7 +451,7 @@ def test_color_and_size_leave_the_letters_as_they_are(tmp_path):
         doc.close()
         saved.unlink()
     fonts = {ch: font for ch, font, *_ in after}
-    assert all(fonts[ch] == font for ch, font, *_ in before)
-    assert blocks[0]["ink_color"] == "#22c55e" and [round(b["font_size"]) for b in blocks[:3]] == [14, 16, 16]
+    assert all(fonts[ch] == font for ch, font, *_ in before if ch in fonts) and len(fonts) > 30
+    assert blocks[0]["ink_color"] == "#22c55e" and [round(b["font_size"]) for b in blocks[:3]] == [20, 16, 16]
     # Everything in that line is green, the outline of the bold letters too.
     assert not any(max(pixel) < 90 for pixel in image.getdata())
