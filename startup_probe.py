@@ -1,49 +1,67 @@
-import ctypes, json, os, subprocess, sys, time, urllib.request
+import ctypes, json, os, re, subprocess, sys, time, urllib.request, winreg
 from pathlib import Path
 import websocket
-from PIL import ImageGrab
+from PIL import ImageGrab, ImageChops, ImageStat
 exe, tag = sys.argv[1], sys.argv[2]
 cover = "cover" in sys.argv
-out = Path("shots"); out.mkdir(exist_ok=True)
 u = ctypes.windll.user32
-u.FindWindowW.restype = ctypes.c_void_p; u.IsWindowVisible.argtypes = [ctypes.c_void_p]
-env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9333 --remote-allow-origins=*")
+u.FindWindowW.restype = ctypes.c_void_p
+for f in (u.IsWindowVisible, u.SetForegroundWindow): f.argtypes = [ctypes.c_void_p]
+u.GetWindowRect.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+for root in ("Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",):
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            k = winreg.CreateKey(hive, root)
+            for name in ("*", Path(exe).name): winreg.SetValueEx(k, name, 0, winreg.REG_SZ, "--remote-debugging-port=9333 --remote-allow-origins=*")
+        except OSError as e: print("reg", e)
+top = None
 if cover:
     import tkinter
     top = tkinter.Tk(); top.attributes("-topmost", True); top.geometry("%dx%d+0+0" % (top.winfo_screenwidth(), top.winfo_screenheight())); top.update()
 t0 = time.time(); wall = lambda: round(time.time() - t0, 2)
-p = subprocess.Popen([exe], env=env)
-seen, ws, n, shot = {}, None, 0, 0
+p = subprocess.Popen([exe], env=dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9333 --remote-allow-origins=*"))
+seen, ws, n, frames, last = {}, None, 0, [], None
 JS = """JSON.stringify((()=>{const s=document.getElementById('splash-overlay');return {origin:performance.timeOrigin,ready:document.readyState,
  splash:s?(s.classList.contains('hidden')?'gone':s.classList.contains('fade-out')?'fading':'shown'):'none',vis:document.visibilityState,focus:document.hasFocus(),
  paint:performance.getEntriesByType('paint').map(e=>[e.name,Math.round(e.startTime)]),
- calls:performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/')&&e.duration>80).map(e=>[e.name.replace(/^.*?\\/api/,'/api').split('?')[0],Math.round(e.startTime),Math.round(e.duration)]).slice(0,12)}})())"""
-last = None
-while time.time() - t0 < 60:
-    if cover: top.update()
+ calls:performance.getEntriesByType('resource').filter(e=>e.duration>60).map(e=>[e.name.replace(/^.*?:\\d+/,'').split('?')[0],Math.round(e.startTime),Math.round(e.duration)]).slice(0,14)}})())"""
+limit = 25
+while time.time() - t0 < limit:
+    if top:
+        if time.time() - t0 > 10: top.destroy(); top = None; seen["uncovered"] = wall()
+        else: top.update()
     h = u.FindWindowW(None, "FoldPDF")
-    if h and u.IsWindowVisible(h) and "window" not in seen: seen["window"] = wall()
-    if time.time() - t0 > shot * 0.7 and shot < 45:
-        try: ImageGrab.grab().resize((640, 400)).save(out / f"{tag}-{wall():05.1f}.png")
-        except Exception as e: seen.setdefault("grab", str(e))
-        shot += 1
+    if h and u.IsWindowVisible(h):
+        seen.setdefault("window", wall())
+        r = (ctypes.c_long * 4)(); u.GetWindowRect(h, r)
+        try: frames.append((wall(), ImageGrab.grab((r[0] + 12, r[1] + 40, r[2] - 12, r[3] - 12)).convert("RGB").resize((160, 100))))
+        except Exception as e: seen.setdefault("grab", str(e)[:100])
     if not ws:
         try:
-            pages = json.load(urllib.request.urlopen("http://127.0.0.1:9333/json", timeout=.5))
-            page = next(x for x in pages if x["type"] == "page" and "127.0.0.1" in x["url"])
+            page = next(x for x in json.load(urllib.request.urlopen("http://127.0.0.1:9333/json", timeout=.3)) if x["type"] == "page" and "127.0.0.1" in x["url"])
             ws = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=5); seen["page"] = wall()
-        except Exception: pass
+        except Exception as e: seen["nows"] = repr(e)[:80]
     else:
         n += 1
         try:
-            ws.send(json.dumps(dict(id=n, method="Runtime.evaluate", params=dict(expression=JS))))
-            r = {}
+            ws.send(json.dumps(dict(id=n, method="Runtime.evaluate", params=dict(expression=JS)))); r = {}
             while r.get("id") != n: r = json.loads(ws.recv())
-            last = json.loads(r["result"]["result"]["value"])
-            seen.setdefault("splash_" + last["splash"], wall())
-            if last["splash"] == "gone" and time.time() - t0 > seen["splash_gone"] + 5: break
+            last = json.loads(r["result"]["result"]["value"]); seen.setdefault("splash_" + last["splash"], wall())
         except Exception as e: seen["ws"] = repr(e)[:200]; ws = None
     time.sleep(.05)
 if last: seen["page_began"] = round(last["origin"] / 1000 - t0, 2)
+# When the picture became what it is in the end, and the steps before that
+steps, prev = [], None
+for at, im in frames:
+    d = 99 if prev is None else sum(ImageStat.Stat(ImageChops.difference(im, prev)).mean)
+    if d > 3: steps.append((at, round(d), tuple(round(v) for v in ImageStat.Stat(im).mean)))
+    prev = im
+seen["steps"] = steps[:14] + steps[-3:]
 print("PROBE", tag, json.dumps(seen), flush=True); print("PROBE", tag, json.dumps(last), flush=True)
+if tag == "second":
+    try:
+        info = next(json.loads(f.read_text("utf-8")) for f in Path(os.environ["LOCALAPPDATA"]).glob("FoldPDF/**/instance.json"))
+        for path in ("/api/info", "/api/fonts"):
+            t = time.time(); urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{info['port']}{path}", headers={"X-FoldPDF-Token": info["token"]})).read(); print("PROBE warm", path, round(time.time() - t, 2))
+    except Exception as e: print("PROBE info", repr(e)[:200])
 subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True); time.sleep(3)

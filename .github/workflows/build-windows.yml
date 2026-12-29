@@ -24,7 +24,4 @@ jobs:
           python startup_probe.py $exe first
           python startup_probe.py $exe second
           python startup_probe.py $exe covered cover
-          Get-Content "$env:LOCALAPPDATA\FoldPDF\logs\foldpdf.log" -Tail 30
           exit 0
-      - uses: actions/upload-artifact@v4
-        with: { name: shots, path: shots }
