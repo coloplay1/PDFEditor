@@ -56,7 +56,9 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - [v1.1.10](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.10) 已由 [PR #52](https://github.com/coloplay1/PDFEditor/pull/52) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52112059318)與回下載驗證。
 - [v1.1.11](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.11) 已由 [PR #54](https://github.com/coloplay1/PDFEditor/pull/54) 合併發布，三份下載檔案通過 [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52242573658)與回下載驗證。內容：**[v1.1.11](releases/RELEASE-1.1.11.md)**：使用者測試時指出合併後出現兩個「儲存」，並要求合併後保留右側清單、以拖曳取代箭頭、有變更時提示重新合併，以及修正關閉縮圖畫面後清單被清空。提示列（`preview-banner`）全面移除儲存與列印；`syncMergeStatus` 判斷預覽與清單是否一致；`MergeQueue.keep()` 對未變更的清單保留「已合併」狀態，下次右鍵合併仍是新清單。使用者的發布方式：GitHub 版先更新，累積幾次小更新後再送 Microsoft Store。
 
-## Microsoft Store 版（2026-12-28 已送審，私人對象）
+## Microsoft Store 版（2026-12-29 公開上架）
+
+公開頁面：[https://apps.microsoft.com/detail/9PKD6GRZH926](https://apps.microsoft.com/detail/9PKD6GRZH926)。未登入時可以看到商店頁面；在未登入帳戶的 GitHub Windows 測試機上，以 `winget install 9PKD6GRZH926 --source msstore` 安裝並開啟 `1.1.11.0` 成功（[紀錄](https://github.com/coloplay1/PDFEditor/actions/runs/52421917667)）。使用者公司電腦待確認。
 
 使用者已註冊開發者帳戶並保留名稱 FoldPDF（識別名稱 `JiaRong.FoldPDF`；另有一個打錯的 FlodPDF 產品，不使用）。帳戶、填表與送出由使用者操作。
 
@@ -68,7 +70,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - 商店頁面資料：文字與字數檢查在 `store/listing/text.py`，截圖由 `scripts/capture_store_images.py` 產生（虛構文件），隱私權說明在 `docs/privacy.html`，手冊已補上 Store 版的更新方式。使用者同意後以 [PR #53](https://github.com/coloplay1/PDFEditor/pull/53) 併入 `main`，[隱私權網頁](https://coloplay1.github.io/PDFEditor/privacy.html)已公開，沒有發行新版。
 - 使用者決定先以「私人對象」送出，自己從 Store 安裝測試，再改成公開。公開後不能改回私人。
 - 2026-12-28 使用者送出 Submission 1（套件 `1.1.10.0`），約 35 分鐘後通過認證（含 `runFullTrust`），開始發布給測試群組。通過後從 `https://apps.microsoft.com/detail/restricted/9PKD6GRZH926` 安裝測試，需登入測試群組內的帳戶。下次上傳的套件版本要比 `1.1.10.0` 新。使用者已從商店安裝，右鍵合併、Word 合併、朗讀（Yating）、列印與「開啟所在資料夾」五項都正常。
-- 套件 `1.1.11.0` 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/52247595486) 建置並通過安裝測試。使用者上傳後通過審核，並回報可以從商店更新。2026-12-28 使用者已送出改為公開對象的提交，等待審核。發行者名稱「Jia Rong」使用者決定不改。公開後要確認未登入時能否開啟商店頁面與安裝，並更新 README、LinkedIn 貼文與 104 的連結（README 尚待使用者同意）。
+- 套件 `1.1.11.0` 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/52247595486) 建置並通過安裝測試。使用者上傳後通過審核，並回報可以從商店更新。2026-12-28 使用者已送出改為公開對象的提交，2026-12-29 確認已公開。發行者名稱「Jia Rong」使用者決定不改。公開後要確認未登入時能否開啟商店頁面與安裝。README 與作品集已加上商店連結；線上手冊的安裝說明等下一版一起補。
 - 製作截圖時發現批次浮水印的「字型」欄是空白（實際會用預設字型），已改為顯示正在使用的字型。
 
 ## 接下來怎麼做

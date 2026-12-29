@@ -16,11 +16,23 @@
 
 ## 立即下載（Windows 10 / 11）
 
+### [從 Microsoft Store 安裝](https://apps.microsoft.com/detail/9PKD6GRZH926)（推薦）
+
+由 Microsoft 簽章，安裝時不會出現「Windows 已保護您的電腦」，之後也會自動更新。檔案總管右鍵選單隨安裝加入。也可以用指令安裝：
+
+```powershell
+winget install 9PKD6GRZH926 --source msstore
+```
+
+### 從 GitHub 下載
+
+新功能會先在這裡推出。不能使用 Microsoft Store 的電腦也請選這裡。
+
 > **免登入 GitHub、免系統管理員權限、文件可完全離線處理**（安裝版與免安裝版介面完全相同，皆為獨立 Windows 桌面視窗）
 
 | 版本 | 適用對象 | 直接下載（最新版） |
 | :--- | :--- | :--- |
-| **安裝版（推薦）** | 一般同仁使用：安裝精靈自動固定路徑、建立桌面捷徑，並**自動啟用檔案總管右鍵選單**（不需管理員權限） | **[下載 FoldPDF-Setup.exe](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Setup.exe)** |
+| **安裝版** | 一般同仁使用：安裝精靈自動固定路徑、建立桌面捷徑，並**自動啟用檔案總管右鍵選單**（不需管理員權限） | **[下載 FoldPDF-Setup.exe](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Setup.exe)** |
 | **免安裝綠色版** | 習慣免安裝或 IT 備用：解壓縮後直接雙擊 `FoldPDF.exe` 即可開啟獨立桌面視窗 | **[下載 FoldPDF-win64-portable.zip](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-win64-portable.zip)** |
 | **完整使用手冊** | 功能索引、13 章操作步驟、標號圖解與快捷鍵總表（軟體內按 `F1` 亦可離線開啟） | **[線上閱讀手冊](https://coloplay1.github.io/PDFEditor/)** · **[下載 PDF 手冊](https://github.com/coloplay1/PDFEditor/releases/latest/download/FoldPDF-Manual-zh-TW.pdf)** |
 
