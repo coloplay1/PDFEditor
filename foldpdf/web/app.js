@@ -4251,7 +4251,7 @@
     while (head < a.length && head < b.length && a[head] === b[head]) head++;
     while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
     const x = a.slice(head, a.length - tail), y = b.slice(head, b.length - tail), kept = [new Set(), new Set()];
-    if (x.length * y.length <= 90000) {
+    if (x.length * y.length <= 400000) {
       const best = Array.from({ length: x.length + 1 }, () => new Uint16Array(y.length + 1));
       for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) best[i][j] = x[i] === y[j] ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
       const runs = [];
@@ -4520,7 +4520,8 @@
     const tag = document.createElement("div");
     tag.className = "compare-page-tag";
     const numSpan = document.createElement("span");
-    numSpan.textContent = `第 ${pageInfo.page_number} 頁`;
+    const ownIndex = side === "old" ? pageInfo.old_page_index : pageInfo.new_page_index;
+    numSpan.textContent = ownIndex === null || ownIndex === undefined ? "沒有對應的頁面" : `第 ${ownIndex + 1} 頁`;
     tag.appendChild(numSpan);
 
     const badge = document.createElement("span");
@@ -4549,8 +4550,8 @@
       const empty = document.createElement("div");
       empty.className = "compare-empty-page";
       empty.textContent = side === "old"
-        ? `第 ${pageInfo.page_number} 頁於舊版不存在（新版新增頁面）`
-        : `第 ${pageInfo.page_number} 頁已於新版刪除`;
+        ? `舊版沒有這一頁（新版第 ${pageInfo.new_page_index + 1} 頁）`
+        : `新版沒有這一頁（舊版第 ${pageInfo.old_page_index + 1} 頁）`;
       slot.appendChild(empty);
       return slot;
     }
@@ -4591,7 +4592,7 @@
           ? `舊：${chg.old_text}\n新：${chg.new_text}`
           : (chg.old_text || chg.new_text || "差異區塊");
         el.title = tip;
-        el.addEventListener("click", () => focusCompareChange(chg.id, { scrollDiffList: true }));
+        if (!chg.repeat_of) el.addEventListener("click", () => focusCompareChange(chg.id, { scrollDiffList: true }));
         overlay.appendChild(el);
       }
     }
@@ -4826,7 +4827,7 @@
         shownPage = chg.page_number;
         const head = document.createElement("div");
         head.className = "cmp-diff-page";
-        head.textContent = `第 ${shownPage} 頁 · ${list.filter((other) => other.page_number === shownPage).length} 處`;
+        head.textContent = `${res.pages[shownPage - 1]?.label || `第 ${shownPage} 頁`} · ${list.filter((other) => other.page_number === shownPage).length} 處`;
         listEl.appendChild(head);
       }
       const btn = document.createElement("button");
@@ -4845,6 +4846,12 @@
         text.className = "cmp-diff-snippet";
         text.textContent = chg.new_text || chg.old_text || "";
         btn.appendChild(text);
+      }
+      if (chg.on_pages) {
+        const note = document.createElement("div");
+        note.className = "cmp-diff-note";
+        note.textContent = `頁首或頁尾，共 ${chg.on_pages} 頁有相同的變更`;
+        btn.appendChild(note);
       }
       btn.addEventListener("click", () => focusCompareChange(chg.id));
       listEl.appendChild(btn);
@@ -4885,7 +4892,8 @@
       compareState.result = res;
       compareState.flatChanges = [];
       for (const pg of res.pages || []) {
-        for (const chg of pg.changes || []) compareState.flatChanges.push(chg);
+        // A header that changed on every page is told once.
+        for (const chg of pg.changes || []) if (!chg.repeat_of) compareState.flatChanges.push(chg);
       }
       compareState.activeChangeId = compareState.flatChanges[0]?.id || "";
       compareState.only = "";
