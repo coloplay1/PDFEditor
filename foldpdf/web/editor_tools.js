@@ -412,6 +412,8 @@
     return entry ? entry.label : "預設繁中字型";
   }
 
+  let defaultFont = "";
+
   async function loadFontCatalog(refresh = false) {
     try {
       const res = await host.apiGet(refresh ? "/api/fonts?refresh=1" : "/api/fonts");
@@ -422,6 +424,7 @@
       // Preload bundled open-source fonts for instant WYSIWYG canvas rendering
       ed.fonts.filter((f) => f.category === "builtin").forEach((f) => ensureWebFontLoaded(f.id));
 
+      defaultFont = res.default || "";
       if (!ed.fontsById.has(ed.fmt.font_id) && ed.fonts.length) {
         ed.fmt.font_id = ed.fontsById.has(res.default) ? res.default : ed.fonts[0].id;
       }
@@ -760,6 +763,51 @@
     return block.font_id || ed.fmt.font_id;
   }
 
+  // New text on a page looks like the text that is there: the font most of its letters are in. Scans have none.
+  const pageFonts = new Map(), pickedFonts = new Map();
+
+  function findPageFont(uid) {
+    if (!uid) return Promise.resolve("");
+    const key = uid + ":" + host.getDoc().revision;
+    if (!pageFonts.has(key)) {
+      if (pageFonts.size > 300) pageFonts.clear();
+      const tab = activeTab;
+      const asked = Promise.resolve(ed.textBlocksByUid.get(uid) ||
+        host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks`).then((res) => res.blocks || [])).then((blocks) => {
+        const letters = new Map(), chinese = (text) => /[\u4e00-\u9fff]/.test(text);
+        // A font for numbers and English does not have the Chinese letters, so lines with them decide.
+        const some = blocks.some((b) => b.font_id && chinese(b.text));
+        for (const { font_id, text } of blocks) if (font_id && (!some || chinese(text))) letters.set(font_id, (letters.get(font_id) || 0) + text.length);
+        const font = [...letters].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+        pageFonts.set(key, { font, tab });
+        return font;
+      }).catch(() => { pageFonts.delete(key); return ""; });
+      pageFonts.set(key, { asked, tab });
+    }
+    const found = pageFonts.get(key);
+    return found.asked || Promise.resolve(found.font);
+  }
+
+  // What was picked for the last text box of this document, else the font of the page or of another page of it
+  function fontForNewText(uid) {
+    const found = pageFonts.get(uid + ":" + host.getDoc().revision)?.font ||
+      [...pageFonts.values()].findLast((page) => page.tab === activeTab && page.font)?.font;
+    return [pickedFonts.get(activeTab), found, defaultFont].find((id) => ed.fontsById.has(id)) || ed.fmt.font_id;
+  }
+
+  // The page was not read yet when the box was drawn.
+  async function followPageFont(item, uid) {
+    const before = item.font_id;
+    await findPageFont(uid);
+    const font = fontForNewText(uid);
+    if (item.font_id !== before || font === before || !ed.drafts.includes(item)) return;
+    item.font_id = font;
+    item.summaryLabel = `文字方塊 (${getFontLabel(font)})`;
+    if (inlineBoxEdit?.item === item) inlineBoxEdit.textarea.style.fontFamily = getCssFontFamily(font);
+    else renderOverlayForPage(uid);
+    syncSelectionStyle();
+  }
+
   function blockStyle(block) {
     const fg = block.ink_color || block.color || "#202124";
     let bg = block.bg_color;
@@ -1012,6 +1060,7 @@
       else if (ed.mode === "note") colInput.value = "#FEF08A";
     }
 
+    if (["textbox", "text_cover"].includes(ed.mode)) findPageFont(host.getCurrentUid());
     if (ed.mode === "text_edit") {
       ed.pageElements.forEach(watchPage);
     } else {
@@ -3497,6 +3546,7 @@
             const boxY = isClick ? Math.max(0, Math.min(1 - boxH, startNy)) : Math.max(0, Math.min(1 - boxH, ny));
             const preSnapshot = snapshot();
             const fontSize = ed.fmt.font_size ? Number(ed.fmt.font_size) : 13;
+            const font = fontForNewText(uid);
             const item = {
               id: uidShort(),
               type: "textbox",
@@ -3507,7 +3557,7 @@
               nh: boxH,
               text: "",
               font_size: fontSize,
-              font_id: ed.fmt.font_id,
+              font_id: font,
               bold: Boolean(ed.fmt.bold),
               italic: Boolean(ed.fmt.italic),
               underline: Boolean(ed.fmt.underline),
@@ -3515,12 +3565,13 @@
               color: ed.fmt.color || "#202124",
               bg_color: "#FFFFFF",
               border_color: "#00B8A5",
-              summaryLabel: `文字方塊 (${getFontLabel(ed.fmt.font_id)})`,
+              summaryLabel: `文字方塊 (${getFontLabel(font)})`,
             };
             ed.drafts.push(item);
             ed.selectedId = item.id;
             renderOverlayForPage(uid);
             openInlineTextBoxEditor(item, uid, { isNew: true, preSnapshot });
+            followPageFont(item, uid);
             return;
           }
 
@@ -3580,7 +3631,7 @@
               title: "區域遮蓋（底色將覆蓋整個選取範圍）",
               text: "",
               fontSize: estFs,
-              fontId: ed.fmt.font_id,
+              fontId: fontForNewText(uid),
               bold: ed.fmt.bold,
               italic: ed.fmt.italic,
               underline: ed.fmt.underline,
@@ -4125,6 +4176,9 @@
     });
     const format = (key, value, continuing = false) => {
       ed.fmt[key] = value;
+      if (key === "font_id" && (ed.mode === "textbox" || ed.drafts.some((d) => d.id === ed.selectedId && d.type === "textbox"))) {
+        pickedFonts.set(activeTab, value);
+      }
       syncFontFormatUI();
       applyFormatToSelectedBlocks(key, continuing);
     };

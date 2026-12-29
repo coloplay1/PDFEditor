@@ -1,4 +1,6 @@
 """Letters that are selected on the screen are where the document shows them, however wide the text is spaced."""
+import re
+
 import pikepdf
 import pytest
 from pikepdf import Array, Dictionary, Name
@@ -160,3 +162,57 @@ def test_the_font_of_the_document_is_found_among_many(installed, tmp_path):
     pdf.save(tmp_path / "old.pdf")
     line = extract_page_text_blocks(tmp_path / "old.pdf", 0)["blocks"][0]
     assert (line["text"], line["font_id"]) == ("公文主旨", kai["id"])
+
+
+@browser_test
+def test_new_text_boxes_are_in_the_font_of_the_page(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    for name, file in (("PlaceKai", "LXGWWenKaiTC"), ("PlaceSerif", "NotoSerifTC")):
+        pdfmetrics.registerFont(TTFont(name, f"foldpdf/assets/fonts/{file}-Regular.ttf"))
+    c = Canvas(str(tmp_path / "a.pdf"), pagesize=(595, 842))
+    for font, rows in (("PlaceKai", 5), ("PlaceSerif", 5)):
+        c.setFont("Helvetica", 12)
+        c.drawString(72, 800, "A long line with many English words and numbers 0123456789, more than all others")
+        c.setFont(font, 14)
+        for i in range(rows):
+            c.drawString(72, 760 - 24 * i, f"這一頁的第{i}行文字")
+        c.showPage()
+    c.showPage()  # An empty page
+    c.save()
+    with sync_playwright() as pw, App(pw, tmp_path / "a.pdf") as app:
+        page = app.page
+
+        def box(number, down=330):
+            page.locator("#input-page-jump").fill(str(number))
+            page.locator("#input-page-jump").press("Enter")
+            page.wait_for_timeout(900)
+            if page.evaluate("FoldPDFEditor.getMode()") != "textbox":
+                page.click('#edit-rail [data-canvas-tool="textbox"]')
+            layer = page.locator(".page-overlay-layer").nth(number - 1)
+            area = layer.bounding_box()
+            x, y = area["x"] + 200, max(area["y"], 130) + down
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x + 260, y + 60, steps=4)
+            page.mouse.up()
+            page.wait_for_timeout(400)
+            return page.locator(".inline-textbox-input")
+
+        fonts_now = lambda: [d["font_id"] for d in page.evaluate("FoldPDFEditor.annotationPayload()") if d["type"] == "textbox"]
+        field = box(1)
+        expect(field).to_have_css("font-family", re.compile("WenKai"))
+        field.fill("甲")
+        page.keyboard.press("Control+Enter")
+        box(2).fill("乙")
+        page.keyboard.press("Control+Enter")
+        assert fonts_now() == ["builtin_lxgw_wenkai_tc", "builtin_noto_serif_tc"]
+        box(3).fill("丙")
+        page.keyboard.press("Control+Enter")
+        assert fonts_now()[2] in ("builtin_lxgw_wenkai_tc", "builtin_noto_serif_tc")
+        # What is picked for a text box is used for the next one as well.
+        page.evaluate("""() => { const s = document.getElementById('fmt-font-select'); s.value = 'builtin_huninn';
+          s.dispatchEvent(new Event('change', { bubbles: true })); }""")
+        box(1, 430).fill("丁")
+        page.keyboard.press("Control+Enter")
+        assert fonts_now()[2:] == ["builtin_huninn", "builtin_huninn"]
