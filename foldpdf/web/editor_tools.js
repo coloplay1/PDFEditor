@@ -1420,6 +1420,7 @@
     updateSelectedBlockButtons();
     renderOverlayForPage(uid);
     syncSelectionStyle();
+    host.toast(`已選取本頁 ${blocks.length} 行，可以從上方一次更改字型、字級或顏色。要改內容請點該段文字。`);
   }
 
   function clearSelectedBlocks() {
@@ -1902,6 +1903,13 @@
   // Lines that someone has put together by selecting them, by page and as long as the page stays the same
   const chosenLines = new Map();
 
+  // The lines of a page that were framed with the tool in hand, in the form that editWords takes
+  function framedLines(uid) {
+    if (ed.mode !== "text_edit") return null;
+    const lines = [...ed.selectedBlocks.values()].filter((row) => row.uid === uid).map((row) => row.block).sort((a, b) => a.ny - b.ny || a.nx - b.nx);
+    return lines.length ? [{ uid, lines, rotation: 0 }] : null;
+  }
+
   // pages: what speech.selection() found. The lines with the selected words are edited as one paragraph.
   async function editWords(pages) {
     const { uid, lines, rotation } = pages[0], tab = activeTab;
@@ -1917,7 +1925,8 @@
     const groups = (before?.revision === revision ? before.groups : []).filter((group) => !group.some((i) => chosen.includes(i)));
     groups.push(chosen);
     const res = await host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks?together=` + groups.map((g) => g.join(",")).join(";"));
-    if (tab !== activeTab || ed.mode !== "text_edit" || ed.textBlocksByUid.get(uid) !== blocks || res.blocks?.length !== blocks.length) return;
+    if (tab !== activeTab || ed.mode !== "text_edit" || ed.textBlocksByUid.get(uid) !== blocks) return;
+    if (res.blocks?.length !== blocks.length) return host.toast("掃描檔辨識出來的文字，請點一下要修改的那一行，一次改一行。");
     const paragraphs = res.paragraphs || [], about = paragraphs.find((p) => p.lines.some((i) => chosen.includes(i)));
     if (!about || (chosen.length > 1 && about.lines.length < 2)) return host.toast("請選取上下相連、屬於同一段的幾行文字。");
     chosenLines.set(uid, { revision, groups });
@@ -4613,7 +4622,7 @@
     document.querySelectorAll("[data-canvas-tool]").forEach(btn => {
       btn.addEventListener("click", () => {
         const next = ed.mode === btn.dataset.canvasTool ? null : btn.dataset.canvasTool;
-        if (!ed.mode && ["highlight", "underline"].includes(next) && host.markSelection?.(next)) return;
+        if (!ed.mode && ["highlight", "underline", "text_edit"].includes(next) && host.markSelection?.(next)) return;
         setMode(next);
       });
     });
@@ -4884,7 +4893,7 @@
     getCssFontFamily, editedLines, lineEdges, replaceLines, setHistoryLimit,
     objectAction,
     clipboardEvent,
-    pasteAt, markText, markAt, editWords, removeObject: removeDraftById,
+    pasteAt, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
     activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,

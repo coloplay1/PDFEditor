@@ -498,3 +498,13 @@ def test_lines_of_boxes_and_notes_break_as_on_the_screen():
     long = wrap("https://a.very.long.address/without/any/space", 60)
     assert len(long) > 2 and "".join(long) == "https://a.very.long.address/without/any/space"
     assert wrap("", 50) == [""]
+
+
+def test_looking_for_ocr_does_not_load_it():
+    """Every start asks for it. Loading it kept the opening screen for seconds."""
+    import subprocess
+    import sys
+
+    code = ("import sys; from foldpdf.editor_ops import is_ocr_available; assert is_ocr_available(); "
+            "print([m for m in ('onnxruntime', 'rapidocr', 'cv2') if m in sys.modules])")
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"

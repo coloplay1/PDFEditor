@@ -56,6 +56,7 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             drafts = loc(".kind-text_edit")
             expect(drafts).to_have_count(1)
             page.click("#btn-te-select-page")
+            expect(loc(".toast").last).to_contain_text("已選取本頁 2 行")
             expect(loc(".overlay-text-block.selected")).to_have_count(2)
             page.click("#btn-next-page")
             expect(loc("#input-page-jump")).to_have_value("2")

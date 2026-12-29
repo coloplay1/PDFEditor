@@ -359,12 +359,14 @@ def test_selected_lines_are_edited_together_from_the_menu(tmp_path):
         page, field = app.page, app.page.locator(".inline-pdf-text")
         expect(page.locator(".reader-text .reader-line").first).to_be_visible()
 
-        def menu(first, last):
+        def menu(first, last, button=False):
             a, b = (page.locator(".reader-text .reader-line", has_text=text).bounding_box() for text in (first, last))
             page.mouse.move(a["x"] + 2, a["y"] + a["height"] / 2)
             page.mouse.down()
             page.mouse.move(b["x"] + b["width"] * 0.7, b["y"] + b["height"] / 2, steps=8)
             page.mouse.up()
+            if button:
+                return page.click('#edit-rail [data-canvas-tool="text_edit"]')
             page.mouse.click(b["x"] + 20, b["y"] + b["height"] / 2, button="right")
             page.locator(".ctx-item", has_text="改字").click()
 
@@ -383,10 +385,35 @@ def test_selected_lines_are_edited_together_from_the_menu(tmp_path):
         open_line(page, 2)
         expect(field).to_have_value("第三點自己一行")
         page.keyboard.press("Escape")
+        # The button on the left does the same with the selected words. Without any it only starts the tool.
+        page.click('#edit-rail [data-canvas-tool=""]')
+        menu("第三點", "第四點", button=True)
+        expect(field).to_have_value("第三點自己一行第四點自己一行")
+        page.keyboard.press("Escape")
+        page.click('#edit-rail [data-canvas-tool=""]')
+        page.click('#edit-rail [data-canvas-tool="text_edit"]')
+        expect(page.locator(".overlay-text-block").first).to_be_visible()
+        expect(field).to_have_count(0)
+        # Lines framed with the tool in hand have it in their menu too, wherever the page is clicked.
+        a, b = (page.locator(".overlay-text-block").nth(i).bounding_box() for i in (2, 3))
+        page.mouse.move(a["x"] - 25, a["y"] - 3)
+        page.mouse.down()
+        page.mouse.move(b["x"] + b["width"] * 0.6, b["y"] + b["height"] - 2, steps=8)
+        page.mouse.up()
+        expect(page.locator(".overlay-text-block.selected")).to_have_count(2)
+        page.mouse.click(b["x"] + 30, b["y"] + b["height"] / 2, button="right")
+        page.locator(".ctx-item", has_text="改字").click()
+        expect(field).to_have_value("第三點自己一行第四點自己一行")
+        page.keyboard.press("Escape")
+        page.click("#btn-te-clear-sel")
+        page.mouse.click(b["x"] + 30, b["y"] + b["height"] / 2, button="right")
+        expect(page.locator(".ctx-item").first).to_be_visible()
+        expect(page.locator(".ctx-item", has_text="改字")).to_have_count(0)
+        page.keyboard.press("Escape")
         # A single line
         page.click('#edit-rail [data-canvas-tool=""]')
-        menu("第四點", "第四點")
-        expect(field).to_have_value("第四點自己一行")
+        menu("第一點", "第一點")
+        expect(field).to_have_value("改成比較短")
         page.keyboard.press("Escape")
         assert [b["text"] for b in result(app)] == ["改成比較短", "第三點自己一行", "第四點自己一行"]
 

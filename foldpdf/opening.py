@@ -65,6 +65,13 @@ def _cover(form, dark: bool):
         labels.append(label)
     form.Controls.Add(panel)
     panel.BringToFront()
+
+    def draw(_sender, _args):
+        # WebView2 keeps the window busy from here on, so the parts are drawn before that.
+        for part in (panel, icon, *labels):
+            part.Refresh()
+
+    form.Shown += draw
     return panel, labels[-1]
 
 
