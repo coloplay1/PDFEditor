@@ -62,12 +62,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
-- **[v1.1.15](releases/RELEASE-1.1.15.md)**（[PR #59](https://github.com/coloplay1/PDFEditor/pull/59)，完整本機測試 481 項通過）：v1.1.14 發布當天，使用者以兩份指南比對後附截圖回報，整頁往下移但內容相同時仍會誤判（頁尾「開始前」「2」與表格疊在一起、步驟編號 1 到 4 被列為刪除與新增）。
+- **[v1.1.15](releases/RELEASE-1.1.15.md)**（[PR #59](https://github.com/coloplay1/PDFEditor/pull/59)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52629644676)，三份下載檔案已回下載核對，完整本機測試 481 項通過。Store 套件 1.1.15.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52629674920)，待使用者上傳。2026-12-30 查詢時 Store 公開版本為 1.1.13.0）：v1.1.14 發布當天，使用者以兩份指南比對後附截圖回報，整頁往下移但內容相同時仍會誤判（頁尾「開始前」「2」與表格疊在一起、步驟編號 1 到 4 被列為刪除與新增）。
   - 原因是讀取順序依高低決定，字只要高一點或低一點就會排到別的位置。`set_running_apart()` 找出多頁同一高度的頁首頁尾，單獨成段，`Match._running()` 以位置配對。`Match._alone()` 配對剩下的短字：位移要和附近的字一致（`Shifts.fits()`），或三個以上不同的短字保持相對順序。是／否互換仍會列出。
   - 表格：同一欄起點有三行以上就視為欄位（`_rows()` 的 `column`），同一列有其他欄且行距較大時逐格分段（`_blocks()` 的 `cell`）。
   - 新增 `compare_shapes.py`：讀出頁面上的外框、線條與色塊，兩頁相同的（`same_shapes()`）在繪製前以 `FPDFPageObj_SetIsActive` 關閉，不參與畫面比較。沒有文字或圖片可以解釋大小改變的色塊由 `resized()` 列出（長條圖）。每頁超過 2,000 個圖形時不使用。
   - 仿製文件（合成資料）：同一份 v1.1.14 列出 22 處，現在 2 處，都是真正的修改。另以 12 種小改動確認沒有漏掉。
-- **[v1.1.14](releases/RELEASE-1.1.14.md)**（[PR #58](https://github.com/coloplay1/PDFEditor/pull/58)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52619998004)，三份下載檔案已回下載核對。Store 套件 1.1.14.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52620053536)，建議等 v1.1.15 再上傳）：使用者回報比對時縮放沒有反應、分割檢視圖示亮著、有些差異框選整頁、匯出報告時出現「您無法儲存到這裡」，並偶爾跳回分割畫面。
+- **[v1.1.14](releases/RELEASE-1.1.14.md)**（[PR #58](https://github.com/coloplay1/PDFEditor/pull/58)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52619998004)，三份下載檔案已回下載核對。Store 套件 1.1.14.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52620053536)，由 1.1.15.0 取代，不需上傳）：使用者回報比對時縮放沒有反應、分割檢視圖示亮著、有些差異框選整頁、匯出報告時出現「您無法儲存到這裡」，並偶爾跳回分割畫面。
   - 比對結果改為分頁列上的 `.compare-tab`（`compareTab()`），離開後仍保留；`syncCompareBar()` 讓上方工具列只控制比對，其他按鈕設為 `inert`。縮放由 `compareZoom()`、`sizeComparePages()` 處理。
   - 使用者再回報「好幾個字一樣的被設為差異，判讀的句子有點問題」。原因是文字一行對一行比對。新增 `compare_text.py`：`PageText` 把同一欄相鄰的行接成段落，再切成字詞與句子。`match_pages()` 依序比對：同頁相同的整句 → 同頁換了位置的整句 → 前後頁相同的整句 → 剩下的逐字比對 → 前後頁剩下的片段。`Match.changes()` 依句子輸出差異，框只圍住不同的字。`pair_pages()` 以每頁用字的重疊程度對齊頁面，`rows` 不一定等於頁碼，所以每列多了 `label`（`page_number` 是列的順序）。
   - `compare_ops.py`：文字先以周圍底色抹掉（`_Look.wipe()`），其餘以 1.5 倍繪製後比較，容許一個像素的邊緣差異。相同文字的位移當作候選位置（`places`），每個區塊取差異最少的。相同文字只看顏色與粗細（`_styles()`）。圖片以物件比對（`_pictures()` 含裁切範圍、`_compare_pictures()`）。表格線與外框只移動幾點時不列入（`_moved_a_little()`、`_without_moved_rules()`）。`_told_once()` 把每頁相同的頁首頁尾變更合成一筆（`on_pages`、`repeat_of`）。
