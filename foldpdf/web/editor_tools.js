@@ -2505,7 +2505,10 @@
       el.appendChild(content);
     } else if (item.type === "note") {
       el.style.background = item.color || "#FEF08A";
-      el.textContent = `📌 ${item.text || "便利貼"}`;
+      const content = document.createElement("div");
+      content.className = "note-content";
+      content.textContent = `📌 ${item.text || "便利貼"}`;
+      el.appendChild(content);
     }
 
     if (item.sourceBlockKey) return el;
@@ -2522,8 +2525,13 @@
     });
     el.appendChild(delBtn);
 
+    // Beside the edge of the page there is no room outside of the box.
+    if (item.ny * layer.clientHeight < 12) delBtn.style.top = "2px";
+    if ((1 - item.nx - item.nw) * layer.clientWidth < 12) delBtn.style.right = "2px";
     const handle = document.createElement("div");
     handle.className = "draft-resize-handle";
+    if ((1 - item.ny - item.nh) * layer.clientHeight < 7) handle.style.bottom = "0";
+    if ((1 - item.nx - item.nw) * layer.clientWidth < 7) handle.style.right = "0";
     handle.title = "拖曳調整大小";
     handle.addEventListener("mousedown", (ev) => {
       ev.preventDefault();
@@ -3766,7 +3774,7 @@
               align: ed.fmt.align || "left",
               color: ed.fmt.color || "#202124",
               bg_color: "#FFFFFF",
-              border_color: "#00B8A5",
+              border_color: "transparent",
               summaryLabel: `文字方塊 (${getFontLabel(font)})`,
             };
             ed.drafts.push(item);

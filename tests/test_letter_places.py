@@ -2,6 +2,7 @@
 import re
 
 import pikepdf
+import pypdfium2 as pdfium
 import pytest
 from pikepdf import Array, Dictionary, Name
 from reportlab.pdfbase import pdfmetrics
@@ -245,3 +246,57 @@ def test_the_font_box_follows_the_line(tmp_path):
         shown.click()
         page.locator(".font-preview-row", has_text="粉圓體").click()
         expect(shown).to_contain_text("粉圓體")
+
+
+@browser_test
+def test_a_text_box_leaves_no_frame_on_the_page(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page, box = app.page, app.page.locator(".kind-textbox")
+        frame = lambda: box.evaluate("e => getComputedStyle(e).borderTopColor")
+        page.click('#edit-rail [data-canvas-tool="textbox"]')
+        page.wait_for_timeout(300)
+        area = page.locator(".page-overlay-layer").first.bounding_box()
+        x, y = area["x"] + 200, area["y"] + 560
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 260, y + 90, steps=4)
+        page.mouse.up()
+        page.keyboard.type("11")
+        page.mouse.click(x + 400, y + 40)
+        expect(box).to_have_count(1)
+        assert "selected" not in box.get_attribute("class") and frame() == "rgba(0, 0, 0, 0)"
+        page.mouse.move(x + 100, y + 60)  # It shows again when one gets near it.
+        assert frame() == "rgb(0, 184, 165)"
+        assert page.evaluate("FoldPDFEditor.commitAnnotations()")
+        saved = app.server.app_state.session.materialize_temp_pdf()
+        doc = pdfium.PdfDocument(str(saved))
+        image = doc[0].render(scale=2).to_pil().convert("RGB")
+        doc.close()
+        saved.unlink()
+        assert not any(g - r > 60 for r, g, _ in image.getdata())  # Nothing green
+
+
+@browser_test
+def test_the_buttons_of_boxes_and_notes_are_not_cut_off(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
+        page = app.page
+        item = lambda kind, x, y, w, h: dict(id=kind + str(x), type=kind, page_index=0, nx=x, ny=y, nw=w, nh=h, text="33333",
+                                             font_size=13, color="#8CFFDA" if kind == "note" else "#202124")
+        tab = page.evaluate("document.querySelector('.doc-tab.active').dataset.tabId || ''")
+        page.evaluate("([tab, drafts]) => FoldPDFEditor.importTabDraft(tab, { drafts, redactions: [] })",
+                      [tab, [item("note", 0.2, 0.3, 0.3, 0.1), item("textbox", 0.2, 0.5, 0.3, 0.08), item("note", 0.7, 0, 0.3, 0.1)]])
+        expect(page.locator(".kind-note")).to_have_count(2)
+        for box in page.locator(".overlay-draft-item").all():
+            box.scroll_into_view_if_needed()
+            box.hover()
+            for button in (".draft-del-btn", ".draft-resize-handle"):
+                # What is there at each side of the button is the button itself.
+                assert box.locator(button).evaluate("""(e) => {
+                  const b = e.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+                  return [[b.left + 2, y], [b.right - 2, y], [x, b.top + 2], [x, b.bottom - 2]]
+                    .every(([px, py]) => document.elementFromPoint(px, py) === e);
+                }"""), button

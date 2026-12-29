@@ -2144,10 +2144,11 @@ html, body {
   line-height: 1.2;
 }
 
+/* The frame helps while working on a text box. Otherwise the page looks as it will be saved. */
+.overlay-draft-item.kind-textbox:is(:hover, .selected) { border-color: var(--brand-primary); }
 .overlay-draft-item.kind-textbox {
-  border: 1px dashed var(--brand-primary);
+  border: 1px dashed transparent;
   padding: 3px 5px;
-  overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.25;
@@ -2200,10 +2201,13 @@ html, body {
   font-size: 11px;
   color: #1F2937;
   box-shadow: var(--shadow-sm);
-  overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Only the text ends at the frame. The buttons at its corners stand out. */
+.note-content, .overlay-draft-item.kind-textbox .textbox-content { overflow: hidden; }
+.note-content { height: 100%; }
 
 .overlay-draft-item img {
   width: 100%;
