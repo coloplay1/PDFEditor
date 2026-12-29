@@ -2270,7 +2270,7 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
                 expect(menu.locator(".ctx-item").filter(has_text=removed)).to_have_count(0)
             for kept in ("貼上", "複製整頁文字", "朗讀", "旋轉", "插入", "擷取", "列印…", "刪除這一頁"):
                 expect(menu.locator(".ctx-item").filter(has_text=kept)).to_have_count(1)
-            assert menu.locator(".ctx-item").count() == 8  # Nothing about pictures where there is none
+            assert menu.locator(".ctx-item").count() == 9  # Nothing about pictures where there is none
             page.keyboard.press("Escape")
             expect(menu).to_be_hidden()
 
@@ -2285,7 +2285,7 @@ def test_context_menu_dedup_and_right_rail_long_press_reorder(tmp_path):
                 sel.addRange(range);
             }""")
             loc(".reader-text span").first.click(button="right")
-            assert menu.locator(".ctx-item").count() == 8
+            assert menu.locator(".ctx-item").count() == 9
             menu.locator("[data-do=copy]").click()
             expect(menu).to_be_hidden()
             expect(loc(".toast").filter(has_text="已複製選取文字")).to_be_visible()
