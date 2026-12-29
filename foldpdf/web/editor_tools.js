@@ -206,6 +206,9 @@
       if (old) drafts[i] = item;
       else drafts.push(item);
     }
+    if (inlinePara?.tab === tab && inlinePara.input.value !== inlinePara.para.text) {
+      return { drafts: withParagraph(drafts, inlinePara.para, inlinePara.input.value), redactions: data?.redactions || [] };
+    }
     return { drafts, redactions: data?.redactions || [] };
   }
 
@@ -1275,6 +1278,7 @@
         if (ed.loadingTextUids.get(uid) !== request) return null;
         const blocks = res.blocks || [];
         ed.textBlocksByUid.set(uid, blocks);
+        paragraphsOf.set(blocks, res.paragraphs || []);
         if (blocks[0]?.id.startsWith("ocr_")) {
           window.dispatchEvent(new CustomEvent("foldpdf-ocr-lines", { detail: { uid, blocks } }));
         }
@@ -1524,6 +1528,7 @@
 
   function finishInline(cancel = false) {
     finishInlineTextBox(cancel);
+    finishParagraph(cancel);
     if (!inlineEdit) return;
     const { input, frame, uid, pageIndex, block, tab, previous, size } = inlineEdit;
     const changed = inlineChanged(inlineEdit);
@@ -1542,7 +1547,7 @@
     });
     if (!old) keepLetters(item, block);
     saveLineSize(item, block, size);
-    if (item.text.length > block.text.length && typeof item.in_place === "string") offerWrap(item, uid);
+    if (item.text.length > block.text.length && typeof item.in_place === "string") offerWrap(item, uid, block);
     syncSelectionStyle();
     updateFloatingBar();
     // Keep the next click target alive when leaving an inline field.
@@ -1671,6 +1676,8 @@
       wrapOffer = null;
       document.querySelector(".wrap-offer")?.remove();
     }
+    const about = paragraphOf(uid, block), para = about?.lines.length > 1 && readParagraph(uid, about);
+    if (para) return openParagraphEditor(para, block, clientX);
     const existing = ed.drafts.find(d => d.sourceBlockKey === uid + "::" + block.id);
     const style = existing || blockStyle(block);
     const input = document.createElement("input");
@@ -1792,83 +1799,225 @@
     item.summaryLabel = "修改文字";
   }
 
-  // --- A line that got too long can go on in the next one. This is offered and never done by itself, since the
-  // other lines of the paragraph change with it. The server knows the letters and the empty places of the page ---
-  let wrapOffer = null;
+  // --- Paragraphs. The server tells which lines belong together, paragraph.js spreads the words over them ---
+  const paragraphsOf = new WeakMap();  // By the list of lines of a page
+  let inlinePara = null, wrapOffer = null;
 
-  const draftsOn = (index) => ed.drafts.filter((d) => d.page_index === index);
-  const linesNow = (index) => JSON.stringify(draftsOn(index).map((d) => [d.id, d.text, d.in_place]));
-  const sameLine = (a, b) => a.before === b.before && Math.abs(a.nx - b.nx) < 0.002 && Math.abs(a.ny - b.ny) < 0.002;
+  function paragraphOf(uid, block) {
+    const blocks = ed.textBlocksByUid.get(uid), i = blocks?.indexOf(block) ?? -1;
+    return i < 0 ? null : paragraphsOf.get(blocks)?.find((p) => p.lines.includes(i)) || null;
+  }
 
-  async function offerWrap(item, uid) {
-    const { revision } = host.getDoc(), tab = activeTab, index = item.page_index, now = linesNow(index);
-    const place = ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place }) =>
-      ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place });
-    let found;
-    try {
-      found = await host.apiPost("/api/doc/wrap", { revision, edit: place(item),
-        current: draftsOn(index).filter((d) => d !== item && typeof d.in_place === "string").map(place),
-        extra: draftsOn(index).filter((d) => d.below).map((d) => ({ ...d.below, text: d.text })) });
-    } catch { return; }  // The line stays as it is.
-    if (tab !== activeTab || revision !== host.getDoc().revision || inlineEdit || linesNow(index) !== now) return;
-    if (found.full) return host.toast("文字超出這一行。下方沒有空白可以換行，已縮窄字寬。", "info");
-    if (!found.lines) return;
-    const blocks = ed.textBlocksByUid.get(uid) || [];
-    const lines = found.lines.map((line) => {
-      const block = blocks.find((b) => sameLine({ ...b, before: b.text }, line));
-      return { block, text: line.text, draft: block && ed.drafts.find((d) => d.sourceBlockKey === uid + "::" + block.id) };
+  const letterRuler = document.createElement("canvas").getContext("2d");
+  const isWideLetter = (ch) => ch.codePointAt(0) >= 0x2e80;
+
+  // A paragraph as it is now. Null when a line of it was given another look, since then its letters are not known.
+  function readParagraph(uid, about) {
+    const entry = ed.pageElements.get(uid), blocks = ed.textBlocksByUid.get(uid);
+    if (!entry || !blocks) return null;
+    const { width: pageWidth, height: pageHeight } = entry.pageInfo;
+    const lines = about.lines.map((at, i) => {
+      const block = blocks[at], key = uid + "::" + block.id, draft = ed.drafts.find((d) => d.sourceBlockKey === key);
+      const middle = block.nx + block.nw / 2;
+      const room = about.centered ? 2 * Math.min(about.right - middle, middle - 1 + about.right) : about.ends[i] - block.nx;
+      return { block, key, draft, text: draft ? draft.text : block.text, ended: Boolean(draft?.ended), room: Math.max(room, block.nw) * pageWidth };
     });
-    // A line below that was given another look is left alone.
-    if (lines.some(({ block, draft }) => !block || (draft && typeof draft.in_place !== "string"))) return;
-    wrapOffer = { uid, index, now, tab, revision, item, lines, box: found.box };
+    if (lines.some(({ draft }) => draft && typeof draft.in_place !== "string")) return null;
+    const style = blockStyle(lines[0].block), size = about.size;
+    letterRuler.font = `${style.italic ? "italic " : ""}${style.bold ? 700 : 400} 100px ${getCssFontFamily(style.font_id)}`;
+    const own = new Map(Object.entries(about.known));
+    const width = (ch) => {
+      if (!own.has(ch)) own.set(ch, isWideLetter(ch) ? about.wide : letterRuler.measureText(ch).width / 100);
+      return own.get(ch) * size;
+    };
+    const below = lines.at(-1).key, extra = ed.drafts.find((d) => d.below === below) || null;
+    const now = window.paragraphFlow.join([...lines, ...(extra ? [{ text: extra.text }] : [])]);
+    return { uid, about, pageIndex: entry.pageIndex, pageWidth, pageHeight, lines, style, size, width, below, extra, ...now,
+      restRoom: (about.right - about.x) * pageWidth };
+  }
+
+  // Always from the lines of the document, so that only what differs from it changes, however often it is edited
+  const layParagraph = (para, text) => window.paragraphFlow.lay(para.lines.map(({ block, room }) => ({ text: block.text, room })), text,
+    { width: para.width, wide: para.about.wide * para.size, restRoom: para.restRoom, rows: para.about.rows });
+
+  // The drafts with a paragraph that says something else. Lines that say what the document says need no draft.
+  function withParagraph(drafts, para, text, found = layParagraph(para, text)) {
+    const { about, pageIndex, pageWidth, pageHeight, size, below } = para;
+    const lines = new Map(para.lines.map((line, i) => [line.key, { ...line, now: found.lines[i] }]));
+    const changed = ({ block, now }) => now.text !== block.text || now.ended;
+    const rest = drafts.flatMap((d) => {
+      if (d.below === below) {
+        return found.rest ? [{ ...d, text: found.rest, nh: Math.max(d.nh, (8 + found.need * 1.28 * size) / pageHeight) }] : [];
+      }
+      const line = lines.get(d.sourceBlockKey);
+      if (!line) return [d];
+      lines.delete(d.sourceBlockKey);
+      return changed(line) ? [{ ...d, text: line.now.text, ended: line.now.ended }] : [];
+    });
+    for (const line of lines.values()) {
+      if (!changed(line)) continue;
+      const { id, ...block } = line.block, { nx, ny, nw, nh, baseline } = block;
+      const item = { id: "p_" + line.key, sourceBlockKey: line.key, type: "text_edit", page_index: pageIndex, nx, ny, nw, nh, baseline,
+        ...blockStyle(line.block), text: line.now.text, ended: line.now.ended };
+      keepLetters(item, line.block);
+      rest.push(item);
+    }
+    if (found.rest && !drafts.some((d) => d.below === below)) {
+      const { font_id, bold, italic, color } = blockStyle(para.lines.at(-1).block);
+      rest.push({ id: uidShort(), type: "textbox", below, page_index: pageIndex, text: found.rest, font_id, bold, italic, color,
+        font_size: Math.round(size * 100) / 100, underline: false, align: about.centered ? "center" : "left",
+        // Where the letters of a text box stand: 4 pt from its edges, the first base line 0.88 em further down
+        nx: Math.max(0, about.x - 4 / pageWidth), ny: about.foot + (about.step - 4 - 0.88 * size) / pageHeight,
+        nw: Math.min(1 - about.x + 4 / pageWidth, (para.restRoom + 8.5) / pageWidth), nh: (8 + found.need * 1.28 * size) / pageHeight,
+        bg_color: "transparent", border_color: "transparent", summaryLabel: "換到下一行的文字" });
+    }
+    return rest;
+  }
+
+  const FULL = "這一段下方沒有空白，放不下的文字已縮窄字寬留在最後一行。";
+
+  function openParagraphEditor(para, block, clientX) {
+    finishInline();
+    const { uid, about, lines, style, pageWidth, pageHeight, size } = para, entry = ed.pageElements.get(uid), { layer } = entry;
+    const image = entry.el.querySelector("img");
+    lines.forEach((line) => { if (!line.block.bg_color) sampleLineColors(image, line.block); });
+    Object.assign(style, blockStyle(lines[0].block));
+    const scale = layer.clientHeight / pageHeight, wide = layer.clientWidth, px = size * scale, first = lines[0].block, last = lines.at(-1).block;
+    const row = (about.pitch || about.step) * scale, left = Math.min(first.nx, about.x);
+    const frame = document.createElement("div"), input = document.createElement("textarea"), hint = document.createElement("div");
+    frame.className = "inline-line-frame inline-paragraph";
+    input.className = "inline-pdf-text";
+    input.setAttribute("aria-label", "編輯這一段文字");
+    input.spellcheck = false;
+    input.value = para.text;
+    applyTypographyCss(input, { ...style, font_size: size, align: about.centered ? "center" : "left" }, scale);
+    // Spaced as in the document, so that the lines break nearly where they will in the end
+    letterRuler.font = `${style.bold ? 700 : 400} 100px ${getCssFontFamily(style.font_id)}`;
+    const gap = lines.some((line) => /[\u4e00-\u9fff]/.test(line.text)) ? about.wide - letterRuler.measureText("國").width / 100 : 0;
+    const box = letterRuler.measureText("國"), rise = (box.fontBoundingBoxAscent + box.fontBoundingBoxDescent) / 100;
+    const baseline = (row - rise * px) / 2 + box.fontBoundingBoxAscent / 100 * px;
+    Object.assign(input.style, { color: style.color, background: style.bg_color, lineHeight: row + "px", letterSpacing: gap * px + "px",
+      paddingLeft: 2 + (about.x - left) * wide + "px", textIndent: (first.nx - about.x) * wide + "px" });
+    const top = (first.ny + first.baseline) * layer.clientHeight - baseline, end = (last.ny + last.nh) * layer.clientHeight;
+    // A little wider than the lines, since the font on the screen may be wider than that of the document
+    Object.assign(frame.style, { left: left * wide - 2 + "px", top: top + "px", width: (about.right - left) * wide + px * 0.3 + 4 + "px" });
+    hint.className = "paragraph-hint";
+    frame.append(input, hint);
+    const hidden = [...layer.querySelectorAll(".source-edit, .kind-textbox")].filter((el) => el.dataset.id === para.extra?.id ||
+      lines.some((line) => line.draft?.id === el.dataset.id));
+    hidden.forEach((el) => { el.style.visibility = "hidden"; });
+    const fit = () => {
+      if (!frame.isConnected) return;
+      input.style.height = "0";
+      const height = Math.max(input.scrollHeight, end - top);
+      input.style.height = frame.style.height = height + "px";
+      const found = layParagraph(para, input.value), before = para.extra ? window.paragraphFlow.rowsOf(para.extra.text, para.restRoom, para.width) : 0;
+      frame.classList.toggle("is-full", found.full);
+      hint.textContent = found.full ? "這一段下方沒有空白，再加字會縮窄字寬。" :
+        found.need > before ? `下方會多出 ${found.need} 行。` : "點一下框外完成，Esc 取消。";
+    };
+    inlinePara = { para, frame, input, hidden, tab: activeTab };
+    input.addEventListener("input", fit);
+    input.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    input.addEventListener("click", (ev) => ev.stopPropagation());
+    input.addEventListener("blur", () => finishInline());
+    input.addEventListener("keydown", (ev) => {
+      if (ev.isComposing || ev.keyCode === 229) return void ev.stopPropagation();
+      if (ev.key === "Escape" || (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey))) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        finishInline(ev.key === "Escape");
+      } else if ((ev.ctrlKey || ev.metaKey) && ["s", "p"].includes(ev.key.toLowerCase())) finishInline();
+    });
+    lines.forEach((line) => ed.selectedBlocks.set(line.key, { uid, pageIndex: para.pageIndex, block: line.block }));
+    layer.querySelectorAll(".overlay-text-block").forEach((node) => node.classList.toggle("selected", ed.selectedBlocks.has(node.dataset.key)));
+    layer.appendChild(frame);
+    fit();
+    document.fonts.ready.then(fit);
+    input.focus({ preventScroll: true });
+    // The letter that was clicked
+    const at = lines.findIndex((line) => line.block === block), line = lines[at], x = (clientX - layer.getBoundingClientRect().left) / wide;
+    let place = block.nx * pageWidth, caret = para.starts[at];
+    for (const ch of line.text) {
+      const step = para.width(ch);
+      if (x * pageWidth < place + step / 2) break;
+      place += step;
+      caret += ch.length;
+    }
+    input.setSelectionRange(caret, caret);
+  }
+
+  function finishParagraph(cancel) {
+    if (!inlinePara) return;
+    const { para, frame, input, hidden, tab } = inlinePara;
+    inlinePara = null;
+    frame.remove();
+    hidden.forEach((el) => { el.style.visibility = ""; });
+    if (cancel || tab !== activeTab || input.value === para.text) return;
+    checkpoint("修改文字", "第 " + (para.pageIndex + 1) + " 頁");
+    const found = layParagraph(para, input.value);
+    ed.drafts = withParagraph(ed.drafts, para, input.value, found);
+    showParagraph(para.uid);
+    if (found.full) host.toast(FULL, "info");
+  }
+
+  // Not the whole layer at once, since the next click may already be on its way to something in it
+  function showParagraph(uid) {
+    syncSelectionStyle();
+    updateFloatingBar();
+    const { layer, pageInfo, pageIndex } = ed.pageElements.get(uid) || {};
+    if (!layer) return;
+    layer.querySelectorAll(".source-edit, .kind-textbox").forEach((el) => el.remove());
+    for (const item of ed.drafts) {
+      if (item.page_index !== pageIndex || !["text_edit", "textbox"].includes(item.type)) continue;
+      const el = createDraggableBoxElement(item, false, layer.clientHeight / pageInfo.height, layer, uid);
+      if (item.sourceBlockKey) el.classList.add("source-edit");
+      layer.appendChild(el);
+    }
+  }
+
+  // --- A single line that got too long can go on below. This is offered and never done by itself ---
+  function offerWrap(item, uid, block) {
+    const about = paragraphOf(uid, block);
+    if (!about || about.lines.length > 1) return;
+    const para = readParagraph(uid, about);
+    if (!para) return;
+    const found = layParagraph(para, para.text);
+    if (found.full) return void host.toast("文字超出這一行。下方沒有空白可以換行，已縮窄字寬。", "info");
+    if (!found.rest) return;
+    wrapOffer = { uid, para, found, text: item.text, id: item.id, tab: activeTab };
     renderOverlayForPage(uid);
   }
 
   function showWrapOffer(layer, uid) {
     const offer = wrapOffer;
     if (!offer || offer.uid !== uid) return;
-    if (ed.mode !== "text_edit" || offer.tab !== activeTab || offer.revision !== host.getDoc().revision ||
-      linesNow(offer.index) !== offer.now) return void (wrapOffer = null);
-    const { item, lines, box } = offer, others = lines.filter(({ block }) => item.sourceBlockKey !== uid + "::" + block.id).length;
+    const item = ed.drafts.find((d) => d.id === offer.id);
+    if (ed.mode !== "text_edit" || offer.tab !== activeTab || item?.text !== offer.text) return void (wrapOffer = null);
     const bar = document.createElement("div");
     bar.className = "wrap-offer";
     bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", "文字超出這一行");
     Object.assign(bar.style, { left: item.nx * 100 + "%", top: `calc(${(item.ny + item.nh) * 100}% + 6px)` });
     const text = document.createElement("span");
-    text.textContent = "文字超出這一行。" + (others ? `換行會一起調整這一段後面的 ${others} 行${box ? "，並多出一行" : ""}。` : "換行會在下方多出一行。");
+    text.textContent = "文字超出這一行。換行會在下方多出一行。";
     const go = document.createElement("button"), close = document.createElement("button");
     go.type = close.type = "button";
     go.className = "btn btn-primary btn-xs";
     go.textContent = "換到下一行";
-    go.addEventListener("click", () => applyWrap(offer));
+    go.addEventListener("click", () => {
+      wrapOffer = null;
+      checkpoint("換到下一行", "第 " + (offer.para.pageIndex + 1) + " 頁");
+      ed.drafts = withParagraph(ed.drafts, offer.para, offer.para.text, offer.found);
+      renderOverlayForPage(uid);
+      updateFloatingBar();
+    });
     close.className = "btn btn-ghost btn-xs";
     close.textContent = "維持一行";
     close.addEventListener("click", () => { wrapOffer = null; bar.remove(); });
     for (const kind of ["mousedown", "pointerdown", "click"]) bar.addEventListener(kind, (ev) => ev.stopPropagation());
     bar.append(text, go, close);
     layer.appendChild(bar);
-  }
-
-  function applyWrap({ uid, index, now, lines, box }) {
-    wrapOffer = null;
-    if (linesNow(index) !== now) return renderOverlayForPage(uid);
-    checkpoint("換到下一行", "第 " + (index + 1) + " 頁");
-    for (const { block, text, draft } of lines) {
-      if (draft) draft.text = text;
-      else {
-        sampleLineColors(ed.pageElements.get(uid)?.el.querySelector("img"), block);
-        keepLetters(upsertTextEditForBlock(uid, index, block, { ...blockStyle(block), text }), block);
-      }
-    }
-    if (box) {
-      const old = draftsOn(index).find((d) => d.below && sameLine(d.below, box.below));
-      if (old) Object.assign(old, { text: box.text, nh: Math.max(old.nh, box.nh) });
-      else ed.drafts.push({ id: uidShort(), type: "textbox", page_index: index, ...box, underline: false,
-        bg_color: "transparent", border_color: "transparent", summaryLabel: "換到下一行的文字" });
-    }
-    renderOverlayForPage(uid);
-    updateFloatingBar();
   }
 
   const lineShots = new Map();  // How changed lines will look in the saved file, by draft
@@ -3155,7 +3304,7 @@
 
   // The keys for the selected object. Null when the key is for something else.
   function objectsReady(el) {
-    if (inlineEdit || inlineBoxEdit || !hasDoc() || !$("stage-reader").classList.contains("active")) return false;
+    if (inlineEdit || inlinePara || inlineBoxEdit || !hasDoc() || !$("stage-reader").classList.contains("active")) return false;
     return !(el.isContentEditable || ["TEXTAREA", "SELECT"].includes(el.tagName) || el.closest?.("dialog, [role=menu]") ||
       (el.tagName === "INPUT" && !["color", "range", "checkbox", "radio"].includes(el.type)));
   }
@@ -4142,7 +4291,7 @@
         ev.preventDefault();
         return;
       }
-      if (inlineEdit && !inlineEdit.frame.contains(ev.target)) finishInline();
+      if ((inlineEdit && !inlineEdit.frame.contains(ev.target)) || (inlinePara && !inlinePara.frame.contains(ev.target))) finishInline();
       if (inlineBoxEdit && !inlineBoxEdit.boxEl.contains(ev.target) && !ev.target.closest("#word-format-bar, #font-preview-menu")) {
         const clickedOtherDraft = Boolean(ev.target.closest(".overlay-draft-item"));
         finishInlineTextBox(false);

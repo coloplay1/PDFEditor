@@ -1457,15 +1457,16 @@
           <figcaption class="figure-caption">
             <div class="figure-title">圖 5-1：改字、簽名與印章</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span>改字：點一行文字就能直接修改，上方會出現字型、字級與顏色設定。</span></li>
+              <li><span class="num-dot">1</span><span>改字：點一下文字就能直接修改，段落會整段框起來，上方會出現字型、字級與顏色設定。</span></li>
               <li><span class="num-dot">2</span><span>圖片與手寫簽名：從左側開啟。</span></li>
               <li><span class="num-dot">3</span><span>印章與簽核：請看 <a class="ref" href="#stamp">6.1 公司章與職章</a>。</span></li>
             </ul>
           </figcaption>
         </figure>
         <ol class="steps">
-          <li><span>按左側「改字」，點一下要修改的那一行。</span></li>
-          <li><span>直接修改內容，按 <kbd>Enter</kbd> 確認，按 <kbd>Esc</kbd> 取消。</span></li>
+          <li><span>按左側「改字」，點一下要修改的文字。</span></li>
+          <li><span>段落會整段框起來，直接加字或刪字，放不下時會自動換行，按 <kbd>Enter</kbd> 可以自己換行。標題、表格等只有一行的文字，按 <kbd>Enter</kbd> 就是確認。</span></li>
+          <li><span>點一下框外完成，按 <kbd>Esc</kbd> 取消。</span></li>
           <li><span>從上方調整字型、字級、粗體、斜體、底線、顏色與對齊。畫面較窄時，部分選項會收在 ⋯ 裡。</span></li>
         </ol>
         <table class="info-table cols-2">
@@ -1482,7 +1483,8 @@
         <h4>其它字會保持原樣</h4>
         <p>只改文字時，FoldPDF 只更動有改到的字，同一行其它字的字型、粗細、顏色與背景都不變。字數不同時，後面的字會跟著移動，空間不夠才會稍微壓縮字寬。文件內嵌的字型沒有新字時，會改用最接近的字型。底線、框線等圖形不會跟著移動。</p>
         <h4>文字變長時</h4>
-        <p>改完按 <kbd>Enter</kbd>，文字超出這一行時，旁邊會出現提示。按「換到下一行」，放不下的文字會往下排，只影響同一段後面的幾行；下方有空白時會多出一行。按「維持一行」或不理會，就只改這一行，並縮窄字寬。換行後按 <kbd>Ctrl+Z</kbd> 可以一次復原。</p>
+        <p>只有需要變動的行會改變，其他行和其他段落不會動。段落下方有空白時，會多出幾行，之後再點這一段，仍然是一整段。下方沒有空白時，編輯框會先提醒，並縮窄字寬。</p>
+        <p>只有一行的文字太長時，旁邊會出現提示，可以選「換到下一行」或「維持一行」。改完按 <kbd>Ctrl+Z</kbd> 可以一次復原。</p>
         <h4>掃描檔怎麼改字</h4>
         <p>掃描檔沒有真正的文字，請先按「辨識本頁文字」，再點選要修改的那一行。辨識結果與畫面不同時，按「重新辨識此行」，核對後按「套用到編輯框」。</p>
         <div class="callout callout-warn">

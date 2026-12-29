@@ -2931,6 +2931,16 @@ html, body {
   min-width: 0; padding: 0 2px; border: none; outline: none; line-height: 1;
   user-select: text; cursor: text; transform-origin: left center; caret-color: var(--brand-primary);
 }
+.inline-paragraph .inline-pdf-text {
+  display: block; width: 100%; height: auto; margin: 0; padding: 0 2px; resize: none; overflow: hidden;
+  white-space: pre-wrap; overflow-wrap: anywhere; line-break: strict;
+}
+.paragraph-hint {
+  position: absolute; left: 0; top: calc(100% + 5px); padding: 3px 8px; white-space: nowrap; pointer-events: none;
+  background: var(--brand-dark); color: var(--brand-white); border-radius: var(--radius-sm); font-size: 12px;
+}
+.inline-paragraph.is-full { outline-color: #D97706; }
+.inline-paragraph.is-full .paragraph-hint { background: #92400E; }
 .inline-line-grip {
   position: absolute; right: -7px; bottom: -7px; width: 12px; height: 12px;
   background: var(--brand-primary); border: 2px solid white; border-radius: 3px;

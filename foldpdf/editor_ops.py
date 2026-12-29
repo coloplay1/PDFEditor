@@ -395,8 +395,10 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
     ]
 
 
-def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password: Optional[str] = None) -> None:
+def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password: Optional[str] = None, *,
+                keep_spots: bool = False) -> None:
     """Add the closest font there is to every line of a page. Takes the spots away again."""
+    whole = [line.get("spots") for line in lines]
     leads = [line.pop("lead", None) for line in lines]
     spots = [(at := line.pop("spots", None)) and sorted(at, key=lambda s: s["index"] != lead) for line, lead in zip(lines, leads)]
     if any(at and line.get("font_name") == "" for line, at in zip(lines, spots)):
@@ -416,6 +418,9 @@ def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password
         if "font_name" in line:
             line["font_id"] = match_font(line["font_name"], serif=serif)[0]
             line["font_here"] = has_font(line["font_name"])
+    if keep_spots:
+        for line, at in zip(lines, whole):
+            line["spots"] = at
 
 
 def recognize_line(pdf_path: str | Path, page_index: int, region: str) -> str:
@@ -538,6 +543,7 @@ def extract_page_text_blocks(
     *,
     password: Optional[str] = None,
     ocr: bool = False,
+    spots: bool = False,
 ) -> dict[str, Any]:
     """Extract visual text bounding boxes on a page in normalized top-left coords (0..1)."""
     with _PDFIUM_LOCK:
@@ -553,7 +559,7 @@ def extract_page_text_blocks(
                 textpage = page.get_textpage()
                 try:
                     blocks = _visual_lines(textpage, page, spots=True)
-                    _name_fonts(pdf_path, page_index, blocks, password)
+                    _name_fonts(pdf_path, page_index, blocks, password, keep_spots=spots)
                 finally:
                     textpage.close()
                 image = None

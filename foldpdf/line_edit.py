@@ -596,7 +596,7 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
     font and the letter that is replaced.
     """
     old = "".join(s["text"] for s in spots)
-    if not old or not new.strip():
+    if not old:
         raise Unsupported("empty")
     size = max(s["size"] for s in spots)
     row: list[list[_Letter]] = []
@@ -640,6 +640,13 @@ def change_line(content: PageText, spots: list[dict[str, Any]], new: str, *, lim
         i = max(i for i in solid if spots[i]["x"] <= letter.x + 0.01)
         gap = i + 1 < len(spots) and i + 1 not in solid and letter.x > spots[i]["x"] + 0.01
         row[i + 1 if gap else i].append(letter)
+
+    if not new.strip():
+        # All words went to other lines of the paragraph.
+        for found in row:
+            for letter in found:
+                letter.gone = True
+        return
 
     ends = [max(a.x + a.advance for a in found if a.code) if found else 0.0 for found in row]
     places = [spot["x"] if spot["text"] != " " else ends[i - 1] for i, spot in enumerate(spots)] + [last["right"]]
