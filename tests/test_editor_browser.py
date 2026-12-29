@@ -2874,6 +2874,8 @@ def test_window_wide_drop_on_bookmarks_and_top_edit_bar(tmp_path, monkeypatch):
             # Open left sidebar -> Bookmarks tab on a new blank sheet.
             page.click("#btn-home-new-blank")
             page.click("#btn-toggle-left")
+            # Its tabs move until the panel is open.
+            loc("#left-pane").evaluate("e => Promise.all(e.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => 0)))")
             page.click('[data-left-tab="bookmarks"]')
             expect(loc("#bookmark-list")).to_be_visible()
 
