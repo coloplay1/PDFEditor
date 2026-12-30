@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。前一版為 [v1.1.15](releases/RELEASE-1.1.15.md)，本次準備 **[v1.1.16](releases/RELEASE-1.1.16.md)**（尚待使用者測試，**未核准發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。前一版為 [v1.1.15](releases/RELEASE-1.1.15.md)，本次準備 **[v1.1.16](releases/RELEASE-1.1.16.md)**（文件比對已由使用者驗收，GitHub 發布**尚待使用者核准**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -83,6 +83,8 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - 其中一種是程式問題：切換、關閉、新增分頁同時進行時，較晚回來的結果會蓋掉最後一次點選，左側分割可能換成別的文件。`inTurn()` 讓使用者的分頁動作依序執行，測試為 `test_the_tab_clicked_last_is_shown_however_late_an_answer_comes`（舊程式會失敗）。新增分頁動作時請一併使用 `inTurn()`，但在另一個 `inTurn()` 裡面要直接呼叫內部函式，否則會互相等待。
     - 其他是測試太早檢查樣式或寬度，改用 `tests/until.py` 等到結果出現。
     - **發布前必須確認 GitHub 的 Test 工作流程通過**，不能只看本機與 Windows 建置。
+    - 驗證（5c4854c）：本機完整測試 562 項通過。[GitHub Test](https://github.com/coloplay1/PDFEditor/actions/runs/52677400213) 連續兩次通過，前一個提交 f6ddf4f 也通過。分割視窗相關 52 項平時 3 輪、CPU 滿載 3 輪都通過。[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52677388068)成功。14 組比對案例正反兩向的結果與驗收版 4739875 相同（只有產生時間不同）。
+    - Store 套件 1.1.16.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52680353136)（由分支 5c4854c 建置），安裝與檔案總管檢查通過，認證工具只有選擇性項目「Blocked executables」未通過，與先前版本相同。待使用者上傳，1.1.15.0 不需上傳。
     - 40 頁掃描檔中間插入一頁：由 31 處、26.9 秒、200 MB 變成 1 處、19.4 秒、169 MB。47 頁手冊由 16.8 秒、255 MB 變成 16.5 秒、256 MB。
   - 選檔區改版（使用者附截圖：長檔名被切斷，看不出兩份差在哪裡，並希望能拖入檔案）：`.cmp-side` 是拖放區，`dropIntoCompare()` 依放開的位置指定左右，兩份同時拖入時依修改時間排序。Windows 路徑沿用 `foldpdfDropId` 與 `foldpdf-drop`，兩秒內沒有收到就讀取檔案內容。`showCompareNames()` 顯示完整檔名，`swapCompareSides()` 對調。
   - 這只減少零碎的項目。相同內容被當成不同，仍要從配對修正。
