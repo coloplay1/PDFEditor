@@ -1453,6 +1453,7 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   margin-bottom: 8px;
 }
 
+.merge-drop-mini[hidden] { display: none; }
 .merge-drop-mini.is-over { background: var(--brand-primary); color: #06231f; }
 
 .merge-list {

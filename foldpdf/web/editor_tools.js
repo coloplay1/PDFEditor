@@ -216,6 +216,8 @@
     const open = new Set(tabs.map(t => t.tab_id));
     for (const id of tabDrafts.keys()) if (!open.has(id)) tabDrafts.delete(id);
     if (tab === activeTab) return;
+    // Whoever is marking what to black out goes on with that in the next document.
+    const marking = ed.mode === "redact" && $("drawer-redact")?.classList.contains("active");
     if (painter) setPainter(null);
     finishInline();
     dropCapture();
@@ -242,7 +244,7 @@
     ed.drafts = restored?.drafts || saved?.drafts || [];
     ed.redactions = restored?.redactions || saved?.redactions || [];
     showOcrResult(saved?.ocrResult);
-    ed.mode = saved?.mode || null;
+    ed.mode = saved?.mode || (marking ? "redact" : null);
     ed.fmt = saved?.fmt || { ...ed.fmt };
     ed.pendingImageDataUrl = saved?.image || null;
     ed.pendingImageAspect = saved?.aspect || 2;

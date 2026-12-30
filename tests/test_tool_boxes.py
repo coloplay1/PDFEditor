@@ -7,30 +7,36 @@ from PIL import Image
 
 from tests.test_crop import boxes
 from tests.test_speech import App, browser_test
-from tests.until import pull, pull_tab
+from tests.until import at_rest, pull, pull_tab
 
 
 @browser_test
-@pytest.mark.parametrize("tool, box, word", [("crop-resize", "crop", "裁切"), ("scan", "scan", "修正"), ("ocr", "ocr", "辨識"), ("split", "split", "拆分")])
-def test_a_document_is_pulled_onto_the_tool(tmp_path, tool, box, word):
+@pytest.mark.parametrize("tool", ["crop-resize", "scan", "redact", "header-footer"])
+def test_a_document_is_pulled_onto_the_tool(tmp_path, tool):
     from playwright.sync_api import expect, sync_playwright
     from tests.test_editor_browser import _fill_right
 
     files = [boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30)) for name in ("one", "two", "three")]
     with sync_playwright() as pw, App(pw, *files) as app:
         ui, loc = app.page, app.page.locator
-        zone = f"#{box}-dropzone"
+        zone = "#doc-dropzone"
         active = loc(".doc-tab.active:not(.split-half)")
         ui.click('#tool-rail-list [data-open-drawer="' + tool + '"]')
         pull_tab(ui, "one", zone)
         expect(active).to_contain_text("one.pdf")
         expect(loc(zone)).to_be_visible()
         # The page that is shown is the one that is cropped already.
-        pull(ui, loc("#reader-scroll .preview-canvas-wrap").first, zone)
-        expect(loc(".toast", has_text=f"目前就是在{word}「one.pdf」")).to_be_visible()
+        shown = "#thumb-list .thumb-item" if tool == "redact" else "#reader-scroll .preview-canvas-wrap"  # On the page an area is marked.
+        if tool == "redact":
+            ui.click("#btn-toggle-left")
+        pull(ui, loc(shown).first, zone)
+        expect(loc(".toast", has_text="已經在處理「one.pdf」")).to_be_visible()
         # From the home page, where the document need not be open
+        ui.route("**/api/tabs/close", lambda route: (ui.wait_for_timeout(400), route.continue_()))
         loc(".doc-tab", has_text="two.pdf").locator(".tab-close").click()
-        ui.click("#tab-home")
+        ui.click("#tab-home")  # Before the tab is closed. The home page stays.
+        expect(loc(".doc-tab", has_text="two.pdf")).to_have_count(0)
+        ui.unroute("**/api/tabs/close")
         pull(ui, loc(".home-recent-row", has_text="two.pdf").locator(".work-file"), zone)
         expect(active).to_contain_text("two.pdf")
         expect(loc(f"#drawer-{tool}")).to_be_visible()
@@ -73,3 +79,69 @@ def test_a_document_is_pulled_onto_the_tool(tmp_path, tool, box, word):
         }""", part(boxes(tmp_path / "seven.pdf", (20, 20, 20, 20))))
         expect(active).to_contain_text("seven.pdf")
         expect(loc(f"#drawer-{tool}")).to_be_visible()
+
+
+@browser_test
+def test_every_tool_for_one_document_has_the_box(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    files = [boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30)) for name in ("one", "two")]
+    words = {"annotate": "蓋章", "forms": "填寫", "redact": "塗黑", "ocr": "辨識", "split": "拆分", "crop-resize": "裁切", "watermark": "套用",
+             "header-footer": "加頁碼", "compress": "壓縮", "mono": "轉灰階", "scan": "修正", "to-images": "轉成圖片", "security": "處理"}
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        box, active = loc("#doc-dropzone"), loc(".doc-tab.active")
+        open_tool = lambda name: ui.evaluate("(name) => document.querySelector(`#tool-rail-list [data-open-drawer=\"${name}\"]`).click()", name)
+        documents = ui.evaluate("[...document.querySelectorAll('.drawer-section')].map((e) => e.id.slice(7))")
+        for name in documents:
+            if name in ("create", "text-edit", "organize", "history", "settings"):
+                continue
+            open_tool(name)
+            expect(loc(f"#drawer-{name}")).to_have_class(re.compile("active"))
+            if name not in words:  # Merge, compare and batch have boxes of their own.
+                assert name in ("merge", "compare", "batch")
+                expect(box).to_be_hidden()
+                continue
+            expect(box).to_have_text(f"拖曳檔案、分頁或{'縮圖' if name == 'redact' else '頁面'}到此{words[name]}")
+            other = "one" if "two.pdf" in active.inner_text() else "two"
+            pull_tab(ui, other, "#doc-dropzone")
+            expect(active).to_contain_text(f"{other}.pdf")
+            expect(loc(f"#drawer-{name}")).to_be_visible()
+            ui.click("#btn-drawer-back")
+
+
+@browser_test
+def test_areas_can_be_marked_right_after_another_document_is_taken(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    files = [boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30)) for name in ("one", "two", "three")]
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        active = loc(".doc-tab.active:not(.split-half)")
+
+        def mark(view, page):
+            expect(page.locator("img")).to_have_attribute("data-loaded", "1")
+            before = int(view.locator("#redact-draft-count").inner_text())
+            box = at_rest(page)
+            ui.mouse.move(box["x"] + 60, box["y"] + 90)
+            ui.mouse.down()
+            ui.mouse.move(box["x"] + 160, box["y"] + 150, steps=5)
+            ui.mouse.up()
+            expect(view.locator("#redact-draft-count")).to_have_text(str(before + 1))
+
+        ui.click('#tool-rail-list [data-open-drawer="redact"]')
+        pull_tab(ui, "one", "#doc-dropzone")
+        expect(active).to_contain_text("one.pdf")
+        mark(ui, loc("#reader-scroll .preview-canvas-wrap").first)
+        loc(".doc-tab", has_text="two.pdf").click()  # The same when the tab is only clicked
+        expect(active).to_contain_text("two.pdf")
+        mark(ui, loc("#reader-scroll .preview-canvas-wrap").first)
+        ui.click("#btn-split-view")
+        _fill_right(ui)
+        right = ui.frame_locator("#split-pane-frame")
+        page = right.locator(".reader-page-item").first.locator(".preview-canvas-wrap")
+        expect(page.locator("img")).to_have_attribute("data-loaded", "1")
+        pull(ui, loc(".split-half-right"), "#doc-dropzone", at=(0.3, 0.5))
+        expect(right.locator("#drawer-redact")).to_be_visible()
+        mark(right, page)

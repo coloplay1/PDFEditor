@@ -78,8 +78,10 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - 前端 `foldpdf/web/crop.js`：`sync()` 依面板是否顯示加上或移除 `.crop-layer`，長文件只處理靠近畫面的頁面。`cropChoice` 讓分割左右兩側使用相同的模式，邊距則依分頁各自保留。測試在 `tests/test_crop.py`。
     - 使用者 17:01 回報偵測後仍有白邊。原因是預設保留 5 mm，以及全部頁面取最小值。預設改為 0，並以 `nearest()` 說明四邊各由哪一頁決定。
     - 使用者 17:35 同意加入「各頁貼齊」並設為預設：`find_margins()` 的 `each` 是各頁邊距，`crop_pdf_pages(each=)` 逐頁裁切。前端 `own` 記錄各頁邊距，`followPages()` 在頁面重新命名（寫入草稿）或移動後對應回來。沒有偵測時，所有頁面仍使用相同邊距。
-    - 使用者 17:36 要求裁切也能拖入文件，19:39 再要求掃描檔修正、OCR、拆分與抽取相同：`.doc-dropzone` 的 `data-tool` 是工具名稱，清單在 `DOCUMENT_BOXES`。`workOnDocument()` 切換文件，`droppedOn` 讓開啟檔案後工具保持開啟。
+    - 使用者 17:36 要求裁切也能拖入文件，19:39 再要求掃描檔修正、OCR、拆分與抽取相同，20:13 要求壓縮、表單、印章、塗黑、浮水印、灰階與頁碼也適用（轉圖片與保護一併加入）。共用一個框 `#doc-dropzone`，放在面板最上方，工具與用字在 `DOCUMENT_BOXES`，由 `syncDrawerTarget()` 顯示。改字與組織頁面沒有加。塗黑時頁面拖曳仍是框選，`activateTab()` 與 `workOnDocument()` 會在換文件後保持框選模式。`workOnDocument()` 切換文件，`droppedOn` 讓開啟檔案後工具保持開啟。
     - 使用者 19:39 要求移除開啟圖片時的提示列與「改用批次處理」按鈕，Office 檔案的說明保留。
+    - 使用者 19:47 要求新舊版兩個框右上角加 ✕：`btn-cmp-remove-old/new`，只清掉那一側。同時修正同一份文件換到另一側時，原本那側出現更早選過的檔案。
+    - `closeDocTab()`：關閉分頁期間按了首頁就留在首頁（GitHub 測試在 5ffba8f、355ed63 失敗的原因，伺服器回應慢時必現）。
     - 奇偶頁分開裁切未提供，未核定。
   - 使用者以 v1.1.13 比對時，新增的彎曲箭頭沒有列出，v1.1.16 已能找到，使用者實機確認。目前一個箭頭會分成兩處，比對演算法暫停調整，未處理。測試為 `test_an_arrow_drawn_on_a_page_is_found()`。
 - **[v1.1.16](releases/RELEASE-1.1.16.md)**（[PR #60](https://github.com/coloplay1/PDFEditor/pull/60)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52684687655)，三份下載檔案已回下載核對 SHA-256）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。

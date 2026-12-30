@@ -683,6 +683,10 @@
   const DOCUMENT_TOOLS = new Set(["annotate", "history", "forms", "redact", "ocr", "split", "crop-resize", "watermark",
     "header-footer", "compress", "mono", "scan", "to-images", "security"]);
 
+  // What dropping a document on each of them is for
+  const DOCUMENT_BOXES = { annotate: "蓋章", forms: "填寫", redact: "塗黑", ocr: "辨識", split: "拆分", "crop-resize": "裁切", watermark: "套用",
+    "header-footer": "加頁碼", compress: "壓縮", mono: "轉灰階", scan: "修正", "to-images": "轉成圖片", security: "處理" };
+
   // Tools without settings of their own. They work on the page itself, so they start as soon as it is on screen.
   const START_TOOLS = {
     "text-edit": () => {
@@ -851,6 +855,11 @@
     $("drawer-doc-name").textContent = $("drawer-doc-name").title = named ? state.doc.doc_name || "" : "";
     $("drawer-doc-name").classList.toggle("hidden", !named);
     $("drawer-target").classList.toggle("hidden", !offScreen);
+    const box = $("doc-dropzone");
+    box.hidden = !(state.activeDrawer in DOCUMENT_BOXES);
+    // While areas are marked, dragging on the page draws one.
+    const from = state.activeDrawer === "redact" ? "檔案、分頁或縮圖" : "檔案、分頁或頁面";
+    box.textContent = box.hidden ? "" : `拖曳${from}到此${DOCUMENT_BOXES[state.activeDrawer]}`;
     if (!offScreen) return;
     const docs = (state.tabs || []).filter((tab) => tab.page_count > 0);
     const chosen = docs.find((tab) => tab.tab_id === state.activeTabId);
@@ -1938,8 +1947,10 @@
     if (closingRightSplit || closingLeftSplit) {
       closeSplitView({ stayInReader: true });
     }
+    const viewed = state.centerView;
     try {
       const res = await apiPost("/api/tabs/close", { tab_id: tabId, clean_revision: cleanRevision });
+      const wentHome = state.centerView === "home" && viewed !== "home";  // While the tab was being closed
       state.selectedUids.clear();
       state.currentUid = null;
       hidePreviewBanner();
@@ -1952,9 +1963,9 @@
         await switchDocTab(savedRightTabId, { fromSplitDrop: true });
         return;
       }
-      applyDocState(res.document, { switchToReader: res.document.has_document });
+      applyDocState(res.document, { switchToReader: res.document.has_document && !wentHome });
       if (!res.document.has_document) setCenterView("home");
-      else await restoreActivePair();
+      else if (!wentHome) await restoreActivePair();
     } catch (err) {
       toast(err.message, "error");
     }
@@ -4480,7 +4491,6 @@
 
   // People drag what they see to where it should go: a tab, a small page or the page itself onto a box of the tool.
   // Each stands for its whole document.
-  const DOCUMENT_BOXES = { "crop-resize": "裁切", scan: "修正", ocr: "辨識", split: "拆分" };  // They work on the document that is open.
   const TAKES_DOCUMENTS = ["merge", "compare", ...Object.keys(DOCUMENT_BOXES)];
 
   function toolDropAt(x, y) {
@@ -4492,26 +4502,27 @@
       const frame = at.getBoundingClientRect();
       box = at.contentDocument?.elementFromPoint(x - frame.left, y - frame.top)?.closest(".doc-dropzone");
     }
-    if (box) return { tool: "open", name: box.dataset.tool };
+    if (box) return { tool: "open", name: toolInUse() };
     if (!at?.closest("#cmp-source-card")) return null;
     return { tool: "compare", side: at.closest(".cmp-side")?.dataset.side || (compareSideChosen("old") ? "new" : "old") };
   }
 
   function markToolDrop(zone) {
     $("merge-dropzone").classList.toggle("is-over", zone?.tool === "merge");
-    for (const page of [document, $("split-pane-frame")?.contentDocument]) page?.querySelectorAll(".doc-dropzone").forEach((el) => el.classList.toggle("is-over", zone?.tool === "open" && el.dataset.tool === zone.name));
+    for (const page of [document, $("split-pane-frame")?.contentDocument]) page?.querySelectorAll(".doc-dropzone").forEach((el) => el.classList.toggle("is-over", zone?.tool === "open"));
     for (const el of document.querySelectorAll(".cmp-side")) el.classList.toggle("is-over", zone?.tool === "compare" && el.dataset.side === zone.side);
   }
 
   // The document that was pulled onto the box is the one the tool works on.
-  function workOnDocument(tool, tabId) {
-    if (tabId === currentTabId() && !documentHidden()) return toast(`目前就是在${DOCUMENT_BOXES[tool]}「${state.tabs.find((tab) => tab.tab_id === tabId)?.doc_name || ""}」。`);
-    return inTurn(() => switchDocTab(tabId));
+  async function workOnDocument(tabId) {
+    if (tabId === currentTabId() && !documentHidden()) return toast(`這個工具已經在處理「${state.tabs.find((tab) => tab.tab_id === tabId)?.doc_name || ""}」。`);
+    await inTurn(() => switchDocTab(tabId));
+    if (toolInUse() === "redact") openRightDrawer("redact");  // Areas can be marked right away.
   }
 
   function dropOnTool(zone, tabIds, pulled = tabIds[0]) {
     markToolDrop(null);
-    if (zone?.tool === "open") return workOnDocument(zone.name, pulled);
+    if (zone?.tool === "open") return workOnDocument(pulled);
     const tabs = tabIds.map((id) => state.tabs.find((tab) => tab.tab_id === id && tab.page_count > 0)).filter(Boolean);
     if (!zone || !tabs.length) return;
     if (zone.tool === "merge" && state.docFromMerge && tabs.some((tab) => tab.tab_id === state.mergeResult.tab)) toast("這份文件就是合併結果，不能再加入自己的清單。");
@@ -8141,7 +8152,7 @@
       if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
       const box = onBox(ev);
-      if (box) droppedOn = { tool: box.dataset.tool, at: Date.now() };
+      if (box) droppedOn = { tool: state.activeDrawer, at: Date.now() };
       if (inCompare) {
         const files = [...ev.dataTransfer.files], id = ev.foldpdfDropId;
         const finish = (paths) => {
