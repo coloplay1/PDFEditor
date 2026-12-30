@@ -1177,6 +1177,7 @@
               <div class="sub-card hidden" id="cmp-summary-card">
                 <h4>比對結果與差異清單</h4>
                 <div class="muted" id="cmp-summary-text">—</div>
+                <div id="cmp-remarks" role="status"></div>
                 <div class="segmented" id="cmp-detail" role="group" aria-label="差異的細節" hidden>
                   <label title="大部分都改了的段落只框一整塊"><input type="radio" name="cmp-detail" value="blocks" checked /><span>合併大區塊</span></label>
                   <label title="大區塊裡改了哪些字也逐一標出"><input type="radio" name="cmp-detail" value="words" /><span>逐字比較</span></label>
@@ -2490,12 +2491,13 @@
       <div id="whats-new" data-version="1.1.16">
         <strong>本次更新項目 <span class="muted">v1.1.16</span></strong>
         <ul>
-          <li>比對時，大部分都改了的段落只列一筆「整段修改」，頁面上框一整塊。</li>
-          <li>連續新增或刪除的段落會合成一筆。</li>
-          <li>想看細節時，可以切換為「逐字比較」，下次比對會記住。</li>
-          <li>比對有浮水印的文件時，浮水印只列一筆，內文照常比對。</li>
+          <li>比對時，大部分都改了的段落只列一筆「整段修改」，也可以切換為「逐字比較」。</li>
+          <li>整段修改裡的金額、日期、百分比或期限有變更時，會另外提醒。</li>
+          <li>浮水印只列一筆，內文照常比對。</li>
+          <li>掃描檔會先對齊再比對，也能找出中間多出或少掉的一頁。</li>
+          <li>比對時顯示進度，可以隨時取消。</li>
+          <li>頁面缺少可辨識文字或沒有比對成功時，結果會明確說明。</li>
           <li>要比對的 PDF 可以直接拖進右側面板，檔名會完整顯示。</li>
-          <li>表格裡的數字與短欄位仍會逐格列出。</li>
         </ul>
       </div>
     </section>

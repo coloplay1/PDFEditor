@@ -1856,7 +1856,7 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   align-items: flex-start;
   gap: 10px;
 }
-.toast > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.toast > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .toast::before { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center;
   background: rgba(255, 255, 255, .2); font: 700 13px/1 system-ui, sans-serif; content: "i"; }
 .toast.success::before { content: "✓"; }
@@ -3924,6 +3924,10 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 .cmp-chosen small { color: var(--muted); font-size: 11px; }
 .cmp-chosen span { line-height: 1.4; overflow-wrap: anywhere; }
 .cmp-chosen .btn { flex: none; }
+.cmp-remark { margin-top: 8px; padding: 8px 10px; border: 1px solid #f59e0b; border-radius: 8px; background: rgba(245, 158, 11, 0.12); color: var(--text); font-size: 12.5px; line-height: 1.5; }
+.cmp-remark div + div { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.cmp-remark.failed { border-color: #dc2626; background: rgba(220, 38, 38, 0.1); font-weight: 600; }
+.cmp-alert { margin-top: 6px; padding: 6px 8px; border-left: 3px solid #f59e0b; border-radius: 4px; background: rgba(245, 158, 11, 0.16); color: var(--text); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
 #cmp-detail { margin-top: 8px; }
 #cmp-detail[hidden] { display: none; }
 .cmp-filters { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }

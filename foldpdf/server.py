@@ -1939,16 +1939,18 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             try:
                 old_pdf, old_name, old_pw = _stage_side("old")
                 new_pdf, new_name, new_pw = _stage_side("new")
-                result = compare_pdfs(
-                    old_pdf,
-                    new_pdf,
-                    old_name=old_name,
-                    new_name=new_name,
-                    old_password=old_pw,
-                    new_password=new_pw,
-                    ignore_whitespace=bool(body.get("ignore_whitespace", True)),
-                    visual_diff=bool(body.get("visual_diff", True)),
-                )
+                with self._tracked(body) as progress:
+                    result = compare_pdfs(
+                        old_pdf,
+                        new_pdf,
+                        old_name=old_name,
+                        new_name=new_name,
+                        old_password=old_pw,
+                        new_password=new_pw,
+                        ignore_whitespace=bool(body.get("ignore_whitespace", True)),
+                        visual_diff=bool(body.get("visual_diff", True)),
+                        progress=progress,
+                    )
             except Exception:
                 shutil.rmtree(cmp_dir, ignore_errors=True)
                 raise

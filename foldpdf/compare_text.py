@@ -677,8 +677,11 @@ def match_pages(pairs: Sequence[tuple[Optional[PageText], Optional[PageText]]]) 
     return matches
 
 
-def pair_pages(old: Sequence[PageText], new: Sequence[PageText]) -> list[tuple[Optional[int], Optional[int]]]:
-    """Which page became which, when some were put in or taken out in between"""
+def pair_pages(old: Sequence[PageText], new: Sequence[PageText], pictures: Optional[np.ndarray] = None) -> list[tuple[Optional[int], Optional[int]]]:
+    """Which page became which, when some were put in or taken out in between.
+
+    pictures: how much pages without words resemble each other, a row for every old page. Below 0 it is not known.
+    """
     n, m = len(old), len(new)
     number: dict[str, int] = {}
     for page in (*old, *new):
@@ -696,9 +699,18 @@ def pair_pages(old: Sequence[PageText], new: Sequence[PageText]) -> list[tuple[O
         less, more = np.minimum(sizes[0][i], sizes[1][others]), np.maximum(sizes[0][i], sizes[1][others])
         share = np.minimum(bags[0][i], bags[1][others]).sum(axis=1, dtype=np.int64) / np.maximum(more, 1)
         # Pictures and scans tell nothing. They stay with their neighbours.
-        return np.where(less < 8, np.where(more < 30, 0.45, 0.1), share)
+        found = np.where(less < 8, np.where(more < 30, 0.45, 0.1), share)
+        if pictures is None:
+            return found
+        # Any two pages of text resemble each other in small. Only the upper half tells them apart.
+        seen = pictures[i, others]
+        return np.where((more < 30) & (seen >= 0), np.clip((seen - 0.5) * 2, 0, 1), found)
 
-    if n == m and all(alike(i, slice(i, i + 1))[0] > 0.4 for i in range(n)):
+    def its_own(i):
+        """Whether the page at the same place is the one, and no other scan resembles it more"""
+        return alike(i, slice(i, i + 1))[0] > 0.4 and (pictures is None or pictures[i, i] < 0 or pictures[i, i] >= pictures[i].max() - 0.01)
+
+    if n == m and all(its_own(i) for i in range(n)):
         return [(i, i) for i in range(n)]
     if n * m > 250000:
         return [(i if i < n else None, i if i < m else None) for i in range(max(n, m))]

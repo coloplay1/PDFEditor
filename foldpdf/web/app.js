@@ -295,19 +295,20 @@
   }
 
   // Long documents show which page is being worked on and can be stopped. Returns a function that stops asking.
-  function followProgress(id) {
+  // label: what to say for a share that is done, where that is not simply the page.
+  function followProgress(id, label = (done, pages) => (done < 1 ? `第 ${Math.min(pages, Math.floor(done * pages) + 1)} / ${pages} 頁` : "正在儲存…"), stop = "中止") {
     let timer, stopped = false;
     const button = $("btn-loading-stop");
     button.disabled = false;
-    button.textContent = "中止";
+    button.textContent = stop;
     button.onclick = async () => {
       button.disabled = true;
-      button.textContent = "正在中止…";  // The page being worked on is finished first.
+      button.textContent = `正在${stop.slice(0, 2)}…`;  // The page being worked on is finished first.
       try {
         await apiPost("/api/tool_cancel", { id });
       } catch (err) {
         button.disabled = false;
-        button.textContent = "中止";
+        button.textContent = stop;
         toast(err.message, "error");
       }
     };
@@ -321,7 +322,7 @@
           $("loading-progress").classList.remove("hidden");
           $("loading-progress").setAttribute("aria-valuenow", percent);
           $("loading-progress-fill").style.width = `${percent}%`;
-          $("loading-progress-text").textContent = done < 1 ? `第 ${Math.min(pages, Math.floor(done * pages) + 1)} / ${pages} 頁` : "正在儲存…";
+          $("loading-progress-text").textContent = label(done, pages);
         }
       } catch { /* The conversion itself reports errors. */ }
       if (!stopped) timer = setTimeout(ask, 300);
@@ -4236,7 +4237,7 @@
 
   // A paragraph that is mostly another one is one change. Word by word, what it consists of takes its place.
   const inWords = () => compareState.words;
-  const pageChanges = (page) => (page.changes || []).flatMap((chg) => (inWords() && chg.parts?.length ? chg.parts : [chg]));
+  const pageChanges = (page) => (page.changes || []).flatMap((chg) => (inWords() && chg.parts?.length ? chg.parts.map((part, i) => (i ? part : { ...part, alert: chg.alert })) : [chg]));
   function gatherChanges() {
     // A header that changed on every page is told once.
     compareState.flatChanges = (compareState.result.pages || []).flatMap(pageChanges).filter((chg) => !chg.repeat_of);
@@ -4592,9 +4593,12 @@
     } else if (changeCount > 0) {
       badge.className = "cmp-page-badge has-diff";
       badge.textContent = `${changeCount} 處差異`;
+    } else if (pageInfo.failed) {
+      badge.className = "cmp-page-badge has-diff";
+      badge.textContent = "未完成比對";
     } else {
       badge.className = "cmp-page-badge";
-      badge.textContent = "無差異";
+      badge.textContent = "未偵測到差異";
     }
     tag.appendChild(badge);
     slot.appendChild(tag);
@@ -4845,13 +4849,23 @@
     const s = res.summary || {};
     const counts = new Map();
     for (const { kind } of compareState.flatChanges) counts.set(kind, (counts.get(kind) || 0) + 1);
-    const metaText = s.identical
-      ? "兩份 PDF 內容完全一致（0 處差異）"
+    const metaText = !compareState.flatChanges.length
+      ? res.notes.result || "比對未完成"
       : `共 ${compareState.flatChanges.length} 處差異（${Object.entries(DIFF_KINDS).filter(([kind]) => counts.has(kind)).map(([kind, name]) => `${name} ${counts.get(kind)}`).join(" · ")}），影響 ${s.pages_changed} / ${res.total_pages} 頁`;
     if (summaryEl) summaryEl.textContent = metaText;
     const stageMeta = $("cmp-stage-meta");
     if (stageMeta) stageMeta.textContent = metaText;
-    if (summaryEl && !s.identical) summaryEl.textContent = `影響 ${s.pages_changed} / ${res.total_pages} 頁`;
+    if (summaryEl && compareState.flatChanges.length) summaryEl.textContent = `影響 ${s.pages_changed} / ${res.total_pages} 頁`;
+
+    // What the result cannot vouch for stays in sight above the list.
+    const remark = (kind, ...lines) => {
+      const el = document.createElement("div");
+      el.className = `cmp-remark ${kind}`;
+      el.append(...lines.filter(Boolean).map((line) => Object.assign(document.createElement("div"), { textContent: line })));
+      return el;
+    };
+    $("cmp-remarks").replaceChildren(...(res.notes.failed ? [remark("failed", res.notes.failed)] : []),
+      ...(res.notes.unread ? [remark("unread", res.notes.unread, res.notes.unread_where)] : []));
 
     // The kinds that there are, each with how many. Choosing one leaves out the others, also on the pages and for 上／下個差異.
     if (!counts.has(compareState.only)) compareState.only = "";
@@ -4874,7 +4888,10 @@
 
     listEl.replaceChildren();
     if (!compareState.flatChanges.length) {
-      listEl.innerHTML = '<div class="empty-hint">未偵測到任何文字或版面差異。</div>';
+      const hint = document.createElement("div");
+      hint.className = "empty-hint";
+      hint.textContent = res.notes.result || "比對未完成，沒有可以列出的差異。";
+      listEl.append(hint);
       return;
     }
     let shownPage = 0;
@@ -4904,6 +4921,13 @@
         text.className = "cmp-diff-snippet";
         text.textContent = chg.new_text || chg.old_text || "";
         btn.appendChild(text);
+      }
+      if (chg.alert?.length) {
+        const alert = document.createElement("div");
+        alert.className = "cmp-alert";
+        const [first, ...values] = chg.alert;
+        alert.append(Object.assign(document.createElement("strong"), { textContent: `⚠ ${first}` }), ...values.map((text) => Object.assign(document.createElement("div"), { textContent: text })));
+        btn.appendChild(alert);
       }
       if (chg.on_pages) {
         const note = document.createElement("div");
@@ -4942,10 +4966,15 @@
     };
 
     setLoading(true, "正在本機離線比對兩份 PDF 差異…");
+    let stopProgress = () => {};
     try {
       await attachSide("old", oldVal);
       await attachSide("new", newVal);
+      payload.progress_id = crypto.randomUUID();
+      // The words of both files are read first, which is about a third of the time.
+      stopProgress = followProgress(payload.progress_id, (done, pages) => (done < 0.35 ? "正在讀取文字…" : `正在比對第 ${Math.min(pages, Math.floor((done - 0.35) / 0.65 * pages + 0.001) + 1)} / ${pages} 頁`), "取消比對");
       const res = await apiPost("/api/compare/run", payload);
+      stopProgress();
       compareState.compareId = res.compare_id;
       compareState.result = res;
       gatherChanges();
@@ -4957,12 +4986,14 @@
       renderCompareDiffList();
       renderAllComparePages(firstPage);
       toast(
-        res.summary?.identical ? "比對完成：兩份文件內容一致。" : `比對完成：共發現 ${compareState.flatChanges.length} 處差異。`,
-        "success"
+        [res.notes.failed ? "" : `比對完成：${res.notes.result || `共發現 ${compareState.flatChanges.length} 處差異。`}`, res.notes.failed, res.notes.unread].filter(Boolean).join("\n"),
+        res.notes.failed ? "error" : res.notes.unread ? "info" : "success"
       );
     } catch (err) {
-      toast(err.message || "比對 PDF 失敗。", "error");
+      if (err.code === "CANCELLED") toast("已取消比對，選好的檔案仍保留。", "info");
+      else toast(err.message || "比對 PDF 失敗。", "error");
     } finally {
+      stopProgress();
       setLoading(false);
     }
   }
