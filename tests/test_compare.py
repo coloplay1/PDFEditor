@@ -13,7 +13,7 @@ from foldpdf import compare_ops
 from foldpdf.compare_ops import build_compare_report_html, compare_pdfs
 from foldpdf.win_dialogs import save_folder
 from tests.test_speech import App, browser_test
-from tests.until import compare_tabs, pull, pull_tab, until
+from tests.until import at_rest, compare_tabs, pull, pull_tab, until
 
 
 def picture(value, quality):
@@ -423,9 +423,7 @@ def test_both_sides_of_the_split_are_compared_as_they_look(tmp_path):
         expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
 
         def draw(pane):
-            sheet, seen = pane.locator(".preview-canvas-wrap").first, []
-            until(lambda: seen.append(sheet.bounding_box()) or seen[-3:], lambda last: len(last) == 3 and last[0] and last[0] == last[1] == last[2])
-            box = seen[-1]  # The page has come to rest after the comparison was left.
+            box = at_rest(pane.locator(".preview-canvas-wrap").first)
             ui.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + box["height"] * 0.45)  # Clear of the notices
             ui.mouse.down()
             ui.mouse.move(box["x"] + box["width"] * 0.6, box["y"] + box["height"] * 0.5, steps=5)

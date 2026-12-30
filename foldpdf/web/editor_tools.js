@@ -4076,9 +4076,11 @@
 
   // Save sends edits alongside the document, so cancelling the native dialog
   // leaves the editable objects and their individual undo steps intact.
+  const asPayload = (drafts) => drafts.map(({ id, sourceBlockKey, summaryLabel, ...item }) => item);
+
   function annotationPayload(tab = activeTab) {
     if (tab === activeTab) finishInline();
-    return recoverySnapshot(tab).drafts.map(({ id, sourceBlockKey, summaryLabel, ...item }) => item);
+    return asPayload(recoverySnapshot(tab).drafts);
   }
 
   function clearEdits() {
@@ -4927,7 +4929,7 @@
     objectAction,
     clipboardEvent,
     pasteAt, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
-    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

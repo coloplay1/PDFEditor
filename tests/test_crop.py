@@ -10,7 +10,7 @@ from reportlab.pdfgen.canvas import Canvas
 from foldpdf.crop_ops import SIDES, find_margins
 from foldpdf.pdf_engine import OperationCancelled, PDFEngineError
 from tests.test_speech import App, browser_test
-from tests.until import until
+from tests.until import at_rest, until
 
 MM = 72 / 25.4
 
@@ -135,7 +135,7 @@ def test_the_frame_on_the_page(tmp_path):
         ui.click("#cr-lines")
 
         # Where the pointer is, in millimetres from every side
-        box = until(lambda: page().bounding_box())
+        box = at_rest(page())
         ui.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 4)
         expect(loc("#status-pointer")).to_have_text(re.compile(r"上 7[34]\.\d　下 22[23]\.\d　左 10[45]\.\d　右 10[45]\.\d mm"))
         ui.mouse.move(5, 5)
@@ -223,7 +223,7 @@ def test_the_frame_in_a_split_and_what_is_drawn(tmp_path):
         box = until(lambda: loc("#reader-scroll .preview-canvas-wrap").first.bounding_box())
         ui.click('#edit-rail [data-canvas-tool="rect"]')
         expect(loc("#reader-scroll .brushing").first).to_be_attached()
-        box = until(lambda: loc("#reader-scroll .preview-canvas-wrap").first.bounding_box())
+        box = at_rest(loc("#reader-scroll .preview-canvas-wrap").first)
         ui.mouse.move(box["x"] + box["width"] * 0.2, box["y"] + box["height"] * 0.2)
         ui.mouse.down()
         ui.mouse.move(box["x"] + box["width"] * 0.4, box["y"] + box["height"] * 0.3, steps=5)

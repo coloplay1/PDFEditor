@@ -5154,8 +5154,9 @@
 
   // What was drawn or written on a tab and is not in the document yet. The right side of the split keeps its own.
   function drawnOn(tabId) {
-    const right = state.splitOpen && tabId === state.splitTabId && getSplitChild()?.drawings?.();
-    return right || Editor.annotationPayload(tabId);
+    if (!state.splitOpen || tabId !== state.splitTabId) return Editor.annotationPayload(tabId);
+    if (onItsWay?.tabId === tabId) return Editor.asPayload(onItsWay.draft?.drafts || []);  // The right side is still loading.
+    return getSplitChild()?.drawings?.() || Editor.annotationPayload(tabId);
   }
 
   async function runComparePdfs() {
@@ -5697,14 +5698,17 @@
     if (child && frame.src && frame.src !== "about:blank") {
       const revision = state.tabs.find((t) => t.tab_id === tabId)?.revision;
       if (explicitDraft === undefined && child.resume(tabId, revision, draftToSend || null)) return;
-      child.setTabId(tabId, draftToSend || null);
+      const sent = onItsWay = { tabId, draft: draftToSend };
+      Promise.resolve(child.setTabId(tabId, draftToSend || null)).finally(() => { if (onItsWay === sent) onItsWay = null; });
       return;
     }
+    onItsWay = { tabId, draft: draftToSend };
     pendingSplitDraftForChild = draftToSend ? { tabId, draft: draftToSend } : null;
     frame.src = `/?split=1&tab=${encodeURIComponent(tabId)}`;
   }
 
   let pendingSplitDraftForChild = null;
+  let onItsWay = null;  // The document the right side is loading, and what is drawn on it. It has neither yet.
 
   // Keep the right document loaded behind the page while another tab is shown, so the split returns at once.
   // It keeps its size too; a hidden frame would otherwise lay out its pages again at zero width.
@@ -6070,6 +6074,7 @@
           pendingSplitDraftForChild = null;
           getSplitChild()?.importDraft?.(tabId, draft);
         }
+        if (onItsWay?.tabId === tabId) onItsWay = null;
         if (Anim) getSplitChild()?.setTheme?.(Anim.getStoredThemeMode());
         const activeMode = Editor?.getMode?.();
         if (activeMode) getSplitChild()?.setMode?.(activeMode, Editor.placement());
@@ -9311,7 +9316,7 @@
         }
       },
       tabMemory: () => tabMemory(splitPinnedTabId),
-      drawings: () => Editor.annotationPayload(),
+      drawings: () => Editor.annotationPayload(splitPinnedTabId),
       exportDraft: () => (splitPinnedTabId ? Editor?.exportTabDraft?.(splitPinnedTabId) || null : null),
       importDraft: (tabId, snap) => {
         if (tabId && Editor?.importTabDraft) Editor.importTabDraft(tabId, snap);

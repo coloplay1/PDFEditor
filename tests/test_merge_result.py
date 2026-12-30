@@ -6,7 +6,7 @@ import pytest
 from foldpdf.session import MergeQueue
 from tests.pdfium_guard import picture
 from tests.test_speech import App, browser_test, make
-from tests.until import pull, pull_tab, until
+from tests.until import at_rest, pull, pull_tab, until
 
 
 def names(state):
@@ -272,7 +272,7 @@ def test_open_documents_are_put_into_the_list_as_they_look(tmp_path):
         # Something drawn on it that is not saved
         ui.click('#edit-rail [data-canvas-tool="rect"]')
         expect(loc("#reader-scroll .preview-canvas-wrap .brushing").first).to_be_visible()
-        box = until(lambda: page.bounding_box())
+        box = at_rest(page)
         ui.mouse.move(box["x"] + 100, box["y"] + 200)
         ui.mouse.down()
         ui.mouse.move(box["x"] + 300, box["y"] + 320, steps=5)
