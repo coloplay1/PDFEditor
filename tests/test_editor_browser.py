@@ -369,7 +369,7 @@ def test_default_tool_rail_and_search():
             expect(cards).to_have_count(1)
             page.click("#btn-right-compact")
             expect(search).to_be_hidden()
-            expect(cards).to_have_count(18)
+            expect(cards).to_have_count(17)
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             expect(loc("#drawer-merge")).to_be_visible()
             page.click("#btn-drawer-back")

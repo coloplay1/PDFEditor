@@ -372,11 +372,12 @@ html, body {
 }
 .zoom-slider:disabled { cursor: default; opacity: .45; }
 .zoom-control .zoom-select { margin-left: 4px; font-variant-numeric: tabular-nums; }
+@media (max-width: 1240px) { #btn-toggle-organize span { display: none; } }
 @media (max-width: 1210px) { .actionbar .zoom-slider { display: none; } }
 #btn-toggle-organize { gap: 5px; }
 /* The save button stays in sight in a small window. These are also in the zoom list, in the File menu and on the home page. */
 @media (max-width: 1090px) {
-  .actionbar :is(#btn-fit-page, #btn-fit-width, #btn-top-open, #btn-toggle-organize span) { display: none; }
+  .actionbar :is(#btn-fit-page, #btn-fit-width, #btn-top-open) { display: none; }
   .actionbar:has(#btn-cover-page:not(.hidden)) :is(#btn-doc-star, .bar-sep) { display: none; }
 }
 
