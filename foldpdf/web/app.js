@@ -4235,7 +4235,6 @@
   const compareState = {
     oldFile: null, // { kind: "path", path, name } | { kind: "blob", file, name }
     newFile: null,
-    clearedByUser: false,
     compareId: "",
     result: null,
     pageIndex: 0,
@@ -4434,13 +4433,12 @@
       const source = $(`cmp-${side}-source`).value, name = $(`cmp-${side}-file-name`);
       const tab = state.tabs.find((other) => source === `tab:${other.tab_id}`);
       const text = tab ? tab.doc_name : source === "file" ? compareState[`${side}File`]?.name : "";
-      name.textContent = text || "拖入 PDF，或按「瀏覽」";
+      name.textContent = text || (state.tabs.some((other) => other.page_count > 0) ? "拖入 PDF、按「瀏覽」，或選下方已開啟的分頁" : "拖入 PDF，或按「瀏覽」");
       name.classList.toggle("is-empty", !text);
     }
   }
 
   function setCompareFile(side, picked) {
-    compareState.clearedByUser = false;
     compareState[`${side}File`] = picked;
     $(`cmp-${side}-source`).value = "file";
     showCompareNames();
@@ -4473,34 +4471,24 @@
     const oldSel = $("cmp-old-source");
     const newSel = $("cmp-new-source");
     if (!oldSel || !newSel) return;
-    const prevOld = oldSel.value;
-    const prevNew = newSel.value;
     const openTabs = (state.tabs || []).filter((t) => t.page_count > 0);
 
-    const fill = (sel, fallback) => {
+    // Neither side is filled in by itself. Which of two documents is the older one is for the user to say.
+    for (const sel of [oldSel, newSel]) {
+      const chosen = sel.value;
       sel.replaceChildren();
+      const fileOpt = document.createElement("option");
+      fileOpt.value = "file";
+      fileOpt.textContent = "電腦檔案";
+      sel.appendChild(fileOpt);
       openTabs.forEach((tab) => {
         const opt = document.createElement("option");
         opt.value = `tab:${tab.tab_id}`;
         opt.textContent = `分頁：${tab.doc_name}（${tab.page_count} 頁）`;
         sel.appendChild(opt);
       });
-      const fileOpt = document.createElement("option");
-      fileOpt.value = "file";
-      fileOpt.textContent = "電腦檔案";
-      sel.appendChild(fileOpt);
-      const valid = Array.from(sel.options).some((o) => o.value === fallback);
-      sel.value = valid ? fallback : "file";
-    };
-
-    const defaultOld = compareState.clearedByUser || compareState.oldFile
-      ? "file"
-      : (openTabs.length ? `tab:${openTabs[0].tab_id}` : "file");
-    const defaultNew = compareState.clearedByUser || compareState.newFile
-      ? "file"
-      : (openTabs.length >= 2 ? `tab:${openTabs[1].tab_id}` : "file");
-    fill(oldSel, prevOld && prevOld !== "file" ? prevOld : defaultOld);
-    fill(newSel, prevNew && prevNew !== "file" ? prevNew : defaultNew);
+      sel.value = [...sel.options].some((opt) => opt.value === chosen) ? chosen : "file";
+    }
     showCompareNames();
   }
 
@@ -5033,7 +5021,6 @@
   function clearCompareFiles() {
     compareState.oldFile = null;
     compareState.newFile = null;
-    compareState.clearedByUser = true;
     const oldInp = $("input-cmp-old");
     const newInp = $("input-cmp-new");
     if (oldInp) oldInp.value = "";
@@ -8178,10 +8165,7 @@
 
     // Compare two PDFs drawer & side-by-side stage
     for (const side of ["old", "new"]) {
-      $(`cmp-${side}-source`).addEventListener("change", () => {
-        compareState.clearedByUser = false;
-        showCompareNames();
-      });
+      $(`cmp-${side}-source`).addEventListener("change", showCompareNames);
       $(`btn-cmp-pick-${side}`).addEventListener("click", () => pickCompareFile(side));
       $(`input-cmp-${side}`).addEventListener("change", (ev) => {
         const file = ev.target.files?.[0];

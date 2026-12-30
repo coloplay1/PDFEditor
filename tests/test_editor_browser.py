@@ -8,7 +8,7 @@ import pytest
 from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf.server import FoldPDFAppState, FoldPDFServer
-from tests.until import until
+from tests.until import compare_tabs, until
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
@@ -2691,9 +2691,21 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
             page.click("#file-button")
             page.click("#file-compare")
             expect(loc("#drawer-compare")).to_be_visible()
-            # Two open tabs are preselected automatically.
-            expect(loc("#cmp-old-source")).to_have_value(re.compile(r"^tab:"))
-            expect(loc("#cmp-new-source")).to_have_value(re.compile(r"^tab:"))
+            # Nothing is chosen in advance, however many documents are open. They are offered in the list.
+            for side in ("old", "new"):
+                expect(loc(f"#cmp-{side}-source")).to_have_value("file")
+                expect(loc(f"#cmp-{side}-file-name")).to_have_text("拖入 PDF、按「瀏覽」，或選下方已開啟的分頁")
+            page.click("#btn-run-compare")
+            expect(loc(".toast", has_text="請先選擇「舊版 PDF」")).to_be_visible()
+            for side, name in (("old", "報價單_v1.pdf"), ("new", "報價單_v2.pdf")):
+                loc(f"#cmp-{side}-source").select_option(label=f"分頁：{name}（{1 if side == 'old' else 2} 頁）")
+                expect(loc(f"#cmp-{side}-file-name")).to_have_text(name)
+            # What was chosen stays while another tool is used.
+            for tool in ("compress", "compare"):
+                loc(f'#tool-rail-list [data-open-drawer="{tool}"]').evaluate("e => e.click()")
+                expect(loc(f"#drawer-{tool}")).to_be_visible()
+            expect(loc("#cmp-old-file-name")).to_have_text("報價單_v1.pdf")
+            expect(loc("#cmp-new-file-name")).to_have_text("報價單_v2.pdf")
 
             with page.expect_response("**/api/compare/run"):
                 page.click("#btn-run-compare")
@@ -2769,8 +2781,8 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
                 page.click("#btn-cmp-clear-files")
             expect(loc("#cmp-old-source")).to_have_value("file")
             expect(loc("#cmp-new-source")).to_have_value("file")
-            expect(loc("#cmp-old-file-name")).to_have_text("拖入 PDF，或按「瀏覽」")
-            expect(loc("#cmp-new-file-name")).to_have_text("拖入 PDF，或按「瀏覽」")
+            expect(loc("#cmp-old-file-name")).to_have_text("拖入 PDF、按「瀏覽」，或選下方已開啟的分頁")
+            expect(loc("#cmp-new-file-name")).to_have_text("拖入 PDF、按「瀏覽」，或選下方已開啟的分頁")
             expect(loc("#cmp-summary-card")).to_be_hidden()
             expect(loc("#stage-reader")).to_be_visible()
             assert server.app_state.compare_state is None
@@ -4072,6 +4084,7 @@ def test_dark_banner_text_edit_two_page_org_zoom_and_compare_jump(tmp_path):
             # 4. Compare PDF page navigation scrolls both panes cleanly without errors
             page.click('#tool-rail-list [data-open-drawer="compare"]')
             expect(loc("#drawer-compare")).to_be_visible()
+            compare_tabs(page)
             page.click("#btn-run-compare")
             expect(loc("#stage-compare")).to_have_class(re.compile(r"\bactive\b"), timeout=15000)
             expect(loc("#cmp-page-indicator")).to_have_text("第 1 / 6 頁")

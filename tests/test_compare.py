@@ -12,6 +12,7 @@ from foldpdf import compare_ops
 from foldpdf.compare_ops import build_compare_report_html, compare_pdfs
 from foldpdf.win_dialogs import save_folder
 from tests.test_speech import App, browser_test
+from tests.until import compare_tabs
 
 
 def picture(value, quality):
@@ -160,6 +161,7 @@ def test_the_list_of_differences_is_easy_to_read(tmp_path):
         app.server.app_state.open_in_new_tab(rows(tmp_path / "new.pdf", NEW, 4))
         ui.reload()
         ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        compare_tabs(ui)
         ui.click("#btn-run-compare")
         items = loc(".cmp-diff-item")
         expect(items).to_have_count(20)
@@ -211,6 +213,7 @@ def test_the_result_has_its_own_tab_zoom_and_toolbar(tmp_path):
         ui.click("#tab-tools")
         shown, tab = lit(), loc(".compare-tab")
         ui.click('#tools-hub-grid [data-open-drawer="compare"]')
+        compare_tabs(ui)
         ui.click("#btn-run-compare")
         expect(loc("#stage-compare")).to_be_visible()
         expect(tab).to_have_class("doc-tab compare-tab active")
@@ -294,6 +297,7 @@ def test_a_rewritten_paragraph_can_be_seen_as_a_whole_or_word_by_word(tmp_path):
         app.server.app_state.open_in_new_tab(new)
         ui.reload()
         ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        compare_tabs(ui)
         ui.click("#btn-run-compare")
         items, frames = loc(".cmp-diff-item"), loc("#cmp-scroll-new .diff-box")
         expect(items).to_have_count(1)
@@ -339,7 +343,7 @@ def test_files_are_dropped_on_a_side_and_their_names_are_whole(tmp_path):
         ui, loc = app.page, app.page.locator
         ui.click('#tool-rail-list [data-open-drawer="compare"]')
         names = loc("#cmp-old-file-name"), loc("#cmp-new-file-name")
-        expect(names[0]).to_have_text("open.pdf")  # The document that is open
+        expect(names[0]).to_have_text("拖入 PDF、按「瀏覽」，或選下方已開啟的分頁")  # The open document is offered, not filled in.
         # Two at once: the one that was changed earlier is the old one, however they were chosen.
         assert ui.evaluate(drop, ["#cmp-source-card h4", [part(new, 2000), part(old, 1000)], ""]) == ["old,new", 0]
         expect(names[0]).to_have_text(old.name)

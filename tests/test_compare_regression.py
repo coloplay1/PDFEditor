@@ -7,9 +7,11 @@ import pytest
 from foldpdf import compare_ops
 from foldpdf.compare_ops import NOT_READ, NOTHING_FOUND, build_compare_report_html, compare_pdfs
 from foldpdf.compare_values import changed_values, note
+from foldpdf.editor_ops import apply_annotations
 from foldpdf.pdf_engine import OperationCancelled
 from tests.compare_cases import AGAIN, CASES, END, FIRST, NOTE, QUOTE, _paragraphs, judge, letter, printed, scan, shot, text, wrapped
 from tests.test_speech import App, browser_test
+from tests.until import compare_tabs
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case.name for case in CASES])
@@ -139,6 +141,7 @@ def test_the_result_says_what_it_does_not_know_and_can_be_cancelled(tmp_path, mo
         assert tabs
         ui.reload()
         ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        compare_tabs(ui)
         ui.click("#btn-run-compare")
         item = loc(".cmp-diff-item")
         expect(item).to_have_count(1)
@@ -206,3 +209,17 @@ def test_a_rewritten_paragraph_warns_of_what_a_number_stands_for(old, new, lines
         assert change["block"] and sorted(change["alert"][1:]) == sorted(turned if back else lines), change["alert"]
         report = build_compare_report_html(result)
         assert ("本段包含重要數值變更" in report) == bool(lines) and all(line in report for line in change["alert"])
+
+
+@pytest.mark.parametrize("new_text", [FIRST, AGAIN])
+def test_an_arrow_drawn_on_a_page_is_found(tmp_path, new_text):
+    """A bent arrow over a paragraph, also when words on the same page have changed. v1.1.13 did not tell of it."""
+    old, plain = _paragraphs(tmp_path / "old.pdf", FIRST), _paragraphs(tmp_path / "plain.pdf", new_text)
+    curve = [[0.28 + 0.24 * t, 0.235 - 0.17 * t + 0.08 * t * t] for t in (n / 32 for n in range(33))]
+    x, y = curve[-1]
+    new = tmp_path / "new.pdf"
+    apply_annotations(plain, new, [dict(type="ink", page_index=0, stroke_width=1.5, color="#E11D48",
+                                        points=[*curve, [x - 0.018, y - 0.007], [x, y], [x - 0.018, y + 0.009]])])
+    boxes = [box for chg in compare_pdfs(old, new)["pages"][0]["changes"] if chg["kind"] == "visual" for box in chg["new_boxes"]]
+    assert boxes and min(b["nx"] for b in boxes) < 0.3 and max(b["nx"] + b["nw"] for b in boxes) > 0.5
+    assert not any(chg["kind"] == "visual" for chg in compare_pdfs(old, plain)["pages"][0]["changes"])
