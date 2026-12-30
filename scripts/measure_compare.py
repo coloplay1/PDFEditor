@@ -15,17 +15,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 WORK = """
-import json, resource, sys, time
+import json, sys, time
 sys.path[:0] = [sys.argv[1], sys.argv[2]]
 from pathlib import Path
 from tests.compare_cases import CASES, judge
 from foldpdf.compare_ops import compare_pdfs
 case = CASES[int(sys.argv[3])]
 old, new = Path(sys.argv[4]), Path(sys.argv[5])
-start, before = time.perf_counter(), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+start = time.perf_counter()
 result = compare_pdfs(old, new)
+seconds = time.perf_counter() - start
 vain, missed = judge(result, case.truth)
-print(json.dumps([len(vain), len(missed), len(case.truth), time.perf_counter() - start, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024]))
+try:
+    import resource
+    memory = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+except ImportError:  # Windows
+    import ctypes, ctypes.wintypes as w
+    counters = (ctypes.c_size_t * 10)()
+    ctypes.windll.psapi.GetProcessMemoryInfo(w.HANDLE(-1), ctypes.byref(counters), ctypes.sizeof(counters))
+    memory = counters[1] / 2 ** 20  # The peak follows the size of the record and the count of page faults.
+print(json.dumps([len(vain), len(missed), len(case.truth), seconds, memory]))
 """
 
 
