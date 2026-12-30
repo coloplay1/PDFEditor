@@ -603,7 +603,7 @@
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
           </div>
           <footer id="edit-status">
-            <span id="status-page"></span><span id="status-zoom"></span><span id="status-size"></span><span id="status-bytes" title="使用中來源檔案的合計大小，儲存後可能不同"></span>
+            <span id="status-pointer"></span><span id="status-page"></span><span id="status-zoom"></span><span id="status-size"></span><span id="status-bytes" title="使用中來源檔案的合計大小，儲存後可能不同"></span>
             <span id="status-selection"></span><span id="status-tip"></span>
             <span id="status-save" role="status"></span>
           </footer>
@@ -1089,7 +1089,11 @@
 
               <div id="cr-crop-panel" class="sub-card hidden">
                 <h4>裁切頁面邊距（去除掃描黑邊／白邊）</h4>
-                <p class="muted drawer-help" style="margin:0 0 8px;">依畫面上看到的上、下、左、右方向裁切指定公釐（mm），可隨時復原或從歷史紀錄回復。</p>
+                <p class="muted drawer-help" style="margin:0 0 8px;">拉動頁面上的框線，或直接輸入公釐（mm）。可隨時復原或從歷史紀錄回復。</p>
+                <button type="button" class="btn btn-secondary btn-block" id="btn-cr-detect" style="margin-top:0;">自動偵測空白邊距</button>
+                <div class="crop-keep"><label for="cr-keep-mm">內容外保留</label><input type="number" id="cr-keep-mm" value="5" min="0" max="50" step="1" /> mm</div>
+                <div class="muted" id="cr-crop-note" role="status"></div>
+                <label class="check-row"><input type="checkbox" id="cr-lines" checked /> 顯示格線（每格 10 mm）</label>
                 <div class="btn-row" style="margin-bottom:10px; flex-wrap:wrap;">
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="5">四邊 5 mm</button>
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="10">四邊 10 mm</button>
@@ -1099,19 +1103,19 @@
                 <div class="crop-grid">
                   <div class="form-field">
                     <label for="cr-top-mm">上邊距（mm）</label>
-                    <input type="number" id="cr-top-mm" value="0" min="0" max="120" step="1" />
+                    <input type="number" id="cr-top-mm" value="0" min="0" step="0.5" />
                   </div>
                   <div class="form-field">
                     <label for="cr-bottom-mm">下邊距（mm）</label>
-                    <input type="number" id="cr-bottom-mm" value="0" min="0" max="120" step="1" />
+                    <input type="number" id="cr-bottom-mm" value="0" min="0" step="0.5" />
                   </div>
                   <div class="form-field">
                     <label for="cr-left-mm">左邊距（mm）</label>
-                    <input type="number" id="cr-left-mm" value="0" min="0" max="120" step="1" />
+                    <input type="number" id="cr-left-mm" value="0" min="0" step="0.5" />
                   </div>
                   <div class="form-field">
                     <label for="cr-right-mm">右邊距（mm）</label>
-                    <input type="number" id="cr-right-mm" value="0" min="0" max="120" step="1" />
+                    <input type="number" id="cr-right-mm" value="0" min="0" step="0.5" />
                   </div>
                 </div>
                 <div class="form-field">
@@ -2492,6 +2496,7 @@
         <strong>本次更新項目 <span class="muted">v1.1.17</span></strong>
         <ul>
           <li>合併與比對的框可以直接拖入上方分頁、左側縮圖、頁面本身，以及首頁的最近開啟與星號文件。</li>
+          <li>裁切邊距可以自動偵測，再拉動頁面上的框線調整，並顯示格線與滑鼠距離。</li>
           <li>比對不再自動帶入文件，舊版與新版由你決定。</li>
           <li>比對和合併已開啟的文件時，會包含還沒儲存的標註與改字。</li>
           <li>填寫表單時切換分頁，會顯示目前文件的欄位，填到一半的內容也會保留。</li>
@@ -2965,6 +2970,7 @@
   <script src="/speech.js"></script>
   <script src="/selection_bar.js"></script>
   <script src="/scan_fix.js"></script>
+  <script src="/crop.js"></script>
   <script src="/split_tool.js"></script>
   <script src="/merge_page.js"></script>
   <script src="/batch_preview.js"></script>

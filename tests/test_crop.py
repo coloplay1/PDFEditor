@@ -1,0 +1,236 @@
+"""Cropping: how much can be cut off without losing anything, and the frame, the grid and the distances on the page"""
+import re
+
+import numpy as np
+import pikepdf
+import pytest
+from PIL import Image, ImageDraw
+from reportlab.pdfgen.canvas import Canvas
+
+from foldpdf.crop_ops import SIDES, find_margins
+from foldpdf.pdf_engine import OperationCancelled, PDFEngineError
+from tests.test_speech import App, browser_test
+from tests.until import until
+
+MM = 72 / 25.4
+
+
+def boxes(path, *pages, size=(210, 297), form=None):
+    """Pages with one outline each, given by its distance from the top, right, bottom and left side. None is an empty page."""
+    c = Canvas(str(path), pagesize=(size[0] * MM, size[1] * MM))
+    for page in pages:
+        if page:
+            top, right, bottom, left = page
+            c.setLineWidth(0.3)
+            c.rect(left * MM, bottom * MM, (size[0] - left - right) * MM, (size[1] - top - bottom) * MM)
+        c.showPage()
+    c.save()
+    return path
+
+
+def margins(path, *args, **more):
+    found = find_margins(path, *args, **more)
+    return [found[side] for side in SIDES]
+
+
+def test_nothing_of_any_page_is_cut_off(tmp_path):
+    path = boxes(tmp_path / "a.pdf", (57, 80, 40, 30), None, (70, 20, 90, 60))
+    assert margins(path, [0], keep_mm=0) == pytest.approx([57, 80, 40, 30], abs=0.8)
+    assert margins(path, keep_mm=0) == pytest.approx([57, 20, 40, 30], abs=0.8)  # The nearest of all pages, side by side
+    assert all(a <= b for a, b in zip(margins(path, keep_mm=0), (57, 20, 40, 30)))
+    assert margins(path, keep_mm=5) == pytest.approx([52, 15, 35, 25], abs=0.8)
+    assert margins(path, keep_mm=30) == pytest.approx([27, 0, 10, 0], abs=0.8)
+    assert find_margins(path)["blank"] == 1 and find_margins(path)["pages"] == 3
+    with pytest.raises(PDFEngineError, match="空白"):
+        find_margins(path, [1])
+    with pytest.raises(PDFEngineError, match="頁碼"):
+        find_margins(path, [5])
+
+
+@pytest.mark.parametrize("turn", [0, 90, 180, 270])
+def test_sides_are_those_seen_on_the_screen(tmp_path, turn):
+    path = boxes(tmp_path / "a.pdf", (57, 80, 40, 30))
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        pdf.pages[0].Rotate = turn
+        pdf.save(path)
+    seen = [57, 80, 40, 30]
+    for _ in range(turn // 90):
+        seen = [seen[3], *seen[:3]]
+    assert margins(path, keep_mm=0) == pytest.approx(seen, abs=0.8)
+
+
+def test_pale_lines_and_tinted_paper(tmp_path):
+    c = Canvas(str(tmp_path / "a.pdf"), pagesize=(210 * MM, 297 * MM))
+    c.setLineWidth(0.2)
+    c.setStrokeGray(0.75)
+    c.line(20 * MM, 100 * MM, 150 * MM, 100 * MM)
+    c.showPage()
+    c.setFillColorRGB(0.95, 0.97, 1)
+    c.rect(0, 0, 210 * MM, 297 * MM, fill=1, stroke=0)
+    c.setFillGray(0)
+    c.rect(50 * MM, 60 * MM, 100 * MM, 150 * MM, fill=1)
+    c.save()
+    assert margins(tmp_path / "a.pdf", [0], keep_mm=0)[3] == pytest.approx(20, abs=0.8)
+    assert margins(tmp_path / "a.pdf", [1], keep_mm=0) == pytest.approx([87, 60, 60, 50], abs=0.8)
+
+
+@pytest.mark.parametrize("bars", [(), ("left",), ("left", "bottom"), ("top", "right")])
+def test_a_scan_with_black_bars_and_specks(tmp_path, bars):
+    rng, dot = np.random.default_rng(1), 200 / 25.4
+    picture = Image.fromarray(np.clip(rng.normal(238, 5, (2339, 1654)), 0, 255).astype(np.uint8)).convert("RGB")
+    draw = ImageDraw.Draw(picture)
+    for line in range(30):
+        draw.rectangle((25 * dot, 40 * dot + line * 50, (180 - line % 7 * 8) * dot, 40 * dot + line * 50 + 16), fill=(30, 30, 30))
+    deep = 7 * dot
+    for side, box in (("left", (0, 0, deep, 2339)), ("right", (1654 - deep, 0, 1654, 2339)), ("top", (0, 0, 1654, deep)), ("bottom", (0, 2339 - deep, 1654, 2339))):
+        if side in bars:
+            draw.rectangle(box, fill=(12, 12, 12))
+    for x, y in rng.integers(0, 1600, (40, 2)):
+        draw.ellipse((x, y, x + 4, y + 4), fill=(60, 60, 60))
+    picture.save(tmp_path / "a.jpg", quality=80)
+    c = Canvas(str(tmp_path / "a.pdf"), pagesize=(210 * MM, 297 * MM))
+    c.drawImage(str(tmp_path / "a.jpg"), 0, 0, 210 * MM, 297 * MM)
+    c.save()
+    found = find_margins(tmp_path / "a.pdf", keep_mm=5)
+    assert found["bars"] == bool(bars)
+    assert [found[side] for side in ("top", "right", "left")] == pytest.approx([35, 25, 20], abs=1.6)
+    # With a lot of paper to keep, a bar still goes.
+    kept = find_margins(tmp_path / "a.pdf", keep_mm=40)
+    for side in bars:
+        assert 6.5 <= kept[side] < 60, side
+
+
+def test_the_detection_can_be_cancelled(tmp_path):
+    calls = []
+
+    def stop(share, pages):
+        calls.append(pages)
+        if len(calls) == 2:
+            raise OperationCancelled()
+
+    with pytest.raises(OperationCancelled):
+        find_margins(boxes(tmp_path / "a.pdf", *[(20, 20, 20, 20)] * 5), progress=stop)
+    assert calls == [5, 5]
+
+
+@browser_test
+def test_the_frame_on_the_page(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    first = boxes(tmp_path / "one.pdf", (57, 80, 40, 30), None, (70, 20, 90, 60))
+    second = boxes(tmp_path / "two.pdf", (30, 30, 30, 30))
+    with sync_playwright() as pw, App(pw, second, first) as app:
+        ui, loc = app.page, app.page.locator
+        values = lambda: [float(ui.input_value(f"#cr-{side}-mm")) for side in SIDES]
+        page = lambda number=0: loc("#reader-scroll .preview-canvas-wrap").nth(number)
+        frames = loc("#reader-scroll .crop-frame:visible")
+        ui.click('#tool-rail-list [data-open-drawer="crop-resize"]')
+        expect(loc(".crop-layer")).to_have_count(0)  # Only for the margins
+        ui.click('label:has(input[name="cr-mode"][value="crop"])')
+        ui.click("#btn-fit-page")
+        expect(page().locator(".crop-frame")).to_be_visible()
+        assert until(lambda: page().locator(".crop-lines").evaluate("e => getComputedStyle(e).visibility")) == "visible"
+        ui.click("#cr-lines")
+        assert page().locator(".crop-lines").evaluate("e => getComputedStyle(e).visibility") == "hidden"
+        ui.click("#cr-lines")
+
+        # Where the pointer is, in millimetres from every side
+        box = until(lambda: page().bounding_box())
+        ui.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 4)
+        expect(loc("#status-pointer")).to_have_text(re.compile(r"上 7[34]\.\d　下 22[23]\.\d　左 10[45]\.\d　右 10[45]\.\d mm"))
+        ui.mouse.move(5, 5)
+        expect(loc("#status-pointer")).to_be_empty()
+
+        ui.click("#btn-cr-detect")
+        expect(loc("#cr-crop-note")).to_contain_text("已檢查 3 頁（1 頁空白，已略過）")
+        assert values() == pytest.approx([52, 15, 35, 25], abs=0.8)
+        # The frame lies where the numbers say.
+        frame = page().locator(".crop-frame").bounding_box()
+        assert (frame["x"] - box["x"]) / box["width"] * 210 == pytest.approx(values()[3], abs=0.6)
+        assert (frame["y"] - box["y"]) / box["height"] * 297 == pytest.approx(values()[0], abs=0.6)
+
+        def pull(grip, dx, dy):
+            handle = page().locator(f'.crop-grip[data-grip="{grip}"]').bounding_box()
+            x, y = handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
+            ui.mouse.move(x, y)
+            ui.mouse.down()
+            ui.mouse.move(x + dx * box["width"] / 210, y + dy * box["height"] / 297, steps=6)
+            ui.mouse.up()
+
+        before = values()
+        pull("e", -20, 7)
+        assert values() == pytest.approx([before[0], before[1] + 20, *before[2:]], abs=0.8)
+        pull("nw", 10, -12)
+        assert values() == pytest.approx([before[0] - 12, before[1] + 20, before[2], before[3] + 10], abs=0.8)
+        pull("s", 0, 400)  # Never past the side of the page, and never nothing left
+        assert values()[2] == 0
+        pull("w", 400, 0)
+        assert values()[3] == pytest.approx(210 - 13 - values()[1], abs=0.6)
+        assert ui.evaluate("getSelection().toString()") == ""
+
+        # The numbers move the frame, and the pages meant are the ones framed.
+        loc("#cr-left-mm").fill("50")
+        moved = page().locator(".crop-frame").bounding_box()
+        assert (moved["x"] - box["x"]) / box["width"] * 210 == pytest.approx(50, abs=0.6)
+        loc("#cr-crop-scope").select_option("custom")
+        loc("#cr-crop-ranges").fill("2-3")
+        expect(page().locator(".crop-frame")).to_be_hidden()
+        loc("#cr-crop-scope").select_option("current")
+        expect(page().locator(".crop-frame")).to_be_visible()
+        loc("#cr-crop-scope").select_option("all")
+
+        # Every document keeps its own margins.
+        mine = values()
+        loc(".doc-tab", has_text="two.pdf").click()
+        assert until(values, lambda now: now == [0, 0, 0, 0]) == [0, 0, 0, 0]
+        loc(".doc-tab", has_text="one.pdf").click()
+        assert until(values, lambda now: now == mine) == mine
+
+        ui.click("#btn-cr-detect")
+        assert until(values, lambda now: now[0] > 51) == pytest.approx([52, 15, 35, 25], abs=0.8)
+        with ui.expect_response("**/api/tools/crop_resize") as answer:
+            ui.click("#btn-run-crop")
+        assert answer.value.ok
+        expect(loc("#status-size")).to_have_text(re.compile(r"1(69|70|71) × 2(09|10|11) mm"))
+        assert until(values, lambda now: now == [0, 0, 0, 0]) == [0, 0, 0, 0]  # The next cut starts at the new edge.
+        ui.click("#btn-cr-undo")
+        expect(loc("#status-size")).to_have_text("210 × 297 mm")
+        ui.click('label:has(input[name="cr-mode"][value="resize"])')
+        expect(loc(".crop-layer")).to_have_count(0)
+
+
+@browser_test
+def test_the_frame_in_a_split_and_what_is_drawn(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    files = [boxes(tmp_path / "right.pdf", (57, 80, 40, 30)), boxes(tmp_path / "left.pdf", (100, 60, 60, 60))]
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        ui.click("#btn-split-view")
+        _fill_right(ui)
+        right = ui.frame_locator("#split-pane-frame")
+        ui.click('#tool-rail-list [data-open-drawer="crop-resize"]')
+        ui.click('label:has(input[name="cr-mode"][value="crop"])')
+        expect(loc("#reader-scroll .crop-frame").first).to_be_visible()
+        expect(right.locator(".crop-layer")).to_have_count(0)
+        # Something drawn outside of the content and not saved yet counts as well.
+        box = until(lambda: loc("#reader-scroll .preview-canvas-wrap").first.bounding_box())
+        ui.click('#edit-rail [data-canvas-tool="rect"]')
+        expect(loc("#reader-scroll .brushing").first).to_be_attached()
+        box = until(lambda: loc("#reader-scroll .preview-canvas-wrap").first.bounding_box())
+        ui.mouse.move(box["x"] + box["width"] * 0.2, box["y"] + box["height"] * 0.2)
+        ui.mouse.down()
+        ui.mouse.move(box["x"] + box["width"] * 0.4, box["y"] + box["height"] * 0.3, steps=5)
+        ui.mouse.up()
+        ui.click('#edit-rail [data-canvas-tool=""]')
+        ui.click("#btn-cr-detect")
+        left = lambda: float(ui.input_value("#cr-left-mm"))
+        assert until(left) == pytest.approx(210 * 0.2 - 5, abs=1.5)
+        assert ui.evaluate("FoldPDFEditor.pending().total") == 1
+
+        loc(".split-half-right").click()
+        expect(right.locator(".crop-frame").first).to_be_visible()
+        expect(loc("#reader-scroll .crop-layer")).to_have_count(0)
+        right.locator("#btn-cr-detect").click()
+        assert until(lambda: float(right.locator("#cr-top-mm").input_value())) == pytest.approx(52, abs=0.8)

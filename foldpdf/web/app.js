@@ -795,6 +795,7 @@
   function syncScanPreviews() {
     if (movingTools) return;
     scanFix?.sync();
+    cropTool?.sync();
     if (!IS_SPLIT_PANE) getSplitChild()?.syncScanPreview?.();
   }
 
@@ -3081,6 +3082,7 @@
     Editor?.updateTextHint();
 
     scanFix?.sync();
+    cropTool?.place();
     $("input-page-jump").value = String(page.page_number);
     $("status-page").textContent = "第 " + page.page_number + " / " + state.doc.page_count + " 頁";
     const mm = length => Math.round(length * 25.4 / 72);
@@ -3289,6 +3291,7 @@
 
     stack.innerHTML = "";
     stack.appendChild(frag);
+    cropTool?.sync();
 
     if ("IntersectionObserver" in window) {
       state.readerObserver = new IntersectionObserver(
@@ -3432,6 +3435,7 @@
       apiPost("/api/workspace/settings", { scanChoice: choice }).catch(() => {});
     },
   };
+  const cropChoice = {};  // What was set last in the crop tool, on either side of a split
   const hasUnapplied = (tabId) => Boolean(scanChoices.get(tabId)?.changes);
 
   function hasSplitChanges(tabId) {
@@ -6046,6 +6050,7 @@
       openPagePanel: () => { if (!state.leftOpen) setLeftOpen(true); },
       scanChoices,
       scanStart,
+      cropChoice,
       toolsAreMoving: () => movingTools,
       showSaved,
       showsIcons: () => state.advanced.selectionBar !== false,
@@ -7156,6 +7161,20 @@
     }
 
     wrap.appendChild(overlay);
+  }
+
+  function resolveCropResizeRanges(scopeId, customId) {
+    const scope = $(scopeId)?.value || "all";
+    if (scope === "current") {
+      const cur = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
+      return cur ? String(cur.page_number) : "1";
+    }
+    if (scope === "custom") {
+      const raw = ($(customId)?.value || "").trim();
+      if (!raw) throw new Error("請輸入自訂頁碼範圍（例如 1-3, 5）。");
+      return raw;
+    }
+    return "";
   }
 
   function bindEvents() {
@@ -8294,22 +8313,9 @@
           const el = $(id);
           if (el) el.value = val;
         }
+        cropTool.place();
       });
     });
-
-    function resolveCropResizeRanges(scopeId, customId) {
-      const scope = $(scopeId)?.value || "all";
-      if (scope === "current") {
-        const cur = state.doc.pages.find((p) => p.uid === state.currentUid) || state.doc.pages[0];
-        return cur ? String(cur.page_number) : "1";
-      }
-      if (scope === "custom") {
-        const raw = ($(customId)?.value || "").trim();
-        if (!raw) throw new Error("請輸入自訂頁碼範圍（例如 1-3, 5）。");
-        return raw;
-      }
-      return "";
-    }
 
     $("btn-run-resize")?.addEventListener("click", async () => {
       if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。", "error");
@@ -8364,6 +8370,7 @@
           ranges,
           preview_only: true,
         });
+        cropTool.reset();  // It is done. The next cut starts at the new edge.
         if (res.document) applyDocState(res.document, { switchToReader: true });
         const stats = res.stats || {};
         const msg = `已裁切 ${stats.affected_pages || 0} 頁邊距（目前顯示預覽，確認後再儲存或隨時復原）。`;
@@ -9156,6 +9163,8 @@
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
+  const cropTool = window.createCropTool({ state, apiPost, toast, setLoading, followProgress, Editor, ranges: () => resolveCropResizeRanges("cr-crop-scope", "cr-crop-ranges"),
+    tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId), choice: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.cropChoice || cropChoice : cropChoice });
   const mergePage = window.createMergePage({ state, BOOT, apiPost, toast, formatBytes, applyMergeQueue, showContextMenu, closeContextMenu: closePageContextMenu });
   const splitTool = window.createSplitTool({ state, BOOT, apiPost, toast, showSaved, setLoading, formatBytes, triggerDownload, saveExportById,
     saveExtractedPages, showBookmarks, showFeedback: (text) => Anim?.showFeedback("split", text) });
@@ -9219,7 +9228,7 @@
       setMode(mode, placement) {
         Editor?.mirrorMode?.(mode || "", placement);
       },
-      syncScanPreview: () => scanFix?.sync(),
+      syncScanPreview: () => { scanFix?.sync(); cropTool?.sync(); },
       clipboardEvent: (type, data) => Boolean(Editor?.clipboardEvent(type, data, document.body)),
       wantsObjectKey: (key) => Boolean(Editor?.objectAction({ ...key, target: document.body })),
       showTools(name, width, render) {

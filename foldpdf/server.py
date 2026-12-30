@@ -54,6 +54,7 @@ from .batch_ops import BATCH_OPERATIONS, BatchManager, _sanitize_name, add_to_fo
 from .mono_ops import convert_pdf_to_mono
 from .scan_ops import Recent, check_scan_options, fix_scan_pdf, scan_page
 from .compare_ops import build_compare_report_html, compare_pdfs
+from .crop_ops import find_margins
 from .split_ops import bookmarks_for, describe_plan, plan_split, write_split
 from .pdf_engine import (
     PAPER_SIZES_PT,
@@ -2558,6 +2559,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             output.write_bytes(data.getvalue())
             return self._save_or_download(output, f"{base}_第{number}頁_截圖.png", mime="image/png",
                                           use_native_save_dialog=bool(body.get("use_dialog")))
+
+        if path == "/api/doc/crop_margins":
+            total = session.tab_summary()["page_count"]
+            if not total:
+                raise PDFEngineError("請先開啟一份 PDF 文件。")
+            wanted = str(body.get("ranges") or "").strip()
+            with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as folder, self._tracked(body) as progress:
+                current = Path(folder) / "document.pdf"
+                _export_as_shown(session, current, body.get("annotations"))
+                return find_margins(current, parse_page_ranges(wanted, total) if wanted else None,
+                                    keep_mm=float(body.get("keep_mm") or 0), progress=progress)
 
         # --- Windows shell integration ---
         if path == "/api/shell/install_sendto":
