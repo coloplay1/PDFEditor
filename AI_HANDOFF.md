@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。前一版為 [v1.1.15](releases/RELEASE-1.1.15.md)，本次準備 **[v1.1.16](releases/RELEASE-1.1.16.md)**（使用者 2026-12-30 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。最新版為 **[v1.1.16](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.16)**（2026-12-30 發布），下一版尚未開始。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -62,7 +62,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
-- **[v1.1.16](releases/RELEASE-1.1.16.md)**（[PR #60](https://github.com/coloplay1/PDFEditor/pull/60)，使用者 2026-12-30 核准發布）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
+- **[v1.1.16](releases/RELEASE-1.1.16.md)**（[PR #60](https://github.com/coloplay1/PDFEditor/pull/60)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52684687655)，三份下載檔案已回下載核對 SHA-256）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
   - `Match._gathered()` 以段落為單位，不同的字超過一半（連續三個字以上相同才算沒改）且至少 12 個字詞時，合成一筆 `block: True`，原本的細項放在 `parts`。相鄰的段落若中間沒有保留下來的內容，會合併成同一塊。兩邊都少於 12 個字詞的文字（表格欄位、編號）與頁首頁尾不合併。
   - 前端 `pageChanges()`、`gatherChanges()`、`setCompareDetail()`，偏好設定 `compareWords`。HTML 報告固定以合併後的區塊列出。
   - 浮水印（使用者附截圖：一個字列成一筆，共 108 筆新增）：新增 `compare_marks.py`。`text_runs()` 收集斜放、半透明或 36 點以上的文字，`take_out_marks()` 依大小、是否在多數頁的同一位置、是否滿版判斷浮水印，圖片則要壓在三行以上的文字上。`_visual_lines(leave=)` 略過這些字，繪製前以 `hide_marks()` 關閉。`changed_mark()` 每頁一筆，由 `_told_once()` 合成一筆。向量外框的浮水印尚未支援。
@@ -84,7 +84,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - 其他是測試太早檢查樣式或寬度，改用 `tests/until.py` 等到結果出現。
     - **發布前必須確認 GitHub 的 Test 工作流程通過**，不能只看本機與 Windows 建置。
     - 驗證（5c4854c）：本機完整測試 562 項通過。[GitHub Test](https://github.com/coloplay1/PDFEditor/actions/runs/52677400213) 連續兩次通過，前一個提交 f6ddf4f 也通過。分割視窗相關 52 項平時 3 輪、CPU 滿載 3 輪都通過。[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52677388068)成功。14 組比對案例正反兩向的結果與驗收版 4739875 相同（只有產生時間不同）。
-    - Store 套件 1.1.16.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52680353136)（由分支 5c4854c 建置），安裝與檔案總管檢查通過，認證工具只有選擇性項目「Blocked executables」未通過，與先前版本相同。待使用者上傳，1.1.15.0 不需上傳。
+    - Store 套件 1.1.16.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52680353136)（由分支 5c4854c 建置），安裝與檔案總管檢查通過，認證工具只有選擇性項目「Blocked executables」未通過，與先前版本相同。待使用者上傳，1.1.15.0 不需上傳。SHA-256 為 `0ab04586359d57f5fa19a54b42f46e6106b5e5ae65a6710f016e47258b6e1180`。使用者的 Chrome 下載時顯示「已封鎖危險下載內容」，原因未確認（推測為套件未簽章且少有人下載）。
     - 40 頁掃描檔中間插入一頁：由 31 處、26.9 秒、200 MB 變成 1 處、19.4 秒、169 MB。47 頁手冊由 16.8 秒、255 MB 變成 16.5 秒、256 MB。
   - 選檔區改版（使用者附截圖：長檔名被切斷，看不出兩份差在哪裡，並希望能拖入檔案）：`.cmp-side` 是拖放區，`dropIntoCompare()` 依放開的位置指定左右，兩份同時拖入時依修改時間排序。Windows 路徑沿用 `foldpdfDropId` 與 `foldpdf-drop`，兩秒內沒有收到就讀取檔案內容。`showCompareNames()` 顯示完整檔名，`swapCompareSides()` 對調。
   - 這只減少零碎的項目。相同內容被當成不同，仍要從配對修正。
