@@ -38,7 +38,7 @@ def _write(path: Path, value):
 def _preferences(data):
     clean = {}
     for key in (
-        "compact", "rightOpen", "skipClose", "motion", "recovery", "remember",
+        "compact", "rightOpen", "compareWords", "skipClose", "motion", "recovery", "remember",
         "ocrEnabled", "lowMemoryPreview", "disableThumbnails", "readerTextLayer", "selectionBar", "skipSplash",
     ):
         if type(data.get(key)) is bool:

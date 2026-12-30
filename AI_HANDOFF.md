@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。前一版為 [v1.1.14](releases/RELEASE-1.1.14.md)，本次準備 **[v1.1.15](releases/RELEASE-1.1.15.md)**（使用者 2026-12-30 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。前一版為 [v1.1.15](releases/RELEASE-1.1.15.md)，本次準備 **[v1.1.16](releases/RELEASE-1.1.16.md)**（使用者 2026-12-30 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.15) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.14 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.14) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
+[原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
 ## 目前在做什麼
 
@@ -62,12 +62,38 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
-- **[v1.1.15](releases/RELEASE-1.1.15.md)**（[PR #59](https://github.com/coloplay1/PDFEditor/pull/59)，完整本機測試 481 項通過）：v1.1.14 發布當天，使用者以兩份指南比對後附截圖回報，整頁往下移但內容相同時仍會誤判（頁尾「開始前」「2」與表格疊在一起、步驟編號 1 到 4 被列為刪除與新增）。
+- **[v1.1.16](releases/RELEASE-1.1.16.md)**（[PR #60](https://github.com/coloplay1/PDFEditor/pull/60)，使用者 2026-12-30 核准發布）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
+  - `Match._gathered()` 以段落為單位，不同的字超過一半（連續三個字以上相同才算沒改）且至少 12 個字詞時，合成一筆 `block: True`，原本的細項放在 `parts`。相鄰的段落若中間沒有保留下來的內容，會合併成同一塊。兩邊都少於 12 個字詞的文字（表格欄位、編號）與頁首頁尾不合併。
+  - 前端 `pageChanges()`、`gatherChanges()`、`setCompareDetail()`，偏好設定 `compareWords`。HTML 報告固定以合併後的區塊列出。
+  - 浮水印（使用者附截圖：一個字列成一筆，共 108 筆新增）：新增 `compare_marks.py`。`text_runs()` 收集斜放、半透明或 36 點以上的文字，`take_out_marks()` 依大小、是否在多數頁的同一位置、是否滿版判斷浮水印，圖片則要壓在三行以上的文字上。`_visual_lines(leave=)` 略過這些字，繪製前以 `hide_marks()` 關閉。`changed_mark()` 每頁一筆，由 `_told_once()` 合成一筆。向量外框的浮水印尚未支援。
+  - 使用者另提供「最後一輪穩定性與易用性」規格（2026-12-30），範圍是降低漏報、改善結果呈現，不動文字比對門檻：
+    - **結果用語**：`_notes()` 是唯一來源，通知、清單、摘要、報告共用。不使用「完全一致」。`summary` 的 `identical` 改名 `nothing_found`，有頁面失敗時一定是 False。讀取或影像比對失敗的頁面記在 `failed_pages`（單頁失敗不影響其他頁），沒有文字層的記在 `unread_pages`。
+    - **重要數值**：`compare_values.py` 以規則抽出金額、日期、百分比、期限、數量，換算成同一寫法後比較，只看 `parts` 的文字。先以數值前的欄位名稱（`Value.field`）配對，再抵銷其他相同的數值，因此欄位間互換也看得出來。欄位名稱不同時，同類型兩邊各剩一個，而且子句的用途（付款、保固等）不衝突，才寫出對應關係。相同數值改屬另一種用途時只提示有變更。使用者 2026-12-30 以五組模擬合約測出 173f112 漏提醒四種（期限互換、金額互換、正負號、2026.01.01），已修正並加入測試。`alert` 是要顯示的各行文字。
+    - **掃描頁**：`compare_scans.py` 只用在兩邊都沒有文字層、圖片佔六成以上的頁面。以 ORB 特徵對齊，再用各個字的實際位置修正，3 倍灰階逐塊比對筆畫。頁面配對以 56×80 縮圖的相似度輔助（`pair_pages(pictures=)`），只決定配對，不當作內容相同的依據。評估後改動集中在新模組，沒有改架構，因此納入本版。
+    - **進度與取消**（使用者 09:16 提出）：`compare_pdfs(progress=)` 沿用 `_tracked()`，讀取文字佔 35%。取消時關閉所有開啟的 PDF，保留選好的檔案與上一次的結果。
+    - 回歸測試在 `tests/test_compare_regression.py`，案例在 `tests/compare_cases.py`。量測用 `python scripts/measure_compare.py [另一版本的資料夾]`。
+    - 另以合成掃描檔測試 11 種條件（解析度、雜訊、歪斜 2 度內、縮放 93% 到 104%），內容相同與改一個數字各 198 次：相同時沒有誤報，11 點字 132 次全部找到，9 點中文字型 66 次有 17 次找不到（多為 0 與 8）。這是合成資料，真實掃描檔仍待使用者確認。
+    - 使用者 2026-12-30 10:45 回覆：**文件比對驗收通過，暫停調整比對演算法與容差**。以下穩定性修正沒有動到比對的判斷。
+  - **PDFium 執行緒安全**（使用者指定檢查 [run #52661063098](https://github.com/coloplay1/PDFEditor/actions/runs/52661063098) 的 Segmentation fault）：
+    - 原因在測試碼。`tests/test_paragraphs.py` 第 475 到 477 行沒有持有 `_PDFIUM_LOCK` 就開檔、繪製，`doc[0].render()` 的暫時頁面又由 Python 自動關閉，同一時間測試中的伺服器執行緒也在使用 PDFium。以同樣方式重現時會當機、重複釋放記憶體或出現讀檔錯誤，上鎖後正常。先前五次當機（v1.1.12 起）也停在同一個測試或緊接其後。
+    - 程式碼逐處檢查，沒有發現漏鎖。釋放順序統一為 bitmap／textpage → page → document，都在鎖內完成。`scan_ops._drawn()`、`extract_embedded_image()` 與比對的兩處例外路徑改為明確關閉。
+    - 檢查時另發現**程式本身的問題**：結束時 pypdfium2 會直接關閉所有文件與函式庫，背景執行緒若正在繪製就會當機（重現 14 次有 9 次）。`pdf_engine._leave_pdfium()` 在結束前先取得鎖並一直持有，最多等 10 秒。
+    - `tests/pdfium_guard.py` 在所有測試期間檢查每一次 PDFium 呼叫。程式沒有持有鎖，或物件留給 Python 自動關閉時，該測試會失敗。測試要看存好的頁面請用 `pdfium_guard.picture()`。`tests/test_pdfium_lock.py` 驗證檢查器、物件全部關閉、多執行緒同時使用與結束程式。
+  - **分割視窗與分頁**：GitHub 的 Test 工作流程其實從 v1.1.7 起經常失敗，先前只看本機與 Windows 建置結果，沒有處理。失敗分為上述當機與偶發的時間差。
+    - 其中一種是程式問題：切換、關閉、新增分頁同時進行時，較晚回來的結果會蓋掉最後一次點選，左側分割可能換成別的文件。`inTurn()` 讓使用者的分頁動作依序執行，測試為 `test_the_tab_clicked_last_is_shown_however_late_an_answer_comes`（舊程式會失敗）。新增分頁動作時請一併使用 `inTurn()`，但在另一個 `inTurn()` 裡面要直接呼叫內部函式，否則會互相等待。
+    - 其他是測試太早檢查樣式或寬度，改用 `tests/until.py` 等到結果出現。
+    - **發布前必須確認 GitHub 的 Test 工作流程通過**，不能只看本機與 Windows 建置。
+    - 驗證（5c4854c）：本機完整測試 562 項通過。[GitHub Test](https://github.com/coloplay1/PDFEditor/actions/runs/52677400213) 連續兩次通過，前一個提交 f6ddf4f 也通過。分割視窗相關 52 項平時 3 輪、CPU 滿載 3 輪都通過。[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52677388068)成功。14 組比對案例正反兩向的結果與驗收版 4739875 相同（只有產生時間不同）。
+    - Store 套件 1.1.16.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52680353136)（由分支 5c4854c 建置），安裝與檔案總管檢查通過，認證工具只有選擇性項目「Blocked executables」未通過，與先前版本相同。待使用者上傳，1.1.15.0 不需上傳。
+    - 40 頁掃描檔中間插入一頁：由 31 處、26.9 秒、200 MB 變成 1 處、19.4 秒、169 MB。47 頁手冊由 16.8 秒、255 MB 變成 16.5 秒、256 MB。
+  - 選檔區改版（使用者附截圖：長檔名被切斷，看不出兩份差在哪裡，並希望能拖入檔案）：`.cmp-side` 是拖放區，`dropIntoCompare()` 依放開的位置指定左右，兩份同時拖入時依修改時間排序。Windows 路徑沿用 `foldpdfDropId` 與 `foldpdf-drop`，兩秒內沒有收到就讀取檔案內容。`showCompareNames()` 顯示完整檔名，`swapCompareSides()` 對調。
+  - 這只減少零碎的項目。相同內容被當成不同，仍要從配對修正。
+- **[v1.1.15](releases/RELEASE-1.1.15.md)**（[PR #59](https://github.com/coloplay1/PDFEditor/pull/59)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52629644676)，三份下載檔案已回下載核對，完整本機測試 481 項通過。Store 套件 1.1.15.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52629674920)，待使用者上傳。2026-12-30 查詢時 Store 公開版本為 1.1.13.0）：v1.1.14 發布當天，使用者以兩份指南比對後附截圖回報，整頁往下移但內容相同時仍會誤判（頁尾「開始前」「2」與表格疊在一起、步驟編號 1 到 4 被列為刪除與新增）。
   - 原因是讀取順序依高低決定，字只要高一點或低一點就會排到別的位置。`set_running_apart()` 找出多頁同一高度的頁首頁尾，單獨成段，`Match._running()` 以位置配對。`Match._alone()` 配對剩下的短字：位移要和附近的字一致（`Shifts.fits()`），或三個以上不同的短字保持相對順序。是／否互換仍會列出。
   - 表格：同一欄起點有三行以上就視為欄位（`_rows()` 的 `column`），同一列有其他欄且行距較大時逐格分段（`_blocks()` 的 `cell`）。
   - 新增 `compare_shapes.py`：讀出頁面上的外框、線條與色塊，兩頁相同的（`same_shapes()`）在繪製前以 `FPDFPageObj_SetIsActive` 關閉，不參與畫面比較。沒有文字或圖片可以解釋大小改變的色塊由 `resized()` 列出（長條圖）。每頁超過 2,000 個圖形時不使用。
   - 仿製文件（合成資料）：同一份 v1.1.14 列出 22 處，現在 2 處，都是真正的修改。另以 12 種小改動確認沒有漏掉。
-- **[v1.1.14](releases/RELEASE-1.1.14.md)**（[PR #58](https://github.com/coloplay1/PDFEditor/pull/58)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52619998004)，三份下載檔案已回下載核對。Store 套件 1.1.14.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52620053536)，建議等 v1.1.15 再上傳）：使用者回報比對時縮放沒有反應、分割檢視圖示亮著、有些差異框選整頁、匯出報告時出現「您無法儲存到這裡」，並偶爾跳回分割畫面。
+- **[v1.1.14](releases/RELEASE-1.1.14.md)**（[PR #58](https://github.com/coloplay1/PDFEditor/pull/58)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52619998004)，三份下載檔案已回下載核對。Store 套件 1.1.14.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52620053536)，由 1.1.15.0 取代，不需上傳）：使用者回報比對時縮放沒有反應、分割檢視圖示亮著、有些差異框選整頁、匯出報告時出現「您無法儲存到這裡」，並偶爾跳回分割畫面。
   - 比對結果改為分頁列上的 `.compare-tab`（`compareTab()`），離開後仍保留；`syncCompareBar()` 讓上方工具列只控制比對，其他按鈕設為 `inert`。縮放由 `compareZoom()`、`sizeComparePages()` 處理。
   - 使用者再回報「好幾個字一樣的被設為差異，判讀的句子有點問題」。原因是文字一行對一行比對。新增 `compare_text.py`：`PageText` 把同一欄相鄰的行接成段落，再切成字詞與句子。`match_pages()` 依序比對：同頁相同的整句 → 同頁換了位置的整句 → 前後頁相同的整句 → 剩下的逐字比對 → 前後頁剩下的片段。`Match.changes()` 依句子輸出差異，框只圍住不同的字。`pair_pages()` 以每頁用字的重疊程度對齊頁面，`rows` 不一定等於頁碼，所以每列多了 `label`（`page_number` 是列的順序）。
   - `compare_ops.py`：文字先以周圍底色抹掉（`_Look.wipe()`），其餘以 1.5 倍繪製後比較，容許一個像素的邊緣差異。相同文字的位移當作候選位置（`places`），每個區塊取差異最少的。相同文字只看顏色與粗細（`_styles()`）。圖片以物件比對（`_pictures()` 含裁切範圍、`_compare_pictures()`）。表格線與外框只移動幾點時不列入（`_moved_a_little()`、`_without_moved_rules()`）。`_told_once()` 把每頁相同的頁首頁尾變更合成一筆（`on_pages`、`repeat_of`）。
@@ -107,9 +133,31 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - 套件 `1.1.12.0` 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/52450242158) 建置，安裝與檔案總管測試全部通過，認證工具只有選用的「Blocked executables」未過（與前幾版相同）。**待使用者上傳並送出**；下次的版本要比 `1.1.12.0` 新。
 - 製作截圖時發現批次浮水印的「字型」欄是空白（實際會用預設字型），已改為顯示正在使用的字型。
 
+## 比對功能量測（v1.1.16，修改前 → 修改後）
+
+2026-12-30 在開發環境（Linux，2 核心）以合成文件量測，各案例獨立執行。Windows（GitHub 主機）以同樣案例量測，修改後也是 0 誤報、0 漏報，每案 0.2 到 1.0 秒，記憶體峰值 97 到 183 MB。這些都是合成文件，不代表所有 PDF 都沒有誤報或漏報。
+
+| 案例 | 真正差異 | 誤報 | 漏報 | 時間（秒） | 記憶體峰值（MB） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 完全相同 | 0 | 0 → 0 | 0 → 0 | 0.14 → 0.07 | 121 → 122 |
+| 換行位置不同 | 0 | 0 → 0 | 0 → 0 | 0.25 → 0.28 | 205 → 205 |
+| 整段重寫含金額 | 1 | 0 → 0 | 0 → 0 | 0.26 → 0.26 | 206 → 206 |
+| 日期、百分比、期限 | 3 | 0 → 0 | 0 → 0 | 0.22 → 0.24 | 205 → 205 |
+| 表格一個數字 | 1 | 0 → 0 | 0 → 0 | 0.26 → 0.26 | 205 → 205 |
+| 文字與浮水印 | 2 | 0 → 0 | 0 → 0 | 0.25 → 0.25 | 205 → 206 |
+| 掃描檔一個數字 | 1 | 0 → 0 | 1 → 0 | 0.30 → 0.61 | 178 → 141 |
+| 重新掃描，內容相同 | 0 | 0 → 0 | 0 → 0 | 0.27 → 0.46 | 178 → 142 |
+| 重新掃描，一個數字 | 1 | 0 → 0 | 1 → 0 | 0.28 → 0.48 | 178 → 142 |
+| 掃描檔插入一頁 | 1 | 5 → 0 | 1 → 0 | 2.99 → 0.94 | 244 → 244 |
+| 掃描檔縮小 5% | 0 | 1 → 0 | 0 → 0 | 0.78 → 0.51 | 244 → 244 |
+| 掃描檔縮小 5%，一個數字 | 1 | 1 → 0 | 1 → 0 | 0.79 → 0.48 | 255 → 255 |
+| 圖片縮放，內容相同 | 0 | 0 → 0 | 0 → 0 | 0.24 → 0.24 | 255 → 255 |
+| 圖片縮放，內容修改 | 1 | 0 → 0 | 0 → 0 | 0.26 → 0.27 | 255 → 255 |
+| 合計 |  | 7 → 0 | 4 → 0 |  |  |
+
 ## 接下來怎麼做
 
-1. `v1.1.15` 發布後：使用者若再回報比對有誤，請先取得是哪一句，用合成資料重現後加入 `tests/test_compare_text.py`。
+1. `v1.1.16`：使用者已驗收文件比對並核准發布，Store 套件 1.1.16.0 由使用者上傳。真實掃描檔的比對與分頁順序的修正仍待使用中確認。比對演算法與容差暫停調整。使用者若再回報比對有誤，請先取得是哪一句，用合成資料重現後加入 `tests/test_compare_text.py`。
    `v1.1.13` 發布後，請使用者留意公司電腦第一次開啟的時間（記錄檔有「程式啟動後 x 秒」）。使用者自行上傳 Store 版。「便利貼儲存後可再編輯」已提議，尚未核准。
    `v1.1.11` 發布後確認使用者的 Windows 使用情形：合併清單拖曳排序、合併後更新預覽、清空與還原。使用者打算之後累積幾次小更新才更新 Store 版。「儲存後仍可編輯標註」經討論後先不做。
    `v1.1.9` 發布後確認使用者的 Windows 使用情形：子選單是否好點、選取文字的圖示與開關。
@@ -126,7 +174,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 | 桌面與工作區 | `foldpdf/main.py`、`ipc.py`、`server.py`（含 `_resolve_tab_and_session` 依 `X-FoldPDF-Tab`／`?tab=` 分頁隔離）、`workspace.py`。Windows 使用者資料位於 `%LOCALAPPDATA%\FoldPDF`，工作副本在系統暫存。 |
 | 閱讀器與分頁 | `foldpdf/web/app.js`（含 `#app-confirm-dialog`、`syncTwoPageUI`、Chrome Split View `getActiveSplitPairIds`/`setSplitFocus`/`syncSharedActionBar`/`forwardIfRightFocused`/`openSplitView`/`swapSplitPanes`/`handleSplitDropTab`、`applyOrganizeZoom`）、`workspace.js`、`editor_tools.js`（含 `onModeChanged` 共用左側工具列同步、`exportTabDraft`/`importTabDraft`）、`reader.js`、`styles.css`。編輯器狀態須跟隨分頁，延遲回應不能寫入另一份文件。 |
 | 書籤與裁切縮放 | `foldpdf/pdf_engine.py`（`_write_bookmarks`、`merge_files`、`crop_pdf_pages`、`normalize_page_sizes`、`ensure_pdfium_readable`、`read_pdf_metadata`、`update_pdf_metadata`）、`foldpdf/session.py`（`page_uid` 書籤錨定與歷史快照）、`foldpdf/server.py`（`/api/doc/bookmarks`、`/api/doc/metadata`、`/api/tools/crop_resize`）。 |
-| PDF 差異比對 | `foldpdf/compare_text.py`（文字）、`foldpdf/compare_shapes.py`（外框與線條）、`foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare` 連續多頁捲動與等比例鎖定、`scrollToComparePage`、`#drawer-compare` 一鍵清空、`file_menu.js`）。 |
+| PDF 差異比對 | `foldpdf/compare_text.py`（文字）、`foldpdf/compare_values.py`（重要數值）、`foldpdf/compare_scans.py`（掃描頁）、`foldpdf/compare_marks.py`（浮水印）、`foldpdf/compare_shapes.py`（外框與線條）、`foldpdf/compare_ops.py`（`compare_pdfs`、`build_compare_report_html`）、`foldpdf/server.py`（`/api/compare/*`）、`foldpdf/web/app.js`（`#stage-compare` 連續多頁捲動與等比例鎖定、`scrollToComparePage`、`#drawer-compare` 一鍵清空、`file_menu.js`）。 |
 | 多檔批次處理 | `foldpdf/batch_ops.py`（`BatchManager`、`PIPELINE_ORDER` 含首步 `unlock`、`normalize_batch_steps`、`process_batch_pipeline_file`、`process_single_batch_file`）、`foldpdf/workspace.py`（`batch_presets` 無密碼範本持久化）、`foldpdf/server.py`（`/api/batch/*`、`/api/batch/presets`、`/api/dialogs/pick_batch_*`）、`foldpdf/web/batch_center.js`、`foldpdf/web/batch_preview.js`、`#stage-batch`、`#drawer-batch`。使用獨立 `batch_work_dir`（與 `export_dir` 分離），逐檔依序串接並在單檔完成後清理中間暫存，絕不覆蓋原檔。 |
 | 整段改字 | `foldpdf/paragraphs.py`、`foldpdf/web/paragraph.js`，前端 `openParagraphEditor`、`withParagraph`、`offerWrap`。 |
 | 只改幾個字 | `foldpdf/line_edit.py`（`PageText` 讀出每個字的位置，`change_line()` 移動、移除或加入字）、`editor_ops.change_lines()`、`show_changed_lines()`、`/api/doc/lines`，前端 `keepLetters`、`showLine`、`fetchLines`。做不到時丟出 `Unsupported`，改用底色遮蓋。 |

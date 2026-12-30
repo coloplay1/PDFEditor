@@ -29,7 +29,7 @@ def set_running_apart(pages: Sequence[Sequence[dict[str, Any]]]) -> None:
     for lines, own in zip(pages, heights):
         for line in lines:
             at = round(foot(line) * 400)
-            line["running"] = at in own and max(often[at - 1], often[at], often[at + 1]) >= max(2, 0.3 * len(pages))
+            line["running"] = bool(line.get("slanted")) or at in own and max(often[at - 1], often[at], often[at + 1]) >= max(2, 0.3 * len(pages))
 
 
 class Word(NamedTuple):
@@ -76,7 +76,7 @@ class PageText:
         for i, line in sorted(enumerate(self.lines), key=lambda row: (row[1]["nx"], row[1]["ny"])):
             tall = line["nh"]
             # The number of a step stands beside its text, and is read before or after it by a hair.
-            apart = lambda r: len(r["at"]) == 1 and self.lines[r["at"][0]]["text"].isdecimal() and (line["nx"] - r["nx"] - r["nw"]) * self.wide > 0.4 * tall
+            apart = lambda r: line.get("slanted") or self.lines[r["at"][0]].get("slanted") or len(r["at"]) == 1 and self.lines[r["at"][0]]["text"].isdecimal() and (line["nx"] - r["nx"] - r["nw"]) * self.wide > 0.4 * tall
             row = next((r for r in rows if r["running"] == line.get("running", False) and not apart(r) and not column(line, (line["nx"] - r["nx"] - r["nw"]) * self.wide) and abs(r["foot"] - foot(line)) < 0.22 * min(tall, r["nh"])
                         and -0.5 * tall < (line["nx"] - r["nx"] - r["nw"]) * self.wide < 1.15 * max(tall, r["nh"])), None)
             if row is None:
@@ -93,6 +93,10 @@ class PageText:
         blocks: list[list[dict[str, Any]]] = []
         rows = self._rows()
         beside = Counter(round(row["foot"] * 600) for row in rows)
+        ends: dict[int, float] = defaultdict(float)  # How far the text goes that begins at a place
+        for row in rows:
+            at = round(row["nx"] * 500)
+            ends[at] = max(ends[at], row["nx"] + row["nw"])
         for row in rows:
             best = None
             # Cells of a table stand in one line, and further below the last ones than the lines of a text.
@@ -103,7 +107,9 @@ class PageText:
                     continue
                 gap, tall = row["ny"] - last["ny"] - last["nh"], min(row["nh"], last["nh"])
                 shared = min(row["nx"] + row["nw"], last["nx"] + last["nw"]) - max(row["nx"], last["nx"])
-                if (-0.45 * tall < gap < (0.46 if cell else 1.1) * tall and shared > 0.5 * min(row["nw"], last["nw"])
+                # A line as long as any in its column goes on in the next one. After a shorter one another cell begins.
+                full = last["nx"] + last["nw"] + 1.5 * last["nh"] / self.wide > max(ends.get(round(last["nx"] * 500) + k, 0) for k in (-1, 0, 1)) and last["nw"] * self.wide > 6 * last["nh"]
+                if (-0.45 * tall < gap < (0.46 if cell and not full else 1.1) * tall and shared > 0.5 * min(row["nw"], last["nw"])
                         and max(row["nh"], last["nh"]) < 1.45 * tall and (best is None or gap < best[0])):
                     best = (gap, block)
             if best:
@@ -138,7 +144,8 @@ class PageText:
             if said and said[-1].isascii() and text[:1].isascii() and said[-1] not in " -/":
                 said += " "
             place = 0
-            for part in _WORD.findall(text):
+            for found_part in _WORD.finditer(text):
+                part, whole = found_part.group(), found_part.start()
                 size = len(part.encode("utf-16-le")) // 2
                 found = edges[place:place + size]
                 place += size
@@ -148,7 +155,8 @@ class PageText:
                 elif not ignore_space:
                     self.words.append(Word(part, at, left, right, number, sentence))
                 said += part
-                if part in _END:
+                # A full stop after a word, not after a number, an initial or something short like "No."
+                if part in _END or part == "." and text[whole + len(part):whole + len(part) + 1] in ("", " ") and re.search(r"[A-Za-z]{4}\.$", said):
                     close()
             if at in self.ends:
                 close()
@@ -164,6 +172,12 @@ class PageText:
                 for box in self.boxes([i]):
                     found.append({**box, "ny": box["ny"] + box["nh"], "nh": 0.2 * box["nh"]})
         return found
+
+    def area(self, numbers: Sequence[int]) -> tuple[float, float, float, float]:
+        """The sides of a box around some words"""
+        words = [self.words[i] for i in numbers]
+        lines = [self.lines[word.line] for word in words]
+        return (min(word.left for word in words), min(line["ny"] for line in lines), max(word.right for word in words), max(line["ny"] + line["nh"] for line in lines))
 
     def crossed(self, box: dict[str, float]) -> bool:
         """Whether other text is printed over the words in a box"""
@@ -461,7 +475,7 @@ class Match:
             join = lambda page, numbers: _joined([page.sentences[s] for s in sorted(numbers) if s < len(page.sentences)])
             found.append(dict(kind=kind, old_text=join(old, olds) if olds else "", new_text=join(new, news) if news else "",
                               gone=gone, come=come))
-        found = self._beside(found)
+        found = self._gathered(self._beside(found))
         for run_old, run_new in self.really_moved():
             text = ""
             for i in run_old:
@@ -471,10 +485,115 @@ class Match:
             found.append(dict(kind="move", old_text=text, new_text=text, gone=run_old, come=run_new))
         out = []
         for chg in found:
-            boxes = old.boxes(chg.pop("gone")), new.boxes(chg.pop("come"))
-            if boxes[0] or boxes[1]:
-                out.append({**chg, "old_boxes": boxes[0], "new_boxes": boxes[1]})
+            for part in chg.get("parts") or [chg]:
+                part.update(old_boxes=old.boxes(part.pop("gone")), new_boxes=new.boxes(part.pop("come")))
+            if chg["old_boxes"] or chg["new_boxes"]:
+                out.append(chg)
         return sorted(out, key=lambda chg: min((b["ny"], b["nx"]) for b in chg["new_boxes"] or chg["old_boxes"]))
+
+    def _gathered(self, found: list[dict]) -> list[dict]:
+        """Where most of a paragraph is another one, or several in a row are, that is one change and no list of words.
+
+        What it consists of is kept as its parts. Short texts like the cells of a table stay on their own, since there every number counts.
+        """
+        pages = self.old, self.new
+        blocks: tuple[dict, dict] = ({}, {})
+        for page, side in zip(pages, blocks):
+            for i, word in enumerate(page.words):
+                side.setdefault(word.block, []).append(i)
+        areas = [{number: page.area(words) for number, words in side.items()} for page, side in zip(pages, blocks)]
+        # A few letters in a row are alike in any two Chinese sentences, and nobody would say that they stayed.
+        kept: tuple[set, set] = (set(), set())
+        shared: Counter = Counter()
+        for run in _pair_runs([(i, j) for i, j in enumerate(self.where) if j is not None]):
+            shared.update((self.old.words[i].block, self.new.words[j].block) for i, j in run)
+            if len(run) >= 3:
+                kept[0].update(i for i, _ in run)
+                kept[1].update(j for _, j in run)
+        for side in (0, 1):
+            kept[side].update(self.gone_on[side])
+        nodes = [(side, number) for side in (0, 1) for number in blocks[side]]
+        group = {node: node for node in nodes}
+
+        def root(node):
+            while group[node] != node:
+                node = group[node]
+            return node
+
+        for (a, b), n in shared.items():
+            if n >= 8 or n >= 0.3 * min(len(blocks[0][a]), len(blocks[1][b])):
+                group[root((1, b))] = root((0, a))
+        own = [{(side, page.words[i].block) for side, page, key in ((0, self.old, "gone"), (1, self.new, "come")) for i in chg[key]} for chg in found]
+        for places in own:
+            first, *others = sorted(places)
+            for other in others:
+                group[root(other)] = root(first)
+        members: dict[Any, list] = defaultdict(list)
+        for node in nodes:
+            members[root(node)].append(node)
+        changed = {root(next(iter(places))) for places in own}
+
+        def much(key) -> bool:
+            words = [[i for side, number in members[key] if side == at for i in blocks[at][number]] for at in (0, 1)]
+            if any(pages[at].lines[pages[at].words[i].line].get("running") for at in (0, 1) for i in words[at]):
+                return False
+            if words[0] and words[1] and max(map(len, words)) < 12:
+                return False
+            return sum(len(set(words[at]) - kept[at]) for at in (0, 1)) > 0.5 * sum(map(len, words))
+
+        whole = {key for key in changed if much(key)}
+
+        def next_to(side: int, a: int, b: int) -> bool:
+            """Whether nothing that stayed stands between two blocks of a column"""
+            one, two = sorted((areas[side][a], areas[side][b]), key=lambda box: box[1])
+            high = pages[side].lines[pages[side].words[blocks[side][a][0]].line]["nh"]
+            if min(one[2], two[2]) <= max(one[0], two[0]) or two[1] - one[3] > 3 * high:
+                return False
+            return not any(root((side, number)) not in whole and one[3] - 0.3 * high < (box[1] + box[3]) / 2 < two[1] + 0.3 * high
+                           and box[0] < max(one[2], two[2]) and box[2] > min(one[0], two[0]) for number, box in areas[side].items())
+
+        parts = sorted(whole)
+        together = {key: key for key in parts}
+
+        def head(key):
+            while together[key] != key:
+                key = together[key]
+            return key
+
+        for n, one in enumerate(parts):
+            for two in parts[n + 1:]:
+                if head(one) != head(two) and any(next_to(side, a, b) for side, a in members[one] for other, b in members[two] if side == other):
+                    together[head(two)] = head(one)
+        out, gathered = [], defaultdict(list)
+        for chg, places in zip(found, own):
+            key = root(next(iter(places)))
+            if key in whole:
+                gathered[head(key)].append(chg)
+            else:
+                out.append(chg)
+        for key, inner in gathered.items():
+            sides = [sorted({number for part in parts if head(part) == key for side, number in members[part] if side == at}, key=lambda b: blocks[at][b][0]) for at in (0, 1)]
+            size = max(sum(len(blocks[at][number]) for number in sides[at]) for at in (0, 1))
+            if size < 12 or len(inner) == 1 and inner[0]["kind"] != "replace":
+                out += inner
+                continue
+            texts, frames = [], []
+            for at in (0, 1):
+                numbers = sorted({pages[at].words[i].sentence for number in sides[at] for i in blocks[at][number]})
+                texts.append(_joined([pages[at].sentences[s] for s in numbers if s < len(pages[at].sentences)]))
+                boxes: list[list] = []
+                for number in sides[at]:
+                    box = areas[at][number]
+                    near = next((other for other in boxes if any(next_to(at, number, b) for b in other[1])), None)
+                    if near:
+                        near[0] = (min(near[0][0], box[0]), min(near[0][1], box[1]), max(near[0][2], box[2]), max(near[0][3], box[3]))
+                        near[1].append(number)
+                    else:
+                        boxes.append([box, [number]])
+                frames.append([{"nx": round(x0, 5), "ny": round(y0, 5), "nw": round(x1 - x0, 5), "nh": round(y1 - y0, 5)} for (x0, y0, x1, y1), _ in boxes])
+            out.append(dict(kind="replace" if all(texts) else "delete" if texts[0] else "insert", block=True, old_text=texts[0], new_text=texts[1],
+                            old_boxes=frames[0], new_boxes=frames[1], parts=inner))
+        return out
 
     def _beside(self, found: list[dict]) -> list[dict]:
         """New sentences that follow each other are one addition. A sentence that took the place of another replaced it."""
@@ -558,8 +677,11 @@ def match_pages(pairs: Sequence[tuple[Optional[PageText], Optional[PageText]]]) 
     return matches
 
 
-def pair_pages(old: Sequence[PageText], new: Sequence[PageText]) -> list[tuple[Optional[int], Optional[int]]]:
-    """Which page became which, when some were put in or taken out in between"""
+def pair_pages(old: Sequence[PageText], new: Sequence[PageText], pictures: Optional[np.ndarray] = None) -> list[tuple[Optional[int], Optional[int]]]:
+    """Which page became which, when some were put in or taken out in between.
+
+    pictures: how much pages without words resemble each other, a row for every old page. Below 0 it is not known.
+    """
     n, m = len(old), len(new)
     number: dict[str, int] = {}
     for page in (*old, *new):
@@ -577,9 +699,18 @@ def pair_pages(old: Sequence[PageText], new: Sequence[PageText]) -> list[tuple[O
         less, more = np.minimum(sizes[0][i], sizes[1][others]), np.maximum(sizes[0][i], sizes[1][others])
         share = np.minimum(bags[0][i], bags[1][others]).sum(axis=1, dtype=np.int64) / np.maximum(more, 1)
         # Pictures and scans tell nothing. They stay with their neighbours.
-        return np.where(less < 8, np.where(more < 30, 0.45, 0.1), share)
+        found = np.where(less < 8, np.where(more < 30, 0.45, 0.1), share)
+        if pictures is None:
+            return found
+        # Any two pages of text resemble each other in small. Only the upper half tells them apart.
+        seen = pictures[i, others]
+        return np.where((more < 30) & (seen >= 0), np.clip((seen - 0.5) * 2, 0, 1), found)
 
-    if n == m and all(alike(i, slice(i, i + 1))[0] > 0.4 for i in range(n)):
+    def its_own(i):
+        """Whether the page at the same place is the one, and no other scan resembles it more"""
+        return alike(i, slice(i, i + 1))[0] > 0.4 and (pictures is None or pictures[i, i] < 0 or pictures[i, i] >= pictures[i].max() - 0.01)
+
+    if n == m and all(its_own(i) for i in range(n)):
         return [(i, i) for i in range(n)]
     if n * m > 250000:
         return [(i if i < n else None, i if i < m else None) for i in range(max(n, m))]

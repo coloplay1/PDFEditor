@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import time
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
@@ -16,27 +17,18 @@ from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf.batch_ops import BatchManager
 from foldpdf.mono_ops import convert_image_to_mono, convert_pdf_to_mono
-from foldpdf.pdf_engine import PDFEngineError, compress_pdf
+from foldpdf.pdf_engine import _PDFIUM_LOCK, PDFEngineError, compress_pdf
+from tests.pdfium_guard import picture
 
 
 def _render(path: Path, index: int = 0, scale: float = 2.0) -> np.ndarray:
-    with open(path, "rb") as fh:
-        doc = pdfium.PdfDocument(fh)
-        page = doc[index]
-        image = np.asarray(page.render(scale=scale).to_pil().convert("RGB")).astype(int)
-        page.close()
-        doc.close()
-    return image
+    return np.asarray(picture(path, index, scale)).astype(int)
 
 
 def _text(path: Path, index: int = 0) -> str:
-    with open(path, "rb") as fh:
-        doc = pdfium.PdfDocument(fh)
-        page = doc[index]
-        text = page.get_textpage().get_text_range()
-        page.close()
-        doc.close()
-    return text
+    with (_PDFIUM_LOCK, closing(pdfium.PdfDocument(str(path))) as doc, closing(doc[index]) as page,
+          closing(page.get_textpage()) as text):
+        return text.get_text_range()
 
 
 def _colorful(path: Path) -> Path:

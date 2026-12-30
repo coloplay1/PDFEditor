@@ -4,11 +4,11 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pypdfium2 as pdfium
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf.editor_ops import apply_annotations, extract_page_text_blocks
+from tests.pdfium_guard import picture
 
 
 def test_individually_positioned_title_keeps_page_number_separate(tmp_path: Path):
@@ -69,15 +69,10 @@ def test_brush_export_tracks_centerline(tmp_path: Path):
         dict(type="ink", page_index=0, points=[[0.2, 0.5], [0.5, 0.7], [0.8, 0.5]],
              stroke_width=3, color="#FF0000"),
     ])
-    doc = pdfium.PdfDocument(str(output))
-    try:
-        page = doc[0]
-        image = page.render(scale=2).to_pil().convert("RGB")
-        for x, y in [(400, 360), (400, 840), (280, 720)]:
-            assert image.getpixel((x, y))[1] < 60
-            assert image.getpixel((x, y + 12))[1] > 240
-    finally:
-        doc.close()
+    image = picture(output)
+    for x, y in [(400, 360), (400, 840), (280, 720)]:
+        assert image.getpixel((x, y))[1] < 60
+        assert image.getpixel((x, y + 12))[1] > 240
 
 
 def test_editor_gestures():
@@ -99,12 +94,8 @@ def test_ellipse_transparency_and_dashed_line(tmp_path: Path):
         dict(type="ink", points=[[.1, .1], [.9, .1]], stroke_width=4,
              dashed=True, color="#FF0000"),
     ])
-    doc = pdfium.PdfDocument(str(output))
-    try:
-        image = doc[0].render(scale=2).to_pil().convert("RGB")
-        assert 100 < image.getpixel((400, 300))[1] < 160
-        assert image.getpixel((200, 300))[1] > 240
-        assert image.getpixel((90, 120))[1] < 60
-        assert image.getpixel((124, 120))[1] > 240
-    finally:
-        doc.close()
+    image = picture(output)
+    assert 100 < image.getpixel((400, 300))[1] < 160
+    assert image.getpixel((200, 300))[1] > 240
+    assert image.getpixel((90, 120))[1] < 60
+    assert image.getpixel((124, 120))[1] > 240

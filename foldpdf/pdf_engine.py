@@ -10,18 +10,23 @@ Uses only permissive open-source libraries:
 
 from __future__ import annotations
 
+import atexit
 import gc
 import io
+import logging
 import math
 import os
 import re
 import tempfile
 import threading
+import weakref
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
+# PDFium keeps shared state, so only one thread may be in it at a time. That includes closing its objects, which Python also
+# does by itself when the last reference goes away: close bitmap and text page, then page, then document, before letting go.
 _PDFIUM_LOCK = threading.RLock()
 
 import pikepdf
@@ -39,6 +44,22 @@ from .office_converter import OFFICE_EXTS, OfficeConversionError, convert_office
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 PDF_EXTS = {".pdf"}
 SUPPORTED_MERGE_EXTS = PDF_EXTS | IMAGE_EXTS | OFFICE_EXTS
+
+
+def _leave_pdfium(limit: float = 10) -> None:
+    """The program ends, and pypdfium2 is about to close every document and PDFium itself
+
+    A window can be closed while a page of it is still being drawn. Wait for that page and keep the lock, so that no
+    thread is in PDFium from here on, nor gets into it.
+    """
+    if not _PDFIUM_LOCK.acquire(timeout=limit):
+        logging.shutdown()
+        os._exit(0)  # Everything is saved and closed by now. Leaving at once is better than a crash.
+
+
+# What is registered last runs first. An object to look after makes weakref register its own part, which closes documents.
+weakref.finalize(_leave_pdfium, int)
+atexit.register(_leave_pdfium)
 
 
 class PDFEngineError(RuntimeError):

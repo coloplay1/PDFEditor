@@ -1,13 +1,13 @@
 """Marks on selected words, the icons beside a selection, and the menu of a page."""
 import io
 
-import pypdfium2 as pdfium
 import pytest
 from PIL import Image
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf import editor_ops
+from tests.pdfium_guard import picture
 from tests.test_speech import App, browser_test, make
 
 LINES = [[(60, 100 + 30 * i, 14, f"第{p}頁的第{i + 1}個句子在這裡。") for i in range(5)] for p in (1, 2)]
@@ -34,9 +34,7 @@ def test_a_mark_is_as_dark_where_its_lines_meet(tmp_path):
     mark = {"type": "textmark", "style": "highlight", "page_index": 0, "color": "#0000FF", "opacity": 0.5,
             "nx": 0.1, "ny": 0.1, "nw": 0.5, "nh": 0.2, "parts": [[0, 0, 1, 0.6], [0, 0.4, 0.5, 0.6]]}
     editor_ops.apply_annotations(source, target, [mark])
-    doc = pdfium.PdfDocument(str(target))
-    image = doc[0].render(scale=1).to_pil().convert("RGB")
-    doc.close()
+    image = picture(target, scale=1)
     at = lambda x, y: image.getpixel((int(x * image.width), int(y * image.height)))
     assert at(0.2, 0.15) == at(0.2, 0.2) == at(0.2, 0.28) != (255, 255, 255)
     assert at(0.5, 0.28) == at(0.7, 0.15) == (255, 255, 255)

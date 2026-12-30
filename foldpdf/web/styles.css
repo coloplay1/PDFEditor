@@ -1856,7 +1856,7 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   align-items: flex-start;
   gap: 10px;
 }
-.toast > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.toast > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .toast::before { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center;
   background: rgba(255, 255, 255, .2); font: 700 13px/1 system-ui, sans-serif; content: "i"; }
 .toast.success::before { content: "✓"; }
@@ -3880,10 +3880,13 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 #stage-compare[data-only="delete"] .diff-box:not(.diff-delete),
 #stage-compare[data-only="move"] .diff-box:not(.diff-move),
 #stage-compare[data-only="visual"] .diff-box:not(.diff-visual) { display: none; }
+.diff-box.is-block { background: transparent; outline-width: 2px; outline-offset: 3px; border-radius: 4px; }
 .diff-box.is-focused {
   box-shadow: 0 0 0 3px var(--brand-primary);
   z-index: 4;
 }
+/* A watermark lies over much of the page. What is below it can still be chosen. */
+.diff-box.is-mark, .diff-box.is-mark.is-focused { z-index: 0; pointer-events: none; }
 .compare-empty-page {
   flex: 0 0 auto;
   box-sizing: border-box;
@@ -3898,24 +3901,35 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
   font-size: 13px;
   background: var(--surface);
 }
-.cmp-file-badge {
-  font-size: 11.5px;
-  color: var(--muted);
-  margin-top: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* One of the two files: a place to drop it, with its whole name. Names of two versions often differ only at the end. */
+.cmp-side { padding: 10px; border: 1.5px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--surface); }
+.cmp-side.is-over { border-color: var(--brand-primary); background: var(--accent-soft); }
+.cmp-side > label { display: block; margin: 0 0 3px; font-size: 13px; font-weight: 700; color: var(--text); }
+.cmp-side > label small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.cmp-side-name { margin-bottom: 8px; font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.cmp-side-name.is-empty { color: var(--muted); }
+.cmp-side-row { display: flex; gap: 6px; }
+.cmp-side-row select { flex: 1 1 0; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; font-size: 12px; background: var(--surface); color: var(--text); }
+.cmp-side-row .btn { flex: none; }
+.cmp-swap { display: flex; gap: 5px; margin: 4px auto; }
+.cmp-swap .ico { width: 15px; height: 15px; }
+#cmp-source-card .cmp-side + .check-row { margin-top: 12px; }
 /* With a result the list takes all the room of the panel. */
 #drawer-compare.has-result.active { display: flex; flex-direction: column; height: 100%; min-height: 380px; }
 .has-result #cmp-summary-card { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0; }
 .has-result #cmp-summary-card > :not(.cmp-diff-list) { flex: none; }
-.cmp-chosen { flex: none; display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.cmp-chosen { flex: none; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .cmp-chosen[hidden] { display: none; }
-.cmp-chosen > div { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; font-size: 12.5px; }
+.cmp-chosen > div { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; align-items: baseline; font-size: 12.5px; }
 .cmp-chosen small { color: var(--muted); font-size: 11px; }
-.cmp-chosen span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-chosen span { line-height: 1.4; overflow-wrap: anywhere; }
 .cmp-chosen .btn { flex: none; }
+.cmp-remark { margin-top: 8px; padding: 8px 10px; border: 1px solid #f59e0b; border-radius: 8px; background: rgba(245, 158, 11, 0.12); color: var(--text); font-size: 12.5px; line-height: 1.5; }
+.cmp-remark div + div { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.cmp-remark.failed { border-color: #dc2626; background: rgba(220, 38, 38, 0.1); font-weight: 600; }
+.cmp-alert { margin-top: 6px; padding: 6px 8px; border-left: 3px solid #f59e0b; border-radius: 4px; background: rgba(245, 158, 11, 0.16); color: var(--text); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+#cmp-detail { margin-top: 8px; }
+#cmp-detail[hidden] { display: none; }
 .cmp-filters { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .cmp-filters:empty { display: none; }
 .cmp-filter { padding: 3px 9px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text); font: 600 12px/1.5 inherit; font-family: inherit; cursor: pointer; }

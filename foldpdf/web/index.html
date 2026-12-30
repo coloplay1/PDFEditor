@@ -1143,30 +1143,31 @@
                 <h4>選擇要比對的兩份 PDF</h4>
                 <p class="muted drawer-help" style="margin:0 0 10px;">100% 本機離線比對文字增刪改與影像變動，不修改原始檔案。</p>
 
-                <div class="form-field">
-                  <label for="cmp-old-source">舊版文件（左側）</label>
-                  <select id="cmp-old-source">
-                    <option value="file">選擇本機 PDF 檔案…</option>
-                  </select>
-                  <div id="cmp-old-file-row" style="margin-top:6px;">
-                    <button type="button" class="btn btn-secondary btn-block btn-xs" id="btn-cmp-pick-old">瀏覽舊版 PDF…</button>
+                <div class="cmp-side" data-side="old">
+                  <label for="cmp-old-source">舊版<small>（左側）</small></label>
+                  <div class="cmp-side-name is-empty" id="cmp-old-file-name">拖入 PDF，或按「瀏覽」</div>
+                  <div class="cmp-side-row">
+                    <select id="cmp-old-source">
+                      <option value="file">電腦檔案</option>
+                    </select>
+                    <button type="button" class="btn btn-secondary btn-xs" id="btn-cmp-pick-old" aria-label="瀏覽舊版 PDF">瀏覽…</button>
                     <input type="file" id="input-cmp-old" accept=".pdf,application/pdf" hidden />
-                    <div class="cmp-file-badge" id="cmp-old-file-name">尚未選擇檔案</div>
                   </div>
                 </div>
-
-                <div class="form-field">
-                  <label for="cmp-new-source">新版文件（右側）</label>
-                  <select id="cmp-new-source">
-                    <option value="file">選擇本機 PDF 檔案…</option>
-                  </select>
-                  <div id="cmp-new-file-row" style="margin-top:6px;">
-                    <button type="button" class="btn btn-secondary btn-block btn-xs" id="btn-cmp-pick-new">瀏覽新版 PDF…</button>
+                <button type="button" class="btn btn-ghost btn-xs cmp-swap" id="btn-cmp-swap" title="舊版和新版互換">
+                  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v16M8 20l-4-4M8 20l4-4M16 20V4M16 4l-4 4M16 4l4 4"/></svg>對調
+                </button>
+                <div class="cmp-side" data-side="new">
+                  <label for="cmp-new-source">新版<small>（右側）</small></label>
+                  <div class="cmp-side-name is-empty" id="cmp-new-file-name">拖入 PDF，或按「瀏覽」</div>
+                  <div class="cmp-side-row">
+                    <select id="cmp-new-source">
+                      <option value="file">電腦檔案</option>
+                    </select>
+                    <button type="button" class="btn btn-secondary btn-xs" id="btn-cmp-pick-new" aria-label="瀏覽新版 PDF">瀏覽…</button>
                     <input type="file" id="input-cmp-new" accept=".pdf,application/pdf" hidden />
-                    <div class="cmp-file-badge" id="cmp-new-file-name">尚未選擇檔案</div>
                   </div>
                 </div>
-
                 <label class="check-row"><input type="checkbox" id="cmp-ignore-ws" checked /> 忽略空白與換行差異</label>
                 <label class="check-row"><input type="checkbox" id="cmp-visual-diff" checked /> 同時偵測影像／印章視覺差異</label>
                 <button type="button" class="btn btn-primary btn-block" id="btn-run-compare">開始離線並排比對</button>
@@ -1176,6 +1177,11 @@
               <div class="sub-card hidden" id="cmp-summary-card">
                 <h4>比對結果與差異清單</h4>
                 <div class="muted" id="cmp-summary-text">—</div>
+                <div id="cmp-remarks" role="status"></div>
+                <div class="segmented" id="cmp-detail" role="group" aria-label="差異的細節" hidden>
+                  <label title="大部分都改了的段落只框一整塊"><input type="radio" name="cmp-detail" value="blocks" checked /><span>合併大區塊</span></label>
+                  <label title="大區塊裡改了哪些字也逐一標出"><input type="radio" name="cmp-detail" value="words" /><span>逐字比較</span></label>
+                </div>
                 <div class="cmp-filters" id="cmp-filters" role="group" aria-label="只看一種差異"></div>
                 <div class="cmp-diff-list" id="cmp-diff-list"></div>
                 <div class="btn-row" style="margin-top:6px;">
@@ -2482,13 +2488,16 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.15">
-        <strong>本次更新項目 <span class="muted">v1.1.15</span></strong>
+      <div id="whats-new" data-version="1.1.16">
+        <strong>本次更新項目 <span class="muted">v1.1.16</span></strong>
         <ul>
-          <li>比對兩份 PDF 時，整頁往下移或行距變大，不會再把相同的字列為刪除和新增。</li>
-          <li>內容和頁尾疊在一起時，仍能認出頁尾與頁碼。</li>
-          <li>外框、表格線和底色只是跟著文字變高或移動時，不再列為視覺差異。</li>
-          <li>表格的差異會逐格列出。長條圖的長短改變會標示。</li>
+          <li>比對時，大部分都改了的段落只列一筆「整段修改」，也可以切換為「逐字比較」。</li>
+          <li>整段修改裡的金額、日期、百分比或期限有變更時，會另外提醒。</li>
+          <li>浮水印只列一筆，內文照常比對。</li>
+          <li>掃描檔會先對齊再比對，也能找出中間多出或少掉的一頁。</li>
+          <li>比對時顯示進度，可以隨時取消。</li>
+          <li>頁面缺少可辨識文字或沒有比對成功時，結果會明確說明。</li>
+          <li>要比對的 PDF 可以直接拖進右側面板，檔名會完整顯示。</li>
         </ul>
       </div>
     </section>
