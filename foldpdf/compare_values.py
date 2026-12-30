@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections import Counter
 from typing import Any, Iterable, NamedTuple, Optional
 
 _DIGITS = {**{ch: i for i, ch in enumerate("零一二三四五六七八九")}, "〇": 0, "兩": 2, "两": 2, **{ch: i for i, ch in enumerate("零壹貳參肆伍陸柒捌玖")}, "叁": 3}
@@ -23,16 +22,26 @@ _PERIOD = {"日": ("日", 1), "天": ("日", 1), "days": ("日", 1), "day": ("�
            "個工作日": ("工作日", 1), "工作日": ("工作日", 1), "個工作天": ("工作日", 1), "工作天": ("工作日", 1), "working days": ("工作日", 1), "business days": ("工作日", 1)}
 _UNITS = "|".join(sorted(_PERIOD, key=len, reverse=True))
 
+# A minus sign, unless it stands between two numbers like in 3-5%
+_SIGN = r"(?:(?<![\d%‰元])[-+−–±]|負)?"
+
 # Numbers that only say where something stands
 _PLACES = re.compile(rf"第\s*(?:\d+|{_HAN}+)\s*(?:頁|章|節|條|項|款|點|目|版|次|步|列|欄|號|份|件|筆|個|屆|期)(?:之\d+)?|(?:附件|附錄|表|圖|頁)\s*[A-Z]?\d+(?:[-.]\d+)*|(?<![\d.$])\d+(?:\.\d+){{2,}}(?![\d.]*\s*[%％])|\bp(?:age|p)?\.?\s*\d+(?:[-–]\d+)?", re.I)
 _DATE = re.compile(r"(?:民國|中華民國)?\s*(\d{2,4})\s*(?:年|/|-|\.)\s*(\d{1,2})\s*(?:月|/|-|\.)\s*(\d{1,2})(?!\d)\s*日?|(?:民國)?\s*(\d{2,4})\s*年\s*(\d{1,2})\s*月|(?<![\d/])(\d{1,2})\s*月\s*(\d{1,2})\s*日")
-_SHARE = re.compile(rf"({_NUM})\s*(%|‰)|(千|百)分之\s*({_NUM}|{_HAN}+(?:點{_HAN}+)?)")
-_MONEY = re.compile(rf"(?:({_BEFORE})\s*({_NUM}|{_HAN}+)\s*([萬億千百]?)\s*(?:元|圓)?整?)|(?:({_NUM}|{_HAN}{{2,}})\s*([萬億千百]?)\s*(元|圓|美元|美金|日圓|歐元)整?)", re.I)
+_SHARE = re.compile(rf"({_SIGN})\s*(?:({_NUM})\s*(%|‰)|(千|百)分之\s*({_NUM}|{_HAN}+(?:點{_HAN}+)?))")
+_MONEY = re.compile(rf"({_SIGN})\s*(?:({_BEFORE})\s*({_SIGN})\s*({_NUM}|{_HAN}+)\s*([萬億千百]?)\s*(?:元|圓)?整?|({_NUM}|{_HAN}{{2,}})\s*([萬億千百]?)\s*(元|圓|美元|美金|日圓|歐元)整?)", re.I)
 _TIME = re.compile(rf"(?<![\d年月/.-])({_NUM}|{_HAN}+)\s*({_UNITS})(?!\d)(?!曆|度|份|薪|報|級)", re.I)
 _AMOUNT = re.compile(rf"({_NUM}|{_HAN}+)\s*({_COUNTED})(?![a-z])", re.I)
 
 # What a number is about. Two that are about different things did not become each other.
-_ABOUT = {"付款": "付款|支付|匯付|付清|尾款|餘額|貨款|價金|匯款|繳", "保固": "保固|保修|維護期", "交貨": "交貨|交付|送達|出貨|到貨", "期間": "有效|效期|合約期|租期|任期|為期", "逾期": "逾期|遲延|違約|罰", "通知": "通知|告知|答覆|回覆", "折扣": "折扣|優惠|減價"}
+_ABOUT = {"付款": "付款|支付|匯付|付清|貨款|價金|匯款|繳", "定金": "定金|訂金|頭期款|簽約金|預付", "尾款": "尾款|餘額|餘款", "保固": "保固|保修|維護期", "交貨": "交貨|交付|送達|出貨|到貨", "期間": "有效|效期|合約期|租期|任期|為期", "逾期": "逾期|遲延|違約|罰", "通知": "通知|告知|答覆|回覆", "折扣": "折扣|優惠|減價",
+          "上限": "上限|不超過|不得超過|至多|最高|不逾", "下限": "下限|不低於|不得低於|至少|最低|不少於", "含稅": "(?<!不)(?<!未)含稅|稅後", "未稅": "未稅|不含稅|未含稅|稅前"}
+_OPPOSITE = ({"上限", "下限"}, {"含稅", "未稅"})
+# Written with points a date looks like a version. These say which it is.
+_RANGE = re.compile(rf"(?<![\d./年月-])({_NUM})(\s*(?:[-–~]|至|到)\s*)({_NUM})(\s*)(%|‰|元|{_UNITS}|{_COUNTED})", re.I)
+_VERSION = re.compile(r"(?:\bv|ver\.?|version|版本|版次|版號|改版|軟體|韌體|程式|build)\s*[:：]?\s*$", re.I)
+_POINTED = re.compile(r"(?<![\d.])(\d{2,4})\.(\d{1,2})\.(\d{1,2})(?![\d.]*\d)(?!\s*版)")
+_DATED = re.compile(r"[日期]|民國|自|起|至|迄|於|前|截止|生效")
 
 
 class Value(NamedTuple):
@@ -40,7 +49,13 @@ class Value(NamedTuple):
     unit: str
     number: float
     text: str
-    about: frozenset[str]
+    about: frozenset[str]  # What its own clause is about, or else its sentence
+    clause: frozenset[str]
+    field: str  # The words right before it, like the name of a field
+
+
+def _signed(sign: str) -> int:
+    return -1 if sign in ("-", "−", "–", "負") else 1
 
 
 def _number(text: str) -> Optional[float]:
@@ -64,10 +79,29 @@ def _number(text: str) -> Optional[float]:
     return value + (float("0." + "".join(str(_DIGITS[ch]) for ch in rest)) if rest and all(ch in _DIGITS for ch in rest) else 0)
 
 
+def _is_date(found: re.Match, text: str) -> bool:
+    """Whether numbers with points in between are a day: 2026.01.01, and 115.03.01 where the text speaks of days"""
+    year, month, day = (int(part) for part in found.groups())
+    if not (1 <= month <= 12 and 1 <= day <= 31) or _VERSION.search(text[:found.start()]):
+        return False
+    around = re.split(r"[，。；;,、]", text[:found.start()])[-1] + text[found.end():found.end() + 3]
+    return 1900 < year < 2200 or 80 <= year < 200 and bool(_DATED.search(around))
+
+
+def _field(text: str) -> str:
+    """The name of what a number stands for, from the text in front of it"""
+    text = re.split(r"[，。；;,、！？!?()（）「」]", text)[-1]
+    text = re.sub(r"(?:[\s:：=]|為期|為|是|係|約|共計|共|計|達|合計|各|僅|新|原|由|即)+$", "", text)
+    found = re.search(r"(?:[A-Za-z]+(?:\s+[A-Za-z]+){0,3}|[\u3400-\u9fff]{2,8})$", text)
+    return found.group().lower() if found else ""
+
+
 def values(text: str) -> list[Value]:
     """The numbers in a text that somebody would have to answer for, each only once"""
     text = unicodedata.normalize("NFKC", text)
-    text = _PLACES.sub(lambda found: " " * len(found.group()), text)
+    text = _RANGE.sub(r"\1\5\2\3\4\5", text)  # 3-5% is 3% and 5%.
+    days = [found.span() for found in _POINTED.finditer(text) if _is_date(found, text)]
+    text = _PLACES.sub(lambda found: found.group() if any(a <= found.start() < b for a, b in days) else " " * len(found.group()), text)
     taken = bytearray(len(text))
     found: list[Value] = []
 
@@ -79,9 +113,10 @@ def values(text: str) -> list[Value]:
         start = max((text.rfind(mark, 0, a) for mark in "。；;！？!?"), default=-1) + 1
         ends = [end for end in (text.find(mark, b) for mark in "。；;！？!?") if end >= 0]
         # The clause it stands in, and where that says nothing the whole sentence
-        clause = text[max(start, text.rfind("，", 0, a) + 1):min([*ends, *(end for end in (text.find("，", b),) if end >= 0), len(text)])]
+        clause = text[max(start, *(text.rfind(mark, 0, a) + 1 for mark in "，、")):min([*ends, *(end for end in (text.find("，", b), text.find("、", b)) if end >= 0), len(text)])]
         told = [frozenset(name for name, words in _ABOUT.items() if re.search(words, part)) for part in (clause, text[start:min([*ends, len(text)])])]
-        found.append(Value(kind, unit, round(number, 6), " ".join(match.group().split()), told[0] or told[1]))
+        before = max((end for end in range(start, a) if taken[end]), default=start - 1) + 1  # Not the words before another number
+        found.append(Value(kind, unit, round(number, 6), " ".join(match.group().split()), told[0] or told[1], told[0], _field(text[before:a])))
 
     for m in _DATE.finditer(text):
         y, mo, d = (m[1], m[2], m[3]) if m[1] else (m[4], m[5], "0") if m[4] else ("0", m[6], m[7])
@@ -89,10 +124,12 @@ def values(text: str) -> list[Value]:
         if 1 <= int(mo) <= 12 and int(d) <= 31 and (not int(y) or 1900 < year < 2200):
             add(m, "日期", "", year * 10000 + int(mo) * 100 + int(d))
     for m in _SHARE.finditer(text):
-        add(m, "百分比", "", (_number(m[1]) or 0) / (1 if m[2] == "%" else 10) if m[1] else (_number(m[4]) or 0) / (1 if m[3] == "百" else 10))
+        number, small = (_number(m[2]), m[3] == "‰") if m[2] else (_number(m[5]), m[4] == "千")
+        add(m, "百分比", "±" if m[1] == "±" else "", None if number is None else number * _signed(m[1]) / (10 if small else 1))
     for m in _MONEY.finditer(text):
-        name, digits, times = (m[1], m[2], m[3]) if m[1] else (m[6], m[4], m[5])
+        name, digits, times = (m[2], m[4], m[5]) if m[2] else (m[8], m[6], m[7])
         number = _number(digits)
+        number = None if number is None else number * _signed(m[1]) * _signed(m[3] or "")
         unit = _CURRENCY.get(name.upper() if name.isascii() else name, "TWD")
         add(m, "金額", unit, number * {"": 1, "百": 100, "千": 1000, "萬": 10 ** 4, "億": 10 ** 8}[times or ""] if number is not None else None)
     for m in _TIME.finditer(text):
@@ -107,29 +144,61 @@ def values(text: str) -> list[Value]:
     return found
 
 
+def _at_odds(a: frozenset[str], b: frozenset[str]) -> bool:
+    """Whether two clauses are about different things. A payment may be a deposit, but a deposit is no balance."""
+    if any(len(pair & a) == 1 and len(pair & b) == 1 and pair & a != pair & b for pair in _OPPOSITE):
+        return True
+    limits = set().union(*_OPPOSITE)
+    a, b = a - limits, b - limits
+    if "付款" in (a | b) and (a | b) & {"定金", "尾款"}:
+        a, b = a - {"付款"}, b - {"付款"}
+    return bool(a and b and not a & b)
+
+
 def changed_values(old: str, new: str) -> Optional[dict[str, Any]]:
     """What became of the numbers of a paragraph. pairs: old and new where that is beyond doubt. more: others changed as well."""
-    sides = [values(old), values(new)]
-    keys = [Counter((v.kind, v.unit, v.number) for v in side) for side in sides]
-    left = []
-    for side, spare in zip(sides, (keys[0] - keys[1], keys[1] - keys[0])):
-        out = []
-        for value in side:
-            if spare[value[:3]] > 0:
-                spare[value[:3]] -= 1
-                out.append(value)
-        left.append(out)
-    if not left[0] and not left[1]:
-        return None
+    left = [values(old), values(new)]
     pairs, more = [], False
+
+    def same(a: Value, b: Value) -> bool:
+        return a[:3] == b[:3]
+
+    def drop(a: Value, b: Value) -> None:
+        for side, value in zip(left, (a, b)):
+            del side[next(i for i, other in enumerate(side) if other is value)]
+
+    # What is called the same belongs together, whatever stands in between and in whichever order. So it is also seen
+    # when two numbers changed places, which leaves the paragraph with the same numbers.
+    for key in dict.fromkeys((v.kind, v.field) for v in left[0] if v.field):
+        olds, news = ([v for v in side if (v.kind, v.field) == key] for side in left)
+        for a in list(olds):
+            b = next((b for b in news if same(a, b) and not _at_odds(a.clause, b.clause)), None)
+            if b:
+                drop(a, b)
+                olds.remove(a)
+                news.remove(b)
+        if len(olds) == len(news) == 1 and not _at_odds(olds[0].clause, news[0].clause):
+            pairs.append([key[1], olds[0].text, news[0].text])
+            drop(olds[0], news[0])
+    # The rest under other names. A number that is there again is the same, unless it now stands for something else.
+    for a in list(left[0]):
+        fits = [b for b in left[1] if same(a, b)]
+        b = next((b for b in fits if not _at_odds(a.clause, b.clause)), None)
+        if b:
+            drop(a, b)
+        elif fits:
+            more = True
+    if not left[0] and not left[1] and not pairs:
+        return None
     for kind in dict.fromkeys(v.kind for v in (*left[0], *left[1])):
         gone, come = ([v for v in side if v.kind == kind] for side in left)
-        about = gone and come and gone[0].about and come[0].about and not gone[0].about & come[0].about
-        if len(gone) == len(come) == 1 and (gone[0].unit == come[0].unit or kind in ("金額", "期限")) and not about:
-            pairs.append([gone[0].text, come[0].text])
+        if len(gone) == len(come) == 1 and (gone[0].unit == come[0].unit or kind in ("金額", "期限")) and not _at_odds(gone[0].about, come[0].about) and not same(gone[0], come[0]):
+            pairs.append(["", gone[0].text, come[0].text])
         else:
             more = True
-    return {"pairs": pairs, "more": more}
+    # With several of them it has to be said which is which.
+    named = len(pairs) > 1 and len({name for name, _, _ in pairs}) > 1
+    return {"pairs": [[f"{name}：{before}" if named and name else before, after] for name, before, after in pairs], "more": more}
 
 
 def note(found: Optional[dict[str, Any]]) -> list[str]:

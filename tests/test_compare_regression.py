@@ -32,9 +32,23 @@ def test_what_differs_is_told_and_nothing_else(case, tmp_path):
     ("自 2026/01/01 起", "自 2026/03/01 起", ["本段包含重要數值變更", "2026/01/01 → 2026/03/01"]),
     ("共 12 台，每台 2,780 元", "共 15 台，每台 2,780 元", ["本段包含重要數值變更", "12 台 → 15 台"]),
     ("折扣 5%", "折扣 8%", ["本段包含重要數值變更", "5% → 8%"]),
+    # What a number stands for counts as well: these paragraphs hold the same numbers.
+    ("付款期限 30 日，保固期限 90 日", "付款期限 90 日，保固期限 30 日", ["本段包含重要數值變更", "付款期限：30 日 → 90 日", "保固期限：90 日 → 30 日"]),
+    ("定金 8,000 元、尾款 2,000 元", "定金 2,000 元、尾款 8,000 元", ["本段包含重要數值變更", "定金：8,000 元 → 2,000 元", "尾款：2,000 元 → 8,000 元"]),
+    ("定金 5,000 元，尾款 8,000 元", "尾款 7,000 元，定金 6,000 元", ["本段包含重要數值變更", "定金：5,000 元 → 6,000 元", "尾款：8,000 元 → 7,000 元"]),
+    ("付款期限 30 日，保固期限 90 日", "保固期限 90 日，付款期限 30 日", []), ("定金 8,000 元，尾款 2,000 元", "尾款 2,000 元，定金 8,000 元", []),
+    ("驗收後 30 日內付款，保固一年", "付款期限為 30 日，保固期間 12 個月", []), ("於 30 日內付款", "於 30 日內完成保固", ["本段包含數值變更"]),
+    ("上限 5%", "下限 5%", ["本段包含數值變更"]), ("總價 5,000 元（含稅）", "總價 5,000 元（未稅）", ["本段包含數值變更"]),
+    # Signs, also wide ones and the true minus. A plus says nothing new, and in 3-5% there is no minus.
+    ("調整率 +5%", "調整率 -5%", ["本段包含重要數值變更", "+5% → -5%"]), ("調整率 ＋5%", "調整率 －5%", ["本段包含重要數值變更", "+5% → -5%"]),
+    ("調整率 5%", "調整率 −5%", ["本段包含重要數值變更", "5% → −5%"]), ("調整率 5%", "調整率 +5%", []), ("調整率負百分之五", "調整率 -5%", []),
+    ("調整金額 NT$ 500", "調整金額 -NT$ 500", ["本段包含重要數值變更", "NT$ 500 → -NT$ 500"]), ("區間 3-5%", "區間 3%-5%", []), ("區間 3-5%", "區間 4-5%", ["本段包含重要數值變更", "3% → 4%"]),
+    # Days written with points are days, and versions are not.
+    ("付款日 2026.01.01", "付款日 2026.02.01", ["本段包含重要數值變更", "2026.01.01 → 2026.02.01"]), ("付款日 2026.01.01", "付款日 2026/1/1", []),
+    ("付款日 115.01.01", "付款日 115.02.01", ["本段包含重要數值變更", "115.01.01 → 115.02.01"]), ("適用 v1.1.16", "適用 v1.1.17", []), ("軟體版本 2026.1.1", "軟體版本 2026.2.1", []),
     # Which became which is not said when it is not certain.
     ("應於 30 日內付款", "保固期間為 90 日", ["本段包含數值變更"]),
-    ("定金 5,000 元，尾款 8,000 元", "定金 6,000 元，尾款 7,000 元", ["本段包含數值變更"]),
+    ("甲方付 5,000 元及 8,000 元", "買方付 6,000 元及 7,000 元", ["本段包含數值變更"]),
     ("不另收費", "另收手續費 500 元", ["本段包含數值變更"]),
     # Written in another way
     ("總價 NT$ 128,000 元", "總價新臺幣１２８，０００元整", []), ("民國 115 年 3 月 1 日", "2026/03/01", []), ("三十日內", "30 天內", []), ("保固一年", "保固 12 個月", []), ("伍拾萬元整", "50 萬元", []),
@@ -172,3 +186,23 @@ def test_the_result_says_what_it_does_not_know_and_can_be_cancelled(tmp_path, mo
 def test_pages_in_a_row_are_named_as_one():
     pages = [f"第 {n} 頁" for n in (1, 2, 3, 5)] + ["舊版第 6 頁、新版第 7 頁"]
     assert compare_ops._named(pages) == "第 1–3 頁、第 5 頁、舊版第 6 頁／新版第 7 頁"
+
+
+@pytest.mark.parametrize("old, new, lines", [
+    ("付款期限 30 日，保固期限 90 日。", "付款期限 90 日，保固期限 30 日。", ["付款期限：30 日 → 90 日", "保固期限：90 日 → 30 日"]),
+    ("定金 8,000 元，尾款 2,000 元。", "定金 2,000 元，尾款 8,000 元。", ["定金：8,000 元 → 2,000 元", "尾款：2,000 元 → 8,000 元"]),
+    ("調整率 +5%。", "調整率 -5%。", ["+5% → -5%"]),
+    ("付款日 2026.01.01。", "付款日 2026.02.01。", ["2026.01.01 → 2026.02.01"]),
+    ("合約總價 NT$ 128,000。", "合約總價 NT$ 123,000。", ["NT$ 128,000 → NT$ 123,000"]),
+    ("付款期限 30 日，保固期限 90 日。", "保固期限 90 日，付款期限 30 日。", []),
+], ids=["swapped periods", "swapped amounts", "sign", "day with points", "total", "only another order"])
+def test_a_rewritten_paragraph_warns_of_what_a_number_stands_for(old, new, lines, tmp_path):
+    first = lambda path, words: _paragraphs(path, f"甲方應將本案相關資料以書面方式遞送至對方指定窗口。{words}設備由乙方負責運送與安裝，安裝當天須有甲方人員在場。")
+    again = lambda path, words: _paragraphs(path, f"乙方完成交貨並經書面確認後，買受人方可取得授權。{words}若有瑕疵，得先行扣留部分款項直到改善為止。")
+    for one, two, back in ((old, new, False), (new, old, True)):
+        result = compare_pdfs(first(tmp_path / "a.pdf", one), again(tmp_path / "b.pdf", two))
+        change, = result["pages"][0]["changes"]
+        turned = [f"{line.split('：')[0] + '：' if '：' in line else ''}{line.split('：')[-1].split(' → ')[1]} → {line.split('：')[-1].split(' → ')[0]}" for line in lines]
+        assert change["block"] and sorted(change["alert"][1:]) == sorted(turned if back else lines), change["alert"]
+        report = build_compare_report_html(result)
+        assert ("本段包含重要數值變更" in report) == bool(lines) and all(line in report for line in change["alert"])
