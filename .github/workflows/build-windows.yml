@@ -15,5 +15,5 @@ jobs:
         run: |
           $env:PYTHONUTF8="1"
           pip install -q -r requirements.txt pytest reportlab
-          python probe_scan.py
+          python scripts/measure_compare.py; python -m pytest -q tests/test_compare_regression.py
           exit 0

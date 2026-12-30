@@ -64,12 +64,15 @@ def wrapped(words: str, width: int, y: int = 120, x: int = 60, size: int = 12, p
 def printed(lines: Sequence[str], dpi: int = 200, grow: float = 1.0, seed: int = 0) -> Image.Image:
     """A page as a scanner gives it: a picture without any words. grow: how large it was printed, about its middle."""
     im = Image.new("L", (round(W * dpi / 72), round(H * dpi / 72)), 255)
-    draw, k = ImageDraw.Draw(im), dpi / 72 * grow
-    ox, oy = im.width * (1 - grow) / 2, im.height * (1 - grow) / 2
+    draw, k = ImageDraw.Draw(im), dpi / 72
     font = ImageFont.truetype(VERA, round(11 * k))
     for i, line in enumerate(lines):
-        draw.text((ox + 60 * k, oy + (70 + 22 * i) * k), line, font=font, fill=20)
-    draw.rectangle((ox + 50 * k, oy + 50 * k, ox + 545 * k, oy + (90 + 22 * len(lines)) * k), outline=60, width=max(1, round(k)))
+        draw.text((60 * k, (70 + 22 * i) * k), line, font=font, fill=20)
+    draw.rectangle((50 * k, 50 * k, 545 * k, (90 + 22 * len(lines)) * k), outline=60, width=max(1, round(k)))
+    if grow != 1:
+        # The whole sheet as a picture. Set in smaller type, its letters would stand at other distances.
+        ox, oy = im.width * (1 - grow) / 2, im.height * (1 - grow) / 2
+        im = im.transform(im.size, Image.Transform.AFFINE, (1 / grow, 0, -ox / grow, 0, 1 / grow, -oy / grow), Image.Resampling.BICUBIC, fillcolor=255)
     if seed:
         # Another pass of the scanner: some grain
         noise = Image.effect_noise(im.size, 9).point(lambda v: v - 128 + 118)
