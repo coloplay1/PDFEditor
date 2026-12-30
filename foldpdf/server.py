@@ -2627,6 +2627,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     bottom_mm=bottom_mm,
                     left_mm=left_mm,
                     right_mm=right_mm,
+                    each=None if body.get("each") is None else {
+                        int(row["page"]) - 1: tuple(float(row.get(side) or 0) for side in ("top", "bottom", "left", "right"))
+                        for row in body["each"]},
                 )
                 label = "裁切頁面邊距"
                 detail = f"套用 {stats['affected_pages']} 頁"

@@ -3713,6 +3713,9 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 .crop-keep { display: flex; align-items: center; gap: 6px; margin: 8px 0 6px; font-size: 12.5px; color: var(--text); }
 .crop-keep label { margin: 0; font-weight: 400; }
 .crop-keep input { width: 60px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); font: inherit; background: var(--surface); color: var(--text); }
+#cr-fit { margin-top: 8px; }
+.crop-own { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; font-size: 12.5px; }
+.crop-own[hidden] { display: none; }
 #cr-crop-note:not(:empty) { margin-bottom: 8px; line-height: 1.5; }
 /* On the page */
 .crop-layer { position: absolute; inset: 0; z-index: 22; pointer-events: none; overflow: hidden; }

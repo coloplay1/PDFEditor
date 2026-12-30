@@ -1,4 +1,5 @@
 """Cropping: how much can be cut off without losing anything, and the frame, the grid and the distances on the page"""
+import base64
 import re
 
 import numpy as np
@@ -8,9 +9,9 @@ from PIL import Image, ImageDraw
 from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf.crop_ops import SIDES, find_margins
-from foldpdf.pdf_engine import OperationCancelled, PDFEngineError
+from foldpdf.pdf_engine import OperationCancelled, PDFEngineError, crop_pdf_pages
 from tests.test_speech import App, browser_test
-from tests.until import at_rest, until
+from tests.until import at_rest, pull, pull_tab, until
 
 MM = 72 / 25.4
 
@@ -45,6 +46,25 @@ def test_nothing_of_any_page_is_cut_off(tmp_path):
         find_margins(path, [1])
     with pytest.raises(PDFEngineError, match="頁碼"):
         find_margins(path, [5])
+
+
+def test_every_page_has_margins_of_its_own(tmp_path):
+    path = boxes(tmp_path / "a.pdf", (57, 80, 40, 30), None, (70, 20, 90, 60), (150, 100, 143, 105))
+    each = find_margins(path, keep_mm=0)["each"]
+    assert [row["page"] for row in each] == [1, 3, 4]
+    assert [each[1][side] for side in SIDES] == pytest.approx([70, 20, 90, 60], abs=0.8)
+    # Next to nothing on a page: it stays large enough, with what is on it inside.
+    small = each[2]
+    assert 297 - small["top"] - small["bottom"] >= 13 and 210 - small["left"] - small["right"] >= 13
+    assert small["top"] <= 150 and small["bottom"] <= 143 and small["left"] <= 105 and small["right"] <= 100
+    rows = {row["page"] - 1: tuple(row[side] for side in ("top", "bottom", "left", "right")) for row in each}
+    assert crop_pdf_pages(path, tmp_path / "b.pdf", each=rows)["affected_pages"] == 3
+    with pikepdf.open(tmp_path / "b.pdf") as pdf:
+        sizes = [[float(page.mediabox[2] - page.mediabox[0]) / MM, float(page.mediabox[3] - page.mediabox[1]) / MM] for page in pdf.pages]
+    assert sizes[0] == pytest.approx([100, 200], abs=1.6) and sizes[2] == pytest.approx([130, 137], abs=1.6)
+    assert sizes[1] == pytest.approx([210, 297], abs=0.1)
+    with pytest.raises(PDFEngineError):
+        crop_pdf_pages(path, tmp_path / "b.pdf", each={0: (0, 0, 0, 0)})
 
 
 @pytest.mark.parametrize("turn", [0, 90, 180, 270])
@@ -141,8 +161,9 @@ def test_the_frame_on_the_page(tmp_path):
         ui.mouse.move(5, 5)
         expect(loc("#status-pointer")).to_be_empty()
 
+        ui.click('#cr-fit label:has([value="same"])')
         ui.click("#btn-cr-detect")
-        expect(loc("#cr-crop-note")).to_contain_text("已檢查 3 頁（1 頁空白，已略過）")
+        expect(loc("#cr-crop-note")).to_contain_text("已檢查 3 頁（1 頁空白，不裁切）")
         # The page that is nearest at a side is named, as it leaves paper on the others.
         expect(loc("#cr-crop-note")).to_contain_text("上、下、左以第 1 頁，右以第 3 頁的內容為準")
         assert values() == pytest.approx([57, 20, 40, 30], abs=0.8)  # Close to the content, unless paper is asked for
@@ -239,3 +260,114 @@ def test_the_frame_in_a_split_and_what_is_drawn(tmp_path):
         expect(loc("#reader-scroll .crop-layer")).to_have_count(0)
         right.locator("#btn-cr-detect").click()
         assert until(lambda: float(right.locator("#cr-top-mm").input_value())) == pytest.approx(57, abs=0.8)
+
+
+@browser_test
+def test_each_page_close_to_its_own_content(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    path = boxes(tmp_path / "one.pdf", (57, 80, 40, 30), None, (70, 20, 90, 60))
+    with sync_playwright() as pw, App(pw, path) as app:
+        ui, loc = app.page, app.page.locator
+        values = lambda: [float(ui.input_value(f"#cr-{side}-mm")) for side in SIDES]
+        frame = lambda number: loc("#reader-scroll .preview-canvas-wrap").nth(number).locator(".crop-frame")
+        ui.click('#tool-rail-list [data-open-drawer="crop-resize"]')
+        ui.click('label:has(input[name="cr-mode"][value="crop"])')
+        ui.click("#btn-fit-page")
+        ui.click("#btn-cr-detect")
+        expect(loc("#cr-crop-note")).to_contain_text("只會調整那一頁")
+        expect(loc("#cr-whose")).to_have_text("第 1 頁的邊距")
+        assert values() == pytest.approx([57, 80, 40, 30], abs=0.8)
+        loc("#input-page-jump").fill("3")
+        ui.keyboard.press("Enter")
+        expect(loc("#cr-whose")).to_have_text("第 3 頁的邊距")
+        assert until(values, lambda now: now[0] > 60) == pytest.approx([70, 20, 90, 60], abs=0.8)
+
+        # Pulling and typing change that page alone.
+        box = at_rest(loc("#reader-scroll .preview-canvas-wrap").nth(2))
+        handle = loc("#reader-scroll .preview-canvas-wrap").nth(2).locator('.crop-grip[data-grip="w"]').bounding_box()
+        x, y = handle["x"] + 8, handle["y"] + handle["height"] / 2
+        ui.mouse.move(x, y)
+        ui.mouse.down()
+        ui.mouse.move(x - 20 * box["width"] / 210, y, steps=5)
+        ui.mouse.up()
+        assert values() == pytest.approx([70, 20, 90, 40], abs=0.8)
+        loc("#cr-top-mm").fill("60")
+        loc("#input-page-jump").fill("1")
+        ui.keyboard.press("Enter")
+        expect(loc("#cr-whose")).to_have_text("第 1 頁的邊距")
+        assert until(values, lambda now: now[0] < 59) == pytest.approx([57, 80, 40, 30], abs=0.8)
+
+        # The other way of looking at it, and back
+        ui.click('#cr-fit label:has([value="same"])')
+        expect(loc("#cr-own")).to_be_hidden()
+        assert values() == pytest.approx([57, 20, 40, 30], abs=0.8)
+        ui.click('#cr-fit label:has([value="each"])')
+        expect(loc("#cr-own")).to_be_visible()
+
+        # Something drawn is written into the PDF first, which gives the pages new names. Each keeps its margins.
+        ui.click('#edit-rail [data-canvas-tool="rect"]')
+        box = at_rest(loc("#reader-scroll .preview-canvas-wrap").first)
+        ui.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + box["height"] * 0.4)
+        ui.mouse.down()
+        ui.mouse.move(box["x"] + box["width"] * 0.4, box["y"] + box["height"] * 0.5, steps=5)
+        ui.mouse.up()
+        ui.click('#edit-rail [data-canvas-tool=""]')
+        with ui.expect_response("**/api/tools/crop_resize") as answer:
+            ui.click("#btn-run-crop")
+        pages = [[p["width"] / MM, p["height"] / MM] for p in answer.value.json()["document"]["pages"]]
+        assert pages[0] == pytest.approx([100, 200], abs=1.6) and pages[1] == pytest.approx([210, 297], abs=0.2)
+        assert pages[2] == pytest.approx([130, 137], abs=1.6)
+        assert until(values, lambda now: now == [0, 0, 0, 0]) == [0, 0, 0, 0]
+        expect(loc("#cr-own")).to_be_hidden()
+
+        ui.click("#btn-cr-undo")
+        ui.click("#btn-cr-detect")
+        expect(loc("#cr-own")).to_be_visible()
+        ui.click("#btn-cr-for-all")
+        expect(loc("#cr-own")).to_be_hidden()
+        assert values() == pytest.approx([57, 80, 40, 30], abs=0.8)
+
+
+@browser_test
+def test_a_document_is_pulled_onto_the_crop_tool(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    files = [boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30)) for name in ("one", "two", "three")]
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        active = loc(".doc-tab.active:not(.split-half)")
+        ui.click('#tool-rail-list [data-open-drawer="crop-resize"]')
+        pull_tab(ui, "one", "#crop-dropzone")
+        expect(active).to_contain_text("one.pdf")
+        expect(loc("#crop-dropzone")).to_be_visible()
+        # The page that is shown is the one that is cropped already.
+        pull(ui, loc("#reader-scroll .preview-canvas-wrap").first, "#crop-dropzone")
+        expect(loc(".toast", has_text="目前就是在裁切「one.pdf」")).to_be_visible()
+        # From the home page, where the document need not be open
+        loc(".doc-tab", has_text="two.pdf").locator(".tab-close").click()
+        ui.click("#tab-home")
+        pull(ui, loc(".home-recent-row", has_text="two.pdf").locator(".work-file"), "#crop-dropzone")
+        expect(active).to_contain_text("two.pdf")
+        expect(loc("#drawer-crop-resize")).to_be_visible()
+        assert len(app.server.app_state.tabs) == 3
+        # A file of the computer
+        fourth = boxes(tmp_path / "four.pdf", (20, 20, 20, 20))
+        ui.evaluate("""([name, text]) => {
+            const data = new DataTransfer(), to = document.getElementById("crop-dropzone");
+            data.items.add(new File([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))], name, {type: "application/pdf"}));
+            for (const kind of ["dragover", "drop"]) to.dispatchEvent(new DragEvent(kind, {dataTransfer: data, bubbles: true, cancelable: true}));
+        }""", ["four.pdf", base64.b64encode(fourth.read_bytes()).decode()])
+        expect(active).to_contain_text("four.pdf")
+        expect(loc("#drawer-crop-resize")).to_be_visible()
+        expect(loc(".is-over")).to_have_count(0)
+
+        # In a split either side can be taken.
+        ui.click("#btn-split-view")
+        _fill_right(ui)
+        right = ui.frame_locator("#split-pane-frame")
+        expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+        pull(ui, loc(".split-half-right"), "#crop-dropzone", at=(0.3, 0.5))
+        expect(right.locator("#drawer-crop-resize")).to_be_visible()
+        expect(loc(".split-half-right")).to_have_class(re.compile("is-focused"))

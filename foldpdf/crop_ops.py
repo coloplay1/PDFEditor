@@ -19,6 +19,7 @@ DPI = 100
 MM = DPI / 25.4
 SIDES = ("top", "right", "bottom", "left")
 STEP = 0.5  # Millimetres
+LEAST = 13.0  # As much of a page has to remain, see crop_pdf_pages()
 
 
 def _picture_of(page: pdfium.PdfPage) -> np.ndarray:
@@ -76,11 +77,13 @@ def find_margins(path: str | Path, page_indices: Optional[Sequence[int]] = None,
     """The largest margins that take nothing away from any of the pages, in millimetres as the pages are seen
 
     keep_mm of paper stay around the content. A black bar of the scanner is cut off even where less than that remains.
+    "each" has the margins of every single page that has content, for pages that are cropped one by one.
     """
     keep = min(50.0, max(0.0, float(keep_mm)))
     found: dict[str, tuple[float, int]] = {}
     looked = blank = 0
     bars = False
+    each: list[dict[str, float]] = []
     with _PDFIUM_LOCK:
         with closing(pdfium.PdfDocument(str(path))) as doc:
             total = len(doc)
@@ -92,8 +95,9 @@ def find_margins(path: str | Path, page_indices: Optional[Sequence[int]] = None,
             progress(number / len(wanted), len(wanted))
         # Other pages can be drawn on the screen in between.
         with _PDFIUM_LOCK, closing(pdfium.PdfDocument(str(path))) as doc, closing(doc[index]) as page:
-            picture, per_mm = _picture_of(page), 0.0
-            per_mm = picture.shape[1] / (max(1.0, page.get_size()[0]) / 72 * 25.4)
+            picture = _picture_of(page)
+            size = [max(1.0, length) / 72 * 25.4 for length in page.get_size()]
+            per_mm = picture.shape[1] / size[0]
             scanned = _picture_share(page) > 0.6
         seen = _blank(picture, scanned)
         looked += 1
@@ -101,15 +105,27 @@ def find_margins(path: str | Path, page_indices: Optional[Sequence[int]] = None,
             blank += 1
             continue
         empty, bar = seen
+        own: dict[str, float] = {}
         for side in SIDES:
             free, black = empty[side] / per_mm, bar[side] / per_mm
             margin = max(0.0, free - keep)
             if black:
                 bars = True
                 margin = max(margin, min(black + STEP, free))
-            if side not in found or margin < found[side][0]:
-                found[side] = (margin, index + 1)
+            own[side] = margin
+        # A page with a single word on it stays large enough to be a page.
+        for first, second, length in (("left", "right", size[0]), ("top", "bottom", size[1])):
+            over = own[first] + own[second] - max(0.0, length - LEAST)
+            if over > 0:
+                less = min(own[first], max(over / 2, over - own[second]))
+                own[first] -= less
+                own[second] = max(0.0, own[second] - (over - less))
+        for side in SIDES:
+            own[side] = math.floor(own[side] / STEP) * STEP
+            if side not in found or own[side] < found[side][0]:
+                found[side] = (own[side], index + 1)
+        each.append({"page": index + 1, **own})
     if not found:
         raise PDFEngineError("這些頁面是空白的，沒有內容可以判斷邊界。")
-    return {**{side: math.floor(found[side][0] / STEP) * STEP for side in SIDES}, "pages": looked, "blank": blank, "bars": bars,
+    return {**{side: found[side][0] for side in SIDES}, "each": each, "pages": looked, "blank": blank, "bars": bars,
             "nearest": {side: found[side][1] for side in SIDES}}

@@ -76,7 +76,9 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **裁切邊距**（使用者 15:59、16:00 提出自動偵測、拉動調整、滑鼠座標與格線）：`foldpdf/crop_ops.py` 的 `find_margins()` 以 100 DPI 逐頁找內容範圍，取每一邊的最小值，因此不會切到任何一頁。圖片佔六成以上的頁面視為掃描檔，先用 `_without_edges()` 找黑邊，再忽略 1.2 mm 以下的黑點。未儲存的標註會一併計算。端點為 `/api/doc/crop_margins`，放在 `/api/doc/` 是為了不觸發寫入草稿。
     - 前端 `foldpdf/web/crop.js`：`sync()` 依面板是否顯示加上或移除 `.crop-layer`，長文件只處理靠近畫面的頁面。`cropChoice` 讓分割左右兩側使用相同的模式，邊距則依分頁各自保留。測試在 `tests/test_crop.py`。
     - 使用者 17:01 回報偵測後仍有白邊。原因是預設保留 5 mm，以及全部頁面取最小值。預設改為 0，並以 `nearest()` 說明四邊各由哪一頁決定。
-    - 每頁各自裁不同邊距尚未提供，未核定。
+    - 使用者 17:35 同意加入「各頁貼齊」並設為預設：`find_margins()` 的 `each` 是各頁邊距，`crop_pdf_pages(each=)` 逐頁裁切。前端 `own` 記錄各頁邊距，`followPages()` 在頁面重新命名（寫入草稿）或移動後對應回來。沒有偵測時，所有頁面仍使用相同邊距。
+    - 使用者 17:36 要求裁切也能拖入文件：`#crop-dropzone`，`cropDocument()` 切換文件，`cropNext` 讓開啟檔案後面板保持開啟。
+    - 奇偶頁分開裁切未提供，未核定。
   - 使用者以 v1.1.13 比對時，新增的彎曲箭頭沒有列出，v1.1.16 已能找到，使用者實機確認。目前一個箭頭會分成兩處，比對演算法暫停調整，未處理。測試為 `test_an_arrow_drawn_on_a_page_is_found()`。
 - **[v1.1.16](releases/RELEASE-1.1.16.md)**（[PR #60](https://github.com/coloplay1/PDFEditor/pull/60)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52684687655)，三份下載檔案已回下載核對 SHA-256）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
   - `Match._gathered()` 以段落為單位，不同的字超過一半（連續三個字以上相同才算沒改）且至少 12 個字詞時，合成一筆 `block: True`，原本的細項放在 `parts`。相鄰的段落若中間沒有保留下來的內容，會合併成同一塊。兩邊都少於 12 個字詞的文字（表格欄位、編號）與頁首頁尾不合併。

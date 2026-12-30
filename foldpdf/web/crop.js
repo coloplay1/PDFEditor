@@ -12,25 +12,52 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
   const layers = new Map();  // Page element -> { layer, page }
   const kept = new Map();  // What was set for a document while another one is on the screen
   let of = null, watch = null;
+  const none = () => ({ top: 0, right: 0, bottom: 0, left: 0 });
 
-  function write(margins) {
+  // Either all pages have the margins in the boxes, or each its own: [{ uid, width, height, margins }] in their order.
+  // The boxes then show those of the page in use.
+  let own = null, seen = null, inHand = "";
+
+  const pageInUse = () => state.doc.pages.find((p) => p.uid === (inHand || state.currentUid)) || state.doc.pages[0];
+  const marginsOf = (page) => (own ? own.find((row) => row.uid === page.uid)?.margins || none() : read());
+
+  function fill(margins) {
     for (const side of SIDES) input(side).value = tidy(margins[side]);
+  }
+
+  // The same for all pages
+  function setAll(margins) {
+    own = null;
+    fill(margins);
     place();
   }
 
-  const reset = () => write({ top: 0, right: 0, bottom: 0, left: 0 });
+  const reset = () => { seen = null; $("cr-crop-note").textContent = ""; setAll(none()); };
+
+  // Pages that were moved, put in or taken out keep their own margins. Writing into the PDF gives all pages new names.
+  function followPages() {
+    if (!own) return;
+    const pages = state.doc.pages, known = new Map(own.map((row) => [row.uid, row.margins]));
+    const like = (row, page) => row && Math.abs(row.width - page.width) < 1 && Math.abs(row.height - page.height) < 1;
+    const renamed = pages.length === own.length && !pages.some((page) => known.has(page.uid)) && pages.every((page, i) => like(own[i], page));
+    if (!renamed && !pages.some((page) => known.has(page.uid))) return reset();
+    own = pages.map((page, i) => ({ uid: page.uid, width: page.width, height: page.height, margins: (renamed ? own[i].margins : known.get(page.uid)) || none() }));
+  }
 
   // The panel belongs to one document at a time.
   function followDocument() {
     const id = tabId() || "";
-    if (id === of) return;
-    if (of !== null) kept.set(of, read());
+    if (id === of) return followPages();
+    if (of !== null) kept.set(of, { margins: read(), own, seen, note: $("cr-crop-note").textContent });
     for (const other of kept.keys()) if (other && !state.tabs.some((tab) => tab.tab_id === other)) kept.delete(other);
-    const changed = of !== null;
+    const changed = of !== null, before = kept.get(id);
     of = id;
-    write(kept.get(id) || { top: 0, right: 0, bottom: 0, left: 0 });
-    $("cr-crop-note").textContent = "";
+    fill(before?.margins || none());
+    own = before?.own || null;
+    seen = before?.seen || null;
+    $("cr-crop-note").textContent = before?.note || "";
     if (changed) $("cr-result-box").classList.add("hidden");
+    followPages();
   }
 
   const shown = () => state.centerView === "reader" && state.doc.has_document && Boolean($("cr-crop-panel").offsetParent);
@@ -115,8 +142,12 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
   }
 
   function place() {
-    const margins = read(), wanted = chosen();
+    const wanted = chosen(), using = pageInUse();
+    if (own && using && !SIDES.some((side) => input(side) === document.activeElement)) fill(marginsOf(using));
+    $("cr-whose").textContent = own && using ? `第 ${using.page_number} 頁的邊距` : "";
+    $("cr-own").hidden = !own;
     for (const [wrap, { layer, page }] of layers) {
+      const margins = marginsOf(page);
       const width = mm(page.width), height = mm(page.height), used = wanted(page);
       layer.classList.toggle("is-left-out", !used);
       if (!used) continue;
@@ -138,9 +169,10 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
     if (ev.button !== 0) return;
     ev.preventDefault();
     ev.stopPropagation();
-    const handle = ev.currentTarget, box = wrap.getBoundingClientRect(), from = read();
-    // The smallest of the pages sets the limit, as all of them get the same margins.
-    const wanted = chosen(), pages = state.doc.pages.filter(wanted);
+    const handle = ev.currentTarget, box = wrap.getBoundingClientRect(), from = marginsOf(page);
+    inHand = page.uid;
+    // The smallest of the pages sets the limit when all of them get the same margins.
+    const wanted = chosen(), pages = own ? [page] : state.doc.pages.filter(wanted);
     const least = { width: Math.min(...pages.map((p) => mm(p.width))), height: Math.min(...pages.map((p) => mm(p.height))) };
     const perX = mm(page.width) / box.width, perY = mm(page.height) / box.height;
     handle.setPointerCapture(ev.pointerId);
@@ -152,14 +184,18 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
       if (grip.includes("s")) set("bottom", from.bottom - dy, least.height - from.top);
       if (grip.includes("w")) set("left", from.left + dx, least.width - from.right);
       if (grip.includes("e")) set("right", from.right - dx, least.width - from.left);
-      write(next);
+      if (own) own.find((row) => row.uid === page.uid).margins = next;
+      else fill(next);
+      place();
       point(mv);
     };
     const stop = () => {
       document.body.classList.remove("is-crop-pulling");
       handle.removeEventListener("pointermove", move);
       for (const name of ["pointerup", "pointercancel"]) handle.removeEventListener(name, stop);
-      handle.blur();
+      state.currentUid = page.uid;  // The one that was pulled stays in the boxes.
+      inHand = "";
+      place();
     };
     handle.addEventListener("pointermove", move);
     for (const name of ["pointerup", "pointercancel"]) handle.addEventListener(name, stop);
@@ -177,6 +213,20 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
     const box = wrap.getBoundingClientRect(), { page } = layers.get(wrap);
     const x = (ev.clientX - box.left) / box.width * mm(page.width), y = (ev.clientY - box.top) / box.height * mm(page.height);
     line.textContent = `滑鼠距離：上 ${y.toFixed(1)}　下 ${(mm(page.height) - y).toFixed(1)}　左 ${x.toFixed(1)}　右 ${(mm(page.width) - x).toFixed(1)} mm`;
+  }
+
+  // What was found, for each page or for all of them together
+  function show() {
+    const found = seen, apart = $("cr-fit").value === "each" && found.each.length > 1;
+    if (apart) {
+      const by = new Map(found.each.map((row) => [row.page, row]));
+      own = state.doc.pages.map((page) => ({ uid: page.uid, width: page.width, height: page.height,
+        margins: Object.fromEntries(SIDES.map((side) => [side, by.get(page.page_number)?.[side] || 0])) }));
+      place();
+    } else setAll(found);
+    const nothing = (apart ? found.each : [found]).every((row) => SIDES.every((side) => !row[side]));
+    $("cr-crop-note").textContent = nothing ? "內容已經貼近頁面邊緣，沒有可以裁掉的空白。"
+      : `已檢查 ${found.pages} 頁${found.blank ? `（${found.blank} 頁空白，不裁切）` : ""}${found.bars ? "，掃描黑邊會一併裁掉" : ""}。${apart ? "裁切後各頁大小可能不同，拉動框線只會調整那一頁。" : `${nearest(found)}可以拉動頁面上的框線調整。`}`;
   }
 
   // All pages get the same margins, so one page can leave paper on the others. This says which.
@@ -201,9 +251,8 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
     try {
       const found = await apiPost("/api/doc/crop_margins", { ranges: wanted, keep_mm: Number($("cr-keep-mm").value) || 0, annotations: Editor.annotationPayload(), progress_id: id });
       if (tab !== tabId()) return;
-      write(found);
-      $("cr-crop-note").textContent = SIDES.every((side) => !found[side]) ? "內容已經貼近頁面邊緣，沒有可以裁掉的空白。"
-        : `已檢查 ${found.pages} 頁${found.blank ? `（${found.blank} 頁空白，已略過）` : ""}${found.bars ? "，掃描黑邊會一併裁掉" : ""}。${nearest(found)}可以拉動頁面上的框線調整。`;
+      seen = found;
+      show();
     } catch (err) {
       if (err.code === "CANCELLED") toast("已取消偵測。", "info");
       else toast(err.message || "偵測邊距失敗。", "error");
@@ -214,7 +263,20 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
   }
 
   $("btn-cr-detect").addEventListener("click", detect);
-  for (const side of SIDES) input(side).addEventListener("input", place);
+  $("cr-fit").addEventListener("change", () => {
+    choice["cr-fit"] = $("cr-fit").value;
+    try { localStorage.setItem("foldpdf.cropFit", $("cr-fit").value); } catch {}
+    if (seen) show();
+  });
+  try { $("cr-fit").value = localStorage.getItem("foldpdf.cropFit") || "each"; } catch {}
+  $("btn-cr-for-all").addEventListener("click", () => setAll(marginsOf(pageInUse())));
+  for (const side of SIDES) {
+    input(side).addEventListener("input", () => {
+      const row = own?.find((other) => other.uid === pageInUse()?.uid);
+      if (row) row.margins = read();
+      place();
+    });
+  }
   for (const id of ["cr-crop-scope", "cr-crop-ranges"]) for (const name of ["input", "change"]) $(id).addEventListener(name, () => place());
   $("cr-keep-mm").addEventListener("change", (ev) => { choice["cr-keep-mm"] = ev.target.value; });
   document.querySelectorAll('input[name="cr-mode"]').forEach((radio) => radio.addEventListener("change", () => {
@@ -230,5 +292,11 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
   $("reader-scroll").addEventListener("pointermove", (ev) => { if (layers.size) point(ev); });
   $("reader-scroll").addEventListener("pointerleave", () => point(null));
 
-  return { sync, place, reset };
+  // What to cut off, for the server
+  function margins() {
+    if (!own) return Object.fromEntries(SIDES.map((side) => [`${side}_mm`, read()[side]]));
+    return { each: state.doc.pages.map((page) => ({ page: page.page_number, ...marginsOf(page) })).filter((row) => SIDES.some((side) => row[side])) };
+  }
+
+  return { sync, place, reset, setAll, margins };
 };
