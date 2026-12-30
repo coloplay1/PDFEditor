@@ -534,7 +534,7 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.goto(second.start())
             loc = page.locator
             expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
-            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(17)
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(16)
             expect(loc("#recent-list")).to_contain_text("test.pdf")
             page.click('#recover-list [aria-label="復原草稿"]')
             expect(loc("#status-save")).to_have_text("尚未儲存")

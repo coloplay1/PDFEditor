@@ -201,7 +201,10 @@
         <button class="btn btn-ghost btn-icon" id="btn-history" title="編輯歷史紀錄" aria-label="歷史紀錄" aria-expanded="false">
           <svg class="ico" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></svg>
         </button>
-        <button class="btn btn-ghost" id="btn-toggle-organize" disabled title="多頁網格全景整理模式">組織頁面</button>
+        <button class="btn btn-ghost" id="btn-toggle-organize" disabled title="組織頁面：排序、旋轉、刪除與插入頁面" aria-label="組織頁面">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>組織頁面</span>
+        </button>
         <span class="bar-sep"></span>
         <button class="btn btn-primary" id="btn-primary-cta">儲存 PDF</button>
       </div>
@@ -830,10 +833,6 @@
               <span class="rail-ico ri-indigo"><svg class="ico" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></svg></span>
               <span>合併檔案</span>
               <span class="rail-badge hidden" id="merge-count-badge">0</span>
-            </button>
-            <button class="rail-item" data-action="organize" data-keywords="組織 頁面 排序 旋轉 刪除 空白頁">
-              <span class="rail-ico ri-peacock"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></span>
-              <span>組織頁面</span>
             </button>
             <button class="rail-item" data-open-drawer="split" data-keywords="拆分 分割 抽取 範圍">
               <span class="rail-ico ri-blue"><svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="3" x2="12" y2="21"/><polyline points="8 8 4 12 8 16"/><polyline points="16 8 20 12 16 16"/></svg></span>
@@ -2513,6 +2512,7 @@
           <li>儲存時保留文件原本的密碼與限制。</li>
           <li>有電子簽章的文件會提醒：修改並儲存後簽章會失效。沒有修改時另存，簽章仍然有效。</li>
           <li>儲存修改過的文件時，會更新 PDF 的修改日期。</li>
+          <li>「組織頁面」只留在上方工具列，右側不再重複。</li>
         </ul>
       </div>
     </section>
