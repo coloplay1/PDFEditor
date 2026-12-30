@@ -267,6 +267,8 @@ def test_open_documents_are_put_into_the_list_as_they_look(tmp_path):
         page = loc("#reader-scroll .preview-canvas-wrap").first
         ui.click('#tool-rail-list [data-open-drawer="merge"]')
         tab("one").click()
+        expect(loc(".doc-tab.active")).to_contain_text("one.pdf")
+        expect(page.locator("img")).to_have_attribute("data-loaded", "1")
         # Something drawn on it that is not saved
         ui.click('#edit-rail [data-canvas-tool="rect"]')
         expect(loc("#reader-scroll .preview-canvas-wrap .brushing").first).to_be_visible()
@@ -275,6 +277,7 @@ def test_open_documents_are_put_into_the_list_as_they_look(tmp_path):
         ui.mouse.down()
         ui.mouse.move(box["x"] + 300, box["y"] + 320, steps=5)
         ui.mouse.up()
+        assert until(lambda: ui.evaluate("FoldPDFEditor.pending().total")) == 1
         ui.click('#edit-rail [data-canvas-tool=""]')
         pull(ui, page, "#merge-dropzone", at=(0.8, 0.3))
         expect(loc("#merge-list .merge-row")).to_have_count(1)
