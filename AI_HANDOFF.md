@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。最新版為 **[v1.1.16](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.16)**（2026-12-30 發布），本次準備 **[v1.1.17](releases/RELEASE-1.1.17.md)**（使用者 2026-12-30 21:02 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。最新版為 **[v1.1.17](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.17)**（2026-12-30 發布，[PR #61](https://github.com/coloplay1/PDFEditor/pull/61)，合併 7f5d40d，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52756209615)）。三份下載檔案已回下載核對 SHA-256，main 的 Test 52756209544 通過。Microsoft Store 套件 1.1.16.0 已交給使用者，是否送審未回報；1.1.17 的 Store 套件尚未建置。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
