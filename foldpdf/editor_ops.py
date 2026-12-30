@@ -242,10 +242,11 @@ def _leading_letter(textpage, glyphs: Sequence[_Glyph]) -> int:
     return some[1] if names[1] == names[2] else some[0]
 
 
-def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> list[dict[str, Any]]:
+def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False, leave=()) -> list[dict[str, Any]]:
     """Join adjacent horizontal glyphs even when each has its own PDF text object.
 
-    With spots, every line also lists where its letters stand on the unrotated page.
+    With spots, every line also lists where its letters stand on the unrotated page. Letters whose numbers are in
+    leave are not read.
     """
     pw, ph = page.get_size()
     left, bottom, right, top = page.get_bbox()
@@ -366,6 +367,8 @@ def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False) -> 
         lines.append((x0, y0, x1, y1, size, baseline, text, index, segs, letters))
 
     for i in range(count):
+        if i in leave:
+            continue
         code = pdfium.raw.FPDFText_GetUnicode(textpage, i)
         if 0xD800 <= code < 0xDC00 and i + 1 < count:
             # Windows gives signs beyond the basic plane, like emoji, in two halves.

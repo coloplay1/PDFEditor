@@ -29,7 +29,7 @@ def set_running_apart(pages: Sequence[Sequence[dict[str, Any]]]) -> None:
     for lines, own in zip(pages, heights):
         for line in lines:
             at = round(foot(line) * 400)
-            line["running"] = at in own and max(often[at - 1], often[at], often[at + 1]) >= max(2, 0.3 * len(pages))
+            line["running"] = bool(line.get("slanted")) or at in own and max(often[at - 1], often[at], often[at + 1]) >= max(2, 0.3 * len(pages))
 
 
 class Word(NamedTuple):
@@ -76,7 +76,7 @@ class PageText:
         for i, line in sorted(enumerate(self.lines), key=lambda row: (row[1]["nx"], row[1]["ny"])):
             tall = line["nh"]
             # The number of a step stands beside its text, and is read before or after it by a hair.
-            apart = lambda r: len(r["at"]) == 1 and self.lines[r["at"][0]]["text"].isdecimal() and (line["nx"] - r["nx"] - r["nw"]) * self.wide > 0.4 * tall
+            apart = lambda r: line.get("slanted") or self.lines[r["at"][0]].get("slanted") or len(r["at"]) == 1 and self.lines[r["at"][0]]["text"].isdecimal() and (line["nx"] - r["nx"] - r["nw"]) * self.wide > 0.4 * tall
             row = next((r for r in rows if r["running"] == line.get("running", False) and not apart(r) and not column(line, (line["nx"] - r["nx"] - r["nw"]) * self.wide) and abs(r["foot"] - foot(line)) < 0.22 * min(tall, r["nh"])
                         and -0.5 * tall < (line["nx"] - r["nx"] - r["nw"]) * self.wide < 1.15 * max(tall, r["nh"])), None)
             if row is None:
@@ -93,6 +93,10 @@ class PageText:
         blocks: list[list[dict[str, Any]]] = []
         rows = self._rows()
         beside = Counter(round(row["foot"] * 600) for row in rows)
+        ends: dict[int, float] = defaultdict(float)  # How far the text goes that begins at a place
+        for row in rows:
+            at = round(row["nx"] * 500)
+            ends[at] = max(ends[at], row["nx"] + row["nw"])
         for row in rows:
             best = None
             # Cells of a table stand in one line, and further below the last ones than the lines of a text.
@@ -103,7 +107,9 @@ class PageText:
                     continue
                 gap, tall = row["ny"] - last["ny"] - last["nh"], min(row["nh"], last["nh"])
                 shared = min(row["nx"] + row["nw"], last["nx"] + last["nw"]) - max(row["nx"], last["nx"])
-                if (-0.45 * tall < gap < (0.46 if cell else 1.1) * tall and shared > 0.5 * min(row["nw"], last["nw"])
+                # A line as long as any in its column goes on in the next one. After a shorter one another cell begins.
+                full = last["nx"] + last["nw"] + 1.5 * last["nh"] / self.wide > max(ends.get(round(last["nx"] * 500) + k, 0) for k in (-1, 0, 1)) and last["nw"] * self.wide > 6 * last["nh"]
+                if (-0.45 * tall < gap < (0.46 if cell and not full else 1.1) * tall and shared > 0.5 * min(row["nw"], last["nw"])
                         and max(row["nh"], last["nh"]) < 1.45 * tall and (best is None or gap < best[0])):
                     best = (gap, block)
             if best:
@@ -138,7 +144,8 @@ class PageText:
             if said and said[-1].isascii() and text[:1].isascii() and said[-1] not in " -/":
                 said += " "
             place = 0
-            for part in _WORD.findall(text):
+            for found_part in _WORD.finditer(text):
+                part, whole = found_part.group(), found_part.start()
                 size = len(part.encode("utf-16-le")) // 2
                 found = edges[place:place + size]
                 place += size
@@ -148,7 +155,8 @@ class PageText:
                 elif not ignore_space:
                     self.words.append(Word(part, at, left, right, number, sentence))
                 said += part
-                if part in _END:
+                # A full stop after a word, not after a number, an initial or something short like "No."
+                if part in _END or part == "." and text[whole + len(part):whole + len(part) + 1] in ("", " ") and re.search(r"[A-Za-z]{4}\.$", said):
                     close()
             if at in self.ends:
                 close()

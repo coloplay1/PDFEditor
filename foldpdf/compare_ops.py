@@ -15,6 +15,7 @@ import numpy as np
 import pypdfium2 as pdfium
 from PIL import Image
 
+from .compare_marks import _slant, changed_mark, hide_marks, take_out_marks, text_runs
 from .compare_shapes import Shifts, drawn_shapes, hide, resized, same_shapes
 from .compare_text import Match, PageText, match_pages, pair_pages, set_running_apart
 from .editor_ops import _visual_lines
@@ -54,7 +55,10 @@ def _extract_doc_pages(path: str | Path, password: str = "") -> list[dict[str, A
                     w, h = page.get_size()
                     textpage = page.get_textpage()
                     try:
-                        lines = _visual_lines(textpage, page, reader=False, edges=True)
+                        # Slanted text would be read letter by letter. It is one line, or a watermark.
+                        runs = text_runs(textpage, page)
+                        apart = {i for run in runs for i in run["chars"]}
+                        lines = _visual_lines(textpage, page, reader=False, edges=True, leave=apart)
                         letters = Counter("".join(textpage.get_text_range().split()))
                     finally:
                         textpage.close()
@@ -64,6 +68,7 @@ def _extract_doc_pages(path: str | Path, password: str = "") -> list[dict[str, A
                             "width": round(float(w), 2),
                             "height": round(float(h), 2),
                             "lines": lines,
+                            "runs": runs,
                             "rotation": page.get_rotation(),
                             "letters": letters,
                             "pictures": _pictures(page),
@@ -71,9 +76,32 @@ def _extract_doc_pages(path: str | Path, password: str = "") -> list[dict[str, A
                     )
                 finally:
                     page.close()
+            take_out_marks(pages)
+            for pg in pages:
+                # What only looked like a watermark is text like any other.
+                back = {i for run in pg["runs"] if run["slant"] < 4 for i in run["chars"]} - pg["mark_chars"]
+                if back:
+                    page = doc[pg["index"]]
+                    textpage = page.get_textpage()
+                    try:
+                        pg["lines"] = _visual_lines(textpage, page, reader=False, edges=True, leave={i for run in pg["runs"] for i in run["chars"]} - back)
+                    finally:
+                        textpage.close()
+                        page.close()
+                for run in pg["runs"]:
+                    if run["slant"] >= 4 and not pg["mark_chars"].issuperset(run["chars"]):
+                        pg["lines"].append(_slanted_line(run))
+                pg["letters"] -= Counter("".join("".join(run["text"].split()) for run in pg["runs"] if pg["mark_chars"].issuperset(run["chars"])))
         finally:
             doc.close()
     return pages
+
+
+def _slanted_line(run: dict[str, Any]) -> dict[str, Any]:
+    """Text at an angle, like that beside a chart, as one line"""
+    text, box = run["text"], run["box"]
+    count = max(1, len(text.encode("utf-16-le")) // 2)
+    return {"text": text, **box, "slanted": True, "edges": [(box["nx"] + box["nw"] * k / count, box["nx"] + box["nw"] * (k + 1) / count) for k in range(count)]}
 
 
 def _pictures(page: pdfium.PdfPage) -> list[dict[str, Any]]:
@@ -83,7 +111,10 @@ def _pictures(page: pdfium.PdfPage) -> list[dict[str, Any]]:
         return []
     x0, y0, x1, y1 = page.get_bbox()
     found = []
-    for item in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=1):
+    for at, item in enumerate(page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=2)):
+        if item.level:
+            continue  # In a form. Its place is told in the terms of that.
+        matrix = item.get_matrix()
         left, bottom, right, top = whole = item.get_bounds()
         clip = raw.FPDFPageObj_GetClipPath(item)
         for number in range(max(0, raw.FPDFClipPath_CountPaths(clip))):
@@ -102,7 +133,7 @@ def _pictures(page: pdfium.PdfPage) -> list[dict[str, Any]]:
         size = raw.FPDFImageObj_GetImageDataRaw(item, None, 0)
         data = (ctypes.c_ubyte * size)()
         raw.FPDFImageObj_GetImageDataRaw(item, data, size)
-        found.append({"nx": (left - x0) / (x1 - x0), "ny": (y1 - top) / (y1 - y0), "nw": (right - left) / (x1 - x0),
+        found.append({"at": at, "slant": _slant(matrix.a, matrix.b), "nx": (left - x0) / (x1 - x0), "ny": (y1 - top) / (y1 - y0), "nw": (right - left) / (x1 - x0),
                       "nh": (top - bottom) / (y1 - y0), "same": hashlib.sha1(data).hexdigest(),
                       "part": tuple((side - whole[k]) / max(1.0, whole[k + 2] - whole[k]) for k, side in ((0, left), (0, right), (1, bottom), (1, top)))})
     return found
@@ -486,16 +517,16 @@ def _entry(chg: dict[str, Any], number: str, page: int) -> dict[str, Any]:
 
 
 def _told_once(pages: list[dict[str, Any]]) -> Counter:
-    """A header or footer that changed is one difference, not one for every page. Returns how many of a kind are repeats."""
+    """A header, footer or watermark that changed is one difference, not one for every page. Returns how many of a kind are repeats."""
     seen: dict[tuple, list[dict[str, Any]]] = {}
     for page in pages:
         for chg in page["changes"]:
             boxes = chg["new_boxes"] or chg["old_boxes"]
-            if chg["kind"] in ("replace", "insert", "delete") and boxes and all(box["ny"] < 0.075 or box["ny"] + box["nh"] > 0.925 for box in boxes):
+            if chg.get("watermark") or chg["kind"] in ("replace", "insert", "delete") and boxes and all(box["ny"] < 0.075 or box["ny"] + box["nh"] > 0.925 for box in boxes):
                 seen.setdefault((chg["kind"], chg["old_text"], chg["new_text"]), []).append(chg)
     repeats: Counter = Counter()
     for (kind, _, _), (first, *others) in seen.items():
-        if len(others) >= 2:
+        if len(others) >= (1 if first.get("watermark") else 2):
             first["on_pages"] = 1 + len(others)
             repeats[kind] += len(others)
             for chg in others:
@@ -536,6 +567,8 @@ def compare_pdfs(
         with _PDFIUM_LOCK:
             both = [doc[index] for doc, index in zip(drawn, (old_index, new_index))]
             try:
+                for page, found in zip(both, (old_pages[old_index], new_pages[new_index])):
+                    hide_marks(page, found)
                 whole = [_picture(page) for page in both]
                 plain = (whole[0], whole[0]), (whole[1], whole[1]), []
                 if whole[0].tobytes() == whole[1].tobytes():
@@ -678,6 +711,13 @@ def compare_pdfs(
                 change_seq += 1
                 changes.append({"id": f"chg_{change_seq}", "kind": "visual", "page_number": page_num,
                                 "old_text": "", "new_text": text, "old_boxes": there, "new_boxes": here})
+
+        for chg in changed_mark(old_pg["marks"], new_pg["marks"]) if not turned else ():
+            change_seq += 1
+            replaced += chg["kind"] == "replace"
+            inserted += chg["kind"] == "insert"
+            deleted += chg["kind"] == "delete"
+            changes.insert(0, _entry(chg, f"chg_{change_seq}", page_num))
 
         size_diff = (
             abs(old_pg["width"] - new_pg["width"]) > 2.0

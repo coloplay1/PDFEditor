@@ -4639,7 +4639,7 @@
             : chg.kind === "move" ? "diff-move" : "diff-replace";
       for (const box of boxes || []) {
         const el = document.createElement("div");
-        el.className = `diff-box ${cls}` + (chg.block ? " is-block" : "") + (chg.id === compareState.activeChangeId ? " is-focused" : "");
+        el.className = `diff-box ${cls}` + (chg.block ? " is-block" : "") + (chg.watermark ? " is-block is-mark" : "") + (chg.id === compareState.activeChangeId ? " is-focused" : "");
         el.dataset.changeId = chg.id;
         el.style.left = `${Math.max(0, box.nx * 100)}%`;
         el.style.top = `${Math.max(0, box.ny * 100)}%`;
@@ -4908,7 +4908,7 @@
       if (chg.on_pages) {
         const note = document.createElement("div");
         note.className = "cmp-diff-note";
-        note.textContent = `頁首或頁尾，共 ${chg.on_pages} 頁有相同的變更`;
+        note.textContent = chg.watermark ? `共 ${chg.on_pages} 頁相同，內文另外比對` : `頁首或頁尾，共 ${chg.on_pages} 頁有相同的變更`;
         btn.appendChild(note);
       }
       btn.addEventListener("click", () => focusCompareChange(chg.id));

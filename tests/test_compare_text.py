@@ -269,3 +269,75 @@ def test_every_changed_cell_of_a_table_is_told():
 
     old, new = ["1,200", "350", "4,800", "90", "760", "15"], ["1,300", "360", "4,900", "95", "780", "18"]
     assert told(table(old), table(new)) == [("replace", a, b) for a, b in zip(old, new)]
+
+
+def test_a_watermark_is_one_difference_and_the_text_is_compared_without_it(tmp_path):
+    from foldpdf.pdf_engine import apply_watermark
+
+    picture = tmp_path / "seal.png"
+    seal = Image.new("RGBA", (400, 160), (0, 0, 0, 0))
+    ImageDraw.Draw(seal).ellipse((6, 6, 394, 154), outline=(200, 30, 30, 255), width=16)
+    seal.save(picture)
+
+    def paper(name, word="matter"):
+        c = Canvas(str(tmp_path / name), pagesize=(595, 842))
+        for page in range(3):
+            for i in range(26):
+                c.drawString(50, 780 - 26 * i, f"Topic {page * 100 + i} explains {word if (page, i) == (1, 12) else 'matter'} {i * 37} at length, in detail and with care.")
+            c.showPage()
+        c.save()
+        return tmp_path / name
+
+    def told(old, new):
+        result = compare_pdfs(old, new)
+        return [(chg["kind"], chg.get("on_pages"), chg["old_text"], chg["new_text"]) for page in result["pages"] for chg in page["changes"] if not chg.get("repeat_of")], result
+
+    old, changed = paper("old.pdf"), paper("changed.pdf", "nothing")
+    marked, other = tmp_path / "marked.pdf", tmp_path / "other.pdf"
+    for look, says in ((dict(text="CONFIDENTIAL COPY", font_size=48), "浮水印：CONFIDENTIAL COPY"), (dict(text="INTERNAL", font_size=60, angle=0, opacity=0.15), "浮水印：INTERNAL"),
+                       (dict(text="INTERNAL", font_size=16, tiled=True), "浮水印：INTERNAL"), (dict(image_path=picture, image_scale=0.6), "浮水印：（圖片）")):
+        apply_watermark(changed, marked, **look)
+        found, result = told(old, marked)
+        # The word that changed lies under it, and is found all the same.
+        assert found[0] == ("insert", 3, "", says) and len(found) == 2 and found[1][0] == "replace" and "nothing" in found[1][3], (look, found)
+        assert len(result["pages"][2]["changes"][0]["new_boxes"]) == 1 and result["summary"]["total_changes"] == 2
+        assert [chg[:2] for chg in told(marked, changed)[0]] == [("delete", 3)]
+        # Moved or turned, it says the same.
+        apply_watermark(changed, other, **{**look, "pos_y": 0.4})
+        assert told(marked, other)[0] == [], look
+    apply_watermark(changed, other, text="APPROVED", font_size=48)
+    apply_watermark(changed, marked, text="DRAFT", font_size=48)
+    assert told(marked, other)[0] == [("replace", 3, "浮水印：DRAFT", "浮水印：APPROVED")]
+
+
+def test_a_watermark_in_a_form_and_slanted_labels(tmp_path):
+    def paper(name, mark=False, label="Quarter"):
+        c = Canvas(str(tmp_path / name), pagesize=(595, 842))
+        if mark:
+            c.beginForm("mark")
+            c.saveState()
+            c.translate(300, 420)
+            c.rotate(50)
+            c.setFillAlpha(0.2)
+            c.setFont("Helvetica", 70)
+            c.drawCentredString(0, 0, "DO NOT COPY")
+            c.restoreState()
+            c.endForm()
+        for i in range(12):
+            c.drawString(50, 760 - 26 * i, f"Matter {i} is explained here in detail and with some care.")
+        for i in range(4):
+            c.saveState()
+            c.translate(80 + 60 * i, 200)
+            c.rotate(45)
+            c.drawString(0, 0, f"{label if i == 2 else 'Quarter'} {i + 1}")
+            c.restoreState()
+        if mark:
+            c.doForm("mark")
+        c.save()
+        return tmp_path / name
+
+    plain = paper("plain.pdf")
+    texts = lambda new: [(chg["old_text"], chg["new_text"]) for chg in compare_pdfs(plain, new)["pages"][0]["changes"]]
+    assert texts(paper("marked.pdf", mark=True)) == [("", "浮水印：DO NOT COPY")]
+    # Labels at an angle beside a chart are text, each in one piece.
+    assert texts(paper("label.pdf", label="Season")) == [("Quarter 3", "Season 3")]

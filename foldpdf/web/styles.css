@@ -3885,6 +3885,8 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
   box-shadow: 0 0 0 3px var(--brand-primary);
   z-index: 4;
 }
+/* A watermark lies over much of the page. What is below it can still be chosen. */
+.diff-box.is-mark, .diff-box.is-mark.is-focused { z-index: 0; pointer-events: none; }
 .compare-empty-page {
   flex: 0 0 auto;
   box-sizing: border-box;
