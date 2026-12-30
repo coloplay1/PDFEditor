@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。前一版為 [v1.1.15](releases/RELEASE-1.1.15.md)，本次準備 **[v1.1.16](releases/RELEASE-1.1.16.md)**（文件比對已由使用者驗收，GitHub 發布**尚待使用者核准**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。前一版為 [v1.1.15](releases/RELEASE-1.1.15.md)，本次準備 **[v1.1.16](releases/RELEASE-1.1.16.md)**（使用者 2026-12-30 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -62,7 +62,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
-- **[v1.1.16](releases/RELEASE-1.1.16.md)**（準備中）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
+- **[v1.1.16](releases/RELEASE-1.1.16.md)**（[PR #60](https://github.com/coloplay1/PDFEditor/pull/60)，使用者 2026-12-30 核准發布）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
   - `Match._gathered()` 以段落為單位，不同的字超過一半（連續三個字以上相同才算沒改）且至少 12 個字詞時，合成一筆 `block: True`，原本的細項放在 `parts`。相鄰的段落若中間沒有保留下來的內容，會合併成同一塊。兩邊都少於 12 個字詞的文字（表格欄位、編號）與頁首頁尾不合併。
   - 前端 `pageChanges()`、`gatherChanges()`、`setCompareDetail()`，偏好設定 `compareWords`。HTML 報告固定以合併後的區塊列出。
   - 浮水印（使用者附截圖：一個字列成一筆，共 108 筆新增）：新增 `compare_marks.py`。`text_runs()` 收集斜放、半透明或 36 點以上的文字，`take_out_marks()` 依大小、是否在多數頁的同一位置、是否滿版判斷浮水印，圖片則要壓在三行以上的文字上。`_visual_lines(leave=)` 略過這些字，繪製前以 `hide_marks()` 關閉。`changed_mark()` 每頁一筆，由 `_told_once()` 合成一筆。向量外框的浮水印尚未支援。
@@ -157,7 +157,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 
 ## 接下來怎麼做
 
-1. `v1.1.16` 測試版：請使用者在 Windows 確認拖入檔案、進度與取消、重要數值提醒，以及真實掃描檔的比對，之後才合併與發布。使用者若再回報比對有誤，請先取得是哪一句，用合成資料重現後加入 `tests/test_compare_text.py`。
+1. `v1.1.16`：使用者已驗收文件比對並核准發布，Store 套件 1.1.16.0 由使用者上傳。真實掃描檔的比對與分頁順序的修正仍待使用中確認。比對演算法與容差暫停調整。使用者若再回報比對有誤，請先取得是哪一句，用合成資料重現後加入 `tests/test_compare_text.py`。
    `v1.1.13` 發布後，請使用者留意公司電腦第一次開啟的時間（記錄檔有「程式啟動後 x 秒」）。使用者自行上傳 Store 版。「便利貼儲存後可再編輯」已提議，尚未核准。
    `v1.1.11` 發布後確認使用者的 Windows 使用情形：合併清單拖曳排序、合併後更新預覽、清空與還原。使用者打算之後累積幾次小更新才更新 Store 版。「儲存後仍可編輯標註」經討論後先不做。
    `v1.1.9` 發布後確認使用者的 Windows 使用情形：子選單是否好點、選取文字的圖示與開關。
