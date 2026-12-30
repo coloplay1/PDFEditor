@@ -216,6 +216,8 @@
     const open = new Set(tabs.map(t => t.tab_id));
     for (const id of tabDrafts.keys()) if (!open.has(id)) tabDrafts.delete(id);
     if (tab === activeTab) return;
+    // Whoever is marking what to black out goes on with that in the next document.
+    const marking = ed.mode === "redact" && $("drawer-redact")?.classList.contains("active");
     if (painter) setPainter(null);
     finishInline();
     dropCapture();
@@ -242,7 +244,7 @@
     ed.drafts = restored?.drafts || saved?.drafts || [];
     ed.redactions = restored?.redactions || saved?.redactions || [];
     showOcrResult(saved?.ocrResult);
-    ed.mode = saved?.mode || null;
+    ed.mode = saved?.mode || (marking ? "redact" : null);
     ed.fmt = saved?.fmt || { ...ed.fmt };
     ed.pendingImageDataUrl = saved?.image || null;
     ed.pendingImageAspect = saved?.aspect || 2;
@@ -262,6 +264,8 @@
     selectionRequest++;
     closeEditorModals();
     $("fmt-font-size").value = ed.fmt.font_size;
+    for (const id of formTyped.keys()) if (!open.has(id)) formTyped.delete(id);
+    if (formsShown()) setTimeout(() => { if (formsShown()) loadFormFields(); });  // The fields of this document
   }
 
   function snapshot() {
@@ -4074,9 +4078,11 @@
 
   // Save sends edits alongside the document, so cancelling the native dialog
   // leaves the editable objects and their individual undo steps intact.
-  function annotationPayload() {
-    finishInline();
-    return ed.drafts.map(({ id, sourceBlockKey, summaryLabel, ...item }) => item);
+  const asPayload = (drafts) => drafts.map(({ id, sourceBlockKey, summaryLabel, ...item }) => item);
+
+  function annotationPayload(tab = activeTab) {
+    if (tab === activeTab) finishInline();
+    return asPayload(recoverySnapshot(tab).drafts);
   }
 
   function clearEdits() {
@@ -4224,10 +4230,32 @@
   }
 
   // --- AcroForm Inspector & Filler ---
+  // What was filled in and not applied yet stays with its document while another one is on the screen.
+  const formTyped = new Map();
+  let formTab = null;
+
+  function keepFormTyped() {
+    if (!formTab) return;
+    const typed = {};
+    document.querySelectorAll("#forms-fields-list [data-form-name]").forEach((el) => {
+      const now = el.type === "checkbox" ? el.checked : el.value;
+      if (now !== el.valueInDocument) typed[el.dataset.formName] = now;
+    });
+    formTyped.delete(formTab);
+    if (Object.keys(typed).length) formTyped.set(formTab, typed);
+  }
+
+  const formsShown = () => $("drawer-forms")?.classList.contains("active") && !$("right-drawer-view").classList.contains("hidden");
+
   async function loadFormFields() {
     const listEl = $("forms-fields-list");
     const applyCard = $("forms-apply-card");
     if (!listEl) return;
+    const tab = activeTab;
+    if (formTab !== tab) keepFormTyped();
+    else formTyped.delete(tab);
+    formTab = null;
+    ed.formFields = [];
     ed.activeFormHighlight = null;
     refreshAllPageOverlays();
     if (!hasDoc()) {
@@ -4238,9 +4266,12 @@
     listEl.innerHTML = '<div class="empty-hint">正在掃描表單欄位…</div>';
     try {
       const res = await host.apiGet("/api/doc/forms");
+      if (tab !== activeTab) return;  // Another document has come up meanwhile, with its own fields.
       ed.formFields = res.fields || [];
       renderFormFieldsDrawer();
+      formTab = tab;
     } catch (err) {
+      if (tab !== activeTab) return;
       listEl.innerHTML = `<div class="empty-hint">${escapeHtml(err.message)}</div>`;
       if (applyCard) applyCard.classList.add("hidden");
     }
@@ -4295,6 +4326,9 @@
       `;
       const ctrl = card.querySelector("[data-form-name]");
       if (ctrl) {
+        const box = ctrl.type === "checkbox", typed = formTyped.get(activeTab)?.[f.name];
+        ctrl.valueInDocument = box ? ctrl.checked : ctrl.value;
+        if (typed !== undefined) ctrl[box ? "checked" : "value"] = typed;
         ctrl.addEventListener("focus", () => {
           ed.activeFormHighlight = {
             page_index: f.page_index,
@@ -4331,6 +4365,9 @@
         preview_only: true,
       });
       ed.activeFormHighlight = null;
+      document.querySelectorAll("#forms-fields-list [data-form-name]").forEach((el) => {
+        el.valueInDocument = el.type === "checkbox" ? el.checked : el.value;
+      });
       if (res.document) {
         host.applyDocState(res.document, { switchToReader: true });
       }
@@ -4894,7 +4931,7 @@
     objectAction,
     clipboardEvent,
     pasteAt, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
-    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

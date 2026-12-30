@@ -265,7 +265,6 @@
           </div>
           <div class="btn-row">
             <button class="btn btn-secondary" id="banner-btn-undo">復原</button>
-            <button class="btn btn-secondary hidden" id="banner-btn-batch" title="把這張圖片加入批次處理，轉灰階或黑白後仍是圖片">改用批次處理</button>
             <button class="btn btn-ghost" id="banner-btn-close" title="關閉提示">✕</button>
           </div>
         </div>
@@ -603,7 +602,7 @@
             <div class="reader-pages-stack" id="reader-pages-stack"></div>
           </div>
           <footer id="edit-status">
-            <span id="status-page"></span><span id="status-zoom"></span><span id="status-size"></span><span id="status-bytes" title="使用中來源檔案的合計大小，儲存後可能不同"></span>
+            <span id="status-pointer"></span><span id="status-page"></span><span id="status-zoom"></span><span id="status-size"></span><span id="status-bytes" title="使用中來源檔案的合計大小，儲存後可能不同"></span>
             <span id="status-selection"></span><span id="status-tip"></span>
             <span id="status-save" role="status"></span>
           </footer>
@@ -899,6 +898,8 @@
             </div>
           </div>
           <div class="drawer-body">
+            <!-- For every tool that works on the document that is open -->
+            <div class="merge-drop-mini doc-dropzone" id="doc-dropzone" hidden></div>
             <!-- Drawer: Create PDF -->
             <div class="drawer-section" id="drawer-create">
               <div class="sub-card">
@@ -935,7 +936,7 @@
               </div>
               <button class="btn btn-secondary btn-block" id="btn-merge-open-page" style="margin-bottom:8px;">以縮圖檢視與排序</button>
               <div class="merge-drop-mini" id="merge-dropzone">
-                拖曳 PDF / 圖片 / Office 檔案到此加入
+                拖曳檔案、上方分頁或頁面到此加入
               </div>
               <div class="muted hidden" id="merge-drag-hint" style="margin:8px 0;">按住檔案上下拖曳，可以調整順序。</div>
               <div class="merge-list" id="merge-list">
@@ -1089,29 +1090,38 @@
 
               <div id="cr-crop-panel" class="sub-card hidden">
                 <h4>裁切頁面邊距（去除掃描黑邊／白邊）</h4>
-                <p class="muted drawer-help" style="margin:0 0 8px;">依畫面上看到的上、下、左、右方向裁切指定公釐（mm），可隨時復原或從歷史紀錄回復。</p>
+                <p class="muted drawer-help" style="margin:0 0 8px;">拉動頁面上的框線，或直接輸入公釐（mm）。可隨時復原或從歷史紀錄回復。</p>
+                <button type="button" class="btn btn-secondary btn-block" id="btn-cr-detect" style="margin-top:0;">自動偵測空白邊距</button>
+                <div class="segmented" id="cr-fit" role="radiogroup" aria-label="多頁時怎麼裁">
+                  <label><input type="radio" name="cr-fit" value="each" checked /><span>各頁貼齊</span></label>
+                  <label><input type="radio" name="cr-fit" value="same" /><span>每頁相同</span></label>
+                </div>
+                <div class="crop-keep"><label for="cr-keep-mm">內容外保留</label><input type="number" id="cr-keep-mm" value="0" min="0" max="50" step="1" /> mm</div>
+                <div class="muted" id="cr-crop-note" role="status"></div>
+                <label class="check-row"><input type="checkbox" id="cr-lines" checked /> 顯示格線（每格 10 mm）</label>
                 <div class="btn-row" style="margin-bottom:10px; flex-wrap:wrap;">
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="5">四邊 5 mm</button>
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="10">四邊 10 mm</button>
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="15">四邊 15 mm</button>
                   <button type="button" class="btn btn-ghost btn-xs" data-crop-preset="0">歸零</button>
                 </div>
+                <div class="crop-own" id="cr-own" hidden><strong id="cr-whose"></strong><button type="button" class="btn btn-ghost btn-xs" id="btn-cr-for-all">套用到所有頁</button></div>
                 <div class="crop-grid">
                   <div class="form-field">
                     <label for="cr-top-mm">上邊距（mm）</label>
-                    <input type="number" id="cr-top-mm" value="0" min="0" max="120" step="1" />
+                    <input type="number" id="cr-top-mm" value="0" min="0" step="0.5" />
                   </div>
                   <div class="form-field">
                     <label for="cr-bottom-mm">下邊距（mm）</label>
-                    <input type="number" id="cr-bottom-mm" value="0" min="0" max="120" step="1" />
+                    <input type="number" id="cr-bottom-mm" value="0" min="0" step="0.5" />
                   </div>
                   <div class="form-field">
                     <label for="cr-left-mm">左邊距（mm）</label>
-                    <input type="number" id="cr-left-mm" value="0" min="0" max="120" step="1" />
+                    <input type="number" id="cr-left-mm" value="0" min="0" step="0.5" />
                   </div>
                   <div class="form-field">
                     <label for="cr-right-mm">右邊距（mm）</label>
-                    <input type="number" id="cr-right-mm" value="0" min="0" max="120" step="1" />
+                    <input type="number" id="cr-right-mm" value="0" min="0" step="0.5" />
                   </div>
                 </div>
                 <div class="form-field">
@@ -1145,7 +1155,8 @@
 
                 <div class="cmp-side" data-side="old">
                   <label for="cmp-old-source">舊版<small>（左側）</small></label>
-                  <div class="cmp-side-name is-empty" id="cmp-old-file-name">拖入 PDF，或按「瀏覽」</div>
+                  <button type="button" class="btn btn-ghost btn-icon cmp-side-clear" id="btn-cmp-remove-old" title="移除舊版的檔案" aria-label="移除舊版的檔案" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                  <div class="cmp-side-name is-empty" id="cmp-old-file-name">拖入檔案或最近開啟的文件，也可以按「瀏覽」</div>
                   <div class="cmp-side-row">
                     <select id="cmp-old-source">
                       <option value="file">電腦檔案</option>
@@ -1159,7 +1170,8 @@
                 </button>
                 <div class="cmp-side" data-side="new">
                   <label for="cmp-new-source">新版<small>（右側）</small></label>
-                  <div class="cmp-side-name is-empty" id="cmp-new-file-name">拖入 PDF，或按「瀏覽」</div>
+                  <button type="button" class="btn btn-ghost btn-icon cmp-side-clear" id="btn-cmp-remove-new" title="移除新版的檔案" aria-label="移除新版的檔案" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                  <div class="cmp-side-name is-empty" id="cmp-new-file-name">拖入檔案或最近開啟的文件，也可以按「瀏覽」</div>
                   <div class="cmp-side-row">
                     <select id="cmp-new-source">
                       <option value="file">電腦檔案</option>
@@ -2488,16 +2500,15 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.16">
-        <strong>本次更新項目 <span class="muted">v1.1.16</span></strong>
+      <div id="whats-new" data-version="1.1.17">
+        <strong>本次更新項目 <span class="muted">v1.1.17</span></strong>
         <ul>
-          <li>比對時，大部分都改了的段落只列一筆「整段修改」，也可以切換為「逐字比較」。</li>
-          <li>整段修改裡的金額、日期、百分比或期限有變更時，會另外提醒。</li>
-          <li>浮水印只列一筆，內文照常比對。</li>
-          <li>掃描檔會先對齊再比對，也能找出中間多出或少掉的一頁。</li>
-          <li>比對時顯示進度，可以隨時取消。</li>
-          <li>頁面缺少可辨識文字或沒有比對成功時，結果會明確說明。</li>
-          <li>要比對的 PDF 可以直接拖進右側面板，檔名會完整顯示。</li>
+          <li>右側的工具都可以直接拖入分頁、頁面，或首頁和電腦裡的檔案，打開後就能處理。</li>
+          <li>裁切邊距可以自動偵測並貼齊每一頁的內容，再拉動頁面上的框線調整，並顯示格線與滑鼠距離。</li>
+          <li>比對不再自動帶入文件，舊版與新版由你決定。</li>
+          <li>比對和合併已開啟的文件時，會包含還沒儲存的標註與改字。</li>
+          <li>填寫表單時切換分頁，會顯示目前文件的欄位，填到一半的內容也會保留。</li>
+          <li>右下角的一般提示改為淺灰底，比較不搶眼。</li>
         </ul>
       </div>
     </section>
@@ -2967,6 +2978,7 @@
   <script src="/speech.js"></script>
   <script src="/selection_bar.js"></script>
   <script src="/scan_fix.js"></script>
+  <script src="/crop.js"></script>
   <script src="/split_tool.js"></script>
   <script src="/merge_page.js"></script>
   <script src="/batch_preview.js"></script>

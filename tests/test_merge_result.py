@@ -4,7 +4,9 @@ import sys
 import pytest
 
 from foldpdf.session import MergeQueue
+from tests.pdfium_guard import picture
 from tests.test_speech import App, browser_test, make
+from tests.until import at_rest, pull, pull_tab, until
 
 
 def names(state):
@@ -248,3 +250,54 @@ def test_an_empty_list_offers_only_what_works(tmp_path):
         page.click("#btn-merge-run")
         expect(loc("#merge-confirm-modal")).to_be_visible()
         assert len(state.tabs) == tabs + 1
+
+
+@browser_test
+def test_open_documents_are_put_into_the_list_as_they_look(tmp_path):
+    """The document in use, whichever tab that is, and both sides of a split. What is drawn and not saved goes with it."""
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    files = [make(tmp_path / f"{name}.pdf", [[(80, 100, 14, f"{name} {n}")] for n in range(pages)]) for name, pages in (("one", 1), ("two", 2), ("three", 3))]
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        state = app.server.app_state
+        names = lambda: [item["name"] for item in state.merge_queue.items]
+        tab = lambda name: loc(".doc-tab", has_text=f"{name}.pdf")
+        page = loc("#reader-scroll .preview-canvas-wrap").first
+        ui.click('#tool-rail-list [data-open-drawer="merge"]')
+        tab("one").click()
+        expect(loc(".doc-tab.active")).to_contain_text("one.pdf")
+        expect(page.locator("img")).to_have_attribute("data-loaded", "1")
+        # Something drawn on it that is not saved
+        ui.click('#edit-rail [data-canvas-tool="rect"]')
+        expect(loc("#reader-scroll .preview-canvas-wrap .brushing").first).to_be_visible()
+        box = at_rest(page)
+        ui.mouse.move(box["x"] + 100, box["y"] + 200)
+        ui.mouse.down()
+        ui.mouse.move(box["x"] + 300, box["y"] + 320, steps=5)
+        ui.mouse.up()
+        assert until(lambda: ui.evaluate("FoldPDFEditor.pending().total")) == 1
+        ui.click('#edit-rail [data-canvas-tool=""]')
+        pull(ui, page, "#merge-dropzone", at=(0.8, 0.3))
+        expect(loc("#merge-list .merge-row")).to_have_count(1)
+        tab("three").click()
+
+        ui.click("#btn-split-view")
+        _fill_right(ui)
+        pull_tab(ui, "three", "#merge-dropzone")  # The split as a whole
+        expect(loc("#merge-list .merge-row")).to_have_count(3)
+        assert names() == ["one.pdf", "three.pdf", "one.pdf"]
+        plain, drawn = picture(files[0]), picture(state.merge_queue.items[0]["path"])
+        assert drawn.size == plain.size and drawn.tobytes() != plain.tobytes()
+        assert picture(state.merge_queue.items[2]["path"]).tobytes() == drawn.tobytes()  # Also from the right side
+        assert not any(session.dirty for session in state.tabs.values())
+
+        ui.click("#btn-merge-run")
+        ui.click("#btn-merge-modal-preview")
+        expect(loc("#merge-result-box")).to_have_text("預覽與清單一致（共 5 頁）")
+        # The result itself does not go into its own list.
+        pull(ui, page, "#merge-dropzone", at=(0.8, 0.3))
+        expect(loc(".toast", has_text="就是合併結果")).to_be_visible()
+        assert len(names()) == 3
+        assert state.merge_queue.items[0]["mtime"] == pytest.approx(files[0].stat().st_mtime)

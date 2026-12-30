@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。前一版為 [v1.1.15](releases/RELEASE-1.1.15.md)，本次準備 **[v1.1.16](releases/RELEASE-1.1.16.md)**（使用者 2026-12-30 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。最新版為 **[v1.1.16](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.16)**（2026-12-30 發布），本次準備 **[v1.1.17](releases/RELEASE-1.1.17.md)**（使用者 2026-12-30 21:02 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -62,7 +62,31 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
-- **[v1.1.16](releases/RELEASE-1.1.16.md)**（[PR #60](https://github.com/coloplay1/PDFEditor/pull/60)，使用者 2026-12-30 核准發布）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
+- **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
+  - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。
+  - 首頁最近開啟與星號文件（使用者 15:23 提出）用 `bindRowPull()`，以檔案路徑加入，不需先開啟。只在合併或比對面板開著時作用。
+  - 合併或比對面板開著時，分頁拖出分頁列不會立刻變成新視窗，放開後才會，否則還沒拖到框就先離開視窗。
+  - 曾製作「帶入目前文件」按鈕，使用者認為可以拖曳後就不需要，已移除。
+  - 比對不再預選分頁（`refreshCompareSources()`）。使用者指出 v1.1.16 會依分頁順序帶入，開著分割畫面時抓到其他文件。
+  - 未儲存的標註：`drawnOn()` 取得任一分頁的草稿，伺服器以 `_export_as_shown()` 套用到複本。v1.1.16 以前選擇分頁比對時不包含未儲存的標註。尚未套用的掃描修正與待塗黑區域仍不包含。
+  - 分割右側還在載入時，未儲存的標註由 `onItsWay` 提供，否則會漏掉（GitHub 測試失敗時查出，伺服器延遲 0.35 秒可重現）。
+  - 待查：`test_split_organize_stacks_both_documents` 在 2026-12-30 的完整測試中失敗一次（關閉右側後按「組織頁面」，右側空位仍在）。之後以延遲與滿載重跑 66 次都通過，沒有重現，已加上檢查點。再發生時先看是哪一個檢查點。
+  - 測試要在頁面上畫圖前請先用 `tests/until.py` 的 `at_rest()`，頁面在切換分頁或面板後會再重繪一次。
+  - 加入合併清單為 `/api/merge/add_tabs` 與 `MergeQueue.add_document()`，放在暫存區，釋放方式與上傳的檔案相同。
+  - 使用者要求切換分頁時右側工具都要正確。逐一核對 17 個工具在切換分頁與分割左右時的內容，只有「填寫表單」仍顯示前一份的欄位，已修正（`formTyped` 保留各份未套用的內容）。
+  - **裁切邊距**（使用者 15:59、16:00 提出自動偵測、拉動調整、滑鼠座標與格線）：`foldpdf/crop_ops.py` 的 `find_margins()` 以 100 DPI 逐頁找內容範圍，取每一邊的最小值，因此不會切到任何一頁。圖片佔六成以上的頁面視為掃描檔，先用 `_without_edges()` 找黑邊，再忽略 1.2 mm 以下的黑點。未儲存的標註會一併計算。端點為 `/api/doc/crop_margins`，放在 `/api/doc/` 是為了不觸發寫入草稿。
+    - 前端 `foldpdf/web/crop.js`：`sync()` 依面板是否顯示加上或移除 `.crop-layer`，長文件只處理靠近畫面的頁面。`cropChoice` 讓分割左右兩側使用相同的模式，邊距則依分頁各自保留。測試在 `tests/test_crop.py`。
+    - 使用者 17:01 回報偵測後仍有白邊。原因是預設保留 5 mm，以及全部頁面取最小值。預設改為 0，並以 `nearest()` 說明四邊各由哪一頁決定。
+    - 使用者 17:35 同意加入「各頁貼齊」並設為預設：`find_margins()` 的 `each` 是各頁邊距，`crop_pdf_pages(each=)` 逐頁裁切。前端 `own` 記錄各頁邊距，`followPages()` 在頁面重新命名（寫入草稿）或移動後對應回來。沒有偵測時，所有頁面仍使用相同邊距。
+    - 使用者 17:36 要求裁切也能拖入文件，19:39 再要求掃描檔修正、OCR、拆分與抽取相同，20:13 要求壓縮、表單、印章、塗黑、浮水印、灰階與頁碼也適用（轉圖片與保護一併加入）。共用一個框 `#doc-dropzone`，放在面板最上方，工具與用字在 `DOCUMENT_BOXES`，由 `syncDrawerTarget()` 顯示。改字與組織頁面沒有加。塗黑時頁面拖曳仍是框選，`activateTab()` 與 `workOnDocument()` 會在換文件後保持框選模式。`workOnDocument()` 切換文件，`droppedOn` 讓開啟檔案後工具保持開啟。
+    - 使用者 19:39 要求移除開啟圖片時的提示列與「改用批次處理」按鈕，Office 檔案的說明保留。
+    - 使用者 19:47 要求新舊版兩個框右上角加 ✕：`btn-cmp-remove-old/new`，只清掉那一側。同時修正同一份文件換到另一側時，原本那側出現更早選過的檔案。
+    - `closeDocTab()`：關閉分頁期間按了首頁就留在首頁（GitHub 測試在 5ffba8f、355ed63 失敗的原因，伺服器回應慢時必現）。
+    - 奇偶頁分開裁切未提供，未核定。
+    - 使用者 21:00 反映看不懂「統一尺寸」。已建議改標題、直接顯示說明、預設先顯示「裁切邊距」，使用者決定先不改。
+    - 4f03ac4 驗證：本機 592 passed、2 skipped，GitHub Test 52749371049 與 Windows 建置 52749362085 成功。Windows 實機操作結果使用者未逐項回報。
+  - 使用者以 v1.1.13 比對時，新增的彎曲箭頭沒有列出，v1.1.16 已能找到，使用者實機確認。目前一個箭頭會分成兩處，比對演算法暫停調整，未處理。測試為 `test_an_arrow_drawn_on_a_page_is_found()`。
+- **[v1.1.16](releases/RELEASE-1.1.16.md)**（[PR #60](https://github.com/coloplay1/PDFEditor/pull/60)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52684687655)，三份下載檔案已回下載核對 SHA-256）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
   - `Match._gathered()` 以段落為單位，不同的字超過一半（連續三個字以上相同才算沒改）且至少 12 個字詞時，合成一筆 `block: True`，原本的細項放在 `parts`。相鄰的段落若中間沒有保留下來的內容，會合併成同一塊。兩邊都少於 12 個字詞的文字（表格欄位、編號）與頁首頁尾不合併。
   - 前端 `pageChanges()`、`gatherChanges()`、`setCompareDetail()`，偏好設定 `compareWords`。HTML 報告固定以合併後的區塊列出。
   - 浮水印（使用者附截圖：一個字列成一筆，共 108 筆新增）：新增 `compare_marks.py`。`text_runs()` 收集斜放、半透明或 36 點以上的文字，`take_out_marks()` 依大小、是否在多數頁的同一位置、是否滿版判斷浮水印，圖片則要壓在三行以上的文字上。`_visual_lines(leave=)` 略過這些字，繪製前以 `hide_marks()` 關閉。`changed_mark()` 每頁一筆，由 `_told_once()` 合成一筆。向量外框的浮水印尚未支援。
@@ -84,7 +108,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - 其他是測試太早檢查樣式或寬度，改用 `tests/until.py` 等到結果出現。
     - **發布前必須確認 GitHub 的 Test 工作流程通過**，不能只看本機與 Windows 建置。
     - 驗證（5c4854c）：本機完整測試 562 項通過。[GitHub Test](https://github.com/coloplay1/PDFEditor/actions/runs/52677400213) 連續兩次通過，前一個提交 f6ddf4f 也通過。分割視窗相關 52 項平時 3 輪、CPU 滿載 3 輪都通過。[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52677388068)成功。14 組比對案例正反兩向的結果與驗收版 4739875 相同（只有產生時間不同）。
-    - Store 套件 1.1.16.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52680353136)（由分支 5c4854c 建置），安裝與檔案總管檢查通過，認證工具只有選擇性項目「Blocked executables」未通過，與先前版本相同。待使用者上傳，1.1.15.0 不需上傳。
+    - Store 套件 1.1.16.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52680353136)（由分支 5c4854c 建置），安裝與檔案總管檢查通過，認證工具只有選擇性項目「Blocked executables」未通過，與先前版本相同。待使用者上傳，1.1.15.0 不需上傳。SHA-256 為 `0ab04586359d57f5fa19a54b42f46e6106b5e5ae65a6710f016e47258b6e1180`。使用者的 Chrome 下載時顯示「已封鎖危險下載內容」，原因未確認（推測為套件未簽章且少有人下載）。
     - 40 頁掃描檔中間插入一頁：由 31 處、26.9 秒、200 MB 變成 1 處、19.4 秒、169 MB。47 頁手冊由 16.8 秒、255 MB 變成 16.5 秒、256 MB。
   - 選檔區改版（使用者附截圖：長檔名被切斷，看不出兩份差在哪裡，並希望能拖入檔案）：`.cmp-side` 是拖放區，`dropIntoCompare()` 依放開的位置指定左右，兩份同時拖入時依修改時間排序。Windows 路徑沿用 `foldpdfDropId` 與 `foldpdf-drop`，兩秒內沒有收到就讀取檔案內容。`showCompareNames()` 顯示完整檔名，`swapCompareSides()` 對調。
   - 這只減少零碎的項目。相同內容被當成不同，仍要從配對修正。

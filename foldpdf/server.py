@@ -54,6 +54,7 @@ from .batch_ops import BATCH_OPERATIONS, BatchManager, _sanitize_name, add_to_fo
 from .mono_ops import convert_pdf_to_mono
 from .scan_ops import Recent, check_scan_options, fix_scan_pdf, scan_page
 from .compare_ops import build_compare_report_html, compare_pdfs
+from .crop_ops import find_margins
 from .split_ops import bookmarks_for, describe_plan, plan_split, write_split
 from .pdf_engine import (
     PAPER_SIZES_PT,
@@ -775,6 +776,18 @@ class FoldPDFAppState:
 
 class OpenInOtherWindow(PDFEngineError):
     """Not a fault. The other window shows the document now."""
+
+
+def _export_as_shown(session: DocumentSession, target: Path, drawn: Optional[list[dict[str, Any]]]) -> None:
+    """A copy of an open document with what is on the screen and not saved yet. The document itself does not change."""
+    session.export_assembled_pdf(target)
+    if drawn:
+        plain = target.with_name(f"{uuid.uuid4().hex[:8]}_plain.pdf")
+        target.replace(plain)
+        try:
+            apply_annotations(plain, target, drawn)
+        finally:
+            plain.unlink(missing_ok=True)
 
 
 class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
@@ -1916,7 +1929,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         target_sess = app.tabs.get(tid)
                     if not target_sess or not target_sess.tab_summary()["page_count"]:
                         raise PDFEngineError("找不到指定的已開啟分頁。")
-                    target_sess.export_assembled_pdf(dst)
+                    _export_as_shown(target_sess, dst, body.get(f"{prefix}_annotations"))
                     return dst, target_sess.doc_name or f"{prefix}.pdf", ""
                 raw_path = str(body.get(f"{prefix}_path") or "").strip()
                 if raw_path:
@@ -2361,6 +2374,21 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 return {"merge_queue": queue.add_uploaded_file(name, raw)}
             raise PDFEngineError("請選擇要加入合併清單的檔案。")
 
+        if path == "/api/merge/add_tabs":
+            state = queue.get_state()
+            for wanted in body.get("tabs") or []:
+                with self.app_state._lock:
+                    source = self.app_state.tabs.get(str(wanted.get("tab_id") or ""))
+                if not source or not source.tab_summary()["page_count"]:
+                    raise PDFEngineError("找不到指定的已開啟分頁。")
+                origin = Path(source.origin_path) if source.origin_path else None
+                state = queue.add_document(
+                    source.doc_name or "未命名文件.pdf",
+                    lambda target: _export_as_shown(source, target, wanted.get("annotations")),
+                    origin.stat().st_mtime if origin and origin.is_file() else 0.0,
+                )
+            return {"merge_queue": state}
+
         if path == "/api/merge/reorder":
             return {"merge_queue": queue.reorder(body.get("ordered_ids") or [])}
 
@@ -2532,6 +2560,17 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return self._save_or_download(output, f"{base}_第{number}頁_截圖.png", mime="image/png",
                                           use_native_save_dialog=bool(body.get("use_dialog")))
 
+        if path == "/api/doc/crop_margins":
+            total = session.tab_summary()["page_count"]
+            if not total:
+                raise PDFEngineError("請先開啟一份 PDF 文件。")
+            wanted = str(body.get("ranges") or "").strip()
+            with tempfile.TemporaryDirectory(dir=self.app_state.export_dir) as folder, self._tracked(body) as progress:
+                current = Path(folder) / "document.pdf"
+                _export_as_shown(session, current, body.get("annotations"))
+                return find_margins(current, parse_page_ranges(wanted, total) if wanted else None,
+                                    keep_mm=float(body.get("keep_mm") or 0), progress=progress)
+
         # --- Windows shell integration ---
         if path == "/api/shell/install_sendto":
             return install_sendto()
@@ -2588,6 +2627,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     bottom_mm=bottom_mm,
                     left_mm=left_mm,
                     right_mm=right_mm,
+                    each=None if body.get("each") is None else {
+                        int(row["page"]) - 1: tuple(float(row.get(side) or 0) for side in ("top", "bottom", "left", "right"))
+                        for row in body["each"]},
                 )
                 label = "裁切頁面邊距"
                 detail = f"套用 {stats['affected_pages']} 頁"

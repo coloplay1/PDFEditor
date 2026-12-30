@@ -8,7 +8,7 @@ import pytest
 from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf.server import FoldPDFAppState, FoldPDFServer
-from tests.until import until
+from tests.until import compare_tabs, until
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
@@ -2691,9 +2691,21 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
             page.click("#file-button")
             page.click("#file-compare")
             expect(loc("#drawer-compare")).to_be_visible()
-            # Two open tabs are preselected automatically.
-            expect(loc("#cmp-old-source")).to_have_value(re.compile(r"^tab:"))
-            expect(loc("#cmp-new-source")).to_have_value(re.compile(r"^tab:"))
+            # Nothing is chosen in advance, however many documents are open. They are offered in the list.
+            for side in ("old", "new"):
+                expect(loc(f"#cmp-{side}-source")).to_have_value("file")
+                expect(loc(f"#cmp-{side}-file-name")).to_have_text("拖入檔案、上方分頁或頁面，也可以按「瀏覽」")
+            page.click("#btn-run-compare")
+            expect(loc(".toast", has_text="請先選擇「舊版 PDF」")).to_be_visible()
+            for side, name in (("old", "報價單_v1.pdf"), ("new", "報價單_v2.pdf")):
+                loc(f"#cmp-{side}-source").select_option(label=f"分頁：{name}（{1 if side == 'old' else 2} 頁）")
+                expect(loc(f"#cmp-{side}-file-name")).to_have_text(name)
+            # What was chosen stays while another tool is used.
+            for tool in ("compress", "compare"):
+                loc(f'#tool-rail-list [data-open-drawer="{tool}"]').evaluate("e => e.click()")
+                expect(loc(f"#drawer-{tool}")).to_be_visible()
+            expect(loc("#cmp-old-file-name")).to_have_text("報價單_v1.pdf")
+            expect(loc("#cmp-new-file-name")).to_have_text("報價單_v2.pdf")
 
             with page.expect_response("**/api/compare/run"):
                 page.click("#btn-run-compare")
@@ -2769,8 +2781,8 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
                 page.click("#btn-cmp-clear-files")
             expect(loc("#cmp-old-source")).to_have_value("file")
             expect(loc("#cmp-new-source")).to_have_value("file")
-            expect(loc("#cmp-old-file-name")).to_have_text("拖入 PDF，或按「瀏覽」")
-            expect(loc("#cmp-new-file-name")).to_have_text("拖入 PDF，或按「瀏覽」")
+            expect(loc("#cmp-old-file-name")).to_have_text("拖入檔案、上方分頁或頁面，也可以按「瀏覽」")
+            expect(loc("#cmp-new-file-name")).to_have_text("拖入檔案、上方分頁或頁面，也可以按「瀏覽」")
             expect(loc("#cmp-summary-card")).to_be_hidden()
             expect(loc("#stage-reader")).to_be_visible()
             assert server.app_state.compare_state is None
@@ -4072,6 +4084,7 @@ def test_dark_banner_text_edit_two_page_org_zoom_and_compare_jump(tmp_path):
             # 4. Compare PDF page navigation scrolls both panes cleanly without errors
             page.click('#tool-rail-list [data-open-drawer="compare"]')
             expect(loc("#drawer-compare")).to_be_visible()
+            compare_tabs(page)
             page.click("#btn-run-compare")
             expect(loc("#stage-compare")).to_have_class(re.compile(r"\bactive\b"), timeout=15000)
             expect(loc("#cmp-page-indicator")).to_have_text("第 1 / 6 頁")
@@ -4824,9 +4837,12 @@ def test_split_organize_stacks_both_documents(tmp_path):
             expect(loc("#split-right-total")).to_have_text("3")
 
             # An empty right side leaves the full height to the left document.
+            expect(loc("#stage-reader")).to_have_class(re.compile(r"\bactive\b"))
             page.click("#btn-split-right-close")
             page.click("#btn-close-tab-confirm")
+            expect(loc("#split-empty-state")).to_be_visible()
             page.click("#btn-toggle-organize")
+            expect(loc("#stage-organize")).to_have_class(re.compile(r"\bactive\b"))
             expect(loc("#split-pane-host")).to_be_hidden()
             expect(top).to_have_count(3)
             assert not errors, errors
@@ -6468,7 +6484,7 @@ def test_split_only_takes_what_is_put_into_it(tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
-def test_opened_picture_explains_the_pdf_and_offers_the_batch(tmp_path):
+def test_opened_pictures_are_quiet_and_stay_pictures_in_the_batch(tmp_path):
     from PIL import Image
     from playwright.sync_api import expect, sync_playwright
 
@@ -6488,28 +6504,28 @@ def test_opened_picture_explains_the_pdf_and_offers_the_batch(tmp_path):
             page.on("pageerror", lambda err: errors.append(str(err)))
             page.goto(server.start())
             loc = page.locator
-            banner, text, to_batch = loc("#preview-banner"), loc("#preview-banner-text"), loc("#banner-btn-batch")
+            banner, text = loc("#preview-banner"), loc("#preview-banner-text")
             expect(loc("#splash-overlay")).to_be_hidden()
             page.set_input_files("#input-open-pdf", str(tmp_path / "photo.jpg"))
             expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("photo.pdf")
-            expect(text).to_contain_text("已將「photo.jpg」轉成 PDF 開啟，原檔不會改變。")
+            expect(loc("#page-total-label")).to_have_text("1")
+            expect(banner).to_be_hidden()  # Pictures open without a remark.
             page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "5.png")
 
-            # An ordinary PDF needs no explanation, and results keep their own buttons.
+            # Results have a banner with their own buttons.
             page.set_input_files("#input-open-pdf", str(tmp_path / "plain.pdf"))
             expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("plain.pdf")
             expect(banner).to_be_hidden()
             page.click('#tool-rail-list [data-open-drawer="mono"]')
             page.click("#btn-run-mono")
             expect(text).to_contain_text("已轉為灰階")
-            expect(to_batch).to_be_hidden()
             expect(loc("#banner-btn-undo")).to_be_visible()
 
-            # A picture opened from disk goes to the batch and stays a picture there.
-            server.app_state.open_external_file(str(tmp_path / "scan.png"))
-            server.app_state.emit_event("open", {})
-            expect(text).to_contain_text("已將「scan.png」轉成 PDF 開啟", timeout=8000)
-            to_batch.click()
+            # In the batch a picture stays a picture.
+            page.click('#tool-rail-list [data-open-drawer="batch"]') if loc('#tool-rail-list [data-open-drawer="batch"]').is_visible() else page.evaluate(
+                "document.querySelector('#tool-rail-list [data-open-drawer=\"batch\"]').click()")
+            page.set_input_files("#input-batch-files", str(tmp_path / "scan.png"))
+            loc('input[data-batch-pipe="mono"]').check()
             note = loc("#batch-picture-note")
             expect(loc("#batch-file-tbody tr")).to_have_count(1)
             expect(loc("#batch-file-tbody")).to_contain_text("scan.png")
@@ -6521,12 +6537,6 @@ def test_opened_picture_explains_the_pdf_and_offers_the_batch(tmp_path):
             loc("#batch-check-all").uncheck()
             expect(note).to_be_hidden()
 
-            # The same for a dropped file, of which only the content is known.
-            loc(".doc-tab", has_text="photo.pdf").click()
-            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("photo.pdf")
-            page.evaluate("document.querySelector('#banner-btn-batch').click()")
-            expect(loc("#batch-file-tbody tr")).to_have_count(2)
-            expect(loc("#batch-file-tbody")).to_contain_text("photo.jpg")
             assert {p: p.read_bytes() for p in originals} == originals
             assert not errors, errors
             browser.close()
@@ -9194,6 +9204,50 @@ def test_tools_can_be_dragged_past_the_edge_of_their_window(tmp_path):
             shown = loc("#tool-rail-list .rail-item").evaluate_all("els => els.map(e => e.dataset.openDrawer || e.dataset.action)")
             assert shown == ["split", before[2], moved, *before[3:]]
             assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_form_fields_belong_to_the_document_on_the_screen(tmp_path):
+    """The fields of the tab before stayed in the panel"""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name in "ab":
+        c = Canvas(str(tmp_path / f"{name}.pdf"))
+        c.drawString(60, 700, name)
+        c.acroForm.textfield(name=f"field_{name}", x=60, y=600, width=200, height=24, value=f"value {name}")
+        c.save()
+        server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+    c = Canvas(str(tmp_path / "plain.pdf"))
+    c.drawString(60, 700, "no fields")
+    c.save()
+    server.app_state.open_in_new_tab(tmp_path / "plain.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 1000})
+            page.set_default_timeout(8000)
+            page.goto(server.start())
+            loc = page.locator
+            field = lambda name: loc(f'#forms-fields-list [data-form-name="field_{name}"]')
+            tab = lambda name: loc(".doc-tab", has_text=f"{name}.pdf")
+            tab("a").click()
+            loc('#tool-rail-list [data-open-drawer="forms"]').click()
+            expect(field("a")).to_have_value("value a")
+            field("a").fill("typed in a")
+            tab("b").click()
+            expect(field("b")).to_have_value("value b")
+            expect(field("a")).to_have_count(0)
+            tab("plain").click()
+            expect(loc("#forms-fields-list")).to_contain_text("未偵測到")
+            expect(loc("#forms-apply-card")).to_be_hidden()
+            tab("a").click()
+            expect(field("a")).to_have_value("typed in a")  # Not applied yet, and not lost
+            page.click("#btn-reload-forms")
+            expect(field("a")).to_have_value("value a")
             browser.close()
     finally:
         server.stop()

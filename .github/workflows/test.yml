@@ -35,6 +35,7 @@ jobs:
           node tests/organize_gestures.js
           node tests/workspace_controls.js
           node --check foldpdf/web/editor_tools.js
+          node --check foldpdf/web/crop.js
 
       - name: Prepare Chinese fonts for the editor and screenshot checks
         run: |

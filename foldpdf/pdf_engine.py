@@ -1859,14 +1859,16 @@ def crop_pdf_pages(
     bottom_mm: float = 0.0,
     left_mm: float = 0.0,
     right_mm: float = 0.0,
+    each: Optional[dict[int, tuple[float, float, float, float]]] = None,
     password: str = "",
 ) -> dict[str, Any]:
-    """Crop margins (in visual top/bottom/left/right mm) on selected PDF pages."""
-    top = max(0.0, float(top_mm)) * MM_TO_PT
-    bottom = max(0.0, float(bottom_mm)) * MM_TO_PT
-    left = max(0.0, float(left_mm)) * MM_TO_PT
-    right = max(0.0, float(right_mm)) * MM_TO_PT
-    if top == 0.0 and bottom == 0.0 and left == 0.0 and right == 0.0:
+    """Crop margins (in visual top/bottom/left/right mm) on selected PDF pages.
+
+    each has the margins of single pages by index, as top, bottom, left and right, and takes the place of the others.
+    """
+    same = tuple(max(0.0, float(v)) * MM_TO_PT for v in (top_mm, bottom_mm, left_mm, right_mm))
+    own = None if each is None else {int(i): tuple(max(0.0, float(v)) * MM_TO_PT for v in m) for i, m in each.items() if any(float(v) > 0 for v in m)}
+    if not (any(same) if own is None else own):
         raise PDFEngineError("請至少輸入一側大於 0 mm 的裁切邊距。")
 
     out_path = Path(output_path)
@@ -1875,6 +1877,8 @@ def crop_pdf_pages(
     with _open_pikepdf(input_path, password=password) as pdf:
         total = len(pdf.pages)
         targets = set(range(total)) if page_indices is None else set(page_indices)
+        if own is not None:
+            targets &= set(own)
         if not targets:
             raise PDFEngineError("沒有要裁切的頁面。")
 
@@ -1882,6 +1886,7 @@ def crop_pdf_pages(
         for idx in sorted(targets):
             if idx < 0 or idx >= total:
                 raise PDFEngineError(f"頁碼超出範圍（1–{total}）：{idx + 1}")
+            top, bottom, left, right = same if own is None else own[idx]
             page = pdf.pages[idx]
             box = page.get("/CropBox") or page.mediabox
             x0, y0, x1, y1 = float(box[0]), float(box[1]), float(box[2]), float(box[3])

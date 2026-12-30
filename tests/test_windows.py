@@ -1,6 +1,7 @@
 """Several windows of one FoldPDF: tabs move with their work, and closing one window leaves the others alone."""
 import json
 import os
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -354,6 +355,7 @@ def test_a_split_pulled_out_stays_a_split(app, tmp_path):
         pages = Pages(app, pw)
         page = pages.first
         tab_of(page, "a").click()
+        expect(page.locator(".doc-tab.active")).to_contain_text("a.pdf")
         tab_of(page, "b").click(button="right")
         page.locator(".ctx-item", has_text="加入分割：a").click()
         right = page.frame_locator("#split-pane-frame")
@@ -734,5 +736,35 @@ def test_a_new_window_from_the_file_menu_and_the_keyboard(app, tmp_path):
         page.keyboard.press("Control+Shift+N")
         shows(pages.new(follows=False))
         assert len(app.app_state.group.windows) == 3 and not app.opened
+        assert not pages.errors, pages.errors
+        pages.browser.close()
+
+
+@browser_test
+def test_a_tab_is_pulled_onto_the_box_of_a_tool_or_still_out_of_the_window(app, tmp_path):
+    """A tab on its way to the box of the merge or the comparison became a window of its own before it got there."""
+    from playwright.sync_api import expect, sync_playwright
+
+    open_files(app, tmp_path, "a", "b", "c")
+    with sync_playwright() as pw:
+        pages = Pages(app, pw)
+        page = pages.first
+        page.click('#tool-rail-list [data-open-drawer="merge"]')
+        zone = page.locator("#merge-dropzone")
+        page.wait_for_timeout(400)
+        box = zone.bounding_box()
+        pull(page, tab_of(page, "a"))
+        page.mouse.move(box["x"] + 60, box["y"] + 20, steps=8)
+        expect(zone).to_have_class(re.compile("is-over"))
+        page.mouse.up()
+        expect(page.locator("#merge-list .merge-row")).to_have_count(1)
+        expect(zone).not_to_have_class(re.compile("is-over"))
+        shows(page, "a", "b", "c")
+        # Let go anywhere else it is a window, as ever.
+        pull(page, tab_of(page, "a"))
+        page.mouse.move(600, 400, steps=4)
+        page.mouse.up()
+        assert pages.new()
+        shows(page, "b", "c")
         assert not pages.errors, pages.errors
         pages.browser.close()

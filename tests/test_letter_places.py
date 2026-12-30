@@ -314,6 +314,7 @@ def test_the_colors_of_a_note_can_be_changed(tmp_path):
         page.locator(".page-overlay-layer").first.click(position={"x": 200, "y": 500})
         expect(page.locator("#te-modal-bg-label")).to_have_text("便利貼底色")
         expect(page.locator("#te-modal-bg")).to_have_value("#fef08a")
+        expect(page.locator("#te-modal-text")).to_be_focused()  # The dialog puts the cursor there, a moment after it opens.
         page.fill("#te-modal-text", "記得確認")
         page.fill("#te-modal-bg", "#8cffda")
         page.click("#btn-te-modal-ok")
@@ -322,6 +323,7 @@ def test_the_colors_of_a_note_can_be_changed(tmp_path):
         note.dblclick()
         expect(page.locator("#te-modal-bg")).to_have_value("#8cffda")
         expect(page.locator("#btn-te-modal-ok")).to_have_text("確定")
+        expect(page.locator("#te-modal-text")).to_be_focused()
         small = note.locator(".note-content").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
         page.fill("#te-modal-size", "16")
         page.fill("#te-modal-fg", "#cc0000")
