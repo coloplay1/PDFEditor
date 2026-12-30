@@ -303,10 +303,14 @@ class DocumentSession:
             else:
                 raise PDFEngineError(f"不支援開啟此檔案格式：{path.suffix or '(無副檔名)'}")
             info = inspect_pdf(local_copy, password=password)
-            if kind == "pdf" and info.get("page_count", 0) > 0:
+            if kind == "pdf":
                 repaired = ensure_pdfium_readable(local_copy, password=password)
-                if repaired:
+                if repaired and not info["page_count"]:
+                    info = inspect_pdf(local_copy)
+                elif repaired:
                     info["size_bytes"] = local_copy.stat().st_size
+            if not info["page_count"]:
+                raise PDFEngineError("這份 PDF 裡找不到任何頁面，檔案可能已經損壞。")
         except Exception:
             local_copy.unlink(missing_ok=True)
             raise

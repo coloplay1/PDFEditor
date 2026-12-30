@@ -536,10 +536,12 @@
   }
 
   function triggerDownload(url, filename) {
-    const a = document.createElement("a");
+    // The window of the right document may be closed as soon as it is saved, which would end its download.
+    const page = IS_SPLIT_PANE ? window.parent.document : document;
+    const a = page.createElement("a");
     a.href = url;
     a.download = filename || "";
-    document.body.appendChild(a);
+    page.body.appendChild(a);
     a.click();
     a.remove();
   }

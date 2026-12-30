@@ -231,6 +231,16 @@ def test_files_outside_a_tab(tmp_path):
     unprotect_pdf(free, tmp_path / "u.pdf", password="open")
 
 
+def test_a_damaged_file_without_pages_is_not_opened(server, tmp_path):
+    source = tmp_path / "empty.pdf"
+    with pikepdf.open(plain(tmp_path / "p.pdf")) as pdf:
+        pdf.Root.Pages = pdf.make_indirect(Dictionary(Type=Name.Pages, Kids=Array(), Count=0))
+        pdf.save(source)
+    answer = post(server, "doc/open", path=str(source), new_tab=True)
+    assert "損壞" in answer["error"]
+    assert not server.app_state.get_tabs_state()
+
+
 @browser_test
 def test_the_password_is_asked_for_when_something_is_to_be_changed(tmp_path):
     from playwright.sync_api import expect, sync_playwright
