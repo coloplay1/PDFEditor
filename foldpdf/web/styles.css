@@ -3963,6 +3963,11 @@ body.is-tab-dragging, body.is-tab-dragging * { cursor: grabbing !important; }
 /* One of the two files: a place to drop it, with its whole name. Names of two versions often differ only at the end. */
 .cmp-side { padding: 10px; border: 1.5px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--surface); }
 .cmp-side.is-over { border-color: var(--brand-primary); background: var(--accent-soft); }
+.cmp-side { position: relative; }
+.cmp-side-clear { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; padding: 0; color: var(--muted); }
+.cmp-side-clear:hover { color: var(--danger); }
+.cmp-side-clear[hidden] { display: none; }
+.cmp-side-clear .ico { width: 14px; height: 14px; }
 .cmp-side > label { display: block; margin: 0 0 3px; font-size: 13px; font-weight: 700; color: var(--text); }
 .cmp-side > label small { font-size: 12px; font-weight: 400; color: var(--muted); }
 .cmp-side-name { margin-bottom: 8px; font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }

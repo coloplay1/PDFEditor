@@ -394,7 +394,22 @@ def test_the_documents_to_compare_are_only_put_in_by_the_user(tmp_path):
         pull(ui, loc("#reader-scroll .preview-canvas-wrap").first, '.cmp-side[data-side="old"]')
         expect(names[0]).to_have_text("one.pdf")
         expect(names[1]).to_have_text("three.pdf")
+        # One side is emptied without the other.
+        ui.click("#btn-cmp-remove-old")
+        expect(names[0]).to_have_class(re.compile("is-empty"))
+        expect(loc("#btn-cmp-remove-old")).to_be_hidden()
+        expect(names[1]).to_have_text("three.pdf")
+        ui.set_input_files("#input-cmp-old", str(files[1]))
+        expect(names[0]).to_have_text("two.pdf")
+        ui.click("#btn-cmp-remove-old")
+        expect(names[0]).to_have_class(re.compile("is-empty"))
+        ui.set_input_files("#input-cmp-old", str(files[1]))  # The same file can be chosen again.
+        expect(names[0]).to_have_text("two.pdf")
+        ui.click("#btn-cmp-remove-new")
+        ui.click("#btn-run-compare")
+        expect(loc(".toast", has_text="請先選擇「新版 PDF」")).to_be_visible()
         # A document is on one side only.
+        pull_tab(ui, "one", '.cmp-side[data-side="old"]')
         pull_tab(ui, "one", '.cmp-side[data-side="new"]')
         expect(names[1]).to_have_text("one.pdf")
         expect(names[0]).to_have_class(re.compile("is-empty"))

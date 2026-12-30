@@ -961,7 +961,7 @@
 
             <!-- Drawer: Split & Extract -->
             <div class="drawer-section" id="drawer-split">
-              <div class="merge-drop-mini doc-dropzone" id="split-dropzone" data-tool="split">拖曳檔案、分頁或頁面到此拆分或抽取</div>
+              <div class="merge-drop-mini doc-dropzone" id="split-dropzone" data-tool="split">拖曳檔案、分頁或頁面到此拆分</div>
               <div class="sub-card">
                 <div class="form-field">
                   <div class="segment-label" id="split-task-label">要做什麼</div>
@@ -1155,6 +1155,7 @@
 
                 <div class="cmp-side" data-side="old">
                   <label for="cmp-old-source">舊版<small>（左側）</small></label>
+                  <button type="button" class="btn btn-ghost btn-icon cmp-side-clear" id="btn-cmp-remove-old" title="移除舊版的檔案" aria-label="移除舊版的檔案" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                   <div class="cmp-side-name is-empty" id="cmp-old-file-name">拖入檔案或最近開啟的文件，也可以按「瀏覽」</div>
                   <div class="cmp-side-row">
                     <select id="cmp-old-source">
@@ -1169,6 +1170,7 @@
                 </button>
                 <div class="cmp-side" data-side="new">
                   <label for="cmp-new-source">新版<small>（右側）</small></label>
+                  <button type="button" class="btn btn-ghost btn-icon cmp-side-clear" id="btn-cmp-remove-new" title="移除新版的檔案" aria-label="移除新版的檔案" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                   <div class="cmp-side-name is-empty" id="cmp-new-file-name">拖入檔案或最近開啟的文件，也可以按「瀏覽」</div>
                   <div class="cmp-side-row">
                     <select id="cmp-new-source">

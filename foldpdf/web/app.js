@@ -4448,6 +4448,7 @@
       const text = tab ? tab.doc_name : source === "file" ? compareState[`${side}File`]?.name : "";
       name.textContent = text || (state.tabs.some((other) => other.page_count > 0) ? "拖入檔案、上方分頁或頁面，也可以按「瀏覽」" : "拖入檔案或最近開啟的文件，也可以按「瀏覽」");
       name.classList.toggle("is-empty", !text);
+      $(`btn-cmp-remove-${side}`).hidden = !text;
     }
   }
 
@@ -4671,7 +4672,10 @@
     const source = $(`cmp-${side}-source`), other = $(`cmp-${side === "old" ? "new" : "old"}-source`);
     if (![...source.options].some((opt) => opt.value === `tab:${tabId}`)) return;
     source.value = `tab:${tabId}`;
-    if (other.value === source.value) other.value = "file";  // The same document on both sides tells nothing.
+    if (other.value === source.value) {  // The same document on both sides tells nothing.
+      other.value = "file";
+      compareState[side === "old" ? "newFile" : "oldFile"] = null;
+    }
     showCompareNames();
   }
 
@@ -8413,6 +8417,11 @@
     for (const side of ["old", "new"]) {
       $(`cmp-${side}-source`).addEventListener("change", showCompareNames);
       $(`btn-cmp-pick-${side}`).addEventListener("click", () => pickCompareFile(side));
+      $(`btn-cmp-remove-${side}`).addEventListener("click", () => {
+        $(`input-cmp-${side}`).value = "";
+        setCompareFile(side, null);
+        $(`btn-cmp-pick-${side}`).focus();
+      });
       $(`input-cmp-${side}`).addEventListener("change", (ev) => {
         const file = ev.target.files?.[0];
         if (file) setCompareFile(side, { kind: "blob", file, name: file.name });
