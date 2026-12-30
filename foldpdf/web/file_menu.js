@@ -1,5 +1,5 @@
 /* Desktop File menu and snapshot-based print preview. */
-window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState,
+window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, inTurn,
   openNativeOrBrowserFile, openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab,
   reopenTab, canReopen, rightPaneCommands, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan = async () => true }) {
   const $ = id => document.getElementById(id);
@@ -13,12 +13,14 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     if (button.disabled) return;
     button.disabled = true;
     try {
-      const result = await apiPost("/api/doc/new");
-      state.currentUid = null;
-      state.selectedUids.clear();
-      state.docFromMerge = false;
-      hidePreviewBanner();
-      applyDocState(result.document, { switchToReader: true, showTools: !hasDoc() });
+      await inTurn(async () => {
+        const result = await apiPost("/api/doc/new");
+        state.currentUid = null;
+        state.selectedUids.clear();
+        state.docFromMerge = false;
+        hidePreviewBanner();
+        applyDocState(result.document, { switchToReader: true, showTools: !hasDoc() });
+      });
     } finally {
       button.disabled = false;
     }

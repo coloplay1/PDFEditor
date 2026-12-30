@@ -73,6 +73,16 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - **進度與取消**（使用者 09:16 提出）：`compare_pdfs(progress=)` 沿用 `_tracked()`，讀取文字佔 35%。取消時關閉所有開啟的 PDF，保留選好的檔案與上一次的結果。
     - 回歸測試在 `tests/test_compare_regression.py`，案例在 `tests/compare_cases.py`。量測用 `python scripts/measure_compare.py [另一版本的資料夾]`。
     - 另以合成掃描檔測試 11 種條件（解析度、雜訊、歪斜 2 度內、縮放 93% 到 104%），內容相同與改一個數字各 198 次：相同時沒有誤報，11 點字 132 次全部找到，9 點中文字型 66 次有 17 次找不到（多為 0 與 8）。這是合成資料，真實掃描檔仍待使用者確認。
+    - 使用者 2026-12-30 10:45 回覆：**文件比對驗收通過，暫停調整比對演算法與容差**。以下穩定性修正沒有動到比對的判斷。
+  - **PDFium 執行緒安全**（使用者指定檢查 [run #52661063098](https://github.com/coloplay1/PDFEditor/actions/runs/52661063098) 的 Segmentation fault）：
+    - 原因在測試碼。`tests/test_paragraphs.py` 第 475 到 477 行沒有持有 `_PDFIUM_LOCK` 就開檔、繪製，`doc[0].render()` 的暫時頁面又由 Python 自動關閉，同一時間測試中的伺服器執行緒也在使用 PDFium。以同樣方式重現時會當機、重複釋放記憶體或出現讀檔錯誤，上鎖後正常。先前五次當機（v1.1.12 起）也停在同一個測試或緊接其後。
+    - 程式碼逐處檢查，沒有發現漏鎖。釋放順序統一為 bitmap／textpage → page → document，都在鎖內完成。`scan_ops._drawn()`、`extract_embedded_image()` 與比對的兩處例外路徑改為明確關閉。
+    - 檢查時另發現**程式本身的問題**：結束時 pypdfium2 會直接關閉所有文件與函式庫，背景執行緒若正在繪製就會當機（重現 14 次有 9 次）。`pdf_engine._leave_pdfium()` 在結束前先取得鎖並一直持有，最多等 10 秒。
+    - `tests/pdfium_guard.py` 在所有測試期間檢查每一次 PDFium 呼叫。程式沒有持有鎖，或物件留給 Python 自動關閉時，該測試會失敗。測試要看存好的頁面請用 `pdfium_guard.picture()`。`tests/test_pdfium_lock.py` 驗證檢查器、物件全部關閉、多執行緒同時使用與結束程式。
+  - **分割視窗與分頁**：GitHub 的 Test 工作流程其實從 v1.1.7 起經常失敗，先前只看本機與 Windows 建置結果，沒有處理。失敗分為上述當機與偶發的時間差。
+    - 其中一種是程式問題：切換、關閉、新增分頁同時進行時，較晚回來的結果會蓋掉最後一次點選，左側分割可能換成別的文件。`inTurn()` 讓使用者的分頁動作依序執行，測試為 `test_the_tab_clicked_last_is_shown_however_late_an_answer_comes`（舊程式會失敗）。新增分頁動作時請一併使用 `inTurn()`，但在另一個 `inTurn()` 裡面要直接呼叫內部函式，否則會互相等待。
+    - 其他是測試太早檢查樣式或寬度，改用 `tests/until.py` 等到結果出現。
+    - **發布前必須確認 GitHub 的 Test 工作流程通過**，不能只看本機與 Windows 建置。
     - 40 頁掃描檔中間插入一頁：由 31 處、26.9 秒、200 MB 變成 1 處、19.4 秒、169 MB。47 頁手冊由 16.8 秒、255 MB 變成 16.5 秒、256 MB。
   - 選檔區改版（使用者附截圖：長檔名被切斷，看不出兩份差在哪裡，並希望能拖入檔案）：`.cmp-side` 是拖放區，`dropIntoCompare()` 依放開的位置指定左右，兩份同時拖入時依修改時間排序。Windows 路徑沿用 `foldpdfDropId` 與 `foldpdf-drop`，兩秒內沒有收到就讀取檔案內容。`showCompareNames()` 顯示完整檔名，`swapCompareSides()` 對調。
   - 這只減少零碎的項目。相同內容被當成不同，仍要從配對修正。

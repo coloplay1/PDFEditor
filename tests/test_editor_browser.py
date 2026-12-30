@@ -1,12 +1,14 @@
 """Exercise the shipped HTML, JS and server together on the Linux CI runner."""
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
 from reportlab.pdfgen.canvas import Canvas
 
-from foldpdf.server import FoldPDFServer
+from foldpdf.server import FoldPDFAppState, FoldPDFServer
+from tests.until import until
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
@@ -2207,9 +2209,9 @@ def test_format_painter_preserves_text_aspect_ratio_and_width(tmp_path):
             page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
             enlarged = loc(".source-edit").filter(has_text="備註欄位")
             expect(enlarged).to_have_css("font-size", "24px")
-            enlarged_scale_x = enlarged.locator(".line-preview").evaluate(
+            enlarged_scale_x = until(lambda: enlarged.locator(".line-preview").evaluate(
                 "el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a"
-            )
+            ), lambda now: abs(now - 1) <= 0.02)
             assert enlarged_scale_x == pytest.approx(1.0, abs=0.02)
 
             # Painting a smaller 12pt style back onto the enlarged line should shrink its box height cleanly.
@@ -5170,6 +5172,74 @@ def test_split_pair_stays_together_when_reached_from_elsewhere(tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_the_tab_clicked_last_is_shown_however_late_an_answer_comes(tmp_path, monkeypatch):
+    """The answer about an earlier click brought back its document, and could put it into the split"""
+    from playwright.sync_api import expect, sync_playwright
+
+    late = {}
+    switch = FoldPDFAppState.switch_tab
+
+    def answer(self, tab_id):
+        result = switch(self, tab_id)
+        time.sleep(late.pop(tab_id, 0))
+        return result
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as pw:
+            # Strip order: [ delta | alpha ] beta gamma
+            browser, page, right = _open_split(pw, server, tmp_path, [("alpha", 2), ("beta", 3), ("gamma", 1), ("delta", 4)])
+            monkeypatch.setattr(FoldPDFAppState, "switch_tab", answer)
+            errors = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            loc, app = page.locator, server.app_state
+            ids = {s.doc_name.split(".")[0]: tid for tid, s in app.tabs.items()}
+            tab = lambda name: loc(".doc-tab", has_text=f"{name}.pdf")
+            shown = loc(".doc-tab.active:not(.split-half) .doc-tab-title")
+
+            def split_is_whole(active):
+                expect(loc(".doc-tab-split-group .doc-tab-title")).to_have_text(["delta.pdf", "alpha.pdf"])
+                expect(loc(".doc-tab-split-group.active")).to_have_count(int(active))
+
+            late[ids["beta"]] = 0.8
+            tab("beta").click()
+            tab("gamma").click()
+            page.wait_for_timeout(1300)
+            expect(shown).to_have_text("gamma.pdf")
+            assert app.active_tab_id == ids["gamma"]
+            split_is_whole(False)
+
+            late[ids["beta"]] = 0.8
+            tab("beta").click()
+            tab("alpha").click()
+            page.wait_for_timeout(1300)
+            split_is_whole(True)
+            expect(loc("#split-left-total")).to_have_text("4")
+            assert app.active_tab_id == ids["delta"]
+
+            # The next tab is counted from the one that was clicked.
+            late[ids["beta"]] = 0.8
+            tab("beta").click()
+            page.keyboard.press("Control+Tab")
+            page.wait_for_timeout(1300)
+            expect(shown).to_have_text("gamma.pdf")
+            split_is_whole(False)
+
+            # A document is closed, and another one clicked at once
+            late[ids["delta"]] = 0.5
+            tab("delta").click()
+            tab("gamma").locator(".tab-close").click()
+            tab("beta").click()
+            page.wait_for_timeout(1300)
+            expect(shown).to_have_text("beta.pdf")
+            split_is_whole(False)
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
 def test_split_right_document_stays_loaded_between_tabs(tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
@@ -5498,7 +5568,7 @@ def test_zoom_shows_exact_percentage_of_the_pane_in_use(tmp_path):
             page.click('#edit-rail [data-canvas-tool="text_edit"]')
             font = loc("#font-preview-trigger")
             expect(font).to_be_visible()
-            assert font.bounding_box()["width"] >= 200
+            assert until(lambda: font.bounding_box()["width"], lambda wide: wide >= 200) >= 200
             assert font.evaluate("e => e.scrollWidth <= e.clientWidth")
             bar, pager = loc("#word-format-bar").bounding_box(), loc("#split-left-bar").bounding_box()
             assert bar["x"] + bar["width"] <= pager["x"] + 1
@@ -9046,6 +9116,8 @@ def test_dragging_a_tool_never_changes_the_favorites(tmp_path):
             assert favorites() == first
             assert keys()[3:] == [others[2], others[0], others[1], *others[3:]]
 
+            saved = lambda: [key for key in prefs.prefs.get("order") or [] if key in others][:1]
+            assert until(saved, lambda order: order == [others[2]]) == [others[2]]
             page.reload()
             expect(loc("#splash-overlay")).to_be_hidden()
             assert favorites() == first and keys()[3] == others[2]

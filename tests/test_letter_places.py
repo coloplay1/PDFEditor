@@ -13,6 +13,7 @@ from foldpdf import fonts
 from foldpdf.editor_ops import extract_page_text_blocks, reader_text
 from tests.pdfium_guard import picture
 from tests.test_speech import App, browser_test
+from tests.until import until
 
 TITLE = "範例文件管理措施及紀錄申報辦法"
 PITCHES = (20, 22, 24, 26, 30)
@@ -328,7 +329,8 @@ def test_the_colors_of_a_note_can_be_changed(tmp_path):
         page.click("#btn-te-modal-ok")
         expect(note).to_have_css("background-color", "rgb(0, 0, 255)")
         expect(note).to_have_css("color", "rgb(204, 0, 0)")
-        assert note.locator(".note-content").evaluate("e => parseFloat(getComputedStyle(e).fontSize)") > small * 1.4
+        size = lambda: note.locator(".note-content").evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+        assert until(size, lambda now: now > small * 1.4) > small * 1.4
         assert (data()["color"], data()["text_color"], data()["font_size"]) == ("#0000ff", "#cc0000", 16)
         assert page.evaluate("FoldPDFEditor.commitAnnotations()")
         saved = app.server.app_state.session.materialize_temp_pdf()
@@ -505,10 +507,10 @@ def test_a_note_looks_the_same_before_and_after_saving(tmp_path):
         before = shot()
         assert page.evaluate("FoldPDFEditor.commitAnnotations()")
         page.wait_for_timeout(1200)
-        after = shot()
         # Letters are drawn a little differently, areas and places are the same.
-        small = [image.resize((34, 30), Image.BOX) for image in (before, after)]
-        assert max(max(pixel) for pixel in ImageChops.difference(*small).getdata()) < 60
+        small = lambda image: image.resize((34, 30), Image.BOX)
+        apart = lambda: max(max(pixel) for pixel in ImageChops.difference(small(before), small(shot())).getdata())
+        assert until(apart, lambda most: most < 60) < 60
 
 
 @browser_test

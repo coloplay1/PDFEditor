@@ -891,7 +891,7 @@
     const unapplied = hasUnapplied(tabId), pending = Editor?.pending(tabId).total || 0;
     const changed = Boolean(tab.dirty || pending || unapplied);
     if (isCloseConfirmDisabled() && !changed) {
-      closeDocTab(tabId, tab.revision, { keepSplit });
+      inTurn(() => closeDocTab(tabId, tab.revision, { keepSplit }));
       return;
     }
     state.pendingCloseTabId = tabId;
@@ -1503,7 +1503,7 @@
       button.onclick = () => {
         $("tab-search").close();
         if (tab.active && !waitingPair(tab.tab_id) && !state.splitOpen && ["reader", "organize"].includes(state.centerView)) layoutTabs();
-        else switchDocTab(tab.tab_id);
+        else inTurn(() => switchDocTab(tab.tab_id));
       };
       box.appendChild(button);
     };
@@ -1648,10 +1648,7 @@
         `;
         el.addEventListener("click", async (ev) => {
           if (ev.target.classList.contains("tab-close")) return;
-          if (isLivePair(pair)) {
-            if (!showsBothSplitDocuments()) setCenterView("reader");
-            setSplitFocus(side);
-          } else await restoreSplitPair(side, pair);
+          await inTurn(() => restoreSplitPair(side, pair));
         });
         el.querySelector(".tab-close").addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -1675,7 +1672,7 @@
         });
         el.addEventListener("click", (ev) => {
           if (ev.target.classList.contains("tab-close")) return;
-          if (!isLivePair(pair)) return restoreSplitPair(side, pair);
+          if (!isLivePair(pair)) return inTurn(() => restoreSplitPair(side, pair));
           // From Home and other pages a tab first brings its view back. Only there does it ask for a file.
           const away = !showsBothSplitDocuments();
           if (away) setCenterView("reader");
@@ -1729,8 +1726,10 @@
       `;
       el.addEventListener("click", (ev) => {
         if (ev.target.classList.contains("tab-close")) return;
-        if (tab.active && inDocView && !state.splitOpen) return;
-        switchDocTab(tab.tab_id);
+        inTurn(() => {
+          const shown = tab.tab_id === state.activeTabId && !state.splitOpen && ["reader", "organize"].includes(state.centerView);
+          return shown ? null : switchDocTab(tab.tab_id);
+        });
       });
       el.querySelector(".tab-close").addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -1783,7 +1782,11 @@
 
   // Both documents go on in tabs next to each other, where the split was. Their old places can be far apart, and then
   // one of them seemed to be gone. The document that was used last stays on the screen.
-  async function dissolvePair(pair, used = "") {
+  function dissolvePair(pair, used = "") {
+    return inTurn(() => takeApart(pair, used));
+  }
+
+  async function takeApart(pair, used) {
     const live = isLivePair(pair), ids = [pair.left, pair.right].filter(Boolean);
     const show = used || pair[state.splitFocusedSide] || ids[0];
     const mode = Editor.getMode(), placement = mode && Editor.placement();
@@ -1808,7 +1811,11 @@
   }
 
   // A further split with this document on the left, or an empty one. The split on the screen stays in the tab bar.
-  async function startSplit(tabId = "") {
+  function startSplit(tabId = "") {
+    return inTurn(() => putIntoSplit(tabId));
+  }
+
+  async function putIntoSplit(tabId) {
     try {
       if (state.splitOpen) closeSplitView({ preservePair: true, stayInReader: true, skipRender: true });
       if (!tabId) await emptyLeftSide();
@@ -1827,6 +1834,15 @@
 
   // solo shows one document without its split partner, for jobs that work through the tabs one by one.
   let tabSwitch = Promise.resolve();  // The switch in progress, for actions that need the new document
+
+  // A click on a tab can come while the server still works on the one before. Each waits for its turn: an answer that
+  // came late would bring back a document that has been left, or put a tab into a split it does not belong to.
+  let tabJobs = Promise.resolve();
+  function inTurn(job) {
+    const run = tabJobs.then(job);
+    tabJobs = run.catch(() => {});
+    return run;
+  }
 
   function switchDocTab(tabId, options) {
     const run = runTabSwitch(tabId, options);
@@ -5598,7 +5614,7 @@
   async function openBlankSplit() {
     // Once a split has both documents, this makes another one. A split with room is used first.
     const open = splitGroups().find((p) => !p.left || !p.right);
-    if (open) return restoreSplitPair(open.left && !open.right ? "right" : "left", open);
+    if (open) return inTurn(() => restoreSplitPair(open.left && !open.right ? "right" : "left", open));
     await startSplit();
   }
 
@@ -7527,6 +7543,7 @@
     // Chrome-Style Split View button & popover menu
     $("btn-split-view")?.addEventListener("click", async (ev) => {
       ev.stopPropagation();
+      await tabJobs;
       await tabSwitch;
       if (state.splitOpen) toggleSplitViewMenu();
       else openSplitView();
@@ -8754,7 +8771,7 @@
       const keepSplit = state.pendingCloseKeepSplit;
       applyDontAskPref();
       closeTabConfirmModal();
-      if (targetTabId) await closeDocTab(targetTabId, undefined, { keepSplit });
+      if (targetTabId) await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
     });
     $("btn-close-tab-save-and-close").addEventListener("click", async () => {
       const targetTabId = state.pendingCloseTabId;
@@ -8764,14 +8781,14 @@
       if (!targetTabId) return;
       if (state.splitOpen && targetTabId === state.splitTabId) {
         // The right document and its unsaved edits live in the embedded window.
-        if (await getSplitChild()?.save?.()) await closeDocTab(targetTabId, undefined, { keepSplit });
+        if (await getSplitChild()?.save?.()) await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
         return;
       }
       if (targetTabId !== state.activeTabId) {
         await switchDocTab(targetTabId, { solo: true });
       }
       if (state.activeTabId === targetTabId && await saveCurrentDocument()) {
-        await closeDocTab(targetTabId, undefined, { keepSplit });
+        await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
       }
     });
 
@@ -8802,10 +8819,12 @@
         if (ev.repeat) return;
         closePageContextMenu();
         Editor.finishInline();
-        const groups = tabGroups();
-        const index = groups.findIndex(group => group.some(t => t.tab_id === currentTabId()));
-        const next = groups[(index + (ev.shiftKey ? -1 : 1) + groups.length) % groups.length];
-        if (groups.length > 1 || index < 0) switchDocTab(next[0].tab_id);
+        inTurn(() => {
+          const groups = tabGroups();
+          const index = groups.findIndex(group => group.some(t => t.tab_id === currentTabId()));
+          const next = groups[(index + (ev.shiftKey ? -1 : 1) + groups.length) % groups.length];
+          return next && (groups.length > 1 || index < 0) ? switchDocTab(next[0].tab_id) : null;
+        });
         return;
       }
       if (reader.handleKey(ev) || speech.handleKey(ev) || files.handleKey(ev)) return;
@@ -8950,7 +8969,7 @@
     isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({
-    state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, openNativeOrBrowserFile,
+    state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, inTurn, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
     printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
     reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands,
