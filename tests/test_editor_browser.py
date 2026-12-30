@@ -2767,8 +2767,8 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
                 page.click("#btn-cmp-clear-files")
             expect(loc("#cmp-old-source")).to_have_value("file")
             expect(loc("#cmp-new-source")).to_have_value("file")
-            expect(loc("#cmp-old-file-name")).to_have_text("尚未選擇檔案")
-            expect(loc("#cmp-new-file-name")).to_have_text("尚未選擇檔案")
+            expect(loc("#cmp-old-file-name")).to_have_text("拖入 PDF，或按「瀏覽」")
+            expect(loc("#cmp-new-file-name")).to_have_text("拖入 PDF，或按「瀏覽」")
             expect(loc("#cmp-summary-card")).to_be_hidden()
             expect(loc("#stage-reader")).to_be_visible()
             assert server.app_state.compare_state is None

@@ -4411,10 +4411,45 @@
     compareState.observers = [];
   }
 
-  function toggleCompareFileRow(side) {
-    const sel = $(`cmp-${side}-source`);
-    const row = $(`cmp-${side}-file-row`);
-    if (sel && row) row.classList.toggle("hidden", sel.value !== "file");
+  // The whole name of what is chosen on each side, whether a tab or a file
+  function showCompareNames() {
+    for (const side of ["old", "new"]) {
+      const source = $(`cmp-${side}-source`).value, name = $(`cmp-${side}-file-name`);
+      const tab = state.tabs.find((other) => source === `tab:${other.tab_id}`);
+      const text = tab ? tab.doc_name : source === "file" ? compareState[`${side}File`]?.name : "";
+      name.textContent = text || "拖入 PDF，或按「瀏覽」";
+      name.classList.toggle("is-empty", !text);
+    }
+  }
+
+  function setCompareFile(side, picked) {
+    compareState.clearedByUser = false;
+    compareState[`${side}File`] = picked;
+    $(`cmp-${side}-source`).value = "file";
+    showCompareNames();
+  }
+
+  function swapCompareSides() {
+    const sources = ["old", "new"].map((side) => $(`cmp-${side}-source`)), [left, right] = sources.map((el) => el.value);
+    [compareState.oldFile, compareState.newFile] = [compareState.newFile, compareState.oldFile];
+    [sources[0].value, sources[1].value] = [right, left];
+    showCompareNames();
+  }
+
+  const compareSideChosen = (side) => $(`cmp-${side}-source`).value !== "file" || Boolean(compareState[`${side}File`]);
+
+  // Files dropped on the panel. One goes to the side it was dropped on, two fill both, the one changed earlier on the left.
+  function dropIntoCompare(files, side, paths) {
+    let picked = files.map((file, i) => ({ file, item: paths?.[i] ? { kind: "path", path: paths[i], name: file.name } : { kind: "blob", file, name: file.name } }))
+      .filter(({ file }) => /\.pdf$/i.test(file.name));
+    if (!picked.length) return toast("只能比對 PDF 檔案。", "error");
+    showCompareSources(true);
+    if (picked.length > 1) {
+      if (picked.length > 2) toast("一次只能比對兩份，已選用前兩份 PDF。");
+      picked = picked.slice(0, 2).sort((a, b) => a.file.lastModified - b.file.lastModified || a.file.name.localeCompare(b.file.name, "zh-Hant", { numeric: true }));
+      setCompareFile("old", picked[0].item);
+      setCompareFile("new", picked[1].item);
+    } else setCompareFile(side || (compareSideChosen("old") ? "new" : "old"), picked[0].item);
   }
 
   function refreshCompareSources() {
@@ -4430,12 +4465,12 @@
       openTabs.forEach((tab) => {
         const opt = document.createElement("option");
         opt.value = `tab:${tab.tab_id}`;
-        opt.textContent = `已開啟分頁：${tab.doc_name}（${tab.page_count} 頁）`;
+        opt.textContent = `分頁：${tab.doc_name}（${tab.page_count} 頁）`;
         sel.appendChild(opt);
       });
       const fileOpt = document.createElement("option");
       fileOpt.value = "file";
-      fileOpt.textContent = "選擇本機 PDF 檔案…";
+      fileOpt.textContent = "電腦檔案";
       sel.appendChild(fileOpt);
       const valid = Array.from(sel.options).some((o) => o.value === fallback);
       sel.value = valid ? fallback : "file";
@@ -4449,8 +4484,7 @@
       : (openTabs.length >= 2 ? `tab:${openTabs[1].tab_id}` : "file");
     fill(oldSel, prevOld && prevOld !== "file" ? prevOld : defaultOld);
     fill(newSel, prevNew && prevNew !== "file" ? prevNew : defaultNew);
-    toggleCompareFileRow("old");
-    toggleCompareFileRow("new");
+    showCompareNames();
   }
 
   async function pickCompareFile(side) {
@@ -4458,10 +4492,7 @@
       try {
         const res = await apiPost("/api/dialogs/pick_compare_file", {});
         if (res.cancelled) return;
-        compareState.clearedByUser = false;
-        compareState[`${side}File`] = { kind: "path", path: res.path, name: res.filename };
-        const badge = $(`cmp-${side}-file-name`);
-        if (badge) badge.textContent = res.filename;
+        setCompareFile(side, { kind: "path", path: res.path, name: res.filename });
       } catch (err) {
         toast(err.message || "選擇檔案失敗。", "error");
       }
@@ -4960,16 +4991,11 @@
     const newInp = $("input-cmp-new");
     if (oldInp) oldInp.value = "";
     if (newInp) newInp.value = "";
-    const oldBadge = $("cmp-old-file-name");
-    const newBadge = $("cmp-new-file-name");
-    if (oldBadge) oldBadge.textContent = "尚未選擇檔案";
-    if (newBadge) newBadge.textContent = "尚未選擇檔案";
     const oldSel = $("cmp-old-source");
     const newSel = $("cmp-new-source");
     if (oldSel) oldSel.value = "file";
     if (newSel) newSel.value = "file";
-    toggleCompareFileRow("old");
-    toggleCompareFileRow("new");
+    showCompareNames();
 
     const hadResult = Boolean(compareState.result || compareState.compareId);
     disconnectCompareObservers();
@@ -7753,6 +7779,14 @@
       return Boolean(types && Array.from(types).includes("Files"));
     };
     const isInsideMergeDrop = (target) => Boolean(target?.closest?.("#merge-dropzone, #drawer-merge .merge-list, #merge-prep-modal"));
+    const isInsideCompare = (target) => !IS_SPLIT_PANE && Boolean(target?.closest?.("#drawer-compare"));
+    const isInsidePanel = (target) => isInsideMergeDrop(target) || isInsideCompare(target);
+    // Shows where a file would go before it is let go.
+    const markCompareDrop = (ev) => {
+      const inside = ev && isInsideCompare(ev.target), own = inside && ev.target.closest(".cmp-side")?.dataset.side;
+      const both = inside && ev.dataTransfer.items.length > 1, side = own || (compareSideChosen("old") ? "new" : "old");
+      for (const el of document.querySelectorAll(".cmp-side")) el.classList.toggle("is-over", Boolean(inside && (both || el.dataset.side === side)));
+    };
     const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right, #split-empty-state"));
     for (const shield of [$("split-drop-left"), $("split-drop-right")]) {
       if (IS_SPLIT_PANE) break;
@@ -7771,17 +7805,20 @@
       if (!isExternalFileDrag(ev)) return;
       ev.preventDefault();
       if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
-      if (!IS_SPLIT_PANE && state.splitOpen && !isInsideMergeDrop(ev.target)) {
+      if (!IS_SPLIT_PANE && state.splitOpen && !isInsidePanel(ev.target)) {
         document.body.classList.add("is-split-dragging");
         stage.classList.remove("drag-active");
       } else {
-        stage.classList.toggle("drag-active", !isInsideMergeDrop(ev.target));
+        stage.classList.toggle("drag-active", !isInsidePanel(ev.target));
+        if (isInsidePanel(ev.target)) clearSplitDropState();
       }
+      markCompareDrop(ev);
     });
     document.body.addEventListener("dragleave", (ev) => {
       if (ev.relatedTarget === null || !document.body.contains(ev.relatedTarget)) {
         stage.classList.remove("drag-active");
         clearSplitDropState();
+        markCompareDrop(null);
       }
     });
     const droppedFolder = (ev) => [...ev.dataTransfer.items].some((item) => item.webkitGetAsEntry?.()?.isDirectory);
@@ -7792,7 +7829,7 @@
     document.body.addEventListener("drop", (ev) => {
       const hasNative = Boolean(document.body.dataset.nativeDrop || stage.dataset.nativeDrop);
       const count = ev.dataTransfer?.files?.length;
-      if (hasNative && (count === 1 || count > 1 && onHome(ev)) && !isInsideMergeDrop(ev.target) && state.centerView !== "batch") {
+      if (hasNative && (isInsideCompare(ev.target) ? count : (count === 1 || count > 1 && onHome(ev)) && !isInsideMergeDrop(ev.target) && state.centerView !== "batch")) {
         ev.foldpdfDropId = crypto.randomUUID();
       }
     }, true);
@@ -7801,9 +7838,23 @@
       const droppedInRight = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target);
       const droppedInLeft = !IS_SPLIT_PANE && state.splitOpen && Boolean(ev.target?.closest?.("#reader-main-col"));
       const droppedInBlankSplit = (droppedInLeft || droppedInRight) && !state.doc.has_document && !state.splitTabId;
+      const inCompare = isInsideCompare(ev.target), compareSide = ev.target.closest?.(".cmp-side")?.dataset.side;
       clearSplitDropState();
+      markCompareDrop(null);
       if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
+      if (inCompare) {
+        const files = [...ev.dataTransfer.files], id = ev.foldpdfDropId;
+        const finish = (paths) => {
+          clearTimeout(timeout);
+          window.removeEventListener("foldpdf-drop", receive);
+          dropIntoCompare(files, compareSide, paths);
+        };
+        const receive = ({ detail }) => { if (detail.id === id) finish(detail.paths); };
+        window.addEventListener("foldpdf-drop", receive);
+        const timeout = setTimeout(() => finish(null), id ? 2000 : 0);
+        return;
+      }
       if (state.centerView === "batch" && !isInsideMergeDrop(ev.target)) {
         batchCenter?.dropFiles(ev.dataTransfer);
         return;
@@ -8078,32 +8129,18 @@
     });
 
     // Compare two PDFs drawer & side-by-side stage
-    $("cmp-old-source")?.addEventListener("change", () => {
-      compareState.clearedByUser = false;
-      toggleCompareFileRow("old");
-    });
-    $("cmp-new-source")?.addEventListener("change", () => {
-      compareState.clearedByUser = false;
-      toggleCompareFileRow("new");
-    });
-    $("btn-cmp-pick-old")?.addEventListener("click", () => pickCompareFile("old"));
-    $("btn-cmp-pick-new")?.addEventListener("click", () => pickCompareFile("new"));
-    $("input-cmp-old")?.addEventListener("change", (ev) => {
-      const f = ev.target.files?.[0];
-      if (!f) return;
-      compareState.clearedByUser = false;
-      compareState.oldFile = { kind: "blob", file: f, name: f.name };
-      const badge = $("cmp-old-file-name");
-      if (badge) badge.textContent = f.name;
-    });
-    $("input-cmp-new")?.addEventListener("change", (ev) => {
-      const f = ev.target.files?.[0];
-      if (!f) return;
-      compareState.clearedByUser = false;
-      compareState.newFile = { kind: "blob", file: f, name: f.name };
-      const badge = $("cmp-new-file-name");
-      if (badge) badge.textContent = f.name;
-    });
+    for (const side of ["old", "new"]) {
+      $(`cmp-${side}-source`).addEventListener("change", () => {
+        compareState.clearedByUser = false;
+        showCompareNames();
+      });
+      $(`btn-cmp-pick-${side}`).addEventListener("click", () => pickCompareFile(side));
+      $(`input-cmp-${side}`).addEventListener("change", (ev) => {
+        const file = ev.target.files?.[0];
+        if (file) setCompareFile(side, { kind: "blob", file, name: file.name });
+      });
+    }
+    $("btn-cmp-swap").addEventListener("click", swapCompareSides);
     $("btn-run-compare")?.addEventListener("click", runComparePdfs);
     $("btn-cmp-clear-files")?.addEventListener("click", clearCompareFiles);
     $("cmp-detail").addEventListener("change", (ev) => setCompareDetail(ev.target.value === "words"));

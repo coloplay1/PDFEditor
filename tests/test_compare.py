@@ -313,3 +313,58 @@ def test_a_rewritten_paragraph_can_be_seen_as_a_whole_or_word_by_word(tmp_path):
         loc("#cmp-detail label", has_text="合併大區塊").click()
         expect(items).to_have_count(1)
         expect(loc(".cmp-diff-item.active")).to_have_count(1)
+
+
+@browser_test
+def test_files_are_dropped_on_a_side_and_their_names_are_whole(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    long = "範例專案與帳號權限管理整合實例_員工版教學文件_"
+    old, new = rows(tmp_path / f"{long}初稿.pdf", OLD), rows(tmp_path / f"{long}定稿.pdf", NEW)
+    drop = """([target, names, kind]) => {
+        const data = new DataTransfer();
+        for (const [name, time, text] of names) data.items.add(new File([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))], name, {type: "application/pdf", lastModified: time}));
+        const to = document.querySelector(target);
+        to.dispatchEvent(new DragEvent("dragover", {dataTransfer: data, bubbles: true, cancelable: true}));
+        const lit = [...document.querySelectorAll(".cmp-side.is-over")].map((el) => el.dataset.side).join();
+        if (kind !== "hover") to.dispatchEvent(new DragEvent("drop", {dataTransfer: data, bubbles: true, cancelable: true}));
+        return [lit, document.querySelectorAll(".cmp-side.is-over").length];
+    }"""
+    import base64
+    part = lambda path, time, name="": [name or path.name, time, base64.b64encode(path.read_bytes()).decode()]
+    blank = Canvas(str(tmp_path / "open.pdf"))
+    blank.drawString(60, 700, "Some other document")
+    blank.save()
+    with sync_playwright() as pw, App(pw, tmp_path / "open.pdf") as app:
+        ui, loc = app.page, app.page.locator
+        ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        names = loc("#cmp-old-file-name"), loc("#cmp-new-file-name")
+        expect(names[0]).to_have_text("open.pdf")  # The document that is open
+        # Two at once: the one that was changed earlier is the old one, however they were chosen.
+        assert ui.evaluate(drop, ["#cmp-source-card h4", [part(new, 2000), part(old, 1000)], ""]) == ["old,new", 0]
+        expect(names[0]).to_have_text(old.name)
+        expect(names[1]).to_have_text(new.name)
+        expect(loc("#cmp-old-source")).to_have_value("file")
+        # Nothing is cut off, also in the narrow panel.
+        for el in names:
+            assert el.evaluate("(e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1 && getComputedStyle(e).textOverflow") == "clip"
+        # One goes to the side it is dropped on.
+        assert ui.evaluate(drop, ['.cmp-side[data-side="old"] select', [part(new, 5, "third.pdf")], ""]) == ["old", 0]
+        expect(names[0]).to_have_text("third.pdf")
+        expect(names[1]).to_have_text(new.name)
+        ui.evaluate(drop, ['.cmp-side[data-side="old"]', [part(old, 5)], ""])
+        ui.evaluate(drop, ['.cmp-side[data-side="new"]', [part(old, 5, "notes.docx")], ""])
+        expect(loc(".toast", has_text="只能比對 PDF 檔案")).to_be_visible()
+        expect(names[1]).to_have_text(new.name)
+        ui.click("#btn-cmp-swap")
+        expect(names[0]).to_have_text(new.name)
+        ui.click("#btn-cmp-swap")
+        ui.click("#btn-run-compare")
+        expect(loc(".cmp-diff-item").first).to_be_visible()
+        expect(loc("#cmp-chosen-new")).to_have_text(new.name)
+        assert loc("#cmp-chosen-new").evaluate("(e) => e.scrollWidth <= e.clientWidth + 1")
+        # No document was opened by all this, and with a result other files can be dropped as well.
+        assert loc("#doc-tabs-strip .doc-tab:not(.compare-tab)").count() == 1
+        ui.evaluate(drop, ["#cmp-diff-list", [part(new, 1), part(old, 2)], ""])
+        expect(loc("#cmp-source-card")).to_be_visible()
+        expect(names[0]).to_have_text(new.name)

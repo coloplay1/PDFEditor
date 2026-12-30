@@ -65,6 +65,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **[v1.1.16](releases/RELEASE-1.1.16.md)**（準備中）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
   - `Match._gathered()` 以段落為單位，不同的字超過一半（連續三個字以上相同才算沒改）且至少 12 個字詞時，合成一筆 `block: True`，原本的細項放在 `parts`。相鄰的段落若中間沒有保留下來的內容，會合併成同一塊。兩邊都少於 12 個字詞的文字（表格欄位、編號）與頁首頁尾不合併。
   - 前端 `pageChanges()`、`gatherChanges()`、`setCompareDetail()`，偏好設定 `compareWords`。HTML 報告固定以合併後的區塊列出。
+  - 選檔區改版（使用者附截圖：長檔名被切斷，看不出兩份差在哪裡，並希望能拖入檔案）：`.cmp-side` 是拖放區，`dropIntoCompare()` 依放開的位置指定左右，兩份同時拖入時依修改時間排序。Windows 路徑沿用 `foldpdfDropId` 與 `foldpdf-drop`，兩秒內沒有收到就讀取檔案內容。`showCompareNames()` 顯示完整檔名，`swapCompareSides()` 對調。
   - 這只減少零碎的項目。相同內容被當成不同，仍要從配對修正。
 - **[v1.1.15](releases/RELEASE-1.1.15.md)**（[PR #59](https://github.com/coloplay1/PDFEditor/pull/59)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52629644676)，三份下載檔案已回下載核對，完整本機測試 481 項通過。Store 套件 1.1.15.0：[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52629674920)，待使用者上傳。2026-12-30 查詢時 Store 公開版本為 1.1.13.0）：v1.1.14 發布當天，使用者以兩份指南比對後附截圖回報，整頁往下移但內容相同時仍會誤判（頁尾「開始前」「2」與表格疊在一起、步驟編號 1 到 4 被列為刪除與新增）。
   - 原因是讀取順序依高低決定，字只要高一點或低一點就會排到別的位置。`set_running_apart()` 找出多頁同一高度的頁首頁尾，單獨成段，`Match._running()` 以位置配對。`Match._alone()` 配對剩下的短字：位移要和附近的字一致（`Shifts.fits()`），或三個以上不同的短字保持相對順序。是／否互換仍會列出。
