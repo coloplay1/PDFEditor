@@ -636,8 +636,10 @@ def _compare(
     for path, password in ((old_p, old_password), (new_p, new_password)):
         with _PDFIUM_LOCK:
             doc = _open_pdfium(path, password=password)
-            sizes.append(len(doc))
-            doc.close()
+            try:
+                sizes.append(len(doc))
+            finally:
+                doc.close()
     read = 0
 
     def reading() -> None:

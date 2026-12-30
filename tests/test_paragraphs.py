@@ -4,7 +4,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pypdfium2 as pdfium
 import pytest
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -12,6 +11,7 @@ from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf.editor_ops import apply_annotations, extract_page_text_blocks
 from foldpdf.paragraphs import add_paragraphs
+from tests.pdfium_guard import picture
 from tests.test_speech import App, browser_test
 
 BODY = ["本辦法所稱申報文件係指依規定應於期限內送達之各項表單", "及其附件並以電子檔案形式保存於指定位置供後續查核使用", "相關人員應依照程序辦理。"]
@@ -473,9 +473,7 @@ def test_color_and_size_leave_the_letters_as_they_are(tmp_path):
         assert page.evaluate("FoldPDFEditor.commitAnnotations()")
         saved = app.server.app_state.session.materialize_temp_pdf()
         after, blocks = letters(saved), extract_page_text_blocks(saved, 0)["blocks"]
-        doc = pdfium.PdfDocument(str(saved))
-        image = doc[0].render(scale=2).to_pil().convert("RGB").crop((100, 160, 1000, 215))
-        doc.close()
+        image = picture(saved).crop((100, 160, 1000, 215))
         saved.unlink()
     fonts = {ch: font for ch, font, *_ in after}
     assert all(fonts[ch] == font for ch, font, *_ in before if ch in fonts) and len(fonts) > 30

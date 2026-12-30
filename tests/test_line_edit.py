@@ -3,6 +3,7 @@ import base64
 import ctypes
 import io
 import os
+from contextlib import closing
 from pathlib import Path
 
 import pikepdf
@@ -17,6 +18,8 @@ from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf import fonts
 from foldpdf.editor_ops import apply_annotations, change_lines, extract_page_text_blocks, search_pdf_text, show_changed_lines
+from foldpdf.pdf_engine import _PDFIUM_LOCK
+from tests.pdfium_guard import picture
 
 FONTS = Path("foldpdf/assets/fonts")
 SANS, SERIF, KAI = "LineSansTC", "LineSerifTC", "LineKaiTC"
@@ -33,19 +36,10 @@ def edits(path, old, new, **more):
                  **more) for hit in search_pdf_text(path, old, editable_lines=True)]
 
 
-def picture(path, number=0):
-    doc = pdfium.PdfDocument(str(path))
-    try:
-        return doc[number].render(scale=2).to_pil().convert("RGB")
-    finally:
-        doc.close()
-
-
 def letters(path, number=0):
     """Every letter with its font, size and place."""
-    doc = pdfium.PdfDocument(str(path))
-    try:
-        text = doc[number].get_textpage()
+    with (_PDFIUM_LOCK, closing(pdfium.PdfDocument(str(path))) as doc, closing(doc[number]) as page,
+          closing(page.get_textpage()) as text):
         out = []
         for i in range(text.count_chars()):
             name, flags = ctypes.create_string_buffer(200), ctypes.c_int()
@@ -56,8 +50,6 @@ def letters(path, number=0):
             if not ch.isspace():
                 out.append((ch, name.value.decode().split("+")[-1], round(x.value, 1), round(y.value, 1)))
         return out
-    finally:
-        doc.close()
 
 
 def mixed_line(path, extra=""):

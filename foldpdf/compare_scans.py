@@ -218,8 +218,10 @@ def scan_changes(old_page: pdfium.PdfPage, new_page: pdfium.PdfPage) -> list[tup
     colors = []
     for page in (old_page, new_page):
         bitmap = page.render(scale=1.0)
-        colors.append(np.asarray(bitmap.to_pil().convert("RGB")).copy())
-        bitmap.close()
+        try:
+            colors.append(np.asarray(bitmap.to_pil().convert("RGB")).copy())
+        finally:
+            bitmap.close()
     if max(int(np.ptp(page.reshape(-1, 3).astype(np.int16), axis=1).max()) for page in colors) > 40:
         small = laid.copy()
         small[:, 2] /= SCALE

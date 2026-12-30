@@ -293,8 +293,8 @@ def test_batch_preview_access_dimensions_and_results(tmp_path):
 
 
 def test_image_watermark_uses_short_edge_consistently_for_portrait_and_landscape(tmp_path: Path):
-    import pypdfium2 as pdfium
     from foldpdf.pdf_engine import apply_watermark
+    from tests.pdfium_guard import picture
 
     portrait_src = _make_pdf(tmp_path / "portrait_a4.pdf", "Portrait", pagesize=(595.28, 841.89))
     landscape_src = _make_pdf(tmp_path / "landscape_a4.pdf", "Landscape", pagesize=(841.89, 595.28))
@@ -307,11 +307,7 @@ def test_image_watermark_uses_short_edge_consistently_for_portrait_and_landscape
     apply_watermark(landscape_src, landscape_out, text="", image_path=logo, image_scale=0.35, opacity=1.0, angle=0, pos_x=0.5, pos_y=0.5)
 
     def teal_bbox_width(pdf_path: Path) -> int:
-        doc = pdfium.PdfDocument(str(pdf_path))
-        try:
-            img = doc[0].render(scale=1.0).to_pil().convert("RGB")
-        finally:
-            doc.close()
+        img = picture(pdf_path, scale=1)
         w, h = img.size
         px = img.load()
         xs = [x for y in range(h) for x in range(w) if px[x, y][0] < 40 and px[x, y][1] > 140 and px[x, y][2] > 120]

@@ -526,11 +526,15 @@ def _drawn(obj: Any) -> Image.Image:
     with _PDFIUM_LOCK:
         doc = pdfium.PdfDocument(buf.getvalue())
         try:
-            bitmap = doc[0].render(scale=1)
+            page = doc[0]
             try:
-                return bitmap.to_pil().convert("RGB")
+                bitmap = page.render(scale=1)
+                try:
+                    return bitmap.to_pil().convert("RGB")
+                finally:
+                    bitmap.close()
             finally:
-                bitmap.close()
+                page.close()
         finally:
             doc.close()
 

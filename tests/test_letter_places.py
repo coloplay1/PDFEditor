@@ -3,7 +3,6 @@ import io
 import re
 
 import pikepdf
-import pypdfium2 as pdfium
 import pytest
 from pikepdf import Array, Dictionary, Name
 from reportlab.pdfbase import pdfmetrics
@@ -12,6 +11,7 @@ from reportlab.pdfgen.canvas import Canvas
 
 from foldpdf import fonts
 from foldpdf.editor_ops import extract_page_text_blocks, reader_text
+from tests.pdfium_guard import picture
 from tests.test_speech import App, browser_test
 
 TITLE = "範例文件管理措施及紀錄申報辦法"
@@ -272,9 +272,7 @@ def test_a_text_box_leaves_no_frame_on_the_page(tmp_path):
         assert frame() == "rgb(0, 184, 165)"
         assert page.evaluate("FoldPDFEditor.commitAnnotations()")
         saved = app.server.app_state.session.materialize_temp_pdf()
-        doc = pdfium.PdfDocument(str(saved))
-        image = doc[0].render(scale=2).to_pil().convert("RGB")
-        doc.close()
+        image = picture(saved)
         saved.unlink()
         assert not any(g - r > 60 for r, g, _ in image.getdata())  # Nothing green
 
@@ -334,9 +332,7 @@ def test_the_colors_of_a_note_can_be_changed(tmp_path):
         assert (data()["color"], data()["text_color"], data()["font_size"]) == ("#0000ff", "#cc0000", 16)
         assert page.evaluate("FoldPDFEditor.commitAnnotations()")
         saved = app.server.app_state.session.materialize_temp_pdf()
-        doc = pdfium.PdfDocument(str(saved))
-        seen = list(doc[0].render(scale=2).to_pil().convert("RGB").getdata())
-        doc.close()
+        seen = list(picture(saved).getdata())
         saved.unlink()
         assert sum(b > 200 and r < 60 for r, g, b in seen) > 2000 and any(r > 180 and b < 40 and g < 40 for r, g, b in seen)
 
