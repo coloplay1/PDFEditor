@@ -355,6 +355,7 @@ def test_a_split_pulled_out_stays_a_split(app, tmp_path):
         pages = Pages(app, pw)
         page = pages.first
         tab_of(page, "a").click()
+        expect(page.locator(".doc-tab.active")).to_contain_text("a.pdf")
         tab_of(page, "b").click(button="right")
         page.locator(".ctx-item", has_text="加入分割：a").click()
         right = page.frame_locator("#split-pane-frame")

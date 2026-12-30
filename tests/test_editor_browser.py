@@ -4837,9 +4837,12 @@ def test_split_organize_stacks_both_documents(tmp_path):
             expect(loc("#split-right-total")).to_have_text("3")
 
             # An empty right side leaves the full height to the left document.
+            expect(loc("#stage-reader")).to_have_class(re.compile(r"\bactive\b"))
             page.click("#btn-split-right-close")
             page.click("#btn-close-tab-confirm")
+            expect(loc("#split-empty-state")).to_be_visible()
             page.click("#btn-toggle-organize")
+            expect(loc("#stage-organize")).to_have_class(re.compile(r"\bactive\b"))
             expect(loc("#split-pane-host")).to_be_hidden()
             expect(top).to_have_count(3)
             assert not errors, errors
