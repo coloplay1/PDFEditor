@@ -3232,10 +3232,37 @@
     }
   }
 
+  // Setting the pages anew takes away the one the mouse is drawing on. That waits until the button is let go.
+  let pagePressed = false, renderLater = null;
+  document.addEventListener("pointerdown", (ev) => {
+    pagePressed = ev.button === 0 && Boolean(ev.target.closest?.("#reader-scroll .preview-canvas-wrap"));
+  }, true);
+  for (const [on, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
+    on.addEventListener(type, () => {
+      pagePressed = false;
+      if (renderLater) setTimeout(catchUp, 80);
+    }, true);
+  }
+  function catchUp() {
+    if (!renderLater || pagePressed) return;
+    // A text box that has just been drawn is being written in. It would close.
+    if (document.activeElement?.closest?.("#reader-scroll :is(textarea, input)")) return setTimeout(catchUp, 300);
+    renderMainPreview(...renderLater);
+  }
+  const showsThesePagesAlready = (stack) => {
+    const shown = [...stack.querySelectorAll(".reader-page-item")];
+    return shown.length === state.doc.pages.length && shown.every((item, i) => item.dataset.uid === state.doc.pages[i].uid);
+  };
+
   function renderMainPreview(animateOpen = false, { scrollToCurrent = false } = {}) {
     const stack = $("reader-pages-stack");
     const container = $("reader-scroll");
     if (!stack || !container || state.centerView === "organize") return;
+    if (pagePressed && showsThesePagesAlready(stack)) {
+      renderLater = [animateOpen, { scrollToCurrent }];
+      return;
+    }
+    renderLater = null;
 
     if (state.readerObserver) {
       state.readerObserver.disconnect();
