@@ -143,7 +143,12 @@ def test_the_frame_on_the_page(tmp_path):
 
         ui.click("#btn-cr-detect")
         expect(loc("#cr-crop-note")).to_contain_text("已檢查 3 頁（1 頁空白，已略過）")
-        assert values() == pytest.approx([52, 15, 35, 25], abs=0.8)
+        # The page that is nearest at a side is named, as it leaves paper on the others.
+        expect(loc("#cr-crop-note")).to_contain_text("上、下、左以第 1 頁，右以第 3 頁的內容為準")
+        assert values() == pytest.approx([57, 20, 40, 30], abs=0.8)  # Close to the content, unless paper is asked for
+        loc("#cr-keep-mm").fill("5")
+        ui.click("#btn-cr-detect")
+        assert until(values, lambda now: now[0] < 55) == pytest.approx([52, 15, 35, 25], abs=0.8)
         # The frame lies where the numbers say.
         frame = page().locator(".crop-frame").bounding_box()
         assert (frame["x"] - box["x"]) / box["width"] * 210 == pytest.approx(values()[3], abs=0.6)
@@ -226,11 +231,11 @@ def test_the_frame_in_a_split_and_what_is_drawn(tmp_path):
         ui.click('#edit-rail [data-canvas-tool=""]')
         ui.click("#btn-cr-detect")
         left = lambda: float(ui.input_value("#cr-left-mm"))
-        assert until(left) == pytest.approx(210 * 0.2 - 5, abs=1.5)
+        assert until(left) == pytest.approx(210 * 0.2, abs=1.5)
         assert ui.evaluate("FoldPDFEditor.pending().total") == 1
 
         loc(".split-half-right").click()
         expect(right.locator(".crop-frame").first).to_be_visible()
         expect(loc("#reader-scroll .crop-layer")).to_have_count(0)
         right.locator("#btn-cr-detect").click()
-        assert until(lambda: float(right.locator("#cr-top-mm").input_value())) == pytest.approx(52, abs=0.8)
+        assert until(lambda: float(right.locator("#cr-top-mm").input_value())) == pytest.approx(57, abs=0.8)

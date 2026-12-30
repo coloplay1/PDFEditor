@@ -179,6 +179,14 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
     line.textContent = `滑鼠距離：上 ${y.toFixed(1)}　下 ${(mm(page.height) - y).toFixed(1)}　左 ${x.toFixed(1)}　右 ${(mm(page.width) - x).toFixed(1)} mm`;
   }
 
+  // All pages get the same margins, so one page can leave paper on the others. This says which.
+  function nearest(found) {
+    if (found.pages - found.blank < 2) return "";
+    const by = new Map();
+    for (const side of SIDES) by.set(found.nearest[side], [...(by.get(found.nearest[side]) || []), NAMES[side]]);
+    return `每頁裁切相同，${[...by].map(([number, sides]) => `${sides.join("、")}以第 ${number} 頁`).join("，")}的內容為準。`;
+  }
+
   async function detect() {
     if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。", "error");
     let wanted;
@@ -195,7 +203,7 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
       if (tab !== tabId()) return;
       write(found);
       $("cr-crop-note").textContent = SIDES.every((side) => !found[side]) ? "內容已經貼近頁面邊緣，沒有可以裁掉的空白。"
-        : `已檢查 ${found.pages} 頁${found.blank ? `（${found.blank} 頁空白，已略過）` : ""}，以最靠邊的內容為準${found.bars ? "，掃描黑邊會一併裁掉" : ""}。可以拉動頁面上的框線調整。`;
+        : `已檢查 ${found.pages} 頁${found.blank ? `（${found.blank} 頁空白，已略過）` : ""}${found.bars ? "，掃描黑邊會一併裁掉" : ""}。${nearest(found)}可以拉動頁面上的框線調整。`;
     } catch (err) {
       if (err.code === "CANCELLED") toast("已取消偵測。", "info");
       else toast(err.message || "偵測邊距失敗。", "error");
