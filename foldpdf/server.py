@@ -777,6 +777,18 @@ class OpenInOtherWindow(PDFEngineError):
     """Not a fault. The other window shows the document now."""
 
 
+def _export_as_shown(session: DocumentSession, target: Path, drawn: Optional[list[dict[str, Any]]]) -> None:
+    """A copy of an open document with what is on the screen and not saved yet. The document itself does not change."""
+    session.export_assembled_pdf(target)
+    if drawn:
+        plain = target.with_name(f"{uuid.uuid4().hex[:8]}_plain.pdf")
+        target.replace(plain)
+        try:
+            apply_annotations(plain, target, drawn)
+        finally:
+            plain.unlink(missing_ok=True)
+
+
 class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1916,7 +1928,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                         target_sess = app.tabs.get(tid)
                     if not target_sess or not target_sess.tab_summary()["page_count"]:
                         raise PDFEngineError("找不到指定的已開啟分頁。")
-                    target_sess.export_assembled_pdf(dst)
+                    _export_as_shown(target_sess, dst, body.get(f"{prefix}_annotations"))
                     return dst, target_sess.doc_name or f"{prefix}.pdf", ""
                 raw_path = str(body.get(f"{prefix}_path") or "").strip()
                 if raw_path:
@@ -2360,6 +2372,21 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 name = str(body.get("filename") or "file.pdf")
                 return {"merge_queue": queue.add_uploaded_file(name, raw)}
             raise PDFEngineError("請選擇要加入合併清單的檔案。")
+
+        if path == "/api/merge/add_tabs":
+            state = queue.get_state()
+            for wanted in body.get("tabs") or []:
+                with self.app_state._lock:
+                    source = self.app_state.tabs.get(str(wanted.get("tab_id") or ""))
+                if not source or not source.tab_summary()["page_count"]:
+                    raise PDFEngineError("找不到指定的已開啟分頁。")
+                origin = Path(source.origin_path) if source.origin_path else None
+                state = queue.add_document(
+                    source.doc_name or "未命名文件.pdf",
+                    lambda target: _export_as_shown(source, target, wanted.get("annotations")),
+                    origin.stat().st_mtime if origin and origin.is_file() else 0.0,
+                )
+            return {"merge_queue": state}
 
         if path == "/api/merge/reorder":
             return {"merge_queue": queue.reorder(body.get("ordered_ids") or [])}

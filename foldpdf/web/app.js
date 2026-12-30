@@ -1199,7 +1199,7 @@
       const pull = 24;  // How far a tab has to leave the tab bar before it is a window
       const bar = document.querySelector(".tabstrip");
       const pair = ownPair || splitWith(id);
-      let ghost = null, over = null, side = "", out = false;
+      let ghost = null, over = null, side = "", out = false, box = null;
 
       const mark = (tab, part) => {
         if (over !== tab) {
@@ -1212,6 +1212,7 @@
       };
       const stop = () => {
         mark(null, "");
+        markToolDrop(box = null);
         ghost?.remove();
         clearSplitDropState();
         document.body.classList.remove("is-tab-dragging");
@@ -1250,6 +1251,8 @@
         const band = bar.getBoundingClientRect();
         const inWindow = x > -pull && y > -pull && x < innerWidth + pull && y < innerHeight + pull;
         out = !inWindow || y > band.bottom + pull;
+        markToolDrop(box = id && inWindow ? toolDropAt(x, y) : null);
+        if (box) return mark(null, "");
         if (!out) {
           if (state.splitOpen) document.body.classList.remove("is-split-dragging");
           const box = strip.getBoundingClientRect();
@@ -1260,14 +1263,22 @@
         }
         // Next to a split on the screen the tab can go into one of its sides. Everywhere else it is a window right away.
         const intoSplit = id && inWindow && state.splitOpen && state.centerView === "reader" && !isLivePair(pair);
-        if (!intoSplit) return leave();
+        if (!intoSplit) {
+          // With the boxes of a tool on the screen the tab may be on its way there. It is a window once it is let go.
+          if (inWindow && ["merge", "compare"].includes(state.activeDrawer) && state.rightOpen) return mark(null, "");
+          return leave();
+        }
         document.body.classList.add("is-split-dragging");
         const body = $("reader-split-body").getBoundingClientRect(), right = $("split-pane-host").getBoundingClientRect();
         const inside = x >= body.left && x < body.right && y >= body.top && y < body.bottom;
         mark(null, inside ? (x >= right.left ? "right" : "left") : "");
       };
       const up = async () => {
-        const target = over?.dataset.tabId, part = side, dropped = Boolean(ghost), pulled = out;
+        const target = over?.dataset.tabId, part = side, dropped = Boolean(ghost), pulled = out, zone = box;
+        if (dropped && zone) {
+          stop();
+          return dropOnTool(zone, pair ? [pair.left, pair.right].filter(Boolean) : [id]);
+        }
         if (dropped && pulled && !part) return leave();
         stop();
         if (part) return handleSplitDropTab(part, id);
@@ -1743,6 +1754,7 @@
     layoutTabs(before !== strip.querySelector(".active")?.dataset.tabId, previousLeft);
     syncDrawerTarget();
     renderSplitChoices();
+    if (state.activeDrawer === "compare") refreshCompareSources();
     if ($("tab-search").open) {
       if (state.tabs.length < 2) $("tab-search").close();
       else renderTabResults();
@@ -4433,7 +4445,7 @@
       const source = $(`cmp-${side}-source`).value, name = $(`cmp-${side}-file-name`);
       const tab = state.tabs.find((other) => source === `tab:${other.tab_id}`);
       const text = tab ? tab.doc_name : source === "file" ? compareState[`${side}File`]?.name : "";
-      name.textContent = text || (state.tabs.some((other) => other.page_count > 0) ? "拖入 PDF、按「瀏覽」，或選下方已開啟的分頁" : "拖入 PDF，或按「瀏覽」");
+      name.textContent = text || (state.tabs.some((other) => other.page_count > 0) ? "拖入檔案、上方分頁或頁面，也可以按「瀏覽」" : "拖入檔案或最近開啟的文件，也可以按「瀏覽」");
       name.classList.toggle("is-empty", !text);
     }
   }
@@ -4448,6 +4460,195 @@
     const sources = ["old", "new"].map((side) => $(`cmp-${side}-source`)), [left, right] = sources.map((el) => el.value);
     [compareState.oldFile, compareState.newFile] = [compareState.newFile, compareState.oldFile];
     [sources[0].value, sources[1].value] = [right, left];
+    showCompareNames();
+  }
+
+  async function addTabsToMerge(tabs) {
+    setLoading(true, `正在加入 ${tabs.length} 份文件…`);
+    try {
+      const res = await apiPost("/api/merge/add_tabs", { tabs: tabs.map((tab) => ({ tab_id: tab.tab_id, annotations: drawnOn(tab.tab_id) })) });
+      applyMergeQueue(res.merge_queue);
+      if (!showsMergeResult()) toast(`已加入${tabs.map((tab) => `「${tab.doc_name}」`).join("與")}目前的內容。`, "success");
+    } catch (err) {
+      toast(err.message || "加入合併清單失敗。", "error");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // People drag what they see to where it should go: a tab, a small page or the page itself onto a box of the tool.
+  // Each stands for its whole document.
+  function toolDropAt(x, y) {
+    const at = IS_SPLIT_PANE ? null : document.elementFromPoint(x, y);
+    if (at?.closest("#drawer-merge.active")) return { tool: "merge" };
+    if (!at?.closest("#cmp-source-card")) return null;
+    return { tool: "compare", side: at.closest(".cmp-side")?.dataset.side || (compareSideChosen("old") ? "new" : "old") };
+  }
+
+  function markToolDrop(zone) {
+    $("merge-dropzone").classList.toggle("is-over", zone?.tool === "merge");
+    for (const el of document.querySelectorAll(".cmp-side")) el.classList.toggle("is-over", zone?.tool === "compare" && el.dataset.side === zone.side);
+  }
+
+  function dropOnTool(zone, tabIds) {
+    markToolDrop(null);
+    const tabs = tabIds.map((id) => state.tabs.find((tab) => tab.tab_id === id && tab.page_count > 0)).filter(Boolean);
+    if (!zone || !tabs.length) return;
+    if (zone.tool === "merge" && state.docFromMerge && tabs.some((tab) => tab.tab_id === state.mergeResult.tab)) toast("這份文件就是合併結果，不能再加入自己的清單。");
+    else if (zone.tool === "merge") addTabsToMerge(tabs);
+    else if (tabs.length > 1) ["old", "new"].forEach((side, i) => useTabForCompare(side, tabs[i].tab_id));
+    else useTabForCompare(zone.side, tabs[0].tab_id);
+  }
+
+  // A file of the lists on the home page, which need not be open
+  async function dropFileOnTool(zone, path) {
+    const name = path.split(/[\\/]/).pop();
+    if (zone.tool === "compare") return /\.pdf$/i.test(name) ? setCompareFile(zone.side, { kind: "path", path, name }) : toast("只能比對 PDF 檔案。", "error");
+    try {
+      const res = await apiPost("/api/merge/add", { paths: [path] });
+      applyMergeQueue(res.merge_queue);
+      if (res.merge_queue.added_count) toast(`已加入「${name}」。`, "success");
+      else toast(`找不到「${name}」，檔案可能已移動或刪除。`, "error");
+    } catch (err) { toast(err.message || "加入合併清單失敗。", "error"); }
+  }
+
+  let pageGhost = null;
+  const toolBoxes = {
+    textOf: "",  // The document whose selected words are being dragged
+    // The name goes along with the pointer: all the way when nothing else can be meant, else over a box.
+    over(x, y, name, always = false) {
+      const zone = toolDropAt(x, y), shown = Boolean(zone) || always;
+      if (!shown) this.away();
+      markToolDrop(zone);
+      if (shown && !pageGhost) {
+        pageGhost = document.createElement("div");
+        pageGhost.className = "tab-ghost";
+        pageGhost.textContent = name;
+        document.body.append(pageGhost);
+      }
+      if (pageGhost) pageGhost.style.transform = `translate(${Math.min(x + 12, innerWidth - pageGhost.offsetWidth - 8)}px, ${y + 14}px)`;
+      document.body.classList.toggle("is-tab-dragging", shown);
+      return Boolean(zone);
+    },
+    away() {
+      pageGhost?.remove();
+      pageGhost = null;
+      markToolDrop(null);
+      document.body.classList.remove("is-tab-dragging");
+    },
+    drop(x, y, tabId) {
+      const zone = toolDropAt(x, y);
+      this.away();
+      dropOnTool(zone, [tabId]);
+    },
+  };
+
+  // Pressing on a page and pulling it onto a box of the tool. Until it is there, the same movement selects text as ever.
+  function bindPagePull() {
+    const boxes = () => (IS_SPLIT_PANE ? window.parent?.__foldpdfSplitHost?.toolBoxes : toolBoxes);
+    const place = (ev) => {
+      const frame = IS_SPLIT_PANE ? window.frameElement.getBoundingClientRect() : { left: 0, top: 0 };
+      return [ev.clientX + frame.left, ev.clientY + frame.top];
+    };
+    $("reader-scroll").addEventListener("pointerdown", (down) => {
+      if (down.button !== 0 || down.pointerType === "touch" || Editor.getMode() || !down.target.closest(".preview-canvas-wrap") ||
+        down.target.closest(".shape-hit, .shape-frame, .shape-grip, .overlay-draft-item, input, select, textarea, button, a")) return;
+      const tabId = splitPinnedTabId || state.activeTabId;
+      let over = false;
+      const move = (ev) => {
+        if (!(ev.buttons & 1)) return stop();
+        over = boxes()?.over(...place(ev), state.tabs.find((tab) => tab.tab_id === tabId)?.doc_name || state.doc.doc_name || "");
+        if (over) window.getSelection()?.removeAllRanges();
+      };
+      const up = (ev) => {
+        stop();
+        if (over) boxes().drop(...place(ev), tabId);
+      };
+      const stop = () => {
+        boxes()?.away();
+        for (const [name, run] of [["pointermove", move], ["pointerup", up], ["pointercancel", stop], ["blur", stop]]) window.removeEventListener(name, run);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", stop);
+      window.addEventListener("blur", stop);
+    });
+    // Pressed on words that are selected already, the browser drags those words. The page is meant all the same.
+    $("reader-scroll").addEventListener("dragstart", (ev) => {
+      if (boxes() && (ev.target.nodeType === Node.TEXT_NODE || ev.target.closest?.(".preview-canvas-wrap"))) boxes().textOf = splitPinnedTabId || state.activeTabId;
+    });
+    $("reader-scroll").addEventListener("dragend", () => {
+      if (boxes()) boxes().textOf = "";
+    });
+  }
+
+  // The files listed on the home page, recent or starred
+  function bindRowPull() {
+    $("recent-list").addEventListener("pointerdown", (down) => {
+      const path = down.target.closest(".home-recent-row")?.dataset.path;
+      if (!path || down.button !== 0 || down.pointerType === "touch" || down.target.closest(".home-recent-actions")) return;
+      if (!state.rightOpen || !["merge", "compare"].includes(state.activeDrawer)) return;
+      let pulled = false;
+      const move = (ev) => {
+        if (!(ev.buttons & 1)) return stop();
+        pulled = pulled || Math.hypot(ev.clientX - down.clientX, ev.clientY - down.clientY) >= 6;
+        if (!pulled) return;
+        toolBoxes.over(ev.clientX, ev.clientY, path.split(/[\\/]/).pop(), true);
+        window.getSelection()?.removeAllRanges();
+      };
+      const up = (ev) => {
+        const zone = pulled && toolDropAt(ev.clientX, ev.clientY);
+        stop();
+        if (zone) return dropFileOnTool(zone, path);
+        // Let go on its own name again it was not meant to be opened.
+        if (pulled) {
+          const quiet = (click) => { click.preventDefault(); click.stopImmediatePropagation(); };
+          window.addEventListener("click", quiet, { capture: true, once: true });
+          setTimeout(() => window.removeEventListener("click", quiet, true));
+        }
+      };
+      const stop = () => {
+        toolBoxes.away();
+        for (const [name, run] of [["pointermove", move], ["pointerup", up], ["pointercancel", stop], ["blur", stop]]) window.removeEventListener(name, run);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", stop);
+      window.addEventListener("blur", stop);
+    });
+  }
+
+  // The small pages at the side, of either document of a split
+  function bindThumbnailPull() {
+    const pulled = (ev) => (ev.dataTransfer?.types.includes(pageDragType) ? draggedPages()?.expected_tab_id : toolBoxes.textOf) || "";
+    const zoneOf = (ev) => (pulled(ev) ? toolDropAt(ev.clientX, ev.clientY) : null);
+    document.addEventListener("dragover", (ev) => {
+      if (!pulled(ev)) return;
+      const zone = zoneOf(ev);
+      markToolDrop(zone);
+      if (!zone) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "copy";
+    });
+    document.addEventListener("drop", (ev) => {
+      const zone = zoneOf(ev);
+      if (!zone) return;
+      ev.preventDefault();
+      ev.stopPropagation();  // It is no file.
+      dropOnTool(zone, [pulled(ev)]);
+      toolBoxes.textOf = "";
+    }, true);
+    document.addEventListener("dragend", () => {
+      toolBoxes.textOf = "";
+      markToolDrop(null);
+    });
+  }
+
+  function useTabForCompare(side, tabId) {
+    const source = $(`cmp-${side}-source`), other = $(`cmp-${side === "old" ? "new" : "old"}-source`);
+    if (![...source.options].some((opt) => opt.value === `tab:${tabId}`)) return;
+    source.value = `tab:${tabId}`;
+    if (other.value === source.value) other.value = "file";  // The same document on both sides tells nothing.
     showCompareNames();
   }
 
@@ -4472,7 +4673,10 @@
     const newSel = $("cmp-new-source");
     if (!oldSel || !newSel) return;
     const openTabs = (state.tabs || []).filter((t) => t.page_count > 0);
-
+    // An open list is only built again when it has changed.
+    const listed = JSON.stringify(openTabs.map((tab) => [tab.tab_id, tab.doc_name, tab.page_count]));
+    if (oldSel.dataset.listed === listed) return;
+    oldSel.dataset.listed = listed;
     // Neither side is filled in by itself. Which of two documents is the older one is for the user to say.
     for (const sel of [oldSel, newSel]) {
       const chosen = sel.value;
@@ -4944,6 +5148,12 @@
     }
   }
 
+  // What was drawn or written on a tab and is not in the document yet. The right side of the split keeps its own.
+  function drawnOn(tabId) {
+    const right = state.splitOpen && tabId === state.splitTabId && getSplitChild()?.drawings?.();
+    return right || Editor.annotationPayload(tabId);
+  }
+
   async function runComparePdfs() {
     const oldVal = $("cmp-old-source")?.value || "file";
     const newVal = $("cmp-new-source")?.value || "file";
@@ -4955,6 +5165,7 @@
     const attachSide = async (prefix, selVal) => {
       if (selVal !== "file") {
         payload[`${prefix}_source`] = selVal;
+        payload[`${prefix}_annotations`] = drawnOn(selVal.slice(4));  // Also what is not saved yet
         return;
       }
       const picked = compareState[`${prefix}File`];
@@ -5838,6 +6049,7 @@
       toolsAreMoving: () => movingTools,
       showSaved,
       showsIcons: () => state.advanced.selectionBar !== false,
+      toolBoxes,
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
@@ -7965,6 +8177,11 @@
       }
     });
     $("input-merge-files").addEventListener("change", (ev) => uploadFilesToMergeQueue(ev.target.files));
+    bindPagePull();
+    if (!IS_SPLIT_PANE) {
+      bindThumbnailPull();
+      bindRowPull();
+    }
     $("btn-merge-add-folder").addEventListener("click", async () => {
       if (BOOT.hasNativeDialogs) {
         const res = await apiPost("/api/dialogs/pick_merge_folder", { recursive: false });
@@ -9085,6 +9302,7 @@
         }
       },
       tabMemory: () => tabMemory(splitPinnedTabId),
+      drawings: () => Editor.annotationPayload(),
       exportDraft: () => (splitPinnedTabId ? Editor?.exportTabDraft?.(splitPinnedTabId) || null : null),
       importDraft: (tabId, snap) => {
         if (tabId && Editor?.importTabDraft) Editor.importTabDraft(tabId, snap);

@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。最新版為 **[v1.1.16](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.16)**（2026-12-30 發布），下一版尚未開始。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。最新版為 **[v1.1.16](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.16)**（2026-12-30 發布），本次準備 **[v1.1.17](releases/RELEASE-1.1.17.md)**（尚待使用者測試，**未核准發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -62,9 +62,16 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
-- **下一版（分支 `after-1.1.16`，尚未定版本號，未核准發布）**：
-  - 使用者 2026-12-30 指出比對時不該自動帶入舊版。`refreshCompareSources()` 不再預選分頁，兩側一開始都空著，清單仍列出已開啟的分頁，選過的會保留。空白框的提示改為「拖入 PDF、按「瀏覽」，或選下方已開啟的分頁」。
-  - 使用者以 v1.1.13 比對時，新增的彎曲箭頭沒有列出。合成資料重現後，v1.1.16 已能找到，使用者實機確認。目前一個箭頭會分成兩處「線條、圖案或底色有變動」，比對演算法暫停調整，未處理。測試為 `test_an_arrow_drawn_on_a_page_is_found()`。
+- **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，準備中，**未核准發布**）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
+  - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。
+  - 首頁最近開啟與星號文件（使用者 15:23 提出）用 `bindRowPull()`，以檔案路徑加入，不需先開啟。只在合併或比對面板開著時作用。
+  - 合併或比對面板開著時，分頁拖出分頁列不會立刻變成新視窗，放開後才會，否則還沒拖到框就先離開視窗。
+  - 曾製作「帶入目前文件」按鈕，使用者認為可以拖曳後就不需要，已移除。
+  - 比對不再預選分頁（`refreshCompareSources()`）。使用者指出 v1.1.16 會依分頁順序帶入，開著分割畫面時抓到其他文件。
+  - 未儲存的標註：`drawnOn()` 取得任一分頁的草稿，伺服器以 `_export_as_shown()` 套用到複本。v1.1.16 以前選擇分頁比對時不包含未儲存的標註。尚未套用的掃描修正與待塗黑區域仍不包含。
+  - 加入合併清單為 `/api/merge/add_tabs` 與 `MergeQueue.add_document()`，放在暫存區，釋放方式與上傳的檔案相同。
+  - 使用者要求切換分頁時右側工具都要正確。逐一核對 17 個工具在切換分頁與分割左右時的內容，只有「填寫表單」仍顯示前一份的欄位，已修正（`formTyped` 保留各份未套用的內容）。
+  - 使用者以 v1.1.13 比對時，新增的彎曲箭頭沒有列出，v1.1.16 已能找到，使用者實機確認。目前一個箭頭會分成兩處，比對演算法暫停調整，未處理。測試為 `test_an_arrow_drawn_on_a_page_is_found()`。
 - **[v1.1.16](releases/RELEASE-1.1.16.md)**（[PR #60](https://github.com/coloplay1/PDFEditor/pull/60)，2026-12-30 發布，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52684687655)，三份下載檔案已回下載核對 SHA-256）：使用者建議比對分成「大區塊變更」與「逐字比較」，整塊都改時不必指出是哪個字。
   - `Match._gathered()` 以段落為單位，不同的字超過一半（連續三個字以上相同才算沒改）且至少 12 個字詞時，合成一筆 `block: True`，原本的細項放在 `parts`。相鄰的段落若中間沒有保留下來的內容，會合併成同一塊。兩邊都少於 12 個字詞的文字（表格欄位、編號）與頁首頁尾不合併。
   - 前端 `pageChanges()`、`gatherChanges()`、`setCompareDetail()`，偏好設定 `compareWords`。HTML 報告固定以合併後的區塊列出。

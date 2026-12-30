@@ -12,7 +12,7 @@ import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from .office_converter import convert_office_to_pdf, is_office_file
 from .temp_cleanup import make_owned_temp_dir
@@ -1098,6 +1098,27 @@ class MergeQueue:
         except Exception:
             staged.unlink(missing_ok=True)
             raise
+        with self._lock:
+            self._uploads.add(staged)
+            self._remember()
+            self.items.append(item)
+            self._changed()
+            return self.get_state()
+
+    def add_document(self, name: str, save: Callable[[Path], Any], mtime: float = 0.0) -> dict[str, Any]:
+        """Add an open document as it is now. save writes it to the path it is given."""
+        name = Path(name).name or "文件.pdf"
+        staged = self.staging_dir / f"{uuid.uuid4().hex[:8]}_{name}"
+        if staged.suffix.lower() != ".pdf":
+            staged = staged.with_name(staged.name + ".pdf")
+        try:
+            save(staged)
+            item = self._build_item(staged, display_name=name)
+        except Exception:
+            staged.unlink(missing_ok=True)
+            raise
+        if mtime:
+            item["mtime"] = mtime  # That of the file it was opened from, for sorting by time
         with self._lock:
             self._uploads.add(staged)
             self._remember()

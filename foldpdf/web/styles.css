@@ -1453,6 +1453,8 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   margin-bottom: 8px;
 }
 
+.merge-drop-mini.is-over { background: var(--brand-primary); color: #06231f; }
+
 .merge-list {
   max-height: min(46vh, 440px);
   overflow-y: auto;
@@ -1843,9 +1845,10 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
 
 .toast-stack.above-notice { bottom: 118px; }
 .toast {
-  background: var(--brand-dark);
-  color: var(--brand-white);
-  border: 1px solid var(--border-strong);
+  /* Light grey in both color modes. Only what has worked or failed is in a color of its own. */
+  background: #EEF0F3;
+  color: #202124;
+  border: 1px solid #C3CAD3;
   padding: 12px 10px 12px 16px;
   border-radius: var(--radius-md);
   font-size: 14px;
@@ -1858,12 +1861,14 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
 }
 .toast > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .toast::before { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center;
-  background: rgba(255, 255, 255, .2); font: 700 13px/1 system-ui, sans-serif; content: "i"; }
+  background: #5F6B7A; color: #fff; font: 700 13px/1 system-ui, sans-serif; content: "i"; }
+.toast:is(.success, .error)::before { background: rgba(255, 255, 255, .2); }
 .toast.success::before { content: "✓"; }
 .toast.error::before { content: "!"; }
 .toast-close { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: .75; cursor: pointer; }
 .toast-close::before { content: "✕"; font-size: 12px; }
-.toast-close:is(:hover, :focus-visible) { opacity: 1; background: rgba(255, 255, 255, .18); }
+.toast-close:is(:hover, :focus-visible) { opacity: 1; background: rgba(0, 0, 0, .1); }
+.toast:is(.success, .error) .toast-close:is(:hover, :focus-visible) { background: rgba(255, 255, 255, .18); }
 /* After saving: which file, and the way to it */
 .saved-notice {
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 171;
@@ -1879,8 +1884,8 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
 .saved-notice-text strong { color: var(--text); font-size: 14px; }
 .saved-notice-text span { color: var(--muted); font-size: 11px; }
 .saved-notice .btn { flex: none; }
-.toast.success { background: var(--brand-secondary); border-color: var(--brand-primary); }
-.toast.error   { background: #B91C1C; border-color: #F87171; }
+.toast.success { background: var(--brand-secondary); color: var(--brand-white); border-color: var(--brand-primary); }
+.toast.error   { background: #B91C1C; color: var(--brand-white); border-color: #F87171; }
 
 /* ============ PDF Page Right-Click Context Menu (Windows 11 Fluent Style) ============ */
 .context-menu {

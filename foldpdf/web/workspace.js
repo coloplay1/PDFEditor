@@ -850,6 +850,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
 
       const row = document.createElement("div");
       row.className = "home-recent-row";
+      row.dataset.path = path;
 
       const nameCell = document.createElement("div");
       nameCell.className = "home-recent-name-cell";

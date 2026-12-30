@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 
 from PIL import Image, ImageDraw
 from reportlab.lib.utils import ImageReader
@@ -12,7 +13,7 @@ from foldpdf import compare_ops
 from foldpdf.compare_ops import build_compare_report_html, compare_pdfs
 from foldpdf.win_dialogs import save_folder
 from tests.test_speech import App, browser_test
-from tests.until import compare_tabs
+from tests.until import compare_tabs, pull, pull_tab, until
 
 
 def picture(value, quality):
@@ -343,7 +344,7 @@ def test_files_are_dropped_on_a_side_and_their_names_are_whole(tmp_path):
         ui, loc = app.page, app.page.locator
         ui.click('#tool-rail-list [data-open-drawer="compare"]')
         names = loc("#cmp-old-file-name"), loc("#cmp-new-file-name")
-        expect(names[0]).to_have_text("拖入 PDF、按「瀏覽」，或選下方已開啟的分頁")  # The open document is offered, not filled in.
+        expect(names[0]).to_have_text("拖入檔案、上方分頁或頁面，也可以按「瀏覽」")  # The open document is offered, not filled in.
         # Two at once: the one that was changed earlier is the old one, however they were chosen.
         assert ui.evaluate(drop, ["#cmp-source-card h4", [part(new, 2000), part(old, 1000)], ""]) == ["old,new", 0]
         expect(names[0]).to_have_text(old.name)
@@ -372,3 +373,212 @@ def test_files_are_dropped_on_a_side_and_their_names_are_whole(tmp_path):
         ui.evaluate(drop, ["#cmp-diff-list", [part(new, 1), part(old, 2)], ""])
         expect(loc("#cmp-source-card")).to_be_visible()
         expect(names[0]).to_have_text(new.name)
+
+
+@browser_test
+def test_the_documents_to_compare_are_only_put_in_by_the_user(tmp_path):
+    """Two were filled in unasked, by the order of the tabs. With a split one of them was not even on the screen."""
+    from playwright.sync_api import expect, sync_playwright
+
+    files = [rows(tmp_path / f"{name}.pdf", OLD, 1) for name in ("one", "two", "three")]
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        names = loc("#cmp-old-file-name"), loc("#cmp-new-file-name")
+        ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        for name in names:
+            expect(name).to_have_class(re.compile("is-empty"))
+        pull_tab(ui, "three", '.cmp-side[data-side="new"]')
+        expect(names[1]).to_have_text("three.pdf")
+        # The panel stays open while another document is brought up. What was chosen stays.
+        loc(".doc-tab", has_text="one.pdf").click()
+        pull(ui, loc("#reader-scroll .preview-canvas-wrap").first, '.cmp-side[data-side="old"]')
+        expect(names[0]).to_have_text("one.pdf")
+        expect(names[1]).to_have_text("three.pdf")
+        # A document is on one side only.
+        pull_tab(ui, "one", '.cmp-side[data-side="new"]')
+        expect(names[1]).to_have_text("one.pdf")
+        expect(names[0]).to_have_class(re.compile("is-empty"))
+        # A document opened meanwhile is in the list, and a closed one is gone.
+        ui.click("#btn-new-tab")
+        expect(loc("#cmp-old-source option")).to_have_count(5)
+        expect(names[1]).to_have_text("one.pdf")
+        loc(".doc-tab", has_text="one.pdf").locator(".tab-close").click()
+        expect(loc("#cmp-old-source option")).to_have_count(4)
+        expect(names[1]).to_have_class(re.compile("is-empty"))
+
+
+@browser_test
+def test_both_sides_of_the_split_are_compared_as_they_look(tmp_path):
+    """What is drawn and not saved yet was missing in the comparison"""
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    files = [rows(tmp_path / f"{name}.pdf", OLD, 1) for name in ("right", "other", "left")]
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        state = app.server.app_state
+        ui.click("#btn-split-view")
+        _fill_right(ui)  # The first one goes to the right side, "other" stays outside.
+        right = ui.frame_locator("#split-pane-frame")
+        expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+
+        def draw(pane):
+            sheet, seen = pane.locator(".preview-canvas-wrap").first, []
+            until(lambda: seen.append(sheet.bounding_box()) or seen[-3:], lambda last: len(last) == 3 and last[0] and last[0] == last[1] == last[2])
+            box = seen[-1]  # The page has come to rest after the comparison was left.
+            ui.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + box["height"] * 0.45)  # Clear of the notices
+            ui.mouse.down()
+            ui.mouse.move(box["x"] + box["width"] * 0.6, box["y"] + box["height"] * 0.5, steps=5)
+            ui.mouse.up()
+
+        def found():
+            with ui.expect_response("**/api/compare/run") as answer:
+                ui.click("#btn-run-compare")
+            result = answer.value.json()
+            return [chg["kind"] for page in result["pages"] for chg in page["changes"]], result["old_name"], result["new_name"]
+
+        ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        pull_tab(ui, "left", '.cmp-side[data-side="old"]')  # A split is pulled as a whole: left is old, right is new.
+        expect(loc("#cmp-old-file-name")).to_have_text("left.pdf")
+        expect(loc("#cmp-new-file-name")).to_have_text("right.pdf")
+        assert found() == ([], "left.pdf", "right.pdf")
+        ui.click("#btn-cmp-exit")
+
+        ui.click('#edit-rail [data-canvas-tool="arrow"]')
+        expect(right.locator(".page-overlay-layer.brushing").first).to_be_attached()  # The tool has reached the right side.
+        draw(right)
+        assert until(lambda: right.locator("body").evaluate("FoldPDFEditor.pending().total")) == 1
+        ui.click('#edit-rail [data-canvas-tool=""]')
+        kinds, *who = found()
+        assert kinds and set(kinds) == {"visual"} and who == ["left.pdf", "right.pdf"]
+        # Comparing leaves the document as it is, with the drawing still open to changes.
+        assert not any(doc.dirty for doc in state.tabs.values())
+        ui.click("#btn-cmp-exit")
+        assert right.locator("body").evaluate("FoldPDFEditor.pending().total") == 1
+
+        # The same after the split has been left, when neither of the two is on the screen.
+        loc(".doc-tab:not(.split-half)", has_text="other.pdf").click()
+        expect(loc("#split-pane-host")).to_be_hidden()
+        kinds, *_ = found()
+        assert kinds and set(kinds) == {"visual"}
+
+
+@browser_test
+def test_what_is_on_the_screen_can_be_pulled_onto_the_boxes(tmp_path):
+    """New users pulled the page itself to the box, and nothing happened: the movement only selected its text."""
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    files = [rows(tmp_path / f"{name}.pdf", OLD, 2) for name in ("one", "two", "three")]
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        queue = app.server.app_state.merge_queue
+        old, new = loc("#cmp-old-file-name"), loc("#cmp-new-file-name")
+
+        page = loc("#reader-scroll .preview-canvas-wrap").first
+        ui.click("#btn-toggle-left")
+        ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        expect(loc("#thumb-list .thumb-item")).to_have_count(2)
+        ui.wait_for_timeout(500)
+        pull(ui, page, '.cmp-side[data-side="new"]')
+        expect(new).to_have_text("three.pdf")
+        assert ui.evaluate("getSelection().toString()") == ""
+        pull(ui, loc(".doc-tab", has_text="one.pdf"), '.cmp-side[data-side="old"]', at=(0.3, 0.5))
+        expect(old).to_have_text("one.pdf")
+        pull(ui, loc("#thumb-list .thumb-item").first, '.cmp-side[data-side="old"]')
+        expect(old).to_have_text("three.pdf")
+        # Words that were selected before are dragged by the browser itself. They stand for their page as well.
+        word = loc("#reader-scroll .reader-text span").first
+        word.dblclick()
+        assert ui.evaluate("getSelection().toString()")
+        at = word.bounding_box()
+        ui.mouse.move(at["x"] + 6, at["y"] + at["height"] / 2)
+        ui.mouse.down()
+        ui.mouse.move(at["x"] + 80, at["y"] + 40, steps=4)
+        target = loc('.cmp-side[data-side="new"]').bounding_box()
+        ui.mouse.move(target["x"] + 40, target["y"] + 15, steps=5)
+        ui.mouse.up()
+        expect(new).to_have_text("three.pdf")
+        # Text is selected as before when the pointer stays on the page.
+        ui.mouse.click(at["x"] + 200, at["y"] + 300)
+        ui.mouse.move(at["x"] + 1, at["y"] + at["height"] / 2)
+        ui.mouse.down()
+        ui.mouse.move(at["x"] + 90, at["y"] + at["height"] / 2, steps=5)
+        ui.mouse.up()
+        assert ui.evaluate("getSelection().toString()").strip()
+
+        ui.click("#btn-drawer-back")
+        ui.click('#tool-rail-list [data-open-drawer="merge"]')
+        ui.mouse.click(at["x"] + 200, at["y"] + 300)
+        ui.wait_for_timeout(400)
+        pull(ui, page, "#merge-dropzone")
+        expect(loc("#merge-list .merge-row")).to_have_count(1)
+        pull(ui, loc("#thumb-list .thumb-item").nth(1), "#merge-dropzone")
+        expect(loc("#merge-list .merge-row")).to_have_count(2)
+        ui.click("#btn-split-view")
+        _fill_right(ui)
+        right = ui.frame_locator("#split-pane-frame")
+        expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+        ui.wait_for_timeout(400)
+        pull(ui, right.locator(".preview-canvas-wrap").first, "#merge-dropzone")
+        expect(loc("#merge-list .merge-row")).to_have_count(3)
+        pull(ui, loc(".split-half-left"), "#merge-dropzone", at=(0.3, 0.5))  # The split as a whole
+        expect(loc("#merge-list .merge-row")).to_have_count(5)
+        assert [item["name"] for item in queue.items] == ["three.pdf", "three.pdf", "one.pdf", "three.pdf", "one.pdf"]
+        assert all(item["pages"] == 2 for item in queue.items)
+        # While drawing, a movement that leaves the page draws and nothing else.
+        ui.click('#edit-rail [data-canvas-tool="arrow"]')
+        box, target = page.bounding_box(), loc("#merge-dropzone").bounding_box()
+        ui.mouse.move(box["x"] + 100, box["y"] + 200)
+        ui.mouse.down()
+        ui.mouse.move(target["x"] + 60, target["y"] + 15, steps=6)
+        ui.mouse.up()
+        assert len(queue.items) == 5
+
+
+@browser_test
+def test_files_listed_on_the_home_page_can_be_pulled_onto_the_boxes(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    files = [rows(tmp_path / f"{name}.pdf", OLD, 2) for name in ("shown", "first", "second", "gone")]
+    with sync_playwright() as pw, App(pw, files[0]) as app:
+        ui, loc = app.page, app.page.locator
+        state = app.server.app_state
+        for path in files[1:]:
+            state.workspace.remember(str(path))
+        files[3].unlink()
+        ui.click("#tab-home")
+        ui.reload()
+        ui.click("#tab-home")
+        row = lambda name: loc(".home-recent-row", has_text=f"{name}.pdf")
+        name = lambda what: row(what).locator(".work-file")
+        row("second").locator(".home-pin-btn").click()  # A starred one is listed in the same way.
+        expect(row("second").locator(".home-pin-btn")).to_contain_text("已釘選")
+        ui.click('#tool-rail-list [data-open-drawer="compare"]')
+        pull(ui, name("first"), '.cmp-side[data-side="old"]')
+        expect(loc("#cmp-old-file-name")).to_have_text("first.pdf")
+        pull(ui, name("second"), '.cmp-side[data-side="new"]')
+        expect(loc("#cmp-new-file-name")).to_have_text("second.pdf")
+        assert len(state.tabs) == 1  # Nothing was opened for it.
+        with ui.expect_response("**/api/compare/run") as answer:
+            ui.click("#btn-run-compare")
+        assert answer.value.ok and answer.value.json()["old_name"] == "first.pdf"
+
+        ui.click("#tab-home")
+        ui.click("#btn-drawer-back")
+        ui.click('#tool-rail-list [data-open-drawer="merge"]')
+        pull(ui, name("second"), "#merge-dropzone")
+        expect(loc("#merge-list .merge-row")).to_have_count(1)
+        pull(ui, name("gone"), "#merge-dropzone")
+        expect(loc(".toast.error")).to_contain_text("找不到「gone.pdf」")
+        assert [item["name"] for item in state.merge_queue.items] == ["second.pdf"]
+        # Pulled a little and let go on the same name: not opened. A click still opens it.
+        box = name("first").bounding_box()
+        ui.mouse.move(box["x"] + 10, box["y"] + 6)
+        ui.mouse.down()
+        ui.mouse.move(box["x"] + 25, box["y"] + 8, steps=4)
+        ui.mouse.up()
+        ui.wait_for_timeout(500)
+        assert len(state.tabs) == 1
+        name("first").click()
+        expect(loc(".doc-tab.active")).to_contain_text("first.pdf")

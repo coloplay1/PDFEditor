@@ -2694,7 +2694,7 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
             # Nothing is chosen in advance, however many documents are open. They are offered in the list.
             for side in ("old", "new"):
                 expect(loc(f"#cmp-{side}-source")).to_have_value("file")
-                expect(loc(f"#cmp-{side}-file-name")).to_have_text("拖入 PDF、按「瀏覽」，或選下方已開啟的分頁")
+                expect(loc(f"#cmp-{side}-file-name")).to_have_text("拖入檔案、上方分頁或頁面，也可以按「瀏覽」")
             page.click("#btn-run-compare")
             expect(loc(".toast", has_text="請先選擇「舊版 PDF」")).to_be_visible()
             for side, name in (("old", "報價單_v1.pdf"), ("new", "報價單_v2.pdf")):
@@ -2781,8 +2781,8 @@ def test_side_by_side_compare_pdf_browser_workflow(tmp_path, monkeypatch):
                 page.click("#btn-cmp-clear-files")
             expect(loc("#cmp-old-source")).to_have_value("file")
             expect(loc("#cmp-new-source")).to_have_value("file")
-            expect(loc("#cmp-old-file-name")).to_have_text("拖入 PDF、按「瀏覽」，或選下方已開啟的分頁")
-            expect(loc("#cmp-new-file-name")).to_have_text("拖入 PDF、按「瀏覽」，或選下方已開啟的分頁")
+            expect(loc("#cmp-old-file-name")).to_have_text("拖入檔案、上方分頁或頁面，也可以按「瀏覽」")
+            expect(loc("#cmp-new-file-name")).to_have_text("拖入檔案、上方分頁或頁面，也可以按「瀏覽」")
             expect(loc("#cmp-summary-card")).to_be_hidden()
             expect(loc("#stage-reader")).to_be_visible()
             assert server.app_state.compare_state is None
@@ -9207,6 +9207,50 @@ def test_tools_can_be_dragged_past_the_edge_of_their_window(tmp_path):
             shown = loc("#tool-rail-list .rail-item").evaluate_all("els => els.map(e => e.dataset.openDrawer || e.dataset.action)")
             assert shown == ["split", before[2], moved, *before[3:]]
             assert not errors
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_form_fields_belong_to_the_document_on_the_screen(tmp_path):
+    """The fields of the tab before stayed in the panel"""
+    from playwright.sync_api import expect, sync_playwright
+
+    server = FoldPDFServer()
+    for name in "ab":
+        c = Canvas(str(tmp_path / f"{name}.pdf"))
+        c.drawString(60, 700, name)
+        c.acroForm.textfield(name=f"field_{name}", x=60, y=600, width=200, height=24, value=f"value {name}")
+        c.save()
+        server.app_state.open_in_new_tab(tmp_path / f"{name}.pdf")
+    c = Canvas(str(tmp_path / "plain.pdf"))
+    c.drawString(60, 700, "no fields")
+    c.save()
+    server.app_state.open_in_new_tab(tmp_path / "plain.pdf")
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1300, "height": 1000})
+            page.set_default_timeout(8000)
+            page.goto(server.start())
+            loc = page.locator
+            field = lambda name: loc(f'#forms-fields-list [data-form-name="field_{name}"]')
+            tab = lambda name: loc(".doc-tab", has_text=f"{name}.pdf")
+            tab("a").click()
+            loc('#tool-rail-list [data-open-drawer="forms"]').click()
+            expect(field("a")).to_have_value("value a")
+            field("a").fill("typed in a")
+            tab("b").click()
+            expect(field("b")).to_have_value("value b")
+            expect(field("a")).to_have_count(0)
+            tab("plain").click()
+            expect(loc("#forms-fields-list")).to_contain_text("未偵測到")
+            expect(loc("#forms-apply-card")).to_be_hidden()
+            tab("a").click()
+            expect(field("a")).to_have_value("typed in a")  # Not applied yet, and not lost
+            page.click("#btn-reload-forms")
+            expect(field("a")).to_have_value("value a")
             browser.close()
     finally:
         server.stop()
