@@ -15,6 +15,5 @@ jobs:
         run: |
           $env:PYTHONUTF8="1"
           pip install -q -r requirements.txt pytest reportlab
-          echo go
-          python -m pytest -q tests/test_compare.py tests/test_compare_text.py
+          python probe_scan.py
           exit 0

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>FoldPDF v1.1.14 使用手冊</title>
+  <title>FoldPDF v1.1.16 使用手冊</title>
   <style>
     :root {
       --brand-dark: #0B2239;
@@ -667,7 +667,7 @@
 </svg></div>
         <div>
           <div class="toc-brand-title">FoldPDF 使用手冊</div>
-          <div class="toc-brand-sub">v1.1.14</div>
+          <div class="toc-brand-sub">v1.1.16</div>
         </div>
       </div>
 
@@ -738,6 +738,7 @@
         <a class="toc-sub" href="#preset">常用範本</a>
         <a class="toc-link" href="#ch11"><span class="toc-num">11</span>比對兩份 PDF</a>
         <a class="toc-sub" href="#compare">找出新舊版本的差異</a>
+        <a class="toc-sub" href="#compare-limits">比對結果怎麼看</a>
         <a class="toc-link" href="#ch12"><span class="toc-num">12</span>復原、設定與維護</a>
         <a class="toc-sub" href="#undo">復原與歷史紀錄</a>
         <a class="toc-sub" href="#recover">找回沒有儲存的內容</a>
@@ -767,7 +768,7 @@
     <polygon points="58.5,43.15 60,44 61.5,43.15 60.25,103.85 59.75,103.85" fill="#FFFFFF"/>
   </g>
 </svg></div>
-          <span class="cover-badge">FoldPDF v1.1.14</span>
+          <span class="cover-badge">FoldPDF v1.1.16</span>
         </div>
         <h1>FoldPDF 使用手冊</h1>
         <p class="cover-lead">
@@ -776,7 +777,7 @@
         <div class="cover-pills">
           <span class="cover-pill">適用 Windows 10／11</span>
           <span class="cover-pill">文件都在電腦上處理</span>
-          <span class="cover-pill">更新日期：2026-12-29</span>
+          <span class="cover-pill">更新日期：2026-12-30</span>
         </div>
       </header>
 
@@ -887,6 +888,7 @@
           <li><a class="contents-chapter" href="#ch11"><span>第 11 章　比對兩份 PDF</span><span data-page="ch11"></span></a>
             <ol>
               <li><a href="#compare"><span>11.1 找出新舊版本的差異</span><span data-page="compare"></span></a></li>
+              <li><a href="#compare-limits"><span>11.2 比對結果怎麼看</span><span data-page="compare-limits"></span></a></li>
             </ol></li>
           <li><a class="contents-chapter" href="#ch12"><span>第 12 章　復原、設定與維護</span><span data-page="ch12"></span></a>
             <ol>
@@ -2047,25 +2049,39 @@
             <div class="figure-title">圖 11-1：比對結果</div>
             <ul class="legend-list">
               <li><span class="num-dot">1</span><span>舊版在左，新版在右，差異會標上顏色，並可同步捲動與縮放。</span></li>
-              <li><span class="num-dot">2</span><span>差異清單，列出改過的句子並標出不同的字，點一下跳到對應的位置。上方可以只看一種差異。</span></li>
+              <li><span class="num-dot">2</span><span>差異清單，點一下跳到對應的位置。可以只看一種差異，或切換「合併大區塊」與「逐字比較」。</span></li>
               <li><span class="num-dot">3</span><span>匯出報告（HTML），可以用瀏覽器開啟。</span></li>
             </ul>
           </figcaption>
         </figure>
         <ol class="steps">
-          <li><span>開啟右側「比對 PDF 差異」，分別選擇舊版與新版，可以是已開啟的文件或電腦裡的檔案。</span></li>
+          <li><span>開啟右側「比對 PDF 差異」，把舊版與新版 PDF 拖進框裡，也可以選擇已開啟的文件或按「瀏覽」。</span></li>
           <li><span>依需要勾選「忽略空白與換行差異」和「同時偵測影像／印章視覺差異」。</span></li>
-          <li><span>按「開始離線並排比對」，再用「上個差異」、「下個差異」逐一確認。結果會留在上方分頁列，可以先切換到其他文件再回來。</span></li>
+          <li><span>按「開始離線並排比對」，比對時可以按「取消比對」。完成後用「上個差異」、「下個差異」逐一確認。結果會留在上方分頁列，可以先切換到其他文件再回來。</span></li>
           <li><span>需要看清楚時，使用上方的縮放、「適合整頁」或「適合頁寬」，也可以按住 <kbd>Ctrl</kbd> 轉動滾輪。</span></li>
           <li><span>要換另一組文件時，按「更換檔案」。結束時按「結束比對」。</span></li>
         </ol>
+        </section>
+        <section class="topic" id="compare-limits">
+        <h3>11.2 比對結果怎麼看</h3>
+        <ul class="points">
+          <li><span><strong>整段修改</strong>：段落大部分都改了，只框一整塊。裡面的金額、日期、百分比或期限有變更時，下方會以琥珀色提醒。</span></li>
+          <li><span><strong>本段包含數值變更</strong>：看得出數值不同，但無法確定新舊如何對應，請自行核對。</span></li>
+          <li><span><strong>在目前比對設定下，未偵測到差異</strong>：代表這次沒有找到不同的地方，不保證兩份文件完全相同。</span></li>
+          <li><span><strong>部分頁面缺少可辨識文字</strong>：這些頁面是掃描檔或圖片，只能比對影像。重要文件請先做 <a class="ref" href="#ocr">7.2 文字辨識（OCR）</a>，或以人工複核。</span></li>
+          <li><span><strong>比對未完成</strong>：有頁面無法比對，不能視為沒有差異。</span></li>
+        </ul>
         <div class="callout callout-safe">
           <strong class="callout-title">哪些不算差異</strong>
-          換行位置不同、移到另一欄或下一頁、圖片只是縮放。插入一頁時，後面的頁面仍會對到原本那一頁。
+          換行位置不同、整頁往下移、圖片只是縮放。插入一頁時，後面的頁面仍會對到原本那一頁。
+        </div>
+        <div class="callout callout-tip">
+          <strong class="callout-title">掃描檔的限制</strong>
+          很小的字若只差一個形狀相近的數字（例如 0 與 8），可能找不到。歪斜或縮放太多的頁面會列為「頁面影像大部分不同」。
         </div>
         <div class="callout callout-tip">
           <strong class="callout-title">比對與分割檢視的差別</strong>
-          比對會自動找出不同的地方，但不能編輯。分割檢視不會標示差異，但兩側都可以編輯。兩份掃描檔沒有文字層時，先做 <a class="ref" href="#ocr">7.2 文字辨識（OCR）</a> 才能比對文字。
+          比對會自動找出不同的地方，但不能編輯。分割檢視不會標示差異，但兩側都可以編輯。
         </div>
         </section>
       </article>
@@ -2271,7 +2287,7 @@
       </article>
 
       <footer class="manual-footer">
-        FoldPDF v1.1.14 使用手冊 · 示範畫面使用虛構的範例文件 · 更新日期：2026-12-29
+        FoldPDF v1.1.16 使用手冊 · 示範畫面使用虛構的範例文件 · 更新日期：2026-12-30
       </footer>
     </main>
   </div>
