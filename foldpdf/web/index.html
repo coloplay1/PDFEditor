@@ -265,7 +265,6 @@
           </div>
           <div class="btn-row">
             <button class="btn btn-secondary" id="banner-btn-undo">復原</button>
-            <button class="btn btn-secondary hidden" id="banner-btn-batch" title="把這張圖片加入批次處理，轉灰階或黑白後仍是圖片">改用批次處理</button>
             <button class="btn btn-ghost" id="banner-btn-close" title="關閉提示">✕</button>
           </div>
         </div>
@@ -962,6 +961,7 @@
 
             <!-- Drawer: Split & Extract -->
             <div class="drawer-section" id="drawer-split">
+              <div class="merge-drop-mini doc-dropzone" id="split-dropzone" data-tool="split">拖曳檔案、分頁或頁面到此拆分或抽取</div>
               <div class="sub-card">
                 <div class="form-field">
                   <div class="segment-label" id="split-task-label">要做什麼</div>
@@ -1041,7 +1041,7 @@
 
             <!-- Drawer: Crop & Normalize Page Sizes -->
             <div class="drawer-section" id="drawer-crop-resize">
-              <div class="merge-drop-mini" id="crop-dropzone">拖曳檔案、分頁或頁面到此裁切</div>
+              <div class="merge-drop-mini doc-dropzone" id="crop-dropzone" data-tool="crop-resize">拖曳檔案、分頁或頁面到此裁切</div>
               <div class="radio-row" style="margin-bottom:10px;">
                 <label class="radio-pill"><input type="radio" name="cr-mode" value="resize" checked /> 統一尺寸</label>
                 <label class="radio-pill"><input type="radio" name="cr-mode" value="crop" /> 裁切邊距</label>
@@ -1880,6 +1880,7 @@
 
             <!-- Drawer: Straighten and clean scans -->
             <div class="drawer-section" id="drawer-scan">
+              <div class="merge-drop-mini doc-dropzone" id="scan-dropzone" data-tool="scan">拖曳檔案、分頁或頁面到此修正</div>
               <div class="scan-all-row"><span>修正項目</span><button type="button" class="btn btn-secondary btn-xs" id="btn-scan-all">全選</button></div>
               <div class="sub-card">
                 <label class="check-row"><input type="checkbox" id="scan-straighten" /> <strong>校正傾斜</strong></label>
@@ -2127,6 +2128,7 @@
 
             <!-- Drawer: Offline OCR -->
             <div class="drawer-section" id="drawer-ocr">
+              <div class="merge-drop-mini doc-dropzone" id="ocr-dropzone" data-tool="ocr">拖曳檔案、分頁或頁面到此辨識</div>
               <div class="sub-card">
                 <h4>離線辨識（繁中／英文）</h4>
                 <p class="muted drawer-help" style="margin:0 0 10px;">使用 RapidOCR 在本機辨識，全程不上傳雲端。結果會在新分頁開啟，保留原始畫面並加入可搜尋、可複製的文字層。</p>
@@ -2501,7 +2503,7 @@
       <div id="whats-new" data-version="1.1.17">
         <strong>本次更新項目 <span class="muted">v1.1.17</span></strong>
         <ul>
-          <li>合併與比對的框可以直接拖入上方分頁、左側縮圖、頁面本身，以及首頁的最近開啟與星號文件。</li>
+          <li>合併、比對、裁切、掃描檔修正、OCR 與拆分，都可以直接拖入分頁、頁面，或首頁和電腦裡的檔案。</li>
           <li>裁切邊距可以自動偵測並貼齊每一頁的內容，再拉動頁面上的框線調整，並顯示格線與滑鼠距離。</li>
           <li>比對不再自動帶入文件，舊版與新版由你決定。</li>
           <li>比對和合併已開啟的文件時，會包含還沒儲存的標註與改字。</li>

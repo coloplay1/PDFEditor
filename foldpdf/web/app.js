@@ -2021,22 +2021,6 @@
   // Saving and printing are in the toolbar right above. The banner has only what belongs to its message.
   function setBannerButtons(about = "") {
     $("banner-btn-undo").classList.toggle("hidden", about !== "");
-    $("banner-btn-batch").classList.toggle("hidden", about !== "picture");
-  }
-
-  // Pictures and Office files become PDF pages here, while the batch can keep pictures as pictures.
-  function showConvertedNotice({ kind, name }) {
-    const picture = kind === "image";
-    showPreviewBanner(`已將「${name}」轉成 PDF 開啟，原檔不會改變。` +
-      (picture ? "只想轉灰階／黑白並保留圖片格式，請改用批次處理。" : ""));
-    if (picture) setBannerButtons("picture");
-  }
-
-  async function sendPictureToBatch() {
-    const source = tabSources.get(state.activeTabId);
-    if (!source) return;
-    openMonoBatch();
-    await batchCenter.addSource(source);
   }
 
   function hidePreviewBanner() {
@@ -3469,13 +3453,15 @@
 
   // All file-open paths share the same reader and tool rail setup. Switching
   // existing tabs or redrawing the document should respect a manual collapse.
-  let cropNext = 0;  // When a file was dropped on the box of the crop tool. The tool stays open for it.
+  let droppedOn = null;  // { tool, at }: the box a file was dropped on. The tool stays open for it.
 
   function showOpenedDocument(doc, initial = false) {
     showOpened(doc, initial);
-    const wanted = Date.now() - cropNext < 60000;
-    cropNext = 0;
-    if (wanted) openRightDrawer("crop-resize");
+    const { tool, at } = droppedOn || {};
+    droppedOn = null;
+    if (!tool || Date.now() - at > 60000) return;
+    if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.openToolWhenShown(tool);  // The document opens beside the split.
+    else openRightDrawer(tool);
   }
 
   function showOpened(doc, initial) {
@@ -3495,8 +3481,8 @@
     if (alreadyOpen) {
       toast(`已切換至已開啟的分頁：${doc.doc_name}`, "info");
       restoreActivePair();
-    } else if (doc.converted) {
-      showConvertedNotice(doc.converted);
+    } else if (doc.converted?.kind === "office") {
+      showPreviewBanner(`已將「${doc.converted.name}」轉成 PDF 開啟，原檔不會改變。`);
     } else if (Anim && !initial) {
       Anim.showFeedback("open", `已開啟 ${doc.doc_name}`);
     }
@@ -3527,10 +3513,12 @@
   async function openSeveral(sources) {
     const locked = [];
     let first = null, count = 0;
+    const box = droppedOn;
     const open = async ({ path, file }, password = "") => {
       const res = await apiPost("/api/doc/open", { password, new_tab: true,
         ...(path ? { path } : { filename: file.name, data_base64: await fileToBase64(file) }) });
       if (file && !path) tabSources.set(res.document.tab_id || state.activeTabId, { file });
+      if (box) droppedOn = { ...box, at: Date.now() };
       showOpenedDocument(res.document);
       first ||= state.activeTabId;
     };
@@ -4491,36 +4479,38 @@
 
   // People drag what they see to where it should go: a tab, a small page or the page itself onto a box of the tool.
   // Each stands for its whole document.
-  const TAKES_DOCUMENTS = ["merge", "compare", "crop-resize"];
+  const DOCUMENT_BOXES = { "crop-resize": "裁切", scan: "修正", ocr: "辨識", split: "拆分" };  // They work on the document that is open.
+  const TAKES_DOCUMENTS = ["merge", "compare", ...Object.keys(DOCUMENT_BOXES)];
 
   function toolDropAt(x, y) {
     const at = IS_SPLIT_PANE ? null : document.elementFromPoint(x, y);
     if (at?.closest("#drawer-merge.active")) return { tool: "merge" };
-    if (at?.closest("#crop-dropzone")) return { tool: "crop" };
-    if (at === $("split-pane-frame") && state.rightTools === "crop-resize") {
+    let box = at?.closest(".doc-dropzone");
+    if (at === $("split-pane-frame") && state.rightTools in DOCUMENT_BOXES) {
       // The panel for the right document lies in its own window.
       const frame = at.getBoundingClientRect();
-      if (at.contentDocument?.elementFromPoint(x - frame.left, y - frame.top)?.closest("#crop-dropzone")) return { tool: "crop" };
+      box = at.contentDocument?.elementFromPoint(x - frame.left, y - frame.top)?.closest(".doc-dropzone");
     }
+    if (box) return { tool: "open", name: box.dataset.tool };
     if (!at?.closest("#cmp-source-card")) return null;
     return { tool: "compare", side: at.closest(".cmp-side")?.dataset.side || (compareSideChosen("old") ? "new" : "old") };
   }
 
   function markToolDrop(zone) {
     $("merge-dropzone").classList.toggle("is-over", zone?.tool === "merge");
-    for (const page of [document, $("split-pane-frame")?.contentDocument]) page?.getElementById("crop-dropzone")?.classList.toggle("is-over", zone?.tool === "crop");
+    for (const page of [document, $("split-pane-frame")?.contentDocument]) page?.querySelectorAll(".doc-dropzone").forEach((el) => el.classList.toggle("is-over", zone?.tool === "open" && el.dataset.tool === zone.name));
     for (const el of document.querySelectorAll(".cmp-side")) el.classList.toggle("is-over", zone?.tool === "compare" && el.dataset.side === zone.side);
   }
 
-  // The document that was pulled onto the box is the one to crop.
-  function cropDocument(tabId) {
-    if (tabId === currentTabId() && !documentHidden()) return toast(`目前就是在裁切「${state.tabs.find((tab) => tab.tab_id === tabId)?.doc_name || ""}」。`);
+  // The document that was pulled onto the box is the one the tool works on.
+  function workOnDocument(tool, tabId) {
+    if (tabId === currentTabId() && !documentHidden()) return toast(`目前就是在${DOCUMENT_BOXES[tool]}「${state.tabs.find((tab) => tab.tab_id === tabId)?.doc_name || ""}」。`);
     return inTurn(() => switchDocTab(tabId));
   }
 
   function dropOnTool(zone, tabIds, pulled = tabIds[0]) {
     markToolDrop(null);
-    if (zone?.tool === "crop") return cropDocument(pulled);
+    if (zone?.tool === "open") return workOnDocument(zone.name, pulled);
     const tabs = tabIds.map((id) => state.tabs.find((tab) => tab.tab_id === id && tab.page_count > 0)).filter(Boolean);
     if (!zone || !tabs.length) return;
     if (zone.tool === "merge" && state.docFromMerge && tabs.some((tab) => tab.tab_id === state.mergeResult.tab)) toast("這份文件就是合併結果，不能再加入自己的清單。");
@@ -4532,8 +4522,8 @@
   // A file of the lists on the home page, which need not be open
   async function dropFileOnTool(zone, path) {
     const name = path.split(/[\\/]/).pop();
-    if (zone.tool === "crop") {
-      cropNext = Date.now();
+    if (zone.tool === "open") {
+      droppedOn = { tool: zone.name, at: Date.now() };
       return openRecent(path);
     }
     if (zone.tool === "compare") return /\.pdf$/i.test(name) ? setCompareFile(zone.side, { kind: "path", path, name }) : toast("只能比對 PDF 檔案。", "error");
@@ -6133,6 +6123,7 @@
         await switchDocTab(tabId);
         toast(`已在新分頁開啟「${name}」，原本的分割可從上方分頁切回。`, "success");
       },
+      openToolWhenShown: (tool) => inTurn(() => tabSwitch).then(() => openRightDrawer(tool)),
       async showCopiedPages(tabId, res, message) {
         if (tabId === state.activeTabId) {
           setSplitFocus("left");
@@ -7570,7 +7561,6 @@
       if (forwardIfRightFocused("save")) return;
       saveCurrentDocument();
     });
-    $("banner-btn-batch").addEventListener("click", sendPictureToBatch);
     $("btn-primary-cta").addEventListener("click", () => {
       if (isRightPaneActive() && state.splitChildState?.hasDoc) {
         getSplitChild()?.exec?.("save");
@@ -8086,7 +8076,8 @@
       const inside = ev && isInsideCompare(ev.target), own = inside && ev.target.closest(".cmp-side")?.dataset.side;
       const both = inside && ev.dataTransfer.items.length > 1, side = own || (compareSideChosen("old") ? "new" : "old");
       for (const el of document.querySelectorAll(".cmp-side")) el.classList.toggle("is-over", Boolean(inside && (both || el.dataset.side === side)));
-      $("crop-dropzone").classList.toggle("is-over", Boolean(ev?.target?.closest?.("#crop-dropzone")));
+      const box = ev?.target?.closest?.(".doc-dropzone");
+      for (const el of document.querySelectorAll(".doc-dropzone")) el.classList.toggle("is-over", el === box);
     };
     const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right, #split-empty-state"));
     for (const shield of [$("split-drop-left"), $("split-drop-right")]) {
@@ -8125,12 +8116,13 @@
     const droppedFolder = (ev) => [...ev.dataTransfer.items].some((item) => item.webkitGetAsEntry?.()?.isDirectory);
     // Several files dropped on the home page are opened. Next to a document they go to the merge list.
     const onHome = (ev) => !IS_SPLIT_PANE && state.centerView === "home" && !droppedFolder(ev);
+    const onBox = (ev) => (droppedFolder(ev) ? null : ev.target.closest?.(".doc-dropzone"));  // Of a tool that works on one document
     // Stamp the event before pywebview serializes it in the bubble phase.
     // Retain the File only until its native path arrives or we fall back to bytes.
     document.body.addEventListener("drop", (ev) => {
       const hasNative = Boolean(document.body.dataset.nativeDrop || stage.dataset.nativeDrop);
       const count = ev.dataTransfer?.files?.length;
-      if (hasNative && (isInsideCompare(ev.target) ? count : (count === 1 || count > 1 && onHome(ev)) && !isInsideMergeDrop(ev.target) && state.centerView !== "batch")) {
+      if (hasNative && (isInsideCompare(ev.target) ? count : (count === 1 || count > 1 && (onHome(ev) || onBox(ev))) && !isInsideMergeDrop(ev.target) && state.centerView !== "batch")) {
         ev.foldpdfDropId = crypto.randomUUID();
       }
     }, true);
@@ -8144,7 +8136,8 @@
       markCompareDrop(null);
       if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
-      if (ev.dataTransfer.files.length === 1 && ev.target.closest?.("#crop-dropzone")) cropNext = Date.now();
+      const box = onBox(ev);
+      if (box) droppedOn = { tool: box.dataset.tool, at: Date.now() };
       if (inCompare) {
         const files = [...ev.dataTransfer.files], id = ev.foldpdfDropId;
         const finish = (paths) => {
@@ -8173,7 +8166,7 @@
       }
       if (ev.dataTransfer.files.length > 1) {
         const files = [...ev.dataTransfer.files], id = ev.foldpdfDropId;
-        if (!onHome(ev)) return uploadFilesToMergeQueue(files);
+        if (!onHome(ev) && !onBox(ev)) return uploadFilesToMergeQueue(files);
         const finish = (paths) => {
           clearTimeout(timeout);
           window.removeEventListener("foldpdf-drop", receive);

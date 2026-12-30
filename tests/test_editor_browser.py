@@ -6484,7 +6484,7 @@ def test_split_only_takes_what_is_put_into_it(tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
-def test_opened_picture_explains_the_pdf_and_offers_the_batch(tmp_path):
+def test_opened_pictures_are_quiet_and_stay_pictures_in_the_batch(tmp_path):
     from PIL import Image
     from playwright.sync_api import expect, sync_playwright
 
@@ -6504,28 +6504,28 @@ def test_opened_picture_explains_the_pdf_and_offers_the_batch(tmp_path):
             page.on("pageerror", lambda err: errors.append(str(err)))
             page.goto(server.start())
             loc = page.locator
-            banner, text, to_batch = loc("#preview-banner"), loc("#preview-banner-text"), loc("#banner-btn-batch")
+            banner, text = loc("#preview-banner"), loc("#preview-banner-text")
             expect(loc("#splash-overlay")).to_be_hidden()
             page.set_input_files("#input-open-pdf", str(tmp_path / "photo.jpg"))
             expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("photo.pdf")
-            expect(text).to_contain_text("已將「photo.jpg」轉成 PDF 開啟，原檔不會改變。")
+            expect(loc("#page-total-label")).to_have_text("1")
+            expect(banner).to_be_hidden()  # Pictures open without a remark.
             page.screenshot(path=os.environ.get("FOLDPDF_SHOT", str(tmp_path / "s")) + "5.png")
 
-            # An ordinary PDF needs no explanation, and results keep their own buttons.
+            # Results have a banner with their own buttons.
             page.set_input_files("#input-open-pdf", str(tmp_path / "plain.pdf"))
             expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("plain.pdf")
             expect(banner).to_be_hidden()
             page.click('#tool-rail-list [data-open-drawer="mono"]')
             page.click("#btn-run-mono")
             expect(text).to_contain_text("已轉為灰階")
-            expect(to_batch).to_be_hidden()
             expect(loc("#banner-btn-undo")).to_be_visible()
 
-            # A picture opened from disk goes to the batch and stays a picture there.
-            server.app_state.open_external_file(str(tmp_path / "scan.png"))
-            server.app_state.emit_event("open", {})
-            expect(text).to_contain_text("已將「scan.png」轉成 PDF 開啟", timeout=8000)
-            to_batch.click()
+            # In the batch a picture stays a picture.
+            page.click('#tool-rail-list [data-open-drawer="batch"]') if loc('#tool-rail-list [data-open-drawer="batch"]').is_visible() else page.evaluate(
+                "document.querySelector('#tool-rail-list [data-open-drawer=\"batch\"]').click()")
+            page.set_input_files("#input-batch-files", str(tmp_path / "scan.png"))
+            loc('input[data-batch-pipe="mono"]').check()
             note = loc("#batch-picture-note")
             expect(loc("#batch-file-tbody tr")).to_have_count(1)
             expect(loc("#batch-file-tbody")).to_contain_text("scan.png")
@@ -6537,12 +6537,6 @@ def test_opened_picture_explains_the_pdf_and_offers_the_batch(tmp_path):
             loc("#batch-check-all").uncheck()
             expect(note).to_be_hidden()
 
-            # The same for a dropped file, of which only the content is known.
-            loc(".doc-tab", has_text="photo.pdf").click()
-            expect(loc(".doc-tab.active .doc-tab-title")).to_have_text("photo.pdf")
-            page.evaluate("document.querySelector('#banner-btn-batch').click()")
-            expect(loc("#batch-file-tbody tr")).to_have_count(2)
-            expect(loc("#batch-file-tbody")).to_contain_text("photo.jpg")
             assert {p: p.read_bytes() for p in originals} == originals
             assert not errors, errors
             browser.close()

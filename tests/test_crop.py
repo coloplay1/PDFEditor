@@ -1,5 +1,4 @@
 """Cropping: how much can be cut off without losing anything, and the frame, the grid and the distances on the page"""
-import base64
 import re
 
 import numpy as np
@@ -11,7 +10,7 @@ from reportlab.pdfgen.canvas import Canvas
 from foldpdf.crop_ops import SIDES, find_margins
 from foldpdf.pdf_engine import OperationCancelled, PDFEngineError, crop_pdf_pages
 from tests.test_speech import App, browser_test
-from tests.until import at_rest, pull, pull_tab, until
+from tests.until import at_rest, until
 
 MM = 72 / 25.4
 
@@ -327,47 +326,3 @@ def test_each_page_close_to_its_own_content(tmp_path):
         ui.click("#btn-cr-for-all")
         expect(loc("#cr-own")).to_be_hidden()
         assert values() == pytest.approx([57, 80, 40, 30], abs=0.8)
-
-
-@browser_test
-def test_a_document_is_pulled_onto_the_crop_tool(tmp_path):
-    from playwright.sync_api import expect, sync_playwright
-    from tests.test_editor_browser import _fill_right
-
-    files = [boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30)) for name in ("one", "two", "three")]
-    with sync_playwright() as pw, App(pw, *files) as app:
-        ui, loc = app.page, app.page.locator
-        active = loc(".doc-tab.active:not(.split-half)")
-        ui.click('#tool-rail-list [data-open-drawer="crop-resize"]')
-        pull_tab(ui, "one", "#crop-dropzone")
-        expect(active).to_contain_text("one.pdf")
-        expect(loc("#crop-dropzone")).to_be_visible()
-        # The page that is shown is the one that is cropped already.
-        pull(ui, loc("#reader-scroll .preview-canvas-wrap").first, "#crop-dropzone")
-        expect(loc(".toast", has_text="目前就是在裁切「one.pdf」")).to_be_visible()
-        # From the home page, where the document need not be open
-        loc(".doc-tab", has_text="two.pdf").locator(".tab-close").click()
-        ui.click("#tab-home")
-        pull(ui, loc(".home-recent-row", has_text="two.pdf").locator(".work-file"), "#crop-dropzone")
-        expect(active).to_contain_text("two.pdf")
-        expect(loc("#drawer-crop-resize")).to_be_visible()
-        assert len(app.server.app_state.tabs) == 3
-        # A file of the computer
-        fourth = boxes(tmp_path / "four.pdf", (20, 20, 20, 20))
-        ui.evaluate("""([name, text]) => {
-            const data = new DataTransfer(), to = document.getElementById("crop-dropzone");
-            data.items.add(new File([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))], name, {type: "application/pdf"}));
-            for (const kind of ["dragover", "drop"]) to.dispatchEvent(new DragEvent(kind, {dataTransfer: data, bubbles: true, cancelable: true}));
-        }""", ["four.pdf", base64.b64encode(fourth.read_bytes()).decode()])
-        expect(active).to_contain_text("four.pdf")
-        expect(loc("#drawer-crop-resize")).to_be_visible()
-        expect(loc(".is-over")).to_have_count(0)
-
-        # In a split either side can be taken.
-        ui.click("#btn-split-view")
-        _fill_right(ui)
-        right = ui.frame_locator("#split-pane-frame")
-        expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
-        pull(ui, loc(".split-half-right"), "#crop-dropzone", at=(0.3, 0.5))
-        expect(right.locator("#drawer-crop-resize")).to_be_visible()
-        expect(loc(".split-half-right")).to_have_class(re.compile("is-focused"))

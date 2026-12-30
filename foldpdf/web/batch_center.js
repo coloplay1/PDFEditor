@@ -1445,19 +1445,6 @@ window.createBatchCenter = function ({ BOOT, apiGet, apiPost, toast, showSaved, 
     uploadFiles,
     dropFiles,
     refreshQueue,
-    // A document that is already open: its file on disk, or the dropped file itself.
-    async addSource({ path, file }) {
-      if (file) return uploadFiles([file]);
-      try {
-        const res = await apiPost("/api/batch/queue/add_paths", { paths: [path] });
-        bState.queue = res.queue || [];
-        if (bState.job && bState.job.status !== "running") bState.job = null;
-        renderTable();
-        renderJobProgress();
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    },
     enable(op, options = null) {
       if (op === "scan" && options) fillScan(options);
       enableOperationWithGuard(op);
