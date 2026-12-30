@@ -460,6 +460,7 @@ def test_a_tab_goes_into_the_split_on_the_screen_or_out_of_the_window(app, tmp_p
         page = pages.first
         shown = page.locator(".doc-tab-split-group.active .doc-tab-title")
         tab_of(page, "a").click()
+        expect(page.locator(".doc-tab.active")).to_contain_text("a.pdf")
         tab_of(page, "b").click(button="right")
         page.locator(".ctx-item", has_text="加入分割").first.click()
         expect(shown).to_have_text(["a.pdf", "b.pdf"])

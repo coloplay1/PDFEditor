@@ -2,6 +2,7 @@
 import base64
 import re
 
+import pikepdf
 import pytest
 from PIL import Image
 
@@ -180,3 +181,35 @@ def test_what_is_being_drawn_stays_while_the_pages_are_set_anew(tmp_path, tool):
         # Then the page takes the size it should have.
         assert until(wide, lambda width: width < before) < before
         assert ui.evaluate("FoldPDFEditor.pending().total") == 1
+
+
+@browser_test
+def test_the_document_that_is_meant_is_saved_while_the_tabs_change(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    files = [boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30)) for name in ("one", "two", "three")]
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        tabs = {session.doc_name[:-4]: session for session in app.server.app_state.tabs.values()}
+        tab = lambda name: loc(".doc-tab", has_text=f"{name}.pdf")
+        ui.click("#btn-rotate-right")
+        assert until(lambda: tabs["three"].dirty)
+        ui.route("**/api/tabs/switch", lambda route: (ui.wait_for_timeout(700), route.continue_()))
+        # Another tab is clicked, and before it comes up the changed one is closed with "save".
+        tab("one").click()
+        tab("three").locator(".tab-close").click()
+        with ui.expect_download() as saved:
+            ui.click("#btn-close-tab-save-and-close")
+        assert saved.value.suggested_filename == "three.pdf"
+        with pikepdf.open(saved.value.path()) as pdf:
+            assert int(pdf.pages[0].obj.get("/Rotate", 0)) == 90
+        expect(tab("three")).to_have_count(0)
+        # Saved right after the click on a tab: the one that was clicked.
+        ui.unroute("**/api/tabs/switch")
+        tab("two").click()
+        expect(loc(".doc-tab.active")).to_contain_text("two.pdf")
+        ui.route("**/api/tabs/switch", lambda route: (ui.wait_for_timeout(700), route.continue_()))
+        tab("one").click()
+        with ui.expect_download() as saved:
+            ui.keyboard.press("Control+s")
+        assert saved.value.suggested_filename == "one.pdf"

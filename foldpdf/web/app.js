@@ -3234,15 +3234,18 @@
 
   // Setting the pages anew takes away the one the mouse is drawing on. That waits until the button is let go.
   let pagePressed = false, renderLater = null;
-  document.addEventListener("pointerdown", (ev) => {
-    pagePressed = ev.button === 0 && Boolean(ev.target.closest?.("#reader-scroll .preview-canvas-wrap"));
-  }, true);
-  for (const [on, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
-    on.addEventListener(type, () => {
-      pagePressed = false;
-      if (renderLater) setTimeout(catchUp, 80);
+  function watchPagePress() {
+    document.addEventListener("pointerdown", (ev) => {
+      pagePressed = ev.button === 0 && Boolean(ev.target.closest?.("#reader-scroll .preview-canvas-wrap"));
     }, true);
+    for (const [on, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
+      on.addEventListener(type, () => {
+        pagePressed = false;
+        if (renderLater) setTimeout(catchUp, 80);
+      }, true);
+    }
   }
+
   function catchUp() {
     if (!renderLater || pagePressed) return;
     // A text box that has just been drawn is being written in. It would close.
@@ -3420,11 +3423,18 @@
   }
 
   async function saveCurrentDocument(saveAs = false) {
-    if (saving || !state.doc.has_document) return false;
-    if (!await settleScan()) return false;
+    if (saving) return false;
     saving = true;
-    const tabId = state.activeTabId;
+    let shown = false;
     try {
+      await tabSwitch;  // Another tab was clicked just before. It is the one that is meant.
+      if (!state.doc.has_document) return false;
+      const tabId = state.activeTabId;
+      if (!await settleScan()) return false;
+      if (tabId !== state.activeTabId) {
+        toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
+        return false;
+      }
       const annotations = Editor.annotationPayload();
       if (Editor.pending().redactions) {
         warnRedactions(Editor.pending().redactions);
@@ -3438,6 +3448,7 @@
         saveAs = true;
         filename = filename.replace(/(\.pdf)?$/i, "_修改.pdf");
       }
+      shown = true;
       setLoading(true, "正在組裝並儲存 PDF…");
       const res = await apiPost("/api/doc/save", {
         annotations,
@@ -3467,11 +3478,12 @@
       return false;
     } finally {
       saving = false;
-      setLoading(false);
+      if (shown) setLoading(false);
     }
   }
 
   async function saveTab(tabId) {
+    await tabSwitch;
     if (state.splitOpen && tabId === state.splitTabId) {
       if (!await getSplitChild()?.save?.()) return false;
       // The saved edits may also have been copied here for the exit list.
@@ -8969,6 +8981,7 @@
     }
 
     // Password modal
+    watchPagePress();
     $("btn-doc-unlock").addEventListener("click", () => askUnlock());
     $("btn-doc-notice-close").addEventListener("click", () => {
       noticesClosed.add(state.activeTabId);
@@ -9113,10 +9126,7 @@
         if (await getSplitChild()?.save?.()) await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
         return;
       }
-      if (targetTabId !== state.activeTabId) {
-        await switchDocTab(targetTabId, { solo: true });
-      }
-      if (state.activeTabId === targetTabId && await saveCurrentDocument()) {
+      if (await saveTab(targetTabId)) {
         await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
       }
     });

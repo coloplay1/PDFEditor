@@ -7421,6 +7421,7 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             expect(loc("#merge-kept-note")).to_be_hidden()
             page.click("#btn-prep-later")
             expect(loc("#merge-prep-modal")).to_be_hidden()
+            assert until(lambda: all(item["kept"] for item in server.app_state.merge_queue.items))
             send(paths[4:])
             expect(loc("#merge-prep-modal")).to_be_visible()
             expect(loc("#merge-kept-text")).to_contain_text("其中 1 個是上次")
@@ -8978,7 +8979,7 @@ def test_files_from_explorer_are_seen_and_put_in_order_before_merging(tmp_path):
             expect(card("b")).to_contain_text("無法讀取")
             page.click("#btn-prep-cancel")
             expect(sheet).to_be_hidden()
-            assert server.app_state.merge_queue.get_state()["count"] == 0
+            assert until(lambda: server.app_state.merge_queue.get_state()["count"], lambda count: count == 0) == 0
             assert not errors, errors
             browser.close()
     finally:
