@@ -217,7 +217,7 @@
     for (const id of tabDrafts.keys()) if (!open.has(id)) tabDrafts.delete(id);
     if (tab === activeTab) return;
     // Whoever is marking what to black out goes on with that in the next document.
-    const marking = ed.mode === "redact" && $("drawer-redact")?.classList.contains("active");
+    const marking = ed.mode === "redact" && $("drawer-redact")?.classList.contains("active") && host.allows("modify");
     if (painter) setPainter(null);
     finishInline();
     dropCapture();
@@ -1044,6 +1044,11 @@
   }
 
   // --- Mode & Floating Bar Management ---
+  // What the author of the document has to allow for it
+  const changeOf = (mode) => (["text_edit", "text_cover", "redact"].includes(mode) ? "modify" : "annotate");
+
+  const forbidden = (mode) => mode !== "capture" && !host.allows(changeOf(mode));
+
   function setMode(mode) {
     if (painter) setPainter(null);
     if (mode && !hasDoc()) {
@@ -1053,6 +1058,11 @@
       }
       host.toast("請先開啟一份 PDF 文件再使用此工具。", "error");
       return;
+    }
+    if (mode && forbidden(mode) && host.inUse()) {
+      host.askUnlock(() => setMode(mode));
+      if (!mirroring) return;
+      // Chosen for both sides of a split, and allowed on the other one. Here the page itself asks.
     }
     selectionRequest++;
     finishInline();
@@ -2268,6 +2278,10 @@
   // Validate the whole batch before creating one undo step. Never overwrite
   // a line that was edited or restored after the search ran.
   function replaceLines(changes, count) {
+    if (!host.allows("modify")) {
+      host.askUnlock();
+      throw new Error("這份文件禁止修改，請先輸入權限密碼。");
+    }
     finishInline();
     const drafts = new Map(editedLines().map(d => [d.sourceBlockKey, d]));
     const pages = getDocPages();
@@ -3107,6 +3121,7 @@
 
   // pages: what speech.selection() found, lines in the direction of the text
   async function markText(style, pages) {
+    if (!host.allows("annotate")) return host.askUnlock();
     if (host.settleForDrawing && !await host.settleForDrawing()) return;
     const { label, color, opacity } = MARKS[style], items = [];
     for (const { uid, lines, rotation, points, width, height } of pages) {
@@ -3219,6 +3234,7 @@
 
   async function pasteObject(at = null) {
     const { item, width, height, pasted } = clipboard();
+    if (item && !host.allows("annotate")) return host.askUnlock(() => pasteObject(at));
     if (!item || (host.settleForDrawing && !await host.settleForDrawing())) return;
     const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry) return;
@@ -3469,6 +3485,7 @@
 
   async function pastePicture(file, at = null) {
     if (file.size > 30 * 1024 * 1024) return host.toast("這張圖片超過 30 MB，請先縮小再貼上。", "error");
+    if (!host.allows("annotate")) return host.askUnlock(() => pastePicture(file, at));
     if (host.settleForDrawing && !await host.settleForDrawing()) return;
     let dataUrl, image;
     try {
@@ -3764,6 +3781,14 @@
     layer.addEventListener("pointerdown", () => {
       if (document.activeElement?.closest?.("#editor-floating-bar")) document.activeElement.blur();
     }, true);
+    for (const type of ["pointerdown", "mousedown", "click", "dblclick"]) {
+      layer.addEventListener(type, (ev) => {
+        if (!ed.mode || !forbidden(ed.mode)) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        if (type === "click") host.askUnlock();
+      }, true);
+    }
     bindObjectCopy(layer, uid);
     bindBrush(layer, uid);
     bindEraser(layer, uid);
@@ -4130,6 +4155,7 @@
       host.toast("請先開啟一份 PDF 文件。", "error");
       return;
     }
+    if (!host.allows("modify")) return host.askUnlock(searchAndMarkRedactions);
     const tab = activeTab;
     const q = ($("redact-search-input").value || "").trim();
     if (!q) {

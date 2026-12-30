@@ -1751,6 +1751,8 @@ def unprotect_pdf(
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with _open_pikepdf(input_path, password=password) as pdf:
+        if pdf.is_encrypted and not pdf.owner_password_matched and not pdf.allow.modify_other:
+            raise PDFEngineError("這份文件禁止修改，解除保護需要權限密碼。")
         pdf.save(str(out_path))
     return {
         "output_path": str(out_path),

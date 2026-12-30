@@ -235,7 +235,9 @@
       .replace(/"/g, "&quot;");
   }
 
+  let refused = "";  // Said by the question for the password already
   function toast(message, type = "info") {
+    if (message && message === refused) return;
     const stack = $("toast-stack"), error = type === "error", text = String(message ?? "");
     // The same message again only starts anew.
     [...stack.children].find((old) => old.classList.contains(type) && old.textContent === text)?.remove();
@@ -504,6 +506,10 @@
     if (!resp.ok) {
       const err = new Error(data.error || `請求失敗 (${resp.status})`);
       err.code = data.code;
+      if (err.code === "LOCKED" && path !== "/api/tabs/copy_pages") {
+        refused = err.message;
+        askUnlock();
+      }
       throw err;
     }
     if (data.document?.replaced_blank && !payload.keep_active) forgetReplacedBlank();
@@ -2050,9 +2056,41 @@
     if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onPanelTab?.(tabName);
   }
 
-  function askPassword(onSubmit, path = "") {
+  // --- What the author allows ---
+  const allows = (change) => state.doc.limits?.[change] !== false;
+
+  // Reading goes on without the password. Only a change asks for it.
+  function askUnlock(then = null) {
+    const tabId = state.activeTabId;
+    askPassword(async (password) => {
+      if (state.activeTabId !== tabId) return;
+      try {
+        const res = await apiPost("/api/doc/unlock", { expected_tab_id: tabId, password });
+        applyDocState(res.document);
+        toast("可以修改了。儲存時會保留原本的限制。", "success");
+        then?.();
+      } catch (err) {
+        toast(err.message, "error");
+        askUnlock(then);
+      }
+    }, "", { title: "這份文件禁止修改", text: `要修改「${state.doc.doc_name}」，請輸入作者設定的權限密碼。沒有密碼仍可閱讀。`, ok: "開始修改" });
+  }
+
+  const noticesClosed = new Set();
+  function syncDocNotice() {
+    const { limits, signatures, has_document: open } = state.doc, locked = limits?.modify === false;
+    const may = !locked ? "" : limits.annotate ? "可以加註解與填寫表單。" : limits.form ? "可以填寫表單。" : "";
+    $("doc-notice").hidden = !open || !(locked || signatures) || noticesClosed.has(state.activeTabId);
+    $("doc-notice-text").textContent = (locked ? "這份文件禁止修改。" + may : "") + (signatures ? "這份文件有電子簽章，修改並儲存後簽章會失效。" : "");
+    $("doc-notice-icon").setAttribute("d", locked ? "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3" : "M4 20h16M5 15c3-8 6-11 8-9s-3 8-2 9 3-3 4-3 0 3 4 2");
+    $("btn-doc-unlock").hidden = !locked;
+  }
+
+  function askPassword(onSubmit, path = "", { title = "此 PDF 受密碼保護", text = "", ok = "確認開啟" } = {}) {
     const name = path.split(/[\\/]/).pop();
-    $("password-file").textContent = name ? `請輸入「${name}」的開啟密碼` : "請輸入開啟密碼以解鎖文件";
+    $("password-title").textContent = title;
+    $("btn-pw-submit").textContent = ok;
+    $("password-file").textContent = text || (name ? `請輸入「${name}」的開啟密碼` : "請輸入開啟密碼以解鎖文件");
     state.pendingPasswordCallback = onSubmit;
     $("modal-password-input").value = "";
     $("password-modal").classList.remove("hidden");
@@ -2276,6 +2314,7 @@
     if (!IS_SPLIT_PANE) syncMergeStatus();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
+    syncDocNotice();
     const validUids = new Set(docState.pages.map((p) => p.uid));
     state.selectedUids = new Set([...state.selectedUids].filter((u) => validUids.has(u)));
     if (!state.currentUid || !validUids.has(state.currentUid)) {
@@ -3364,12 +3403,20 @@
         warnRedactions(Editor.pending().redactions);
         return false;
       }
+      let filename = state.doc.doc_name || "FoldPDF_輸出.pdf";
+      if (state.doc.signatures && (annotations.length || state.doc.changed)) {
+        if (!await window.foldpdfConfirm("這份文件有電子簽章，內容已經修改。儲存後，簽章會變成無效。請存成新檔，並保留原檔。",
+          { title: "儲存後電子簽章會失效", okText: "存成新檔…" })) return false;
+        if (tabId !== state.activeTabId) return false;
+        saveAs = true;
+        filename = filename.replace(/(\.pdf)?$/i, "_修改.pdf");
+      }
       setLoading(true, "正在組裝並儲存 PDF…");
       const res = await apiPost("/api/doc/save", {
         annotations,
         reuse_destination: saveAs !== true,
         expected_tab_id: tabId,
-        filename: state.doc.doc_name || "FoldPDF_輸出.pdf",
+        filename,
         use_dialog: BOOT.hasNativeDialogs,
       });
       if (res.cancelled) {
@@ -8895,6 +8942,11 @@
     }
 
     // Password modal
+    $("btn-doc-unlock").addEventListener("click", () => askUnlock());
+    $("btn-doc-notice-close").addEventListener("click", () => {
+      noticesClosed.add(state.activeTabId);
+      syncDocNotice();
+    });
     $("btn-pw-cancel").addEventListener("click", closePasswordModal);
     $("btn-pw-submit").addEventListener("click", async () => {
       const pw = $("modal-password-input").value;
@@ -9164,6 +9216,10 @@
         ? Boolean(getSplitChild()?.clipboardEvent?.(type, data)) : undefined),
       // A capture only looks at the page. Drawings lie on it until they are saved, and the correction goes under
       // them then. Changing the text itself or removing something for good needs the corrected document at once.
+      allows,
+      askUnlock,
+      // In a split, whether this document is the one in use
+      inUse: () => (IS_SPLIT_PANE ? document.body.classList.contains("is-pane-active") : !isRightPaneActive()),
       modeStarting: (mode) => {
         if (mode === "capture" || !scanFix?.unapplied()) return;
         if (["text_edit", "text_cover", "redact"].includes(mode) || !scanFix.canWait()) scanFix.run();

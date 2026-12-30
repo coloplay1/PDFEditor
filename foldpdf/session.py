@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from .office_converter import convert_office_to_pdf, is_office_file
+from .protection import DocumentLockedError, copy_original, is_owner_password, read_protection, write_saved
 from .temp_cleanup import make_owned_temp_dir
 from .pdf_engine import (
     IMAGE_EXTS,
@@ -74,6 +75,9 @@ class DocumentSession:
         self.origin_stamp = None
         self.converted: Optional[dict[str, str]] = None  # The picture or Office file this PDF was made from
         self.save_stamp = None
+        self.protection: dict[str, Any] = {}  # What the file that was opened says about changes and signatures
+        self.original: Optional[Path] = None  # A copy of that file, untouched, while it is protected or signed
+        self.no_dates = False  # The user has removed all details of the document
         self.sources: dict[str, Path] = {}
         self.source_passwords: dict[str, str] = {}
         self.pages: list[dict[str, Any]] = []
@@ -155,6 +159,12 @@ class DocumentSession:
         self.origin_stamp = None
         self.converted = None
         self.save_stamp = None
+        if self.original:
+            try:
+                self.original.unlink(missing_ok=True)
+            except OSError:
+                pass  # As below
+        self.protection, self.original, self.no_dates = {}, None, False
         # Only discard copies registered by this session, never the source PDF.
         for sid, path in self.sources.items():
             if path == self.work_dir / f"src_{sid}.pdf":
@@ -321,6 +331,8 @@ class DocumentSession:
             self.origin_path = str(p.resolve()) if not display_name else ""
             kind = classify_file(p)
             self.converted = {"kind": kind, "name": p.name} if kind != "pdf" else None
+            if kind == "pdf":
+                self._read_protection(p, password)
             for page_info in info["pages"]:
                 self.pages.append(
                     {
@@ -336,6 +348,57 @@ class DocumentSession:
             self.bookmarks = self._anchor_bookmarks(info.get("bookmarks") or [])
             self._init_history("開啟文件", f"共 {len(self.pages)} 頁")
             return self.get_state()
+
+    def _read_protection(self, path: Path, password: str) -> None:
+        found = read_protection(path, password)
+        if not found["encrypted"] and not found["signatures"]:
+            return
+        self.original = self.work_dir / f"original_{uuid.uuid4().hex[:10]}.pdf"
+        shutil.copyfile(path, self.original)
+        self.protection = {**found, "password": password}
+
+    def allows(self, change: str) -> bool:
+        """Whether the author lets this be done: modify, annotate, form or assemble (the pages and bookmarks)."""
+        with self._lock:
+            return not self.protection or self.protection["owner"] or self.protection["allow"][change]
+
+    def require(self, change: str) -> None:
+        if not self.allows(change):
+            raise DocumentLockedError(name=self.doc_name)
+
+    def unlock(self, password: str) -> bool:
+        """Take the password of the author. Its limits stay in what is saved."""
+        with self._lock:
+            if self.allows("modify"):
+                return True
+            if not is_owner_password(self.original, password):
+                return False
+            self.protection["owner"] = True
+            self.revision += 1
+            return True
+
+    def write_for_saving(self, assembled: Optional[Path], target: Path, *, changed: bool) -> None:
+        """The document as it is saved. What was laid down for the original also holds for the changed one."""
+        with self._lock:
+            protection, original, stamp = self.protection, self.original, changed and not self.no_dates
+        if original and not changed:
+            copy_original(original, target)
+        elif protection.get("encrypted"):
+            write_saved(assembled, target, stamp=stamp, original=original, password=protection["password"])
+        else:
+            write_saved(assembled, target, stamp=stamp)
+
+    def signature_given_up(self) -> None:
+        """The changes have been saved. The user knew that the signature does not hold for them."""
+        with self._lock:
+            if self.protection:
+                self.protection["signatures"] = 0
+
+    def is_changed(self) -> bool:
+        """Whether it differs from what was opened. A document that has been saved with changes still does."""
+        with self._lock:
+            taken_back = self.original and self._history_index == 0  # Undone up to what was opened
+            return self._history_index > 0 or self._history_trimmed or (self.dirty and not taken_back)
 
     def open_bytes(self, data: bytes, filename: str, password: str = "") -> dict[str, Any]:
         safe_ext = Path(filename).suffix.lower() or ".pdf"
@@ -912,6 +975,9 @@ class DocumentSession:
                 "doc_name": self.doc_name,
                 "origin_path": self.origin_path,
                 "converted": self.converted,
+                "limits": {change: self.allows(change) for change in ("modify", "annotate", "form", "assemble")},
+                "signatures": self.protection.get("signatures", 0),
+                "changed": self.is_changed(),
                 "untitled": self.untitled,
                 "page_count": len(self.pages),
                 "size_bytes": est_size,

@@ -454,6 +454,12 @@
               </div>
               <button type="button" class="btn btn-ghost btn-icon split-pane-close" id="btn-split-left-close" title="關閉左側文件（保留分割）" aria-label="關閉左側文件，保留分割"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
             </div>
+          <div class="doc-notice" id="doc-notice" role="status" hidden>
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path id="doc-notice-icon" d=""/></svg>
+            <span id="doc-notice-text"></span>
+            <button type="button" class="btn btn-secondary btn-xs" id="btn-doc-unlock">輸入權限密碼</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-doc-notice-close" title="關閉提示" aria-label="關閉提示">✕</button>
+          </div>
           <div id="capture-bar" role="toolbar" aria-label="截圖" hidden>
             <button type="button" class="btn btn-primary btn-xs" data-capture="copy" title="複製到剪貼簿（Enter 或 Ctrl+C）">✓ 複製</button>
             <button type="button" class="btn btn-secondary btn-xs" data-capture="save" title="另存 PNG 圖片">存成圖片</button>
@@ -2500,15 +2506,13 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.17">
-        <strong>本次更新項目 <span class="muted">v1.1.17</span></strong>
+      <div id="whats-new" data-version="1.1.18">
+        <strong>本次更新項目 <span class="muted">v1.1.18</span></strong>
         <ul>
-          <li>右側的工具都可以直接拖入分頁、頁面，或首頁和電腦裡的檔案，打開後就能處理。</li>
-          <li>裁切邊距可以自動偵測並貼齊每一頁的內容，再拉動頁面上的框線調整，並顯示格線與滑鼠距離。</li>
-          <li>比對不再自動帶入文件，舊版與新版由你決定。</li>
-          <li>比對和合併已開啟的文件時，會包含還沒儲存的標註與改字。</li>
-          <li>填寫表單時切換分頁，會顯示目前文件的欄位，填到一半的內容也會保留。</li>
-          <li>右下角的一般提示改為淺灰底，比較不搶眼。</li>
+          <li>禁止修改的文件仍可閱讀，要修改時才詢問權限密碼。作者允許填寫的表單照常可以填。</li>
+          <li>儲存時保留文件原本的密碼與限制。</li>
+          <li>有電子簽章的文件會提醒：修改並儲存後簽章會失效。沒有修改時另存，簽章仍然有效。</li>
+          <li>儲存修改過的文件時，會更新 PDF 的修改日期。</li>
         </ul>
       </div>
     </section>
@@ -2825,7 +2829,7 @@
   <!-- Password Modal -->
   <div class="modal-backdrop hidden" id="password-modal">
     <div class="modal-card">
-      <h3>此 PDF 受密碼保護</h3>
+      <h3 id="password-title">此 PDF 受密碼保護</h3>
       <p class="muted" id="password-file" style="overflow-wrap:anywhere"></p>
       <input type="text" class="secret-input" lang="en" inputmode="text" autocorrect="off" id="modal-password-input" placeholder="輸入密碼" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore="true" />
       <div class="modal-actions">

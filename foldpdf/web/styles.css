@@ -644,6 +644,39 @@ html, body {
   background: var(--brand-primary);
 }
 
+/* What the author of the document laid down for it */
+.doc-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.doc-notice[hidden],
+.doc-notice [hidden] {
+  display: none;
+}
+
+.doc-notice .ico {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.doc-notice span {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-notice .btn {
+  flex-shrink: 0;
+}
+
 /* Center Sub-views */
 .stage-view {
   display: none;

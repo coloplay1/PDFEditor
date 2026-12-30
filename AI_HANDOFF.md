@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。最新版為 **[v1.1.17](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.17)**（2026-12-30 發布，[PR #61](https://github.com/coloplay1/PDFEditor/pull/61)，合併 7f5d40d，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52756209615)）。三份下載檔案已回下載核對 SHA-256，main 的 Test 52756209544 通過。Microsoft Store 套件 1.1.17.0（[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52760179214)，SHA-256 `3beadafee4fb5a08304caa43e234207aabcf87113e21e8b7256f2e059c33f18f`）由使用者上傳，使用者 2026-12-30 22:21 回報 Store 已是 1.1.17（未另行查證）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-30（台灣）。最新版為 **[v1.1.17](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.17)**（2026-12-30 發布，[PR #61](https://github.com/coloplay1/PDFEditor/pull/61)，合併 7f5d40d，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52756209615)）。三份下載檔案已回下載核對 SHA-256，main 的 Test 52756209544 通過。Microsoft Store 套件 1.1.17.0（[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52760179214)，SHA-256 `3beadafee4fb5a08304caa43e234207aabcf87113e21e8b7256f2e059c33f18f`）由使用者上傳，使用者 2026-12-30 22:21 回報 Store 已是 1.1.17（未另行查證）。本次準備 **[v1.1.18](releases/RELEASE-1.1.18.md)**（尚待使用者測試，**未核准發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -62,6 +62,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
   - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
+- **[v1.1.18](releases/RELEASE-1.1.18.md)**（分支 `after-1.1.17`，準備中，**未核准發布**）：使用者 2026-12-30 23:06 轉述同事的疑問，禁止修改的文件用 FoldPDF 可以直接改。實測確認 v1.1.17 會忽略限制、存檔後移除限制、另存就讓電子簽章失效，且都沒有提醒。使用者 23:09 同意修正。
+  - `foldpdf/protection.py`：`read_protection()` 讀取限制與簽章數，`write_saved()` 把改過的內容放進原檔再以 `encryption=True` 儲存，因此不知道的密碼也能保留，並更新 `/ModDate` 與 XMP。`DocumentSession.original` 是開檔時的原始副本（只有加密或有簽章時才留），沒有修改時直接複製。
+  - 伺服器在 `_require_allowed()` 統一檢查，錯誤代碼 `LOCKED`。限制分成 modify、annotate、form、assemble，前端以 `state.doc.limits` 判斷，`askUnlock()` 詢問權限密碼，`setMode()` 與頁面圖層會先擋。分割畫面兩側各依自己的限制。
+  - 設有開啟密碼的文件，修改後儲存也會保留密碼（先前會變成沒有密碼）。這是同一段程式的結果，已寫進更新說明，請使用者留意。
+  - 抽取、拆分、合併、插入到其他文件與轉存圖片沒有阻擋，產生的新檔沒有限制。「禁止列印」「禁止複製」也沒有阻擋。是否要改由使用者決定，尚未核定。
+  - 用獨立工具 pyHanko 以合成憑證驗證：沒有修改時另存的簽章有效，修改後無效。自動測試在 `tests/test_protection.py`。
+  - 另外發現：旋轉或調整頁面順序後，表單欄位不會帶到組合後的檔案（`assemble_document()` 的一般路徑沒有複製 `/AcroForm`，v1.1.17 以前就有）。尚未處理。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
   - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。
   - 首頁最近開啟與星號文件（使用者 15:23 提出）用 `bindRowPull()`，以檔案路徑加入，不需先開啟。只在合併或比對面板開著時作用。
