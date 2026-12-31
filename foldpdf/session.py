@@ -78,6 +78,7 @@ class DocumentSession:
         self.protection: dict[str, Any] = {}  # What the file that was opened says about changes and signatures
         self.original: Optional[Path] = None  # A copy of that file, untouched, while it is protected or signed
         self.no_dates = False  # The user has removed all details of the document
+        self.signature_told = False  # That it does not hold for what has been saved
         self.sources: dict[str, Path] = {}
         self.source_passwords: dict[str, str] = {}
         self.pages: list[dict[str, Any]] = []
@@ -164,7 +165,7 @@ class DocumentSession:
                 self.original.unlink(missing_ok=True)
             except OSError:
                 pass  # As below
-        self.protection, self.original, self.no_dates = {}, None, False
+        self.protection, self.original, self.no_dates, self.signature_told = {}, None, False, False
         # Only discard copies registered by this session, never the source PDF.
         for sid, path in self.sources.items():
             if path == self.work_dir / f"src_{sid}.pdf":
@@ -280,6 +281,7 @@ class DocumentSession:
                 "label": label,
                 "detail": detail,
                 "time": self._now_label(),
+                "no_dates": self.no_dates,
             }
         )
         while len(self._history) > self.max_history + 1:
@@ -392,12 +394,6 @@ class DocumentSession:
         else:
             write_saved(assembled, target, stamp=stamp)
 
-    def signature_given_up(self) -> None:
-        """The changes have been saved. The user knew that the signature does not hold for them."""
-        with self._lock:
-            if self.protection:
-                self.protection["signatures"] = 0
-
     def is_changed(self) -> bool:
         """Whether it differs from what was opened. A document that has been saved with changes still does."""
         with self._lock:
@@ -423,6 +419,7 @@ class DocumentSession:
         *,
         history_label: str = "更新文件",
         history_detail: str = "",
+        no_dates: Optional[bool] = None,
     ) -> dict[str, Any]:
         """Replace current pages with a newly processed PDF while preserving Undo history."""
         p = Path(pdf_path)
@@ -435,6 +432,8 @@ class DocumentSession:
                 self._prepare_history()
             else:
                 self.revision += 1
+            if no_dates is not None:
+                self.no_dates = no_dates
             self.pages = [
                 {
                     "uid": uuid.uuid4().hex[:10],
@@ -821,6 +820,9 @@ class DocumentSession:
             self.revision += 1
             entry = self._history[target]
             self.pages = copy.deepcopy(entry["pages"])
+            self.no_dates = bool(entry.get("no_dates", False))
+            if not self.is_changed():
+                self.signature_told = False  # It is the signed document again.
             if "bookmarks" in entry:
                 self.bookmarks = copy.deepcopy(entry["bookmarks"])
                 self._bookmarks_modified = bool(entry.get("bookmarks_modified", False))
@@ -888,6 +890,7 @@ class DocumentSession:
                 scale=rounded_scale,
                 extra_rotation=rot,
                 password=pw,
+                forms=True,
             )
 
         with self._lock:
@@ -980,7 +983,7 @@ class DocumentSession:
                 "origin_path": self.origin_path,
                 "converted": self.converted,
                 "limits": {change: self.allows(change) for change in ("modify", "annotate", "form", "assemble")},
-                "signatures": self.protection.get("signatures", 0),
+                "signatures": 0 if self.signature_told else self.protection.get("signatures", 0),
                 "changed": self.is_changed(),
                 "untitled": self.untitled,
                 "page_count": len(self.pages),

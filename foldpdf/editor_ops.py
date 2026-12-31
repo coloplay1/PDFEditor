@@ -38,6 +38,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
 
 from .fonts import document_font_name, draw_font_runs, font_runs, get_cjk_font_name, has_font, match_font, resolve_font_name, text_width
+from .form_fields import field_of, full_name, inherited, repair
 from .line_edit import Fonts, Ink, PageText, Unsupported, can_change, change_line, lend, new_letters
 from .pdf_engine import (
     _PDFIUM_LOCK,
@@ -523,6 +524,55 @@ def _name_fonts(pdf_path, page_index: int, lines: list[dict[str, Any]], password
             line["spots"] = at
 
 
+# ---------------------------------------------------------------------------
+# Text that does not run from left to right on the screen, mostly on pages that have been turned. All that has to do
+# with lines works on upright ones, so the page is turned for that and turned back afterwards.
+# ---------------------------------------------------------------------------
+
+
+def text_turn(pdf_path: str | Path, page_index: int, *, password: Optional[str] = None) -> int:
+    """How far the text of a page is turned clockwise as the page is shown: 0, 90, 180 or 270"""
+    with _PDFIUM_LOCK, closing(pdfium.PdfDocument(str(pdf_path), password=password or None)) as doc, \
+            closing(doc[page_index]) as page, closing(page.get_textpage()) as textpage:
+        total = textpage.count_chars()
+        counted = {0: 0, 90: 0, 180: 0, 270: 0}
+        for i in range(0, total, max(1, total // 1500)):
+            if pdfium.raw.FPDFText_GetUnicode(textpage, i) <= 32:
+                continue
+            angle = math.degrees(pdfium.raw.FPDFText_GetCharAngle(textpage, i))
+            shown = (page.get_rotation() - angle) % 360
+            nearest = round(shown / 90) * 90
+            if abs(shown - nearest) < 8:
+                counted[nearest % 360] += 1
+        most = max(counted, key=counted.get)
+        return most if counted[most] > 0.5 * sum(counted.values()) else 0
+
+
+def _lies_on_its_side(textpage: Any) -> bool:
+    """For a page that is not turned itself. The caller holds the lock."""
+    total = textpage.count_chars()
+    some = [abs(math.sin(pdfium.raw.FPDFText_GetCharAngle(textpage, i))) > 0.9 or math.cos(pdfium.raw.FPDFText_GetCharAngle(textpage, i)) < -0.9
+            for i in range(0, total, max(1, total // 300)) if pdfium.raw.FPDFText_GetUnicode(textpage, i) > 32]
+    return sum(some) > 0.5 * len(some)
+
+
+def turn_pages(pdf_path: str | Path, output_path: str | Path, numbers: Sequence[int], degrees: int,
+               *, password: Optional[str] = None) -> Path:
+    """The same document with some pages shown another way round"""
+    with _open_pikepdf(pdf_path, password=password) as pdf:
+        for number in set(numbers):
+            page = pdf.pages[number]
+            page.Rotate = (int(page.get("/Rotate", 0) or 0) + degrees) % 360
+        made = Path(output_path).with_suffix(f".{uuid.uuid4().hex[:8]}.pdf")  # It may be the document that is open here.
+        pdf.save(str(made))
+    return made.replace(output_path)
+
+
+def _turn_of(edit: dict[str, Any]) -> int:
+    turn = int(edit.get("turn") or 0) % 360
+    return turn if turn in (90, 180, 270) else 0
+
+
 def recognize_line(pdf_path: str | Path, page_index: int, region: str) -> str:
     """Re-read one visible line without using or changing the PDF text layer."""
     try:
@@ -832,6 +882,8 @@ def search_pdf_text(
                                 continue
                             content = textpage.get_text_bounded().replace("\u200b", "").replace("\ufeff", "")
                             if compact_needle not in "".join(content.lower().split()):
+                                continue
+                            if _lies_on_its_side(textpage):
                                 continue
                             found_lines = [
                                 dict(block, id=f"tb_{p_idx}_{i}", page_index=p_idx)
@@ -1340,8 +1392,21 @@ def change_lines(input_path: str | Path, output_path: str | Path, edits: Sequenc
 def show_changed_lines(input_path: str | Path, folder: Path, edits: Sequence[dict[str, Any]],
                        scale: float) -> list[Optional[dict[str, Any]]]:
     """Pictures of changed lines, as they will be in the saved file. None where a line has to be written again."""
-    changed = Path(folder) / f"lines_{uuid.uuid4().hex[:10]}.pdf"
     shown: list[Optional[dict[str, Any]]] = [None] * len(edits)
+    turns = {_turn_of(edit) for edit in edits}
+    if turns - {0}:
+        for turn in turns:
+            some = [i for i, edit in enumerate(edits) if _turn_of(edit) == turn]
+            upright = Path(folder) / f"upright_{uuid.uuid4().hex[:10]}.pdf"
+            try:
+                turn_pages(input_path, upright, [int(edits[i].get("page_index", 0)) for i in some], -turn)
+                found = show_changed_lines(upright, folder, [{**edits[i], "turn": 0} for i in some], scale)
+            finally:
+                upright.unlink(missing_ok=True)
+            for i, one in zip(some, found):
+                shown[i] = one
+        return shown
+    changed = Path(folder) / f"lines_{uuid.uuid4().hex[:10]}.pdf"
     try:
         done = change_lines(input_path, changed, edits)
         for number in sorted({int(edits[i].get("page_index", 0)) for i in done}):
@@ -1485,6 +1550,35 @@ def _until_border(sheet, line: dict[str, Any], at: float, to: float, space: floa
     return a / width + step - space if to > at else b / width - step + space
 
 
+def _apply_turned(input_path, output_path, annotations, turned, password) -> dict[str, Any]:
+    """Changes to lines that run another way are made while their pages are upright."""
+    folder = Path(output_path).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    now, made = Path(input_path), []
+    try:
+        def step() -> Path:
+            made.append(folder / f"turned_{uuid.uuid4().hex[:10]}.pdf")
+            return made[-1]
+
+        for turn in turned:
+            some = [{key: value for key, value in ann.items() if key != "turn"} for ann in annotations if _turn_of(ann) == turn]
+            numbers = [int(ann.get("page_index", 0)) for ann in some]
+            upright = turn_pages(now, step(), numbers, -turn, password=password)
+            password = None
+            res = apply_annotations(upright, changed := step(), some)
+            now = turn_pages(changed, step(), numbers, turn)
+        rest = [ann for ann in annotations if not _turn_of(ann)]
+        if rest:
+            res = apply_annotations(now, output_path, rest)
+        else:
+            now.replace(output_path)
+    finally:
+        for path in made:
+            path.unlink(missing_ok=True)
+    return {**res, "output_path": str(output_path), "size_bytes": Path(output_path).stat().st_size, "annotation_count": len(annotations),
+            "pages_modified": len({int(ann.get("page_index", 0)) for ann in annotations})}
+
+
 def apply_annotations(
     input_path: str | Path,
     output_path: str | Path,
@@ -1495,6 +1589,9 @@ def apply_annotations(
     """Burn interactive annotations, stamps, signatures, images, and light text edits onto a PDF."""
     if not annotations:
         raise PDFEngineError("目前沒有待套用的批註或文字修改項目。")
+    turned = sorted({_turn_of(ann) for ann in annotations} - {0})
+    if turned:
+        return _apply_turned(input_path, output_path, annotations, turned, password)
 
     # Words that changed inside a line go into the page itself. The rest is drawn on top.
     changed_path = Path(output_path).with_suffix(f".{uuid.uuid4().hex[:8]}.lines.pdf")
@@ -1745,6 +1842,9 @@ def inspect_form_fields(pdf_path: str | Path, *, password: Optional[str] = None)
                 ny = max(0.0, min(1.0, (ph - top) / ph))
                 nw = max(0.01, min(1.0 - nx, (right - left) / pw))
                 nh = max(0.01, min(1.0 - ny, (top - bottom) / ph))
+                # Where the box is on the page as it is shown
+                for _ in range(int(page.get("/Rotate", 0) or 0) % 360 // 90):
+                    nx, ny, nw, nh = 1.0 - ny - nh, nx, nh, nw
 
             ff = int(_resolve_inherited(obj, "/Ff") or 0)
             raw_val = _resolve_inherited(obj, "/V")
@@ -1773,8 +1873,11 @@ def inspect_form_fields(pdf_path: str | Path, *, password: Optional[str] = None)
                 raw_opt = _resolve_inherited(obj, "/Opt") or []
                 options = []
                 for o in raw_opt:
+                    o = o.get_object() if hasattr(o, "get_object") else o
                     if isinstance(o, (list, tuple)) and o:
                         options.append(str(o[-1]))
+                        if raw_val is not None and str(o[0]) == str(raw_val):
+                            value = str(o[-1])  # The document keeps a short form of it.
                     else:
                         options.append(str(o))
             else:
@@ -1793,9 +1896,13 @@ def inspect_form_fields(pdf_path: str | Path, *, password: Optional[str] = None)
                     value = checked
                     options = []
 
-            if name in seen_names and field_type == "radio":
-                if on_state not in seen_names[name]["options"]:
-                    seen_names[name]["options"].append(on_state)
+            if name in seen_names:  # The same field in another place, or one more choice of it
+                first = seen_names[name]
+                if ft == "/Btn" and first["field_type"] in ("radio", "checkbox") and on_state != first["on_state"]:
+                    if first["field_type"] == "checkbox":
+                        first.update(field_type="radio", options=[first["on_state"]], value="" if val_str == "Off" else val_str)
+                    if on_state not in first["options"]:
+                        first["options"].append(on_state)
                 continue
 
             alt_label = str(_resolve_inherited(obj, "/TU") or "").strip() or name
@@ -1819,6 +1926,112 @@ def inspect_form_fields(pdf_path: str | Path, *, password: Optional[str] = None)
     return fields
 
 
+def _fields_shown(pdf: pikepdf.Pdf) -> dict[str, list[tuple[Any, Any]]]:
+    """The boxes of each field with the page they are on"""
+    found: dict[str, list[tuple[Any, Any]]] = {}
+    for page in pdf.pages:
+        for annot in page.obj.get("/Annots") or []:
+            if isinstance(annot, pikepdf.Dictionary) and annot.get("/Subtype") == pikepdf.Name.Widget:
+                name = full_name(annot)
+                if name:
+                    found.setdefault(name, []).append((page, annot))
+    return found
+
+
+def _box_size(widget: Any) -> tuple[float, float, int]:
+    left, bottom, right, top = (float(v) for v in widget["/Rect"])
+    turn = int((widget.get("/MK") or {}).get("/R", 0) or 0) % 360
+    width, height = max(1.0, abs(right - left)), max(1.0, abs(top - bottom))
+    return (height, width, turn) if turn in (90, 270) else (width, height, turn)
+
+
+def _pdf_color(values: Any) -> Optional[str]:
+    v = [max(0.0, min(1.0, float(x))) for x in values or []]
+    if len(v) == 1:
+        v = v * 3
+    elif len(v) == 4:
+        v = [(1 - x) * (1 - v[3]) for x in v[:3]]
+    return "#" + "".join(f"{round(x * 255):02x}" for x in v) if len(v) == 3 else None
+
+
+def _draw_field(c: Any, widget: Any, text: str, form: Any) -> None:
+    """What a text field shows: its frame, and the text in the size and color it asks for"""
+    width, height, _ = _box_size(widget)
+    look = widget.get("/MK") or {}
+    ground, edge = _pdf_color(look.get("/BG")), _pdf_color(look.get("/BC"))
+    line = float((widget.get("/BS") or {}).get("/W", 1)) if edge else 0.0
+    if ground or line:
+        c.setLineWidth(line)
+        c.setFillColor(HexColor(ground or "#ffffff"))
+        c.setStrokeColor(HexColor(edge or "#000000"))
+        c.rect(line / 2, line / 2, width - line, height - line, fill=int(bool(ground)), stroke=int(line > 0))
+    if not text.strip():
+        return
+    wanted = str(inherited(widget, "/DA") or form.get("/DA") or "")
+    size = re.search(r"([\d.]+)\s+Tf", wanted)
+    fs = float(size.group(1)) if size else 0.0
+    if not fs or fs > height:
+        fs = max(6.0, min(14.0, height * 0.62))
+    ink = re.search(r"((?:[\d.]+\s+){1,4})(?:g|rg|k)\b", wanted)
+    c.setFillColor(HexColor(_pdf_color(ink.group(1).split()) or "#111827") if ink else HexColor("#111827"))
+    flags = int(inherited(widget, "/Ff") or 0)
+    align = int(inherited(widget, "/Q") or form.get("/Q") or 0)
+    limit = int(inherited(widget, "/MaxLen") or 0)
+    if flags & (1 << 13):
+        text = "*" * len(text)
+    font = get_cjk_font_name()
+
+    def put(line_text: str, y: float) -> None:
+        wide = stringWidth(line_text, font, fs)
+        x = 3.0 if align == 0 else (width - wide) / 2 if align == 1 else width - wide - 3.0
+        c.drawString(max(1.0, x), y, line_text)
+
+    c.setFont(font, fs)
+    if flags & (1 << 24) and limit:  # One letter in each cell
+        cell = width / limit
+        for i, letter in enumerate(text[:limit]):
+            c.drawString((i + 0.5) * cell - stringWidth(letter, font, fs) / 2, (height - fs * 0.82) / 2, letter)
+    elif flags & (1 << 12) or height > fs * 2.1:
+        y = height - 3.0 - fs * 0.85
+        for part in _wrap_text_lines(text, font, fs, max(20.0, width - 6.0)):
+            if y < 0:
+                break
+            put(part, y)
+            y -= fs * 1.25
+    else:
+        text = " ".join(text.splitlines())
+        wide = stringWidth(text, font, fs)
+        if wide > width - 4.0 and width > 20.0:
+            fs = max(5.0, fs * (width - 4.0) / wide)
+            c.setFont(font, fs)
+        put(text, max(1.5, (height - fs * 0.82) / 2))
+
+
+def _look_of(widget: Any) -> Optional[Any]:
+    """The picture of a field for the state it is in"""
+    normal = (widget.get("/AP") or {}).get("/N")
+    if isinstance(normal, pikepdf.Dictionary) and not isinstance(normal, pikepdf.Stream):
+        normal = normal.get(widget.get("/AS", pikepdf.Name.Off))
+    return normal if isinstance(normal, pikepdf.Stream) else None
+
+
+def _put_on_page(pdf: pikepdf.Pdf, page: Any, widget: Any, look: Any) -> None:
+    """Draw the picture of a field where readers show it, as part of the page"""
+    box = [float(v) for v in look.get("/BBox", [0, 0, 1, 1])]
+    m = [float(v) for v in look.get("/Matrix", [1, 0, 0, 1, 0, 0])]
+    corners = [(m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]) for x in box[::2] for y in box[1::2]]
+    x0, x1 = min(p[0] for p in corners), max(p[0] for p in corners)
+    y0, y1 = min(p[1] for p in corners), max(p[1] for p in corners)
+    rect = [float(v) for v in widget["/Rect"]]
+    left, right, bottom, top = min(rect[::2]), max(rect[::2]), min(rect[1::2]), max(rect[1::2])
+    if x1 - x0 < 1e-6 or y1 - y0 < 1e-6:
+        return
+    sx, sy = (right - left) / (x1 - x0), (top - bottom) / (y1 - y0)
+    look["/Type"], look["/Subtype"] = pikepdf.Name.XObject, pikepdf.Name.Form
+    name = page.add_resource(look, pikepdf.Name.XObject)
+    page.contents_add(f"q {sx:.6f} 0 0 {sy:.6f} {left - x0 * sx:.4f} {bottom - y0 * sy:.4f} cm {name} Do Q\n".encode())
+
+
 def fill_form_fields(
     input_path: str | Path,
     output_path: str | Path,
@@ -1827,159 +2040,117 @@ def fill_form_fields(
     flatten: bool = False,
     password: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Fill PDF AcroForm fields (with crisp Noto Sans TC visual support & optional flattening)."""
-    fields = inspect_form_fields(input_path, password=password)
-    if not fields:
+    """Write values into the fields of a form. They become part of the page when it is flattened.
+
+    The text is drawn into the field, so it is where the field is, also on a page that has been turned.
+    """
+    field_map = {f["name"]: f for f in inspect_form_fields(input_path, password=password)}
+    if not field_map:
         raise PDFEngineError("此 PDF 不包含互動式表單欄位；請改用左側的「文字框」與「簽名」填寫。")
+    unknown = [name for name in values if name not in field_map]
+    if unknown:
+        raise PDFEngineError(f"找不到表單欄位「{unknown[0]}」，請按「重新掃描表單欄位」後再填寫。")
 
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    field_map = {f["name"]: f for f in fields}
-
-    norm_buf = io.BytesIO()
-    with _open_pikepdf(input_path, password=password) as src:
-        src.save(norm_buf)
-    norm_buf.seek(0)
-
-    writer = pypdf.PdfWriter(clone_from=norm_buf)
-    if "/AcroForm" in writer.root_object:
-        acro = writer.root_object["/AcroForm"]
-        if hasattr(acro, "get_object"):
-            acro = acro.get_object()
-        acro[pypdf.generic.NameObject("/NeedAppearances")] = pypdf.generic.BooleanObject(True)
-
-    # Update AcroForm values per page
-    pypdf_updates: dict[str, Any] = {}
-    visual_overlays: dict[int, list[dict[str, Any]]] = {}
-
-    for fname, raw_v in values.items():
-        meta = field_map.get(fname)
-        if not meta:
-            continue
-        ftype = meta["field_type"]
-        if ftype == "checkbox":
-            checked = bool(raw_v) and str(raw_v).lower() not in ("false", "0", "off", "")
-            pypdf_updates[fname] = f"/{meta['on_state']}" if checked else "/Off"
-            if flatten and checked:
-                visual_overlays.setdefault(meta["page_index"], []).append(
-                    {"kind": "check", "meta": meta}
-                )
-        elif ftype == "radio":
-            s = str(raw_v or "").strip()
-            pypdf_updates[fname] = f"/{s}" if s else "/Off"
-            if flatten and s:
-                visual_overlays.setdefault(meta["page_index"], []).append(
-                    {"kind": "text", "meta": meta, "text": "●"}
-                )
-        else:
-            s = "" if raw_v is None else str(raw_v)
-            pypdf_updates[fname] = s
-            # Render visual CJK text when flattening OR when text contains non-ASCII CJK characters
-            needs_cjk_overlay = flatten or any(ord(ch) > 127 for ch in s)
-            if needs_cjk_overlay and s.strip():
-                visual_overlays.setdefault(meta["page_index"], []).append(
-                    {"kind": "text", "meta": meta, "text": s}
-                )
-
-    for page in writer.pages:
-        try:
-            writer.update_page_form_field_values(page, pypdf_updates, auto_regenerate=not flatten)
-        except Exception:
-            pass
-
-    if flatten:
-        # Remove interactive Widget annotations so form values are locked permanently
-        for page in writer.pages:
-            annots = page.get("/Annots")
-            if not annots:
+    wanted: dict[str, Any] = {}
+    with _open_pikepdf(input_path, password=password) as pdf:
+        repair(pdf)
+        form = pdf.Root.AcroForm
+        redraw = bool(form.get("/NeedAppearances", False))
+        shown = _fields_shown(pdf)
+        to_draw: list[tuple[Any, str]] = []
+        for name, meta in field_map.items():
+            kind, raw = meta["field_type"], values.get(name, meta["value"])
+            boxes = [widget for _, widget in shown.get(name, [])]
+            if not boxes:
+                raise PDFEngineError(f"表單欄位「{name}」無法寫入，內容尚未變更。")
+            field = field_of(boxes[0])
+            if kind in ("checkbox", "radio"):
+                if kind == "checkbox":
+                    wanted[name] = bool(raw) and str(raw).lower() not in ("false", "0", "off")
+                    state = f"/{meta['on_state']}" if wanted[name] else "/Off"
+                else:
+                    wanted[name] = str(raw or "").strip()
+                    state = f"/{wanted[name]}" if wanted[name] else "/Off"
+                field["/V"] = pikepdf.Name(state)
+                for widget in boxes:
+                    if widget.objgen != field.objgen and "/V" in widget:
+                        del widget["/V"]
+                    states = (widget.get("/AP") or {}).get("/N") or {}
+                    widget["/AS"] = pikepdf.Name(state if state in states else "/Off")
                 continue
-            arr = annots.get_object() if hasattr(annots, "get_object") else annots
-            kept = pypdf.generic.ArrayObject()
-            for ref in arr:
-                try:
-                    obj = ref.get_object()
-                    if str(obj.get("/Subtype", "")) == "/Widget":
-                        continue
-                except Exception:
-                    pass
-                kept.append(ref)
-            if len(kept) > 0:
-                page[pypdf.generic.NameObject("/Annots")] = kept
-            elif "/Annots" in page:
-                del page["/Annots"]
-        if "/AcroForm" in writer.root_object:
-            del writer.root_object["/AcroForm"]
+            text = wanted[name] = "" if raw is None else str(raw)
+            if text != meta["value"]:
+                kept = text
+                for option in inherited(boxes[0], "/Opt") or [] if kind == "choice" else []:
+                    if isinstance(option, pikepdf.Array) and len(option) and str(option[-1]) == text:
+                        kept = str(option[0])
+                field["/V"] = pikepdf.String(kept)
+                for key in ("/RV", "/I"):  # The same content in another form
+                    if key in field:
+                        del field[key]
+            for widget in boxes:
+                if redraw or text != meta["value"] or _look_of(widget) is None:
+                    to_draw.append((widget, text))
 
-    mid_buf = io.BytesIO()
-    writer.write(mid_buf)
-    mid_buf.seek(0)
-
-    if visual_overlays:
-        tmp_mid = out_path.with_suffix(".formtmp.pdf")
-        tmp_mid.write_bytes(mid_buf.getvalue())
-        font_name = get_cjk_font_name()
+        drawn = None
         try:
-            def builder(idx: int, total: int, w: float, h: float) -> Optional[bytes]:
-                items = visual_overlays.get(idx)
-                if not items:
-                    return None
+            if to_draw:
                 buf = io.BytesIO()
-                c = rl_canvas.Canvas(buf, pagesize=(w, h))
-                for item in items:
-                    m = item["meta"]
-                    fx = float(m["nx"]) * w
-                    fw = max(6.0, float(m["nw"]) * w)
-                    fh = max(6.0, float(m["nh"]) * h)
-                    fy = h - (float(m["ny"]) + float(m["nh"])) * h
-                    if item["kind"] == "check":
-                        c.setStrokeColor(HexColor("#0B2239"))
-                        c.setLineWidth(max(1.2, min(2.4, fh * 0.14)))
-                        c.setLineCap(1)
-                        c.setLineJoin(1)
-                        p = c.beginPath()
-                        p.moveTo(fx + fw * 0.2, fy + fh * 0.5)
-                        p.lineTo(fx + fw * 0.42, fy + fh * 0.24)
-                        p.lineTo(fx + fw * 0.82, fy + fh * 0.78)
-                        c.drawPath(p, stroke=1, fill=0)
-                    else:
-                        txt = item["text"]
-                        # Cover raw viewer glyph if non-ASCII editable field to avoid double-drawing
-                        if not flatten:
-                            c.setFillColor(HexColor("#FFFFFF"))
-                            c.rect(fx + 0.5, fy + 0.5, max(1.0, fw - 1.0), max(1.0, fh - 1.0), fill=1, stroke=0)
-                        fs = max(8.0, min(14.0, fh * 0.62))
-                        c.setFillColor(HexColor("#111827"))
-                        c.setFont(font_name, fs)
-                        if fh > fs * 2.1:
-                            lines = _wrap_text_lines(txt, font_name, fs, max(20.0, fw - 6.0))
-                            lh = fs * 1.25
-                            top_y = fy + fh - 3.0 - fs * 0.85
-                            for li, ln in enumerate(lines):
-                                cy = top_y - li * lh
-                                if cy < fy:
-                                    break
-                                c.drawString(fx + 3.0, cy, ln)
-                        else:
-                            tw = stringWidth(txt, font_name, fs)
-                            if tw > fw - 4.0 and fw > 20.0:
-                                fs = max(6.5, fs * ((fw - 4.0) / tw))
-                                c.setFont(font_name, fs)
-                            c.drawString(fx + 3.0, fy + max(1.5, (fh - fs * 0.82) * 0.5), txt)
-                c.showPage()
+                c = rl_canvas.Canvas(buf)
+                for widget, text in to_draw:
+                    c.setPageSize(_box_size(widget)[:2])
+                    _draw_field(c, widget, text, form)
+                    c.showPage()
                 c.save()
-                return buf.getvalue()
-
-            _merge_overlay_onto_pdf(tmp_mid, out_path, builder)
+                drawn = pikepdf.open(io.BytesIO(buf.getvalue()))
+                for (widget, _), art in zip(to_draw, drawn.pages):
+                    look = pdf.copy_foreign(art.as_form_xobject())
+                    turn = _box_size(widget)[2]
+                    if turn:
+                        cos, sin = {90: (0, 1), 180: (-1, 0), 270: (0, -1)}.get(turn, (1, 0))
+                        look["/Matrix"] = pikepdf.Array([cos, sin, -sin, cos, 0, 0])
+                    widget["/AP"] = pikepdf.Dictionary(N=look)
+            if "/NeedAppearances" in form:
+                del form["/NeedAppearances"]  # Each field has its picture now.
+            if flatten:
+                for page in pdf.pages:
+                    annots = page.obj.get("/Annots") or []
+                    fields = [a for a in annots if isinstance(a, pikepdf.Dictionary) and a.get("/Subtype") == pikepdf.Name.Widget]
+                    if not fields:
+                        continue
+                    page.contents_add(b"q\n", prepend=True)
+                    page.contents_add(b"\nQ\n")
+                    for widget in fields:
+                        button = str(inherited(widget, "/FT")) == "/Btn" and int(inherited(widget, "/Ff") or 0) & (1 << 16)
+                        look = _look_of(widget)
+                        if look is not None and not button and not int(widget.get("/F", 0)) & 0b100010:
+                            _put_on_page(pdf, page, widget, look)
+                    left = [a for a in annots if not any(a is w for w in fields)
+                            and not (isinstance(a, pikepdf.Dictionary) and a.get("/Subtype") == pikepdf.Name.Widget)]
+                    if left:
+                        page.obj["/Annots"] = pikepdf.Array(left)
+                    else:
+                        del page.obj["/Annots"]
+                del pdf.Root["/AcroForm"]
+            pages = len(pdf.pages)
+            pdf.save(str(out_path))
         finally:
-            tmp_mid.unlink(missing_ok=True)
-    else:
-        out_path.write_bytes(mid_buf.getvalue())
+            if drawn is not None:
+                drawn.close()
 
+    # Say that it is done only when it is in the file.
+    stored = {f["name"]: f["value"] for f in inspect_form_fields(out_path)}
+    failed = list(stored) if flatten else [name for name in values if stored.get(name) != wanted[name]]
+    if failed:
+        out_path.unlink(missing_ok=True)
+        raise PDFEngineError(f"表單欄位「{failed[0]}」沒有寫入成功，文件保持原樣。")
     return {
         "output_path": str(out_path),
-        "filled_count": len(pypdf_updates),
+        "filled_count": len(values),
         "flattened": flatten,
-        "page_count": len(writer.pages),
+        "page_count": pages,
         "size_bytes": out_path.stat().st_size,
     }
 

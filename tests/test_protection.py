@@ -183,6 +183,63 @@ def test_a_signed_document_can_be_changed_after_the_warning(server, tmp_path):
     assert out.read_bytes() == source.read_bytes()
 
 
+def test_the_reminder_comes_back_with_the_signed_document(server, tmp_path):
+    source = signed(tmp_path / "signed.pdf")
+    open_it(server, source)
+    turn = lambda: post(server, "doc/rotate", uids=[server.app_state.session.pages[0]["uid"]])["document"]
+    turn()
+    assert post(server, "doc/save", target_path=str(tmp_path / "A.pdf"))["document"]["signatures"] == 0
+    assert post(server, "doc/undo")["document"]["signatures"] == 1
+    copy = tmp_path / "B.pdf"
+    assert post(server, "doc/save", target_path=str(copy))["document"]["signatures"] == 1
+    assert copy.read_bytes() == source.read_bytes()
+    assert turn()["signatures"] == 1  # So the next save asks before it writes over the signed copy.
+
+
+def test_a_save_that_fails_leaves_nothing_behind(server, tmp_path, monkeypatch):
+    open_it(server, locked(tmp_path / "both.pdf", user="reader"), "reader")
+    post(server, "doc/unlock", password="author")
+    out, folder = tmp_path / "out.pdf", server.app_state.export_dir
+    out.write_bytes(b"what was there before")
+    before = set(folder.iterdir())
+    for target in (out, tmp_path / "raw_both.pdf" / "nowhere.pdf"):  # The second one is no folder.
+        with monkeypatch.context() as patched:
+            if target is out:
+                patched.setattr("foldpdf.server._FoldPDFRequestHandler._copy_output", staticmethod(lambda *a: (_ for _ in ()).throw(PermissionError("denied"))))
+            assert "error" in post(server, "doc/save", target_path=str(target), annotations=[LINE])
+        assert set(folder.iterdir()) == before
+    assert out.read_bytes() == b"what was there before"
+    post(server, "doc/save", target_path=str(out), annotations=[LINE])
+    assert not read_protection(out, "reader")["owner"]
+    for left in set(folder.iterdir()) - before:
+        with pytest.raises(pikepdf.PasswordError):
+            pikepdf.open(left)
+
+
+def test_dates_follow_undo(server, tmp_path):
+    open_it(server, plain(tmp_path / "a.pdf"))
+
+    def dated():
+        post(server, "doc/save", target_path=str(tmp_path / "out.pdf"))
+        with pikepdf.open(tmp_path / "out.pdf") as pdf:
+            return "/ModDate" in pdf.docinfo
+
+    turn = lambda: post(server, "doc/rotate", uids=[server.app_state.session.pages[0]["uid"]])
+    post(server, "doc/metadata", strip_all=True)
+    post(server, "doc/undo")
+    turn()
+    assert dated()
+    post(server, "doc/metadata", strip_all=True)
+    turn()
+    assert not dated()
+    post(server, "doc/metadata", title="New")
+    assert dated()
+    post(server, "doc/undo")
+    assert not dated()
+    post(server, "doc/redo")
+    assert dated()
+
+
 def test_the_date_of_the_last_change(server, tmp_path):
     source = plain(tmp_path / "a.pdf")
     with pikepdf.open(source, allow_overwriting_input=True) as pdf:
@@ -296,6 +353,32 @@ def test_the_password_is_asked_for_when_something_is_to_be_changed(tmp_path):
         expect(notice).to_be_hidden()
         ui.click("#btn-rotate-right")
         expect(loc("#status-save")).to_have_text("尚未儲存")
+
+
+@browser_test
+def test_what_was_asked_for_is_done_after_the_password(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, locked(tmp_path / "locked.pdf")) as app:
+        ui, loc = app.page, app.page.locator
+        modal, box = loc("#password-modal"), loc("#modal-password-input")
+        turned = lambda: [page["rotation"] for page in app.server.app_state.session.pages]
+        ui.click("#btn-rotate-right")
+        expect(modal).to_be_visible()
+        ui.keyboard.press("Escape")
+        expect(modal).to_be_hidden()
+        ui.click("#btn-rotate-right")  # Given up before, so this is the first one.
+        box.fill("wrong")
+        box.press("Enter")
+        expect(loc(".toast.error")).to_contain_text("不正確")
+        expect(modal).to_be_visible()
+        assert turned() == [0, 0, 0]
+        box.fill("author")
+        box.press("Enter")
+        assert until(turned, lambda now: now[0]) == [90, 0, 0]
+        expect(modal).to_be_hidden()
+        ui.click("#btn-rotate-right")
+        assert until(turned, lambda now: now[0] == 180) == [180, 0, 0]
 
 
 @browser_test

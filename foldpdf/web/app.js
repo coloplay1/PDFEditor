@@ -508,7 +508,12 @@
       err.code = data.code;
       if (err.code === "LOCKED" && path !== "/api/tabs/copy_pages") {
         refused = err.message;
-        askUnlock();
+        // Then it goes on with what was asked for, once. The pages are the same as before.
+        const busy = !$("loading-overlay").classList.contains("hidden"), message = $("loading-message").textContent;
+        if (busy) setLoading(false);
+        const unlocked = await new Promise((done) => askUnlock(() => done(true), () => done(false)));
+        if (busy) setLoading(true, message);
+        if (unlocked) return apiPost(path, payload);
       }
       throw err;
     }
@@ -2062,20 +2067,21 @@
   const allows = (change) => state.doc.limits?.[change] !== false;
 
   // Reading goes on without the password. Only a change asks for it.
-  function askUnlock(then = null) {
+  function askUnlock(then = null, otherwise = null) {
     const tabId = state.activeTabId;
     askPassword(async (password) => {
-      if (state.activeTabId !== tabId) return;
+      if (state.activeTabId !== tabId) return otherwise?.();
       try {
         const res = await apiPost("/api/doc/unlock", { expected_tab_id: tabId, password });
+        if (state.activeTabId !== tabId) return otherwise?.();
         applyDocState(res.document);
         toast("可以修改了。儲存時會保留原本的限制。", "success");
-        then?.();
       } catch (err) {
         toast(err.message, "error");
-        askUnlock(then);
+        return askUnlock(then, otherwise);
       }
-    }, "", { title: "這份文件禁止修改", text: `要修改「${state.doc.doc_name}」，請輸入作者設定的權限密碼。沒有密碼仍可閱讀。`, ok: "開始修改" });
+      then?.();
+    }, "", { onCancel: otherwise, title: "這份文件禁止修改", text: `要修改「${state.doc.doc_name}」，請輸入作者設定的權限密碼。沒有密碼仍可閱讀。`, ok: "開始修改" });
   }
 
   const noticesClosed = new Set();
@@ -2088,7 +2094,9 @@
     $("btn-doc-unlock").hidden = !locked;
   }
 
-  function askPassword(onSubmit, path = "", { title = "此 PDF 受密碼保護", text = "", ok = "確認開啟" } = {}) {
+  function askPassword(onSubmit, path = "", { title = "此 PDF 受密碼保護", text = "", ok = "確認開啟", onCancel = null } = {}) {
+    state.pendingPasswordCancel?.();  // Another question takes its place.
+    state.pendingPasswordCancel = onCancel;
     const name = path.split(/[\\/]/).pop();
     $("password-title").textContent = title;
     $("btn-pw-submit").textContent = ok;
@@ -2103,6 +2111,13 @@
     $("password-modal").classList.add("hidden");
     $("modal-password-input").value = "";
     state.pendingPasswordCallback = null;
+    state.pendingPasswordCancel = null;
+  }
+
+  function cancelPassword() {
+    const cancelled = state.pendingPasswordCancel;
+    closePasswordModal();
+    cancelled?.();
   }
 
   // --- Document Rendering, Zoom & Organize Grid ---
@@ -8989,7 +9004,7 @@
       noticesClosed.add(state.activeTabId);
       syncDocNotice();
     });
-    $("btn-pw-cancel").addEventListener("click", closePasswordModal);
+    $("btn-pw-cancel").addEventListener("click", cancelPassword);
     $("btn-pw-submit").addEventListener("click", async () => {
       const pw = $("modal-password-input").value;
       const cb = state.pendingPasswordCallback;
@@ -9192,7 +9207,7 @@
         closePageContextMenu();
         closeMergeConfirmModal();
         closeTabConfirmModal();
-        closePasswordModal();
+        cancelPassword();
         if (Editor) Editor.closeEditorModals();
         return;
       }

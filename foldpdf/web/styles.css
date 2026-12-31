@@ -2970,6 +2970,8 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   gap: 8px; padding: 6px 12px; font-size: 13px;
   color: var(--text); background: var(--accent-soft); border-bottom: 1px solid var(--border);
 }
+.turned-sheet { position: absolute; transform-origin: 0 0; pointer-events: none; z-index: 2; }
+:where(.turned-sheet > *) { pointer-events: auto; }
 .overlay-text-block { z-index: 2; border: 1px solid transparent; background: transparent; }
 .show-bounds .overlay-text-block:not(.selected) { border-color: rgba(0, 184, 165, .50); }
 .overlay-text-block:hover { border-color: var(--brand-primary); background: rgba(0, 184, 165, .10); }
