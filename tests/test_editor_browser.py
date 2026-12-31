@@ -359,7 +359,7 @@ def test_default_tool_rail_and_search():
             search = loc("#tool-search-input")
             expect(loc("#splash-overlay")).to_be_hidden()
             expect(pane).to_have_css("width", "54px")
-            expect(cards).to_have_count(18)
+            expect(cards).to_have_count(17)
             expect(search).to_be_hidden()
             assert cards.evaluate_all("items => items.every(b => b.title && b.getAttribute('aria-label') === b.title)")
             if os.environ.get("FOLDPDF_UI_SHOTS"):
@@ -369,7 +369,7 @@ def test_default_tool_rail_and_search():
             expect(cards).to_have_count(1)
             page.click("#btn-right-compact")
             expect(search).to_be_hidden()
-            expect(cards).to_have_count(18)
+            expect(cards).to_have_count(17)
             page.click('#tool-rail-list [data-open-drawer="merge"]')
             expect(loc("#drawer-merge")).to_be_visible()
             page.click("#btn-drawer-back")
@@ -534,7 +534,7 @@ def test_workspace_restart_and_close(tmp_path, monkeypatch):
             page.goto(second.start())
             loc = page.locator
             expect(loc("#tool-rail-list .rail-item").first).to_have_attribute("data-open-drawer", "forms")
-            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(17)
+            expect(loc("#tool-rail-list .rail-item:visible")).to_have_count(16)
             expect(loc("#recent-list")).to_contain_text("test.pdf")
             page.click('#recover-list [aria-label="復原草稿"]')
             expect(loc("#status-save")).to_have_text("尚未儲存")
@@ -7421,6 +7421,7 @@ def test_merging_from_explorer_twice_with_a_split_open(tmp_path):
             expect(loc("#merge-kept-note")).to_be_hidden()
             page.click("#btn-prep-later")
             expect(loc("#merge-prep-modal")).to_be_hidden()
+            assert until(lambda: all(item["kept"] for item in server.app_state.merge_queue.items))
             send(paths[4:])
             expect(loc("#merge-prep-modal")).to_be_visible()
             expect(loc("#merge-kept-text")).to_contain_text("其中 1 個是上次")
@@ -8978,7 +8979,7 @@ def test_files_from_explorer_are_seen_and_put_in_order_before_merging(tmp_path):
             expect(card("b")).to_contain_text("無法讀取")
             page.click("#btn-prep-cancel")
             expect(sheet).to_be_hidden()
-            assert server.app_state.merge_queue.get_state()["count"] == 0
+            assert until(lambda: server.app_state.merge_queue.get_state()["count"], lambda count: count == 0) == 0
             assert not errors, errors
             browser.close()
     finally:

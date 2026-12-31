@@ -2,12 +2,13 @@
 import base64
 import re
 
+import pikepdf
 import pytest
 from PIL import Image
 
 from tests.test_crop import boxes
 from tests.test_speech import App, browser_test
-from tests.until import at_rest, pull, pull_tab
+from tests.until import at_rest, pull, pull_tab, until
 
 
 @browser_test
@@ -145,3 +146,70 @@ def test_areas_can_be_marked_right_after_another_document_is_taken(tmp_path):
         pull(ui, loc(".split-half-right"), "#doc-dropzone", at=(0.3, 0.5))
         expect(right.locator("#drawer-redact")).to_be_visible()
         mark(right, page)
+
+
+@browser_test
+@pytest.mark.parametrize("tool", ["highlight", "ink", "rect", "textbox", "redact"])
+def test_what_is_being_drawn_stays_while_the_pages_are_set_anew(tmp_path, tool):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, boxes(tmp_path / "a.pdf", (57, 80, 40, 30))) as app:
+        ui, loc = app.page, app.page.locator
+        page = loc("#reader-scroll .preview-canvas-wrap").first
+        if tool == "redact":
+            ui.evaluate("""document.querySelector('#tool-rail-list [data-open-drawer="redact"]').click()""")
+        else:
+            ui.click(f'#edit-rail [data-canvas-tool="{tool}"]')
+        at = at_rest(page)
+        wide = lambda: ui.evaluate("document.querySelector('#reader-scroll .preview-canvas-wrap').offsetWidth")
+        before = wide()
+        ui.mouse.move(at["x"] + 60, at["y"] + 90)
+        ui.mouse.down()
+        ui.mouse.move(at["x"] + 100, at["y"] + 110, steps=3)
+        ui.evaluate("document.querySelector('#btn-toggle-left').click()")  # The page gets less room a moment later.
+        ui.wait_for_timeout(400)
+        assert wide() == before
+        ui.mouse.move(at["x"] + 190, at["y"] + 150, steps=3)
+        ui.mouse.up()
+        if tool == "textbox":
+            expect(loc("#reader-scroll textarea")).to_be_focused()
+            ui.wait_for_timeout(500)
+            ui.keyboard.type("written")
+            ui.keyboard.press("Control+Enter")
+            ui.mouse.click(at["x"] + 200, at["y"] + 400)
+        assert until(lambda: ui.evaluate("FoldPDFEditor.pending().total")) == 1
+        # Then the page takes the size it should have.
+        assert until(wide, lambda width: width < before) < before
+        assert ui.evaluate("FoldPDFEditor.pending().total") == 1
+
+
+@browser_test
+def test_the_document_that_is_meant_is_saved_while_the_tabs_change(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    files = [boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30)) for name in ("one", "two", "three")]
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        tabs = {session.doc_name[:-4]: session for session in app.server.app_state.tabs.values()}
+        tab = lambda name: loc(".doc-tab", has_text=f"{name}.pdf")
+        ui.click("#btn-rotate-right")
+        assert until(lambda: tabs["three"].dirty)
+        ui.route("**/api/tabs/switch", lambda route: (ui.wait_for_timeout(700), route.continue_()))
+        # Another tab is clicked, and before it comes up the changed one is closed with "save".
+        tab("one").click()
+        tab("three").locator(".tab-close").click()
+        with ui.expect_download() as saved:
+            ui.click("#btn-close-tab-save-and-close")
+        assert saved.value.suggested_filename == "three.pdf"
+        with pikepdf.open(saved.value.path()) as pdf:
+            assert int(pdf.pages[0].obj.get("/Rotate", 0)) == 90
+        expect(tab("three")).to_have_count(0)
+        # Saved right after the click on a tab: the one that was clicked.
+        ui.unroute("**/api/tabs/switch")
+        tab("two").click()
+        expect(loc(".doc-tab.active")).to_contain_text("two.pdf")
+        ui.route("**/api/tabs/switch", lambda route: (ui.wait_for_timeout(700), route.continue_()))
+        tab("one").click()
+        with ui.expect_download() as saved:
+            ui.keyboard.press("Control+s")
+        assert saved.value.suggested_filename == "one.pdf"

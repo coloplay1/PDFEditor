@@ -99,6 +99,49 @@
     document.body.classList.toggle("painting-format", !!style);
   }
 
+  // --- Lines that run another way on the screen, as on a page that has been turned ---
+  // They are told, changed and saved upright. On the screen they lie on a sheet that is turned as a whole.
+  function sheetOf({ layer, pageInfo }, turn) {
+    let sheet = layer.querySelector(".turned-sheet");
+    if (!sheet) {
+      sheet = document.createElement("div");
+      sheet.className = "turned-sheet";
+      sheet.dataset.turn = turn;
+      const lying = turn % 180, ratio = lying ? pageInfo.height / pageInfo.width : 1;
+      Object.assign(sheet.style, { left: turn === 270 ? 0 : "100%", top: turn === 90 ? 0 : "100%", width: ratio * 100 + "%", height: 100 / ratio + "%", rotate: turn + "deg" });
+      layer.appendChild(sheet);
+    }
+    return sheet;
+  }
+
+  // The page as its lines see it
+  function pageFor(uid, turn) {
+    const entry = ed.pageElements.get(uid);
+    if (!entry || !turn) return entry;
+    const { width, height } = entry.pageInfo;
+    return { ...entry, get layer() { return sheetOf(entry, turn); }, pageInfo: turn % 180 ? { ...entry.pageInfo, width: height, height: width } : entry.pageInfo };
+  }
+
+  const turnOf = (layer) => Number(layer.closest(".turned-sheet")?.dataset.turn || 0);
+  // A way on the screen, as it is on the sheet
+  const along = (turn, dx, dy) => (turn === 90 ? [dy, -dx] : turn === 180 ? [-dx, -dy] : turn === 270 ? [-dy, dx] : [dx, dy]);
+
+  // A place on the screen in px from the upper left corner of the sheet
+  function placeOn(layer, clientX, clientY) {
+    const box = layer.getBoundingClientRect(), turn = turnOf(layer);
+    const x = clientX - box.left, y = clientY - box.top;
+    if (turn === 90) return [y, box.width - x];
+    if (turn === 180) return [box.width - x, box.height - y];
+    if (turn === 270) return [box.height - y, x];
+    return [x, y];
+  }
+
+  // Where something on the sheet is on the page as it is shown. The other way round with 360 - turn.
+  function shownBox({ nx, ny, nw, nh }, turn) {
+    for (let left = turn || 0; left > 0; left -= 90) [nx, ny, nw, nh] = [1 - ny - nh, nx, nh, nw];
+    return { nx, ny, nw, nh };
+  }
+
   let measureCtx = null;
 
   function measureLineWidthPt(item, fontSizePt) {
@@ -116,7 +159,7 @@
   }
 
   function fitLineRoom(uid, block, item, { resetSize = false } = {}) {
-    const pageInfo = ed.pageElements.get(uid)?.pageInfo;
+    const pageInfo = pageFor(uid, block.turn)?.pageInfo;
     if (!pageInfo) return false;
     const baseW = resetSize ? block.nw : (item.line_width ?? block.nw);
     const baseH = resetSize ? block.nh : (item.line_height ?? block.nh);
@@ -154,7 +197,7 @@
     if (!ed.selectedBlocks.size) return host.toast("請先點選一行來源文字。");
     const [key, { uid, block }] = ed.selectedBlocks.entries().next().value;
     const source = ed.drafts.find(d => d.sourceBlockKey === key) || blockStyle(block);
-    const pageInfo = ed.pageElements.get(uid)?.pageInfo;
+    const pageInfo = pageFor(uid, block.turn)?.pageInfo;
     const font_size = source.line_height && pageInfo
       ? fittedLinePoints(source.font_size, source.line_height * pageInfo.height)
       : source.font_size;
@@ -199,7 +242,7 @@
       const i = drafts.findIndex(d => d.sourceBlockKey === key);
       const old = drafts[i];
       const item = { id: inlineEdit.recoveryId, sourceBlockKey: key, type: "text_edit", page_index: pageIndex,
-        nx: block.nx, ny: block.ny, nw: block.nw, nh: block.nh, baseline: block.baseline,
+        nx: block.nx, ny: block.ny, nw: block.nw, nh: block.nh, baseline: block.baseline, ...(block.turn && { turn: block.turn }),
         ...(old || blockStyle(block)), text: input.value };
       if (!old) keepLetters(item, block);
       saveLineSize(item, block, inlineEdit);
@@ -217,7 +260,7 @@
     for (const id of tabDrafts.keys()) if (!open.has(id)) tabDrafts.delete(id);
     if (tab === activeTab) return;
     // Whoever is marking what to black out goes on with that in the next document.
-    const marking = ed.mode === "redact" && $("drawer-redact")?.classList.contains("active");
+    const marking = ed.mode === "redact" && $("drawer-redact")?.classList.contains("active") && host.allows("modify");
     if (painter) setPainter(null);
     finishInline();
     dropCapture();
@@ -702,15 +745,16 @@
   // flat or gradient dark headers. Ignore busy photos unless ink is light.
   function sampleLineColors(img, block) {
     if (!img?.naturalWidth || block.bg_color) return;
-    const cw = Math.max(4, Math.min(512, Math.ceil(block.nw * img.naturalWidth)));
-    const ch = Math.max(4, Math.min(64, Math.ceil(block.nh * img.naturalHeight)));
+    const at = shownBox(block, block.turn), lying = block.turn % 180;
+    const cw = Math.max(4, Math.min(lying ? 64 : 512, Math.ceil(at.nw * img.naturalWidth)));
+    const ch = Math.max(4, Math.min(lying ? 512 : 64, Math.ceil(at.nh * img.naturalHeight)));
     const canvas = document.createElement("canvas");
     canvas.width = cw;
     canvas.height = ch;
     const ctx = canvas.getContext("2d");
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(img, block.nx * img.naturalWidth, block.ny * img.naturalHeight,
-      block.nw * img.naturalWidth, block.nh * img.naturalHeight, 0, 0, cw, ch);
+    ctx.drawImage(img, at.nx * img.naturalWidth, at.ny * img.naturalHeight,
+      at.nw * img.naturalWidth, at.nh * img.naturalHeight, 0, 0, cw, ch);
     const pixels = ctx.getImageData(0, 0, cw, ch).data;
     const hex = rgb => "#" + rgb.toString(16).padStart(6, "0");
 
@@ -1044,6 +1088,11 @@
   }
 
   // --- Mode & Floating Bar Management ---
+  // What the author of the document has to allow for it
+  const changeOf = (mode) => (["text_edit", "text_cover", "redact"].includes(mode) ? "modify" : "annotate");
+
+  const forbidden = (mode) => mode !== "capture" && !host.allows(changeOf(mode));
+
   function setMode(mode) {
     if (painter) setPainter(null);
     if (mode && !hasDoc()) {
@@ -1053,6 +1102,11 @@
       }
       host.toast("請先開啟一份 PDF 文件再使用此工具。", "error");
       return;
+    }
+    if (mode && forbidden(mode) && host.inUse()) {
+      host.askUnlock(() => setMode(mode));
+      if (!mirroring) return;
+      // Chosen for both sides of a split, and allowed on the other one. Here the page itself asks.
     }
     selectionRequest++;
     finishInline();
@@ -1454,7 +1508,7 @@
     button.disabled = true;
     button.textContent = "辨識中…";
     try {
-      const result = await host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks?line=${region}`);
+      const result = await host.apiGet(`/api/doc/page/${encodeURIComponent(uid)}/text_blocks?line=${region}&turn=${block.turn || 0}`);
       if (inlineEdit !== edit || !input.isConnected || input.value !== before || result.uid !== uid) return;
       if (!result.text) return host.toast("無法辨識此行，請對照原文手動修正。");
       if (result.text === before) return host.toast("辨識結果與編輯框文字相同。");
@@ -1462,11 +1516,13 @@
       const img = ed.pageElements.get(uid)?.el.querySelector("img");
       if (img?.naturalWidth) {
         const source = $("line-ocr-source");
-        const w = block.nw * img.naturalWidth, h = block.nh * img.naturalHeight;
-        source.width = Math.ceil(w);
-        source.height = Math.ceil(h);
-        source.getContext("2d").drawImage(img, block.nx * img.naturalWidth,
-          block.ny * img.naturalHeight, w, h, 0, 0, w, h);
+        const at = shownBox(block, block.turn), w = at.nw * img.naturalWidth, h = at.nh * img.naturalHeight, lying = block.turn % 180;
+        source.width = Math.ceil(lying ? h : w);
+        source.height = Math.ceil(lying ? w : h);
+        const brush = source.getContext("2d");
+        brush.translate(source.width / 2, source.height / 2);
+        brush.rotate(-(block.turn || 0) * Math.PI / 180);
+        brush.drawImage(img, at.nx * img.naturalWidth, at.ny * img.naturalHeight, w, h, -w / 2, -h / 2, w, h);
         source.hidden = false;
       }
       $("line-ocr-text").textContent = result.text;
@@ -1629,7 +1685,7 @@
     syncSelectionStyle();
     updateFloatingBar();
     // Keep the next click target alive when leaving an inline field.
-    const entry = ed.pageElements.get(uid);
+    const entry = pageFor(uid, block.turn);
     if (entry) {
       const { layer, pageInfo } = entry;
       const box = createDraggableBoxElement(item, false, layer.clientHeight / pageInfo.height, layer, uid);
@@ -1643,8 +1699,8 @@
 
   // Map the click back into the unscaled input, including alignment and padding.
   // The replacement font may have different advances from the embedded font.
-  function placeCaret(input, clientX) {
-    const rect = input.getBoundingClientRect();
+  function placeCaret(input, clientX, clientY) {
+    const rect = input.getBoundingClientRect(), long = turnOf(input) % 180 ? rect.height : rect.width;
     const ctx = document.createElement("canvas").getContext("2d");
     const css = getComputedStyle(input);
     ctx.font = [css.fontStyle, css.fontWeight, css.fontSize, css.fontFamily].join(" ");
@@ -1653,7 +1709,7 @@
     const inset = parseFloat(css.paddingLeft);
     const inner = input.clientWidth - 2 * inset;
     const offset = (inner - width) * (css.textAlign === "right" ? 1 : css.textAlign === "center" ? .5 : 0);
-    const x = (clientX - rect.left) * input.clientWidth / Math.max(1, rect.width) - inset - offset;
+    const x = placeOn(input, clientX, clientY)[0] * input.clientWidth / Math.max(1, long) - inset - offset;
     const ends = [0];
     for (const ch of value) ends.push(ends.at(-1) + ch.length);
     let lo = 0, hi = ends.length - 1;
@@ -1689,7 +1745,7 @@
       ev.stopPropagation();
       ev.preventDefault();
       const points = Math.round(edit.points * 10) / 10 + (ev.deltaY < 0 ? .5 : -.5);
-      const pageInfo = ed.pageElements.get(edit.uid).pageInfo;
+      const pageInfo = pageFor(edit.uid, edit.block.turn).pageInfo;
       const height = pageInfo.height;
       const limit = Math.min(72, (1 - edit.block.ny) * height * .9);
       if (limit < 6.5) return;
@@ -1713,18 +1769,18 @@
       ev.preventDefault();
       ev.stopPropagation();
       grip.setPointerCapture(ev.pointerId);
-      drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, ...edit.size, points: edit.points, page: layer.getBoundingClientRect() };
+      drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, ...edit.size, points: edit.points, page: { width: layer.clientWidth, height: layer.clientHeight } };
       document.body.appendChild(edit.sizeHint);
       edit.fit();
     });
     grip.addEventListener("pointermove", ev => {
       if (ev.pointerId !== drag?.id) return;
       const { page, x, y, line_width, line_height } = drag;
-      const { block, size } = edit;
+      const { block, size } = edit, [dx, dy] = along(turnOf(layer), ev.clientX - x, ev.clientY - y);
       size.line_width = Math.min(1 - block.nx, Math.max(Math.min(block.nw, 24 / page.width),
-        line_width + (ev.clientX - x) / page.width));
+        line_width + dx / page.width));
       size.line_height = Math.min(1 - block.ny, Math.max(Math.min(block.nh, 14 / page.height),
-        line_height + (ev.clientY - y) / page.height));
+        line_height + dy / page.height));
       if (ev.shiftKey) {
         const ratio = Math.min(size.line_height / line_height, (1 - block.nx) / line_width);
         size.line_height = line_height * ratio;
@@ -1746,16 +1802,16 @@
     grip.addEventListener("lostpointercapture", stopDrag);
   }
 
-  function openSingleBlockEditor(uid, pageIndex, block, clientX) {
+  function openSingleBlockEditor(uid, pageIndex, block, clientX, clientY) {
     finishInline();
-    const entry = ed.pageElements.get(uid);
+    const entry = pageFor(uid, block.turn);
     if (!entry) return;
     if (wrapOffer) {
       wrapOffer = null;
       document.querySelector(".wrap-offer")?.remove();
     }
     const about = paragraphOf(uid, block), para = about?.lines.length > 1 && readParagraph(uid, about);
-    if (para) return openParagraphEditor(para, block, clientX);
+    if (para) return openParagraphEditor(para, block, clientX, clientY);
     const existing = ed.drafts.find(d => d.sourceBlockKey === uid + "::" + block.id);
     const style = existing || blockStyle(block);
     const input = document.createElement("input");
@@ -1833,7 +1889,7 @@
     fit();
     document.fonts.ready.then(fit);
     input.focus({ preventScroll: true });
-    placeCaret(input, clientX);
+    placeCaret(input, clientX, clientY);
   }
 
   function upsertTextEditForBlock(uid, pageIndex, block, styleProps) {
@@ -1854,6 +1910,7 @@
       nw: block.nw,
       nh: block.nh,
       baseline: block.baseline,
+      ...(block.turn && { turn: block.turn }),
       text: styleProps.text !== undefined ? styleProps.text : block.text,
       font_size: styleProps.font_size,
       font_id: styleProps.font_id,
@@ -1953,7 +2010,7 @@
 
   // A paragraph as it is now. Null when a line of it was given another look, since then its letters are not known.
   function readParagraph(uid, about) {
-    const entry = ed.pageElements.get(uid), blocks = ed.textBlocksByUid.get(uid);
+    const blocks = ed.textBlocksByUid.get(uid), turn = blocks?.[0]?.turn, entry = pageFor(uid, turn);
     if (!entry || !blocks) return null;
     const { width: pageWidth, height: pageHeight } = entry.pageInfo;
     const lines = about.lines.map((at, i) => {
@@ -1981,7 +2038,7 @@
     };
     const below = lines.at(-1).key, extra = ed.drafts.find((d) => d.below === below) || null;
     const now = window.paragraphFlow.join([...lines, ...(extra ? [{ text: extra.text }] : [])]);
-    return { uid, about, pageIndex: entry.pageIndex, pageWidth, pageHeight, lines, style, look, size, width, below, extra, ...now,
+    return { uid, turn, about, pageIndex: entry.pageIndex, pageWidth, pageHeight, lines, style, look, size, width, below, extra, ...now,
       restRoom: (about.right - about.x) * pageWidth };
   }
 
@@ -2007,13 +2064,13 @@
       if (!changed(line)) continue;
       const { id, ...block } = line.block, { nx, ny, nw, nh, baseline } = block;
       const item = { id: "p_" + line.key, sourceBlockKey: line.key, type: "text_edit", page_index: pageIndex, nx, ny, nw, nh, baseline,
-        ...blockStyle(line.block), ...look, ...(look.new_size && { old_size: line.block.font_size }), text: line.now.text, ended: line.now.ended };
+        ...(para.turn && { turn: para.turn }), ...blockStyle(line.block), ...look, ...(look.new_size && { old_size: line.block.font_size }), text: line.now.text, ended: line.now.ended };
       keepLetters(item, line.block);
       rest.push(item);
     }
     if (found.rest && !drafts.some((d) => d.below === below)) {
       const { font_id, bold, italic, color } = { ...blockStyle(para.lines.at(-1).block), ...look };
-      rest.push({ id: uidShort(), type: "textbox", below, page_index: pageIndex, text: found.rest, font_id, bold, italic, color,
+      rest.push({ id: uidShort(), type: "textbox", below, ...(para.turn && { turn: para.turn }), page_index: pageIndex, text: found.rest, font_id, bold, italic, color,
         font_size: Math.round(size * 100) / 100, underline: false, align: about.centered ? "center" : "left",
         // Where the letters of a text box stand: 4 pt from its edges, the first base line 0.88 em further down
         nx: Math.max(0, about.x - 4 / pageWidth), ny: about.foot + (about.step - 4 - 0.88 * size) / pageHeight,
@@ -2029,9 +2086,9 @@
 
   const FULL = "這一段下方沒有空白，放不下的文字已縮窄字寬留在最後一行。";
 
-  function openParagraphEditor(para, block, clientX) {
+  function openParagraphEditor(para, block, clientX, clientY) {
     finishInline();
-    const { uid, about, lines, style, pageWidth, pageHeight, size } = para, entry = ed.pageElements.get(uid), { layer } = entry;
+    const { uid, about, lines, style, pageWidth, pageHeight, size } = para, entry = pageFor(uid, para.turn), { layer } = entry;
     const image = entry.el.querySelector("img");
     lines.forEach((line) => { if (!line.block.bg_color) sampleLineColors(image, line.block); });
     Object.assign(style, blockStyle(lines[0].block), para.look);
@@ -2093,7 +2150,7 @@
     document.fonts.ready.then(fit);
     input.focus({ preventScroll: true });
     // The letter that was clicked
-    const at = lines.findIndex((line) => line.block === block), line = lines[at], x = (clientX - layer.getBoundingClientRect().left) / wide;
+    const at = lines.findIndex((line) => line.block === block), line = lines[at], x = placeOn(layer, clientX, clientY)[0] / wide;
     let place = block.nx * pageWidth, caret = para.starts[at];
     for (const ch of line.text) {
       const step = para.width(ch);
@@ -2127,9 +2184,10 @@
     layer.querySelectorAll(".source-edit, .kind-textbox").forEach((el) => el.remove());
     for (const item of ed.drafts) {
       if (item.page_index !== pageIndex || !["text_edit", "textbox"].includes(item.type)) continue;
-      const el = createDraggableBoxElement(item, false, layer.clientHeight / pageInfo.height, layer, uid);
+      const on = item.turn ? pageFor(uid, item.turn).layer : layer;
+      const el = createDraggableBoxElement(item, false, layer.clientHeight / pageInfo.height, on, uid);
       if (item.sourceBlockKey) el.classList.add("source-edit");
-      layer.appendChild(el);
+      on.appendChild(el);
     }
   }
 
@@ -2155,7 +2213,8 @@
     bar.className = "wrap-offer";
     bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", "文字超出這一行");
-    Object.assign(bar.style, { left: item.nx * 100 + "%", top: `calc(${(item.ny + item.nh) * 100}% + 6px)` });
+    const at = shownBox(item, item.turn);
+    Object.assign(bar.style, { left: at.nx * 100 + "%", top: `calc(${(at.ny + at.nh) * 100}% + 6px)` });
     const text = document.createElement("span");
     text.textContent = "文字超出這一行。換行會在下方多出一行。";
     const go = document.createElement("button"), close = document.createElement("button");
@@ -2236,8 +2295,8 @@
     let lines = [];
     try {
       ({ lines } = await host.apiPost("/api/doc/lines", { revision, scale: width / entry.pageInfo.width,
-        edits: items.map(({ type, page_index, nx, ny, nw, nh, baseline, text, in_place, new_color, new_size, old_size }) =>
-          ({ type, page_index, nx, ny, nw, nh, baseline, text, in_place, new_color, new_size, old_size })) }));
+        edits: items.map(({ type, turn, page_index, nx, ny, nw, nh, baseline, text, in_place, new_color, new_size, old_size }) =>
+          ({ type, turn, page_index, nx, ny, nw, nh, baseline, text, in_place, new_color, new_size, old_size })) }));
     } catch { /* The line is shown in the closest font instead. */ }
     lineBusy = false;
     if (tab === activeTab && revision === host.getDoc().revision) {
@@ -2268,6 +2327,10 @@
   // Validate the whole batch before creating one undo step. Never overwrite
   // a line that was edited or restored after the search ran.
   function replaceLines(changes, count) {
+    if (!host.allows("modify")) {
+      host.askUnlock();
+      throw new Error("這份文件禁止修改，請先輸入權限密碼。");
+    }
     finishInline();
     const drafts = new Map(editedLines().map(d => [d.sourceBlockKey, d]));
     const pages = getDocPages();
@@ -2447,9 +2510,9 @@
           document.querySelectorAll(".overlay-text-block").forEach(node => {
             node.classList.toggle("selected", ed.selectedBlocks.has(node.dataset.key));
           });
-          if (!additive) openSingleBlockEditor(uid, pageIndex, b, ev.clientX);
+          if (!additive) openSingleBlockEditor(uid, pageIndex, b, ev.clientX, ev.clientY);
         });
-        layer.appendChild(el);
+        (b.turn ? sheetOf(entry, b.turn) : layer).appendChild(el);
       });
     }
 
@@ -2561,9 +2624,10 @@
       .filter((d) => boxKinds.has(d.type))
       .forEach((d) => {
         const preview = previewFont && (ed.selectedBlocks.has(d.sourceBlockKey) || d.id === ed.selectedId);
-        const itemEl = createDraggableBoxElement(preview ? { ...d, font_id: previewFont } : d, false, scaleFactor, layer, uid);
+        const on = d.turn ? sheetOf(entry, d.turn) : layer;
+        const itemEl = createDraggableBoxElement(preview ? { ...d, font_id: previewFont } : d, false, scaleFactor, on, uid);
         if (d.sourceBlockKey) itemEl.classList.add("source-edit");
-        layer.appendChild(itemEl);
+        on.appendChild(itemEl);
       });
 
     // 5. Redaction preview boxes
@@ -2623,7 +2687,7 @@
       applyTypographyCss(el, item, scaleFactor);
       if (item.line_width) {
         layoutLine(el, item, item, item.bg_color || "#FFFFFF");
-        const heightPt = item.line_height * ed.pageElements.get(uid).pageInfo.height;
+        const heightPt = item.line_height * pageFor(uid, item.turn).pageInfo.height;
         el.style.fontSize = fittedLinePoints(item.font_size, heightPt) * scaleFactor + "px";
       } else el.style.background = item.bg_color || "#FFFFFF";
       const span = document.createElement("span");
@@ -2688,7 +2752,7 @@
     const resize = (ev, wide, high) => {
       ev.preventDefault();
       ev.stopPropagation();
-      const rect = layer.getBoundingClientRect();
+      const rect = { width: layer.clientWidth, height: layer.clientHeight }, turn = turnOf(layer);
       const startX = ev.clientX;
       const startY = ev.clientY;
       const origW = item.nw;
@@ -2696,8 +2760,9 @@
       const isNote = item.type === "note", origH = isNote ? el.offsetHeight / Math.max(1, layer.clientHeight) : item.nh;
       let moved = false;
       const onMove = (mv) => {
-        const dx = (mv.clientX - startX) / Math.max(1, rect.width);
-        const dy = (mv.clientY - startY) / Math.max(1, rect.height);
+        const [x, y] = along(turn, mv.clientX - startX, mv.clientY - startY);
+        const dx = x / Math.max(1, rect.width);
+        const dy = y / Math.max(1, rect.height);
         if (!moved && (dx || dy)) {
           if (!(inlineBoxEdit && inlineBoxEdit.item === item && inlineBoxEdit.isNew)) {
             checkpoint("調整物件大小");
@@ -2743,15 +2808,16 @@
       if (item.type === "textbox" || prevSelected?.type === "textbox") {
         updateFloatingBar();
       }
-      const rect = layer.getBoundingClientRect();
+      const rect = { width: layer.clientWidth, height: layer.clientHeight }, turn = turnOf(layer);
       const startX = ev.clientX;
       const startY = ev.clientY;
       const origX = item.nx;
       const origY = item.ny;
       let moved = false;
       const onMove = (mv) => {
-        const dx = (mv.clientX - startX) / Math.max(1, rect.width);
-        const dy = (mv.clientY - startY) / Math.max(1, rect.height);
+        const [x, y] = along(turn, mv.clientX - startX, mv.clientY - startY);
+        const dx = x / Math.max(1, rect.width);
+        const dy = y / Math.max(1, rect.height);
         if (!moved && (dx || dy)) {
           if ((ev.ctrlKey || ev.metaKey) && !isRedact) layer.insertBefore(createDraggableBoxElement(leaveCopy(item), false, scaleFactor, layer, uid), el);
           else checkpoint("移動物件");
@@ -3107,6 +3173,7 @@
 
   // pages: what speech.selection() found, lines in the direction of the text
   async function markText(style, pages) {
+    if (!host.allows("annotate")) return host.askUnlock();
     if (host.settleForDrawing && !await host.settleForDrawing()) return;
     const { label, color, opacity } = MARKS[style], items = [];
     for (const { uid, lines, rotation, points, width, height } of pages) {
@@ -3219,6 +3286,7 @@
 
   async function pasteObject(at = null) {
     const { item, width, height, pasted } = clipboard();
+    if (item && !host.allows("annotate")) return host.askUnlock(() => pasteObject(at));
     if (!item || (host.settleForDrawing && !await host.settleForDrawing())) return;
     const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry) return;
@@ -3397,7 +3465,7 @@
     // It lies over the page, so that selecting does not move the page, and out of the way of the object.
     const layer = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index)?.layer, view = $("reader-scroll");
     if (!layer || !view) return;
-    const box = layer.getBoundingClientRect(), b = objectBounds(item), top = view.getBoundingClientRect().top;
+    const box = layer.getBoundingClientRect(), b = shownBox(objectBounds(item), item.turn), top = view.getBoundingClientRect().top;
     bar.classList.toggle("at-bottom", box.top + b.ny * box.height < top + 64 && box.top + (b.ny + b.nh) * box.height > top);
   }
 
@@ -3469,6 +3537,7 @@
 
   async function pastePicture(file, at = null) {
     if (file.size > 30 * 1024 * 1024) return host.toast("這張圖片超過 30 MB，請先縮小再貼上。", "error");
+    if (!host.allows("annotate")) return host.askUnlock(() => pastePicture(file, at));
     if (host.settleForDrawing && !await host.settleForDrawing()) return;
     let dataUrl, image;
     try {
@@ -3522,7 +3591,8 @@
     // Several presses in a row are one step to undo.
     if (nudged.id !== item.id || Date.now() - nudged.at > 900) checkpoint("移動物件");
     nudged = { id: item.id, at: Date.now() };
-    Object.assign(item, shiftedObject(item, x / entry.pageInfo.width, y / entry.pageInfo.height));
+    const { width, height } = pageFor(entry.pageInfo.uid, item.turn).pageInfo, [dx, dy] = along(item.turn, x, y);
+    Object.assign(item, shiftedObject(item, dx / width, dy / height));
     updateFloatingBar();
     renderOverlayForPage(entry.pageInfo.uid);
   }
@@ -3764,6 +3834,14 @@
     layer.addEventListener("pointerdown", () => {
       if (document.activeElement?.closest?.("#editor-floating-bar")) document.activeElement.blur();
     }, true);
+    for (const type of ["pointerdown", "mousedown", "click", "dblclick"]) {
+      layer.addEventListener(type, (ev) => {
+        if (!ed.mode || !forbidden(ed.mode)) return;
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        if (type === "click") host.askUnlock();
+      }, true);
+    }
     bindObjectCopy(layer, uid);
     bindBrush(layer, uid);
     bindEraser(layer, uid);
@@ -3995,7 +4073,8 @@
             }
             const dragRect = { nx, ny, nw, nh };
             const blocks = ed.textBlocksByUid.get(uid) || [];
-            const hitBlocks = blocks.filter((b) => rectsOverlap(dragRect, b));
+            const turn = blocks[0]?.turn, over = turn ? shownBox(dragRect, 360 - turn) : dragRect;
+            const hitBlocks = blocks.filter((b) => rectsOverlap(over, b));
             if (hitBlocks.length > 0) {
               if (!additive) ed.selectedBlocks.clear();
               hitBlocks.forEach((b) => {
@@ -4130,6 +4209,7 @@
       host.toast("請先開啟一份 PDF 文件。", "error");
       return;
     }
+    if (!host.allows("modify")) return host.askUnlock(searchAndMarkRedactions);
     const tab = activeTab;
     const q = ($("redact-search-input").value || "").trim();
     if (!q) {
@@ -4247,12 +4327,12 @@
 
   const formsShown = () => $("drawer-forms")?.classList.contains("active") && !$("right-drawer-view").classList.contains("hidden");
 
-  async function loadFormFields() {
+  async function loadFormFields(keep) {
     const listEl = $("forms-fields-list");
     const applyCard = $("forms-apply-card");
     if (!listEl) return;
     const tab = activeTab;
-    if (formTab !== tab) keepFormTyped();
+    if (formTab !== tab || keep === true) keepFormTyped();
     else formTyped.delete(tab);
     formTab = null;
     ed.formFields = [];
@@ -4852,6 +4932,8 @@
       ed.loadingTextUids.clear();
       ed.selectedBlocks.clear();
       ed.activeFormHighlight = null;
+      // The pages have been turned or moved, and the fields with them. What is typed in stays.
+      if (formTab === activeTab && formsShown()) loadFormFields(true);
     }
     updateFloatingBar();
   }

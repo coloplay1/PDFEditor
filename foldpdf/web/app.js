@@ -235,7 +235,9 @@
       .replace(/"/g, "&quot;");
   }
 
+  let refused = "";  // Said by the question for the password already
   function toast(message, type = "info") {
+    if (message && message === refused) return;
     const stack = $("toast-stack"), error = type === "error", text = String(message ?? "");
     // The same message again only starts anew.
     [...stack.children].find((old) => old.classList.contains(type) && old.textContent === text)?.remove();
@@ -504,6 +506,15 @@
     if (!resp.ok) {
       const err = new Error(data.error || `請求失敗 (${resp.status})`);
       err.code = data.code;
+      if (err.code === "LOCKED" && path !== "/api/tabs/copy_pages") {
+        refused = err.message;
+        // Then it goes on with what was asked for, once. The pages are the same as before.
+        const busy = !$("loading-overlay").classList.contains("hidden"), message = $("loading-message").textContent;
+        if (busy) setLoading(false);
+        const unlocked = await new Promise((done) => askUnlock(() => done(true), () => done(false)));
+        if (busy) setLoading(true, message);
+        if (unlocked) return apiPost(path, payload);
+      }
       throw err;
     }
     if (data.document?.replaced_blank && !payload.keep_active) forgetReplacedBlank();
@@ -530,10 +541,12 @@
   }
 
   function triggerDownload(url, filename) {
-    const a = document.createElement("a");
+    // The window of the right document may be closed as soon as it is saved, which would end its download.
+    const page = IS_SPLIT_PANE ? window.parent.document : document;
+    const a = page.createElement("a");
     a.href = url;
     a.download = filename || "";
-    document.body.appendChild(a);
+    page.body.appendChild(a);
     a.click();
     a.remove();
   }
@@ -2050,9 +2063,44 @@
     if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.onPanelTab?.(tabName);
   }
 
-  function askPassword(onSubmit, path = "") {
+  // --- What the author allows ---
+  const allows = (change) => state.doc.limits?.[change] !== false;
+
+  // Reading goes on without the password. Only a change asks for it.
+  function askUnlock(then = null, otherwise = null) {
+    const tabId = state.activeTabId;
+    askPassword(async (password) => {
+      if (state.activeTabId !== tabId) return otherwise?.();
+      try {
+        const res = await apiPost("/api/doc/unlock", { expected_tab_id: tabId, password });
+        if (state.activeTabId !== tabId) return otherwise?.();
+        applyDocState(res.document);
+        toast("可以修改了。儲存時會保留原本的限制。", "success");
+      } catch (err) {
+        toast(err.message, "error");
+        return askUnlock(then, otherwise);
+      }
+      then?.();
+    }, "", { onCancel: otherwise, title: "這份文件禁止修改", text: `要修改「${state.doc.doc_name}」，請輸入作者設定的權限密碼。沒有密碼仍可閱讀。`, ok: "開始修改" });
+  }
+
+  const noticesClosed = new Set();
+  function syncDocNotice() {
+    const { limits, signatures, has_document: open } = state.doc, locked = limits?.modify === false;
+    const may = !locked ? "" : limits.annotate ? "可以加註解與填寫表單。" : limits.form ? "可以填寫表單。" : "";
+    $("doc-notice").hidden = !open || !(locked || signatures) || noticesClosed.has(state.activeTabId);
+    $("doc-notice-text").textContent = (locked ? "這份文件禁止修改。" + may : "") + (signatures ? "這份文件有電子簽章，修改並儲存後簽章會失效。" : "");
+    $("doc-notice-icon").setAttribute("d", locked ? "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3" : "M4 20h16M5 15c3-8 6-11 8-9s-3 8-2 9 3-3 4-3 0 3 4 2");
+    $("btn-doc-unlock").hidden = !locked;
+  }
+
+  function askPassword(onSubmit, path = "", { title = "此 PDF 受密碼保護", text = "", ok = "確認開啟", onCancel = null } = {}) {
+    state.pendingPasswordCancel?.();  // Another question takes its place.
+    state.pendingPasswordCancel = onCancel;
     const name = path.split(/[\\/]/).pop();
-    $("password-file").textContent = name ? `請輸入「${name}」的開啟密碼` : "請輸入開啟密碼以解鎖文件";
+    $("password-title").textContent = title;
+    $("btn-pw-submit").textContent = ok;
+    $("password-file").textContent = text || (name ? `請輸入「${name}」的開啟密碼` : "請輸入開啟密碼以解鎖文件");
     state.pendingPasswordCallback = onSubmit;
     $("modal-password-input").value = "";
     $("password-modal").classList.remove("hidden");
@@ -2063,6 +2111,13 @@
     $("password-modal").classList.add("hidden");
     $("modal-password-input").value = "";
     state.pendingPasswordCallback = null;
+    state.pendingPasswordCancel = null;
+  }
+
+  function cancelPassword() {
+    const cancelled = state.pendingPasswordCancel;
+    closePasswordModal();
+    cancelled?.();
   }
 
   // --- Document Rendering, Zoom & Organize Grid ---
@@ -2276,6 +2331,7 @@
     if (!IS_SPLIT_PANE) syncMergeStatus();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
+    syncDocNotice();
     const validUids = new Set(docState.pages.map((p) => p.uid));
     state.selectedUids = new Set([...state.selectedUids].filter((u) => validUids.has(u)));
     if (!state.currentUid || !validUids.has(state.currentUid)) {
@@ -3193,10 +3249,40 @@
     }
   }
 
+  // Setting the pages anew takes away the one the mouse is drawing on. That waits until the button is let go.
+  let pagePressed = false, renderLater = null;
+  function watchPagePress() {
+    document.addEventListener("pointerdown", (ev) => {
+      pagePressed = ev.button === 0 && Boolean(ev.target.closest?.("#reader-scroll .preview-canvas-wrap"));
+    }, true);
+    for (const [on, type] of [[document, "pointerup"], [document, "pointercancel"], [window, "blur"]]) {
+      on.addEventListener(type, () => {
+        pagePressed = false;
+        if (renderLater) setTimeout(catchUp, 80);
+      }, true);
+    }
+  }
+
+  function catchUp() {
+    if (!renderLater || pagePressed) return;
+    // A text box that has just been drawn is being written in. It would close.
+    if (document.activeElement?.closest?.("#reader-scroll :is(textarea, input)")) return setTimeout(catchUp, 300);
+    renderMainPreview(...renderLater);
+  }
+  const showsThesePagesAlready = (stack) => {
+    const shown = [...stack.querySelectorAll(".reader-page-item")];
+    return shown.length === state.doc.pages.length && shown.every((item, i) => item.dataset.uid === state.doc.pages[i].uid);
+  };
+
   function renderMainPreview(animateOpen = false, { scrollToCurrent = false } = {}) {
     const stack = $("reader-pages-stack");
     const container = $("reader-scroll");
     if (!stack || !container || state.centerView === "organize") return;
+    if (pagePressed && showsThesePagesAlready(stack)) {
+      renderLater = [animateOpen, { scrollToCurrent }];
+      return;
+    }
+    renderLater = null;
 
     if (state.readerObserver) {
       state.readerObserver.disconnect();
@@ -3354,22 +3440,38 @@
   }
 
   async function saveCurrentDocument(saveAs = false) {
-    if (saving || !state.doc.has_document) return false;
-    if (!await settleScan()) return false;
+    if (saving) return false;
     saving = true;
-    const tabId = state.activeTabId;
+    let shown = false;
     try {
+      await tabSwitch;  // Another tab was clicked just before. It is the one that is meant.
+      if (!state.doc.has_document) return false;
+      const tabId = state.activeTabId;
+      if (!await settleScan()) return false;
+      if (tabId !== state.activeTabId) {
+        toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
+        return false;
+      }
       const annotations = Editor.annotationPayload();
       if (Editor.pending().redactions) {
         warnRedactions(Editor.pending().redactions);
         return false;
       }
+      let filename = state.doc.doc_name || "FoldPDF_輸出.pdf";
+      if (state.doc.signatures && (annotations.length || state.doc.changed)) {
+        if (!await window.foldpdfConfirm("這份文件有電子簽章，內容已經修改。儲存後，簽章會變成無效。請存成新檔，並保留原檔。",
+          { title: "儲存後電子簽章會失效", okText: "存成新檔…" })) return false;
+        if (tabId !== state.activeTabId) return false;
+        saveAs = true;
+        filename = filename.replace(/(\.pdf)?$/i, "_修改.pdf");
+      }
+      shown = true;
       setLoading(true, "正在組裝並儲存 PDF…");
       const res = await apiPost("/api/doc/save", {
         annotations,
         reuse_destination: saveAs !== true,
         expected_tab_id: tabId,
-        filename: state.doc.doc_name || "FoldPDF_輸出.pdf",
+        filename,
         use_dialog: BOOT.hasNativeDialogs,
       });
       if (res.cancelled) {
@@ -3393,11 +3495,12 @@
       return false;
     } finally {
       saving = false;
-      setLoading(false);
+      if (shown) setLoading(false);
     }
   }
 
   async function saveTab(tabId) {
+    await tabSwitch;
     if (state.splitOpen && tabId === state.splitTabId) {
       if (!await getSplitChild()?.save?.()) return false;
       // The saved edits may also have been copied here for the exit list.
@@ -8895,7 +8998,13 @@
     }
 
     // Password modal
-    $("btn-pw-cancel").addEventListener("click", closePasswordModal);
+    watchPagePress();
+    $("btn-doc-unlock").addEventListener("click", () => askUnlock());
+    $("btn-doc-notice-close").addEventListener("click", () => {
+      noticesClosed.add(state.activeTabId);
+      syncDocNotice();
+    });
+    $("btn-pw-cancel").addEventListener("click", cancelPassword);
     $("btn-pw-submit").addEventListener("click", async () => {
       const pw = $("modal-password-input").value;
       const cb = state.pendingPasswordCallback;
@@ -9034,10 +9143,7 @@
         if (await getSplitChild()?.save?.()) await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
         return;
       }
-      if (targetTabId !== state.activeTabId) {
-        await switchDocTab(targetTabId, { solo: true });
-      }
-      if (state.activeTabId === targetTabId && await saveCurrentDocument()) {
+      if (await saveTab(targetTabId)) {
         await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
       }
     });
@@ -9101,7 +9207,7 @@
         closePageContextMenu();
         closeMergeConfirmModal();
         closeTabConfirmModal();
-        closePasswordModal();
+        cancelPassword();
         if (Editor) Editor.closeEditorModals();
         return;
       }
@@ -9164,6 +9270,10 @@
         ? Boolean(getSplitChild()?.clipboardEvent?.(type, data)) : undefined),
       // A capture only looks at the page. Drawings lie on it until they are saved, and the correction goes under
       // them then. Changing the text itself or removing something for good needs the corrected document at once.
+      allows,
+      askUnlock,
+      // In a split, whether this document is the one in use
+      inUse: () => (IS_SPLIT_PANE ? document.body.classList.contains("is-pane-active") : !isRightPaneActive()),
       modeStarting: (mode) => {
         if (mode === "capture" || !scanFix?.unapplied()) return;
         if (["text_edit", "text_cover", "redact"].includes(mode) || !scanFix.canWait()) scanFix.run();

@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-30（台灣）。最新版為 **[v1.1.16](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.16)**（2026-12-30 發布），本次準備 **[v1.1.17](releases/RELEASE-1.1.17.md)**（使用者 2026-12-30 21:02 核准發布）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-31（台灣）。最新版為 **[v1.1.17](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.17)**（2026-12-30 發布，[PR #61](https://github.com/coloplay1/PDFEditor/pull/61)，合併 7f5d40d，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52756209615)）。三份下載檔案已回下載核對 SHA-256，main 的 Test 52756209544 通過。Microsoft Store 套件 1.1.17.0（[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52760179214)，SHA-256 `3beadafee4fb5a08304caa43e234207aabcf87113e21e8b7256f2e059c33f18f`）由使用者上傳，使用者 2026-12-30 22:21 回報 Store 已是 1.1.17（未另行查證）。本次準備 **[v1.1.18](releases/RELEASE-1.1.18.md)**（尚待使用者測試，**未核准發布**）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -60,8 +60,34 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **找不到標楷體**：`_build_font_catalog()` 每個資料夾只收前 160 套，`kaiu.ttf` 按字母排在後面。已取消上限。`document_font_name()` 處理 Big5 字型名稱。使用者指定：先用文件本身的字型，沒有就以標楷體或新細明體為預設（`match_font()`、`default_font()`）；看得出是黑體的用微軟正黑體。一行的字型以中文字為準（`_leading_letter()`），電腦沒有時字型框顯示文件的字型名稱（`font_here`、`ownFontName()`）。文字框預設用該頁文字的字型（`findPageFont()`、`fontForNewText()`）。Windows 測試機安裝標楷體後，三套都找得到。
   - **整段改字**（使用者要求像 Word 一樣框選整段、邊打邊換行，2026-12-29 同意製作）：`foldpdf/paragraphs.py` 的 `add_paragraphs()` 隨 `/text_blocks` 回傳每一段的行、右邊界、字寬與下方可多出的行數；`foldpdf/web/paragraph.js` 的 `lay()` 把文字重新排到各行，`tests/paragraph_flow.js` 以 Node 驗證（含 3,000 次隨機修改不掉字）。一律從文件原本的各行算起，所以改回原文就沒有變更。前端 `openParagraphEditor()`、`withParagraph()`；多出的文字放進文字框（`below` 記住屬於哪一段），`ended` 記住自己按的換行。清空的行由 `change_line()` 直接移除文字。
   - 旁邊有圖片時，圖片邊緣不是文字的右邊界，因此沒寫滿的行只要不是句尾，仍視為同一段（使用者附截圖回報）。
-  - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、旋轉的頁面、靠右的數字。「搜尋取代」不換行。
+  - 仍以單行編輯：標題與表格等單行文字（太長時以 `offerWrap()` 詢問）、掃描辨識的行、改過字型或大小的段落、靠右的數字（旋轉的頁面自 v1.1.18 起可整段改字）。「搜尋取代」不換行。
   - **標示複製**：選取文字後的標示（`textmark`）原本固定在文字上。`bindMarks()` 加上 Ctrl 拖曳，複製出來的有 `free`，可移動與縮放。
+- **[v1.1.18](releases/RELEASE-1.1.18.md)**（分支 `after-1.1.17`，使用者 2026-12-31 11:04 核准發布）：使用者 2026-12-30 23:06 轉述同事的疑問，禁止修改的文件用 FoldPDF 可以直接改。實測確認 v1.1.17 會忽略限制、存檔後移除限制、另存就讓電子簽章失效，且都沒有提醒。使用者 23:09 同意修正。
+  - `foldpdf/protection.py`：`read_protection()` 讀取限制與簽章數，`write_saved()` 把改過的內容放進原檔再以 `encryption=True` 儲存，因此不知道的密碼也能保留，並更新 `/ModDate` 與 XMP。`DocumentSession.original` 是開檔時的原始副本（只有加密或有簽章時才留），沒有修改時直接複製。
+  - 伺服器在 `_require_allowed()` 統一檢查，錯誤代碼 `LOCKED`。限制分成 modify、annotate、form、assemble，前端以 `state.doc.limits` 判斷，`askUnlock()` 詢問權限密碼，`setMode()` 與頁面圖層會先擋。分割畫面兩側各依自己的限制。
+  - 設有開啟密碼的文件，修改後儲存也會保留密碼（先前會變成沒有密碼）。這是同一段程式的結果，已寫進更新說明，請使用者留意。
+  - 抽取、拆分、合併、插入到其他文件與轉存圖片沒有阻擋，產生的新檔沒有限制。「禁止列印」「禁止複製」也沒有阻擋。是否要改由使用者決定，尚未核定。
+  - 使用者 23:35 提出右側與上方的「組織頁面」重複，23:36 同意：右側移除，上方改為圖示加文字，寬度 1240px 以下只留圖示，「工具」頁保留。
+  - 使用者 23:37 提議「掃描檔修正」改名並與 OCR 合併。已建議合成「掃描檔處理」、分成「校正畫面」與「辨識文字（OCR）」兩個頁籤，放在 v1.1.19，尚未製作。
+  - 使用者 2026-12-31 00:18 要求完整的穩定性測試。忙碌時 `test_each_side_of_a_split_has_its_own_limits` 偶發失敗，查出 `renderMainPreview()` 會在滑鼠按住時換掉頁面，正在畫的那一筆消失（所有繪圖工具都會，v1.1.17 以前就有）。現在按住時先記在 `renderLater`，放開後由 `catchUp()` 補做，剛畫好的文字框正在輸入時也會等。
+  - 同一輪測試（回應隨機延遲、打亂順序）查出：切換分頁還沒完成時儲存，會存到前一份；「儲存並關閉」遇到待套用的掃描檔修正時，會存錯文件並關掉沒存的那份（v1.1.17 以前就有）。`saveCurrentDocument()` 與 `saveTab()` 現在先等 `tabSwitch`，中途換了文件就停止並提示。
+  - 穩定性測試的其他結果：同時處理 6 份文件共 1,800 份沒有閃退或錯誤，每份都檢查限制有保留。單項各重複 240 份，記憶體持平，暫存檔與檔案代碼沒有增加。1,500 個隨機損壞的檔案沒有當機，找到一種沒有頁面卻開啟成功的檔案，現在會提示損壞。瀏覽器模式下，右側文件「儲存並關閉」會中斷下載，已改由主視窗下載（Windows 版不受影響）。工具在工作區 `/tmp/stab`，沒有放進專案。
+  - 用獨立工具 pyHanko 以合成憑證驗證：沒有修改時另存的簽章有效，修改後無效。自動測試在 `tests/test_protection.py`。
+  - 使用者 2026-12-31 07:45 提供 GPT 對 3a93c8a 的驗收報告（五項），並自行發現旋轉後表單沒有跟著轉；07:50 指出旋轉後改字的指標、字型與方向不對。以下都已修正，回歸測試在 `tests/test_turned_pages.py` 與 `tests/test_protection.py`：
+    - **表單**：`foldpdf/form_fields.py` 的 `FormKeeper` 在組頁、拆分、抽取與合併時重建 `/AcroForm`，不在結果裡的頁面，其欄位與內容一併移除，同名欄位加編號。`repair()` 處理舊版已弄丟結構的檔案。`fill_form_fields()` 改用 pikepdf 寫值並自行畫出外觀，寫完重新讀取核對，不符就回報錯誤。`render_page_png(forms=True)` 只用於閱讀、列印與匯出圖片，**比對、OCR 與塗黑的繪圖沒有改變**。
+    - **旋轉頁面改字**：`text_turn()` 判斷文字方向，伺服器先把複本轉正再辨識，每一行帶 `turn`。前端把這些行放在整張轉過的 `.turned-sheet` 上（`sheetOf()`、`pageFor()`、`shownBox()`、`along()`、`placeOn()`），寫入時 `_apply_turned()` 轉正、改字、再轉回。直立的頁面走原本的路徑。整段改字在四個方向的結果相同。
+    - **疊加內容**：浮水印、頁首頁尾與標註保留頁面的 `/Rotate`，不再把旋轉寫進內容，否則連結與欄位會留在原處。`normalize_page_sizes()` 改為直接縮放原頁面，表單、連結、註解與底紋一起縮放。
+    - **儲存失敗**：`/api/doc/save` 的中間檔在成功、取消或失敗時都會清除。
+    - **簽章提醒**：復原到原始內容後再修改，會重新提醒（`signature_told`）。
+    - **權限密碼**：輸入正確後接著執行剛才的操作，只重試一次。取消、密碼錯誤或換了分頁都不會執行。
+    - **修改日期**：清除文件個資的狀態（`no_dates`）隨每一步歷史保存，復原與重做後一致。
+  - 5b4e140 的驗證：本機完整測試與打亂順序加回應隨機延遲的一輪各 652 passed、2 skipped；GitHub Test 52870907647 通過；Windows 建置 52870896845 成功。等待使用者實機測試，**尚未核准發布**。
+  - 使用者 2026-12-31 09:18 提供 GPT 對 479f614 的重測（上次五項通過，新增一項）：A 與先前已合併的 BC 再合併時，B 被改名為 `ticket_2`，與 C 原有的名稱相同，改 B 會連 C 的畫面一起改，平面化後寫入錯誤的值。已修正：
+    - `_give_names()` 先保留所有原有名稱，新名稱不與任何欄位重複。`FormKeeper` 的命名依來源文件的順序，不受頁序影響。插入文件時由 `DocumentSession._name_fields_apart()` 先改好名稱，之後調整順序或刪頁都不會變。
+    - 同一份文件裡已有重名的欄位（舊版合併的檔案或其他軟體產生）：內容不同就分成獨立欄位（`_kept_apart()`），內容相同視為同一欄位，寫入時每個物件都更新。表單結構已遺失的檔案，除了單選鈕，一律視為獨立欄位。
+    - 測試：三種順序加上重複合併，逐頁檢查欄位、重開與平面化結果。工作區另有隨機組合測試 `/tmp/arr/fuzzform.py`（合併、拆分、插入、調序、刪頁、填寫），修正前的程式會失敗，修正後 150 輪通過。
+  - e1c04dc 的驗證：本機完整測試 659 passed、2 skipped；隨機組合共 450 輪通過；GitHub Test 52881567919 通過；Windows 建置 52881560567 成功。使用者 2026-12-31 11:04 核准發布。
+  - 已知未處理：旋轉或調整頁面順序後，文件資訊（標題、作者）不會保留，v1.1.17 以前就有。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
   - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。
   - 首頁最近開啟與星號文件（使用者 15:23 提出）用 `bindRowPull()`，以檔案路徑加入，不需先開啟。只在合併或比對面板開著時作用。

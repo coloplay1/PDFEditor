@@ -372,7 +372,9 @@ html, body {
 }
 .zoom-slider:disabled { cursor: default; opacity: .45; }
 .zoom-control .zoom-select { margin-left: 4px; font-variant-numeric: tabular-nums; }
+@media (max-width: 1240px) { #btn-toggle-organize span { display: none; } }
 @media (max-width: 1210px) { .actionbar .zoom-slider { display: none; } }
+#btn-toggle-organize { gap: 5px; }
 /* The save button stays in sight in a small window. These are also in the zoom list, in the File menu and on the home page. */
 @media (max-width: 1090px) {
   .actionbar :is(#btn-fit-page, #btn-fit-width, #btn-top-open) { display: none; }
@@ -642,6 +644,39 @@ html, body {
   height: 8px;
   border-radius: 50%;
   background: var(--brand-primary);
+}
+
+/* What the author of the document laid down for it */
+.doc-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.doc-notice[hidden],
+.doc-notice [hidden] {
+  display: none;
+}
+
+.doc-notice .ico {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.doc-notice span {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-notice .btn {
+  flex-shrink: 0;
 }
 
 /* Center Sub-views */
@@ -2935,6 +2970,8 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   gap: 8px; padding: 6px 12px; font-size: 13px;
   color: var(--text); background: var(--accent-soft); border-bottom: 1px solid var(--border);
 }
+.turned-sheet { position: absolute; transform-origin: 0 0; pointer-events: none; z-index: 2; }
+:where(.turned-sheet > *) { pointer-events: auto; }
 .overlay-text-block { z-index: 2; border: 1px solid transparent; background: transparent; }
 .show-bounds .overlay-text-block:not(.selected) { border-color: rgba(0, 184, 165, .50); }
 .overlay-text-block:hover { border-color: var(--brand-primary); background: rgba(0, 184, 165, .10); }

@@ -416,7 +416,7 @@ def test_the_save_button_stays_in_sight_in_the_smallest_window(tmp_path):
             if step == "two pages":
                 page.set_viewport_size({"width": 1400, "height": 700})
                 page.click("#btn-two-page")
-            for width in (944, 1000, 1080, 1100, 1200, 1220, 1240):
+            for width in (944, 1000, 1080, 1100, 1200, 1212, 1220, 1240, 1242, 1280, 1366):
                 page.set_viewport_size({"width": width, "height": 700})
                 page.wait_for_timeout(100)
                 right = page.evaluate("Math.max(...[...document.querySelectorAll('.actionbar button')].map(b => b.getBoundingClientRect().right))")

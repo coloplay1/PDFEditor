@@ -162,6 +162,7 @@ def test_closing_files_from_explorer_keeps_the_earlier_list(tmp_path):
 
         send(a, b)
         page.click("#btn-prep-later")
+        assert until(lambda: all(item["kept"] for item in state.merge_queue.items))
         send(c)
         expect(loc("#btn-prep-cancel")).to_have_text("關閉")
         page.click("#btn-prep-cancel")

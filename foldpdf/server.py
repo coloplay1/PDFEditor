@@ -33,6 +33,8 @@ from .editor_ops import (
     image_text,
     extract_page_text_blocks,
     show_changed_lines,
+    text_turn,
+    turn_pages,
     fill_form_fields,
     inspect_form_fields,
     is_ocr_available,
@@ -80,6 +82,7 @@ from .pdf_engine import (
 from .workspace import Workspace
 from . import word_export
 from .printing import PrintQueue, print_html
+from .protection import DocumentLockedError
 from .session import DocumentSession, MergeQueue
 from .temp_cleanup import cleanup_orphan_temp_dirs, make_owned_temp_dir, scan_orphan_temp_dirs
 from .shell_integration import (
@@ -1132,15 +1135,25 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     return
                 snap = sess.materialize_temp_pdf()
                 try:
+                    scanned = query.get("ocr") == ["1"]
+                    if "line" in query:
+                        turn = {"90": 90, "180": 180, "270": 270}.get((query.get("turn") or [""])[0], 0)
+                    else:
+                        turn = 0 if scanned else text_turn(snap, idx)
+                    if turn:  # Lines are read and changed while they are upright.
+                        turn_pages(snap, snap, [idx], -turn)
                     if "line" in query:
                         self._send_json({"uid": uid, "text": recognize_line(snap, idx, query["line"][0])})
                         return
-                    scanned = query.get("ocr") == ["1"]
                     blocks = extract_page_text_blocks(snap, idx, ocr=scanned, spots=not scanned)
                     chosen = [[int(i) for i in group.split(",") if i.isdigit()]
                               for group in (query.get("together") or [""])[0].split(";")[:200] if group]
                     add_paragraphs(snap, idx, blocks, chosen=chosen)
                     blocks["uid"] = uid
+                    if turn:
+                        blocks["turn"] = turn
+                        for block in blocks["blocks"]:
+                            block["turn"] = turn
                     self._send_json(blocks)
                 finally:
                     snap.unlink(missing_ok=True)
@@ -1296,6 +1309,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(result)
         except PasswordRequiredError as exc:
             self._send_json({"error": str(exc), "code": "PASSWORD_REQUIRED"}, status=401)
+        except DocumentLockedError as exc:
+            self._send_json({"error": str(exc), "code": "LOCKED"}, status=400)
         except OperationCancelled as exc:
             self._send_json({"error": str(exc), "code": "CANCELLED"}, status=400)
         except OpenInOtherWindow as exc:
@@ -1346,7 +1361,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             assemble_document(sources, [page], current, source_passwords=passwords)
             current, found = scan_page(self.app_state.scan_results, scan_key(page), current, Path(folder), dict(
                 straighten=straighten, angle=angle, clean=clean, edges=edges, white=white))
-            png = render_page_png(current, 0, scale=min(3.0, 1900 / max(page["width"], page["height"], 1)))
+            png = render_page_png(current, 0, scale=min(3.0, 1900 / max(page["width"], page["height"], 1)), forms=True)
         return {"found": found, "image": "data:image/png;base64," + base64.b64encode(png).decode("ascii")}
 
     @staticmethod
@@ -1387,7 +1402,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 if download_id is None and temp_output.parent == self.app_state.export_dir:
                     temp_output.unlink(missing_ok=True)
                 raise PDFEngineError("請為 OCR 結果選擇其他檔名或位置，以保留原始 PDF。")
-            self._copy_output(temp_output, dst)
+            try:
+                self._copy_output(temp_output, dst)
+            except OSError:
+                if download_id is None and temp_output.parent == self.app_state.export_dir:
+                    temp_output.unlink(missing_ok=True)
+                raise
             saved_to = str(dst)
 
         dl_id = download_id or self.app_state.register_download(
@@ -1495,11 +1515,41 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return {"ok": True}
         raise PDFEngineError("找不到指定的功能。")
 
+    # What each operation does to the open document. The rest reads it, or makes another file from its pages.
+    CHANGES = {
+        **dict.fromkeys(("/api/doc/insert", "/api/doc/insert_blank", "/api/doc/reorder", "/api/doc/rotate",
+                         "/api/doc/delete", "/api/doc/bookmarks", "/api/dialogs/pick_insert_file"), "assemble"),
+        **dict.fromkeys(["/api/doc/metadata"] + ["/api/tools/" + name for name in (
+            "ocr", "crop_resize", "watermark", "header_footer", "compress", "mono", "scan_fix", "protect", "redact")], "modify"),
+        "/api/tools/fill_forms": "form",
+    }
+
+    def _require_allowed(self, path: str, body: dict[str, Any], session: DocumentSession) -> None:
+        """The limits the author of a document has set hold for every way to change it."""
+        if path == "/api/tabs/copy_pages":
+            target = self.app_state.tabs.get(body.get("target_tab_id"))
+            if target:
+                target.require("assemble")
+            if body.get("move") is True:
+                session.require("assemble")
+        elif path in ("/api/tools/annotate", "/api/doc/save"):
+            for item in body.get("annotations") or []:
+                session.require("modify" if item.get("type") == "text_edit" else "annotate")
+        elif path == "/api/tools/unprotect":
+            if not body.get("path") and not body.get("data_base64") and not session.unlock(str(body.get("password") or "")):
+                session.require("modify")
+        elif path == "/api/tools/split_extract":
+            if (body.get("preview_only") or body.get("apply_to_session")) and not body.get("open_in_new_tab"):
+                session.require("assemble")
+        elif path in self.CHANGES:
+            session.require(self.CHANGES[path])
+
     def _dispatch_post(self, path: str, body: dict[str, Any]) -> dict[str, Any] | bytes:
         req_tab_id, session = _FoldPDFRequestHandler._resolve_tab_and_session(self)
         if body.get("expected_tab_id") and body["expected_tab_id"] != req_tab_id:
             raise PDFEngineError("文件已切換，請回到原分頁再操作。")
         queue = self.app_state.merge_queue
+        self._require_allowed(path, body, session)
 
         if path in ("/api/update/check", "/api/update/download", "/api/update/progress", "/api/update/cancel"):
             return self.app_state.updates.request(path.rsplit("/", 1)[1], body.get("id"),
@@ -2303,6 +2353,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 )
                 doc_state = session.replace_with_pdf(
                     updated,
+                    no_dates=strip_all,
                     history_label="清除文件個資與中繼資料" if strip_all else "更新文件屬性",
                     history_detail="已清空 DocInfo 與 XMP" if strip_all else "已套用 PDF 屬性欄位",
                 )
@@ -2313,49 +2364,63 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 "extra_keys": meta_res.get("extra_keys", []),
             }
 
+        if path == "/api/doc/unlock":
+            if not session.unlock(str(body.get("password") or "")):
+                raise PDFEngineError("權限密碼不正確，請重新輸入。")
+            return {"document": session.get_state()}
+
         if path == "/api/doc/save":
             default_name = str(body.get("filename") or session.doc_name or "FoldPDF_output.pdf")
             if not default_name.lower().endswith(".pdf"):
                 default_name += ".pdf"
             out_tmp = self.app_state.export_dir / f"save_{uuid.uuid4().hex[:10]}.pdf"
             annotations = body.get("annotations") or []
-            if annotations:
-                snap = session.materialize_temp_pdf()
-                try:
-                    apply_annotations(snap, out_tmp, annotations)
-                finally:
-                    snap.unlink(missing_ok=True)
-            else:
-                session.export_assembled_pdf(out_tmp, mark_clean=False)
-            destination = body.get("target_path")
-            if body.get("reuse_destination") and body.get("use_dialog") and not destination:
-                destination = session.saved_destination()
-            res = self._save_or_download(
-                out_tmp, default_name, target_path=destination,
-                use_native_save_dialog=bool(body.get("use_dialog", False)),
-                protected_source=session.ocr_source_path,
-            )
-            if not res.get("cancelled") and (res.get("saved_path") or res.get("download_url")):
+            changed = bool(annotations) or session.is_changed()
+            plain, res = out_tmp.with_name(f"plain_{out_tmp.name}"), None
+            try:
                 if annotations:
-                    session.replace_with_pdf(
-                        out_tmp,
-                        display_name=session.doc_name or default_name,
-                        history_label="儲存並寫入批註與改字",
-                        history_detail=f"共 {len(annotations)} 項",
-                    )
-                with self.app_state._lock, session._lock:
+                    snap = session.materialize_temp_pdf()
+                    try:
+                        apply_annotations(snap, plain, annotations)
+                    finally:
+                        snap.unlink(missing_ok=True)
+                elif changed or not session.original:
+                    session.export_assembled_pdf(plain, mark_clean=False)
+                session.write_for_saving(plain, out_tmp, changed=changed)
+                destination = body.get("target_path")
+                if body.get("reuse_destination") and body.get("use_dialog") and not destination:
+                    destination = session.saved_destination()
+                res = self._save_or_download(
+                    out_tmp, default_name, target_path=destination,
+                    use_native_save_dialog=bool(body.get("use_dialog", False)),
+                    protected_source=session.ocr_source_path,
+                )
+                if not res.get("cancelled") and (res.get("saved_path") or res.get("download_url")):
+                    if annotations:
+                        session.replace_with_pdf(
+                            plain,  # What was saved may be protected.
+                            display_name=session.doc_name or default_name,
+                            history_label="儲存並寫入批註與改字",
+                            history_detail=f"共 {len(annotations)} 項",
+                        )
+                    with self.app_state._lock, session._lock:
+                        if res.get("saved_path"):
+                            dest = Path(res["saved_path"]).resolve()
+                            session.origin_path = str(dest)
+                            session.doc_name = dest.name
+                            session.save_stamp = session.file_stamp(dest) if dest.suffix.lower() == ".pdf" else None
+                            session.origin_stamp = session.save_stamp
+                        session.dirty = False
+                        session.untitled = False
+                        session.revision += 1
+                        session.signature_told = changed  # An unchanged copy is still signed.
+                        self.app_state.workspace.delete(session.recovery_id)
                     if res.get("saved_path"):
-                        dest = Path(res["saved_path"]).resolve()
-                        session.origin_path = str(dest)
-                        session.doc_name = dest.name
-                        session.save_stamp = session.file_stamp(dest) if dest.suffix.lower() == ".pdf" else None
-                        session.origin_stamp = session.save_stamp
-                    session.dirty = False
-                    session.untitled = False
-                    session.revision += 1
-                    self.app_state.workspace.delete(session.recovery_id)
-                if res.get("saved_path"):
-                    self.app_state.workspace.remember(res["saved_path"])
+                        self.app_state.workspace.remember(res["saved_path"])
+            finally:
+                plain.unlink(missing_ok=True)  # Never leave a protected document behind without its protection.
+                if res is None:
+                    out_tmp.unlink(missing_ok=True)
             res["document"] = session.get_state()
             return res
 

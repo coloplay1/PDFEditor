@@ -38,6 +38,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as rl_canvas
 
+from .form_fields import FormKeeper, inherited
 from .fonts import draw_font_runs, get_cjk_font_name, resolve_font_name
 from .office_converter import OFFICE_EXTS, OfficeConversionError, convert_office_to_pdf, is_office_file
 
@@ -381,6 +382,7 @@ def render_page_png(
     scale: float = 1.5,
     extra_rotation: int = 0,
     password: Optional[str] = None,
+    forms: bool = False,
 ) -> bytes:
     """Render a PDF page to PNG bytes using PDFium via streaming file handle (low-memory & Unicode-path-safe)."""
     scale = max(0.2, min(float(scale), 4.0))
@@ -401,6 +403,11 @@ def render_page_png(
             try:
                 if page_index < 0 or page_index >= len(doc):
                     raise PDFEngineError(f"頁碼索引超出範圍：{page_index}")
+                if forms:  # What is filled in belongs to the fields, not to the page. This has to come before the page.
+                    try:
+                        doc.init_forms()
+                    except pdfium.PdfiumError:
+                        pass
                 page = doc[page_index]
                 try:
                     bitmap = page.render(scale=scale, rotation=int(extra_rotation) % 360)
@@ -625,6 +632,7 @@ def merge_files(
     results: list[MergeItemResult] = []
     bookmarks: list[dict[str, Any]] = []
     out_pdf = pikepdf.Pdf.new()
+    form = FormKeeper(out_pdf)
     total = len(file_paths)
 
     with tempfile.TemporaryDirectory(prefix="foldpdf_merge_") as tmp_dir:
@@ -665,11 +673,13 @@ def merge_files(
                                 src_bookmarks = _extract_bookmarks(src_pdf)
                             added = len(src_pdf.pages)
                             out_pdf.pages.extend(src_pdf.pages)
+                            form.added(src_pdf, added, idx)
                     elif kind == "image":
                         pdf_bytes = image_to_pdf_bytes(src, page_mode=image_page_mode)
                         with pikepdf.open(io.BytesIO(pdf_bytes)) as src_pdf:
                             added = len(src_pdf.pages)
                             out_pdf.pages.extend(src_pdf.pages)
+                            form.added(None, added, idx)
                         del pdf_bytes
                     elif kind == "office":
                         converted = tmp_root / f"office_{idx:04d}.pdf"
@@ -678,6 +688,7 @@ def merge_files(
                             with _open_pikepdf(converted) as src_pdf:
                                 added = len(src_pdf.pages)
                                 out_pdf.pages.extend(src_pdf.pages)
+                                form.added(src_pdf, added, idx)
                         finally:
                             converted.unlink(missing_ok=True)
                     else:
@@ -704,6 +715,7 @@ def merge_files(
             if len(out_pdf.pages) == 0:
                 raise PDFEngineError("合併結果沒有任何有效頁面。")
 
+            form.finish()
             if add_bookmarks and bookmarks:
                 _write_bookmarks(out_pdf, bookmarks)
 
@@ -755,6 +767,7 @@ def assemble_document(
     opened_sources: dict[str, pikepdf.Pdf] = {}
     extra_pdfs: list[pikepdf.Pdf] = []
     out_pdf = pikepdf.Pdf.new()
+    form = FormKeeper(out_pdf, signatures=True, first=list(source_paths))
 
     try:
         for entry in page_plan:
@@ -764,6 +777,7 @@ def assemble_document(
                 blank_pdf = pikepdf.open(io.BytesIO(create_blank_pdf_bytes(w, h)))
                 extra_pdfs.append(blank_pdf)
                 out_pdf.pages.append(blank_pdf.pages[0])
+                form.added(None)
                 continue
 
             src_id = str(entry["source_id"])
@@ -780,12 +794,14 @@ def assemble_document(
 
             # Append page and apply incremental rotation relative to source page
             out_pdf.pages.append(src_pdf.pages[p_idx])
+            form.added(src_pdf, origin=src_id, first=p_idx)
             new_page = out_pdf.pages[-1]
             delta_rot = int(entry.get("rotation", 0)) % 360
             if delta_rot:
                 existing_rot = int(new_page.get("/Rotate", 0)) % 360
                 new_page.Rotate = (existing_rot + delta_rot) % 360
 
+        form.finish()
         if bookmarks is not None:
             _write_bookmarks(out_pdf, bookmarks)
 
@@ -830,6 +846,9 @@ def split_pdf_extract(
                 if idx < 0 or idx >= total:
                     raise PDFEngineError(f"頁碼超出範圍（1–{total}）：{idx + 1}")
                 out_pdf.pages.append(src.pages[idx])
+            form = FormKeeper(out_pdf)
+            form.added(src, len(page_indices), "source")
+            form.finish()
             if bookmarks:
                 _write_bookmarks(out_pdf, bookmarks)
             out_pdf.save(str(out_path))
@@ -949,9 +968,8 @@ def _merge_overlay_onto_pdf(
 ) -> dict[str, Any]:
     """Apply per-page vector overlay PDFs cleanly onto a source PDF.
 
-    Normalizes any non-zero page rotation (90/180/270) and aligns the overlay
-    origin to the page's visible CropBox so headers, footers, and watermarks
-    never render off-page or upside-down.
+    The overlay is made for the page as it is shown, and turned with it. The page keeps its
+    /Rotate, since links, form fields and notes on it would otherwise stay where they were.
     """
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -967,20 +985,20 @@ def _merge_overlay_onto_pdf(
 
     for idx, page in enumerate(writer.pages):
         rot = int(page.get("/Rotate", 0) or 0) % 360
-        if rot != 0:
-            page.transfer_rotation_to_content()
-
         box = page.cropbox if page.cropbox is not None else page.mediabox
         x0 = float(box.left)
         y0 = float(box.bottom)
         vis_w = max(1.0, float(box.right) - x0)
         vis_h = max(1.0, float(box.top) - y0)
 
-        overlay_bytes = overlay_builder(idx, total, vis_w, vis_h)
+        overlay_bytes = overlay_builder(idx, total, *((vis_h, vis_w) if rot % 180 else (vis_w, vis_h)))
         if overlay_bytes:
             ov_reader = pypdf.PdfReader(io.BytesIO(overlay_bytes))
             ov_page = ov_reader.pages[0]
-            if abs(x0) > 0.01 or abs(y0) > 0.01:
+            if rot:
+                turned = {90: (0, 1, -1, 0, vis_w, 0), 180: (-1, 0, 0, -1, vis_w, vis_h), 270: (0, -1, 1, 0, 0, vis_h)}.get(rot, (1, 0, 0, 1, 0, 0))
+                page.merge_transformed_page(ov_page, pypdf.Transformation(turned).translate(x0, y0))
+            elif abs(x0) > 0.01 or abs(y0) > 0.01:
                 page.merge_transformed_page(ov_page, pypdf.Transformation().translate(x0, y0))
             else:
                 page.merge_page(ov_page)
@@ -1751,6 +1769,8 @@ def unprotect_pdf(
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with _open_pikepdf(input_path, password=password) as pdf:
+        if pdf.is_encrypted and not pdf.owner_password_matched and not pdf.allow.modify_other:
+            raise PDFEngineError("這份文件禁止修改，解除保護需要權限密碼。")
         pdf.save(str(out_path))
     return {
         "output_path": str(out_path),
@@ -1925,6 +1945,73 @@ def crop_pdf_pages(
     }
 
 
+def _visible_box(page: pikepdf.Page) -> tuple[float, float, float, float]:
+    """The part of the page that is shown, in its own coordinates."""
+    def corners(box: Any) -> tuple[float, float, float, float]:
+        x0, y0, x1, y1 = (float(v) for v in box)
+        return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+    whole, shown = corners(page.mediabox), corners(page.cropbox)
+    cut = max(whole[0], shown[0]), max(whole[1], shown[1]), min(whole[2], shown[2]), min(whole[3], shown[3])
+    return cut if cut[0] < cut[2] and cut[1] < cut[3] else whole
+
+
+def _scale_page(
+    pdf: pikepdf.Pdf, page: pikepdf.Page, done: set, box: tuple[float, float, float, float], scale: float, tx: float, ty: float,
+    size: tuple[float, float],
+) -> None:
+    """Scale what is on the page, with the links, form fields and notes on it, and put it on paper of another size."""
+    # More Q than q would also end the scaling, so there are as many q before.
+    depth = missing = 0
+    for _, operator in pikepdf.parse_content_stream(page, "q Q"):
+        depth += 1 if str(operator) == "q" else -1
+        missing = max(missing, -depth)
+    x0, y0, x1, y1 = box
+    start = f"q {scale:.6f} 0 0 {scale:.6f} {tx:.4f} {ty:.4f} cm {x0:.4f} {y0:.4f} {x1 - x0:.4f} {y1 - y0:.4f} re W n " + "q " * missing
+    resources = inherited(page.obj, "/Resources")
+    page.contents_add(start.encode("ascii"), prepend=True)
+    page.contents_add(("\n" + "Q " * (depth + missing + 1)).encode("ascii"))
+
+    # Patterns and shadings keep to the page and not to what is drawn, so they are scaled on their own.
+    patterns = resources.get("/Pattern") if isinstance(resources, pikepdf.Dictionary) else None
+    if isinstance(patterns, pikepdf.Dictionary) and len(patterns):
+        scaled = pikepdf.Dictionary()
+        for name, pattern in patterns.items():
+            if isinstance(pattern, pikepdf.Stream):
+                own = pdf.make_stream(pattern.read_raw_bytes())
+                for key, value in pattern.items():
+                    if key != "/Length":
+                        own[key] = value
+            else:
+                own = pdf.make_indirect(pikepdf.Dictionary({str(key): value for key, value in pattern.items()}))
+            a, b, c, d, e, f = (float(v) for v in own.get("/Matrix", [1, 0, 0, 1, 0, 0]))
+            own["/Matrix"] = pikepdf.Array([round(v, 6) for v in (a * scale, b * scale, c * scale, d * scale, e * scale + tx, f * scale + ty)])
+            scaled[name] = own
+        resources = pikepdf.Dictionary({str(key): value for key, value in resources.items()})
+        resources["/Pattern"] = scaled
+        page.obj["/Resources"] = resources
+
+    def moved(points: Any) -> pikepdf.Array:
+        return pikepdf.Array([round(float(v) * scale + (ty if i % 2 else tx), 4) for i, v in enumerate(points)])
+
+    for annot in page.obj.get("/Annots") or []:
+        if not isinstance(annot, pikepdf.Dictionary) or (annot.is_indirect and annot.objgen in done):
+            continue  # Two pages can share what is on them.
+        done.add(annot.objgen)
+        for key in ("/Rect", "/QuadPoints", "/Vertices", "/L", "/CL"):
+            if isinstance(annot.get(key), pikepdf.Array):
+                annot[key] = moved(annot[key])
+        if isinstance(annot.get("/InkList"), pikepdf.Array):
+            annot["/InkList"] = pikepdf.Array([moved(line) for line in annot["/InkList"]])
+        look = inherited(annot, "/DA") if annot.get("/Subtype") == pikepdf.Name.Widget else None
+        if look is not None:
+            annot["/DA"] = pikepdf.String(re.sub(r"([\d.]+)(\s+Tf)", lambda m: f"{float(m[1]) * scale:.2f}{m[2]}", str(look)))
+
+    for key in ("/TrimBox", "/BleedBox", "/ArtBox", "/UserUnit"):
+        if key in page.obj:
+            del page.obj[key]
+    page.obj["/MediaBox"] = page.obj["/CropBox"] = pikepdf.Array([0, 0, round(size[0], 2), round(size[1], 2)])
+
+
 def normalize_page_sizes(
     input_path: str | Path,
     output_path: str | Path,
@@ -1951,70 +2038,42 @@ def normalize_page_sizes(
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Extract source bookmarks first so outlines are preserved cleanly. pypdf reads neither
-    # AES encryption, also used to only restrict printing or copying, nor a file without its end.
-    norm_buf = io.BytesIO()
-    with _open_pikepdf(input_path, password=password) as src_pike:
-        src_bookmarks = _extract_bookmarks(src_pike)
-        src_pike.save(norm_buf)
-    norm_buf.seek(0)
-    reader = pypdf.PdfReader(norm_buf)
-
-    total = len(reader.pages)
-    targets = set(range(total)) if page_indices is None else set(page_indices)
-    if not targets:
-        raise PDFEngineError("沒有要調整尺寸的頁面。")
-
-    writer = pypdf.PdfWriter()
     affected = 0
-    for idx in range(total):
-        page = reader.pages[idx]
-        if idx not in targets:
-            writer.add_page(page)
-            continue
+    with _open_pikepdf(input_path, password=password) as pdf:
+        total = len(pdf.pages)
+        targets = set(range(total)) if page_indices is None else set(page_indices)
+        if not targets:
+            raise PDFEngineError("沒有要調整尺寸的頁面。")
+        done: set = set()
+        for idx in range(total):
+            page = pdf.pages[idx]
+            if idx not in targets or page.obj.objgen in done:
+                continue
+            done.add(page.obj.objgen)
+            x0, y0, x1, y1 = _visible_box(page)
+            src_w, src_h = x1 - x0, y1 - y0
+            if src_w <= 0 or src_h <= 0:
+                continue
+            # The page keeps its /Rotate: links, form fields and notes turn with it.
+            lying = int(inherited(page.obj, "/Rotate") or 0) % 180 != 0
+            wide = src_h > src_w if lying else src_w > src_h
+            if orient == "landscape" or (orient == "auto" and wide):
+                dst_w, dst_h = max(base_w, base_h), min(base_w, base_h)
+            else:
+                dst_w, dst_h = min(base_w, base_h), max(base_w, base_h)
+            if lying:
+                dst_w, dst_h = dst_h, dst_w
 
-        if (page.rotation or 0) % 360 != 0:
-            # Only a page that belongs to a writer can have its content changed.
-            page = pypdf.PdfWriter().add_page(page)
-            page.transfer_rotation_to_content()
-
-        box = page.cropbox
-        x0 = float(box.left)
-        y0 = float(box.bottom)
-        src_w = float(box.width)
-        src_h = float(box.height)
-        if src_w <= 0 or src_h <= 0:
-            writer.add_page(page)
-            continue
-
-        if orient == "landscape" or (orient == "auto" and src_w > src_h):
-            dst_w, dst_h = max(base_w, base_h), min(base_w, base_h)
-        else:
-            dst_w, dst_h = min(base_w, base_h), max(base_w, base_h)
-
-        avail_w = dst_w - 2.0 * margin_pt
-        avail_h = dst_h - 2.0 * margin_pt
-        if min(avail_w, avail_h) <= 0:
-            raise PDFEngineError("留白超出紙張範圍，請縮小留白。")
-        scale = min(avail_w / src_w, avail_h / src_h)
-        tx = margin_pt + (avail_w - src_w * scale) / 2.0
-        ty = margin_pt + (avail_h - src_h * scale) / 2.0
-
-        blank = writer.add_blank_page(width=dst_w, height=dst_h)
-        transform = pypdf.Transformation().translate(-x0, -y0).scale(scale, scale).translate(tx, ty)
-        blank.merge_transformed_page(page, transform)
-        affected += 1
-
-    buf = io.BytesIO()
-    writer.write(buf)
-    buf.seek(0)
-
-    if src_bookmarks:
-        with pikepdf.open(buf) as out_pike:
-            _write_bookmarks(out_pike, src_bookmarks)
-            out_pike.save(str(out_path))
-    else:
-        out_path.write_bytes(buf.getvalue())
+            avail_w = dst_w - 2.0 * margin_pt
+            avail_h = dst_h - 2.0 * margin_pt
+            if min(avail_w, avail_h) <= 0:
+                raise PDFEngineError("留白超出紙張範圍，請縮小留白。")
+            scale = min(avail_w / src_w, avail_h / src_h)
+            tx = margin_pt + (avail_w - src_w * scale) / 2.0 - x0 * scale
+            ty = margin_pt + (avail_h - src_h * scale) / 2.0 - y0 * scale
+            _scale_page(pdf, page, done, (x0, y0, x1, y1), scale, tx, ty, (dst_w, dst_h))
+            affected += 1
+        pdf.save(str(out_path))
 
     return {
         "output_path": str(out_path),

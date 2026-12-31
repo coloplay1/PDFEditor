@@ -62,7 +62,7 @@ class PrintQueue:
             path, _, pages = self.get(ident)
             if not 1 <= number <= len(pages):
                 raise PDFEngineError("無效的列印頁次。")
-            return render_page_png(path, number - 1, scale=0.85 if preview else 2.2)
+            return render_page_png(path, number - 1, scale=0.85 if preview else 2.2, forms=True)
 
 
 def print_html(queue, token, params):

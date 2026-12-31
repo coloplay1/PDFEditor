@@ -23,6 +23,7 @@ from typing import Any, Callable, Optional, Sequence
 import pikepdf
 from PIL import Image
 
+from .protection import is_locked, require_changes_allowed
 from .scan_ops import Recent, check_scan_options, fix_scan_image, fix_scan_pdf, scan_page
 from .mono_ops import (
     BW_LEVELS,
@@ -291,11 +292,13 @@ def process_single_batch_file(
 ) -> dict[str, Any]:
     """Execute one batch operation on one PDF file and return a per-file result summary."""
     input_bytes = src_path.stat().st_size if src_path.exists() else 0
+    if operation not in ("unlock", "to_images"):
+        require_changes_allowed(src_path)
 
     if operation == "unlock":
         out_path = _unique_output_path(dest_root, display_stem, suffix, ".pdf", source_path=src_path)
         _pages, is_enc = _probe_pdf_meta(src_path)
-        if not is_enc:
+        if not is_enc and not is_locked(src_path):
             shutil.copyfile(src_path, out_path)
             return {
                 "output_path": str(out_path),
