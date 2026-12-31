@@ -1799,6 +1799,7 @@ def inspect_form_fields(pdf_path: str | Path, *, password: Optional[str] = None)
     """Inspect all AcroForm widget fields across pages with normalized coordinates."""
     norm_buf = io.BytesIO()
     with _open_pikepdf(pdf_path, password=password) as src:
+        repair(src)  # The names are the same when the fields are filled in.
         src.save(norm_buf)
     norm_buf.seek(0)
 
@@ -2065,7 +2066,6 @@ def fill_form_fields(
             boxes = [widget for _, widget in shown.get(name, [])]
             if not boxes:
                 raise PDFEngineError(f"表單欄位「{name}」無法寫入，內容尚未變更。")
-            field = field_of(boxes[0])
             if kind in ("checkbox", "radio"):
                 if kind == "checkbox":
                     wanted[name] = bool(raw) and str(raw).lower() not in ("false", "0", "off")
@@ -2073,9 +2073,10 @@ def fill_form_fields(
                 else:
                     wanted[name] = str(raw or "").strip()
                     state = f"/{wanted[name]}" if wanted[name] else "/Off"
-                field["/V"] = pikepdf.Name(state)
+                for one in map(field_of, boxes):  # It can be written as several of the same name.
+                    one["/V"] = pikepdf.Name(state)
                 for widget in boxes:
-                    if widget.objgen != field.objgen and "/V" in widget:
+                    if "/T" not in widget and "/V" in widget:
                         del widget["/V"]
                     states = (widget.get("/AP") or {}).get("/N") or {}
                     widget["/AS"] = pikepdf.Name(state if state in states else "/Off")
@@ -2086,10 +2087,11 @@ def fill_form_fields(
                 for option in inherited(boxes[0], "/Opt") or [] if kind == "choice" else []:
                     if isinstance(option, pikepdf.Array) and len(option) and str(option[-1]) == text:
                         kept = str(option[0])
-                field["/V"] = pikepdf.String(kept)
-                for key in ("/RV", "/I"):  # The same content in another form
-                    if key in field:
-                        del field[key]
+                for one in map(field_of, boxes):
+                    one["/V"] = pikepdf.String(kept)
+                    for key in ("/RV", "/I"):  # The same content in another form
+                        if key in one:
+                            del one[key]
             for widget in boxes:
                 if redraw or text != meta["value"] or _look_of(widget) is None:
                     to_draw.append((widget, text))

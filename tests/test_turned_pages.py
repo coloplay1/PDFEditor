@@ -106,6 +106,98 @@ def test_forms_stay_when_documents_are_put_together_and_taken_apart(tmp_path):
     assert b"value 0" not in pikepdf.open(tmp_path / "s.pdf").Root.AcroForm.to_json()
 
 
+def ticket(path, text, name="ticket"):
+    c = canvas.Canvas(str(path), pagesize=(400, 300))
+    c.drawString(40, 250, "Form")
+    c.acroForm.textfield(name=name, x=40, y=150, width=200, height=30, value=text)
+    c.acroForm.checkbox(name="agree", x=40, y=100, checked=text.startswith("A"))
+    for i, choice in enumerate("xy"):
+        c.acroForm.radio(name="way", value=choice, x=100 + 40 * i, y=100, selected=choice == "x")
+    c.save()
+    return path
+
+
+def pages(path):
+    """What is written on each page. A form that is part of the page is read as text."""
+    return [[word for word in page.extract_text().split() if word[0] in "ABC" and word[1:].isdigit()] for page in pypdf.PdfReader(path).pages]
+
+
+@pytest.mark.parametrize("order", ["A B C", "BC A", "A BC", "BC BC", "A BC A BC"])
+def test_every_form_in_a_merged_document_is_filled_in_on_its_own(tmp_path, order):
+    """BC already had ticket_2 for its second page, and its first page was given the same name after A."""
+    for name in "ABC":
+        ticket(tmp_path / f"{name}.pdf", f"{name}123")
+    merge_files([tmp_path / "B.pdf", tmp_path / "C.pdf"], tmp_path / "BC.pdf")
+    merge_files([tmp_path / f"{name}.pdf" for name in order.split()], tmp_path / "m.pdf")
+    wanted = [f"{name}123" for name in order.replace(" ", "")]
+    fields = [f for f in inspect_form_fields(tmp_path / "m.pdf") if f["field_type"] == "text"]
+    assert [f["value"] for f in fields] == wanted and [f["page_number"] for f in fields] == list(range(1, len(wanted) + 1))
+    assert len(inspect_form_fields(tmp_path / "m.pdf")) == 3 * len(wanted)
+    # Only the first B is changed. Kept as a form, opened again and made part of the page, the others are as before.
+    n = wanted.index("B123")
+    fill_form_fields(tmp_path / "m.pdf", tmp_path / "f.pdf", {fields[n]["name"]: "B999"})
+    wanted[n] = "B999"
+    found = [f for f in inspect_form_fields(tmp_path / "f.pdf") if f["field_type"] == "text"]
+    assert [(f["name"], f["value"]) for f in found] == [(f["name"], text) for f, text in zip(fields, wanted)]
+    fill_form_fields(tmp_path / "f.pdf", tmp_path / "flat.pdf", {}, flatten=True)
+    assert pages(tmp_path / "flat.pdf") == [[text] for text in wanted]
+    # The two ways of one form still exclude each other.
+    ways = [f for f in inspect_form_fields(tmp_path / "m.pdf") if f["field_type"] == "radio"]
+    assert len(ways) == len(wanted) and all(sorted(f["options"]) == ["x", "y"] for f in ways)
+
+
+def test_names_stay_while_pages_of_several_forms_are_moved_and_deleted(server, tmp_path):
+    """What is typed into the panel is kept by the name of the field."""
+    for name in "ABC":
+        ticket(tmp_path / f"{name}.pdf", f"{name}123")
+    merge_files([tmp_path / "B.pdf", tmp_path / "C.pdf"], tmp_path / "BC.pdf")
+    with pikepdf.open(tmp_path / "BC.pdf") as pdf:
+        pdf.save(tmp_path / "secret.pdf", encryption=pikepdf.Encryption(user="open", owner="author"))
+    open_it(server, tmp_path / "A.pdf")
+    assert "error" not in post(server, "doc/insert", path=str(tmp_path / "secret.pdf"), password="open")
+    session = server.app_state.session
+
+    def named():
+        out = saved(server, tmp_path / "now.pdf")
+        return {f["value"]: f["name"] for f in inspect_form_fields(out) if f["field_type"] == "text"}
+
+    names, uids = named(), [page["uid"] for page in session.pages]
+    assert sorted(names) == ["A123", "B123", "C123"] and len(set(names.values())) == 3
+    assert "error" not in post(server, "doc/reorder", ordered_uids=uids[::-1])
+    assert named() == names
+    post(server, "doc/delete", uids=uids[:1])
+    assert named() == {text: name for text, name in names.items() if text != "A123"}
+    post(server, "tools/fill_forms", values={names["C123"]: "C999"}, preview_only=True)
+    assert values(saved(server, tmp_path / "out.pdf"))[names["B123"]] == "B123"
+
+
+def test_documents_that_already_have_a_name_twice(tmp_path):
+    """From earlier versions, which put the boxes together and lost the form, and from other programs"""
+    ticket(tmp_path / "A.pdf", "A1")
+    ticket(tmp_path / "B.pdf", "B1")
+    for lost in (True, False):
+        with pikepdf.open(tmp_path / "A.pdf") as pdf, pikepdf.open(tmp_path / "B.pdf") as other:
+            pdf.pages.append(other.pages[0])
+            if lost:
+                del pdf.Root["/AcroForm"]
+            else:
+                pdf.Root.AcroForm.Fields.append(next(a for a in pdf.pages[1].Annots if a.get("/T") == "ticket"))
+            pdf.save(tmp_path / "two.pdf")
+        texts = [f for f in inspect_form_fields(tmp_path / "two.pdf") if f["field_type"] == "text"]
+        assert [f["value"] for f in texts] == ["A1", "B1"]
+        fill_form_fields(tmp_path / "two.pdf", tmp_path / "out.pdf", {texts[1]["name"]: "B9"})
+        assert [f["value"] for f in inspect_form_fields(tmp_path / "out.pdf") if f["field_type"] == "text"] == ["A1", "B9"]
+    # The same text in both: it is one field with two boxes, and both of them change.
+    ticket(tmp_path / "B.pdf", "A1")
+    with pikepdf.open(tmp_path / "A.pdf") as pdf, pikepdf.open(tmp_path / "B.pdf") as other:
+        pdf.pages.append(other.pages[0])
+        pdf.Root.AcroForm.Fields.append(next(a for a in pdf.pages[1].Annots if a.get("/T") == "ticket"))
+        pdf.save(tmp_path / "two.pdf")
+    fill_form_fields(tmp_path / "two.pdf", tmp_path / "out.pdf", {"ticket": "Z9"})
+    with pikepdf.open(tmp_path / "out.pdf") as pdf:
+        assert [str(a.V) for page in pdf.pages for a in page.Annots if a.get("/T") == "ticket"] == ["Z9", "Z9"]
+
+
 @pytest.mark.parametrize("tool,body", [
     ("watermark", {"text": "DRAFT"}), ("header_footer", {"footer_center": "{page}"}), ("compress", {"preset": "balanced"}),
     ("crop_resize", {"mode": "crop", "top_mm": 5}), ("crop_resize", {"mode": "resize", "target_size": "a3"}), ("mono", {"mode": "gray"})])

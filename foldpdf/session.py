@@ -14,6 +14,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
+import pikepdf
+
+from .form_fields import field_names, rename_taken
 from .office_converter import convert_office_to_pdf, is_office_file
 from .protection import DocumentLockedError, copy_original, is_owner_password, read_protection, write_saved
 from .temp_cleanup import make_owned_temp_dir
@@ -468,6 +471,23 @@ class DocumentSession:
             self._clear_doc_state()
             return self.get_state()
 
+    def _name_fields_apart(self, src_id: str) -> None:
+        """A form that is put into another one keeps its own fields. Both can come from the same template."""
+        def opened(sid: str) -> pikepdf.Pdf:
+            return pikepdf.open(self.sources[sid], password=self.source_passwords.get(sid, ""))
+        with opened(src_id) as pdf:
+            if not field_names(pdf):
+                return
+            taken: set[str] = set()
+            for sid in {page["source_id"] for page in self.pages if page.get("source_id")}:
+                with opened(sid) as other:
+                    taken |= field_names(other)
+            if not rename_taken(pdf, taken):
+                return
+            renamed = self.sources[src_id].with_name(f"{src_id}_{uuid.uuid4().hex[:8]}.pdf")
+            pdf.save(renamed, encryption=bool(pdf.is_encrypted))
+        renamed.replace(self.sources[src_id])
+
     def insert_path(
         self,
         path: str | Path,
@@ -483,6 +503,7 @@ class DocumentSession:
             raise PDFEngineError(f"找不到要插入的檔案：{p}")
         with self._lock:
             src_id, info = self._register_source_pdf(p, password=password, image_page_mode=image_page_mode)
+            self._name_fields_apart(src_id)
             new_entries = [
                 {
                     "uid": uuid.uuid4().hex[:10],

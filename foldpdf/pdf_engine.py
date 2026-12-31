@@ -679,7 +679,7 @@ def merge_files(
                         with pikepdf.open(io.BytesIO(pdf_bytes)) as src_pdf:
                             added = len(src_pdf.pages)
                             out_pdf.pages.extend(src_pdf.pages)
-                            form.added(None, added)
+                            form.added(None, added, idx)
                         del pdf_bytes
                     elif kind == "office":
                         converted = tmp_root / f"office_{idx:04d}.pdf"
@@ -767,7 +767,7 @@ def assemble_document(
     opened_sources: dict[str, pikepdf.Pdf] = {}
     extra_pdfs: list[pikepdf.Pdf] = []
     out_pdf = pikepdf.Pdf.new()
-    form = FormKeeper(out_pdf, signatures=True)
+    form = FormKeeper(out_pdf, signatures=True, first=list(source_paths))
 
     try:
         for entry in page_plan:
@@ -794,7 +794,7 @@ def assemble_document(
 
             # Append page and apply incremental rotation relative to source page
             out_pdf.pages.append(src_pdf.pages[p_idx])
-            form.added(src_pdf, origin=src_id)
+            form.added(src_pdf, origin=src_id, first=p_idx)
             new_page = out_pdf.pages[-1]
             delta_rot = int(entry.get("rotation", 0)) % 360
             if delta_rot:
@@ -1956,7 +1956,7 @@ def _visible_box(page: pikepdf.Page) -> tuple[float, float, float, float]:
 
 
 def _scale_page(
-    pdf: pikepdf.Pdf, page: pikepdf.Page, box: tuple[float, float, float, float], scale: float, tx: float, ty: float,
+    pdf: pikepdf.Pdf, page: pikepdf.Page, done: set, box: tuple[float, float, float, float], scale: float, tx: float, ty: float,
     size: tuple[float, float],
 ) -> None:
     """Scale what is on the page, with the links, form fields and notes on it, and put it on paper of another size."""
@@ -1994,8 +1994,9 @@ def _scale_page(
         return pikepdf.Array([round(float(v) * scale + (ty if i % 2 else tx), 4) for i, v in enumerate(points)])
 
     for annot in page.obj.get("/Annots") or []:
-        if not isinstance(annot, pikepdf.Dictionary):
-            continue
+        if not isinstance(annot, pikepdf.Dictionary) or (annot.is_indirect and annot.objgen in done):
+            continue  # Two pages can share what is on them.
+        done.add(annot.objgen)
         for key in ("/Rect", "/QuadPoints", "/Vertices", "/L", "/CL"):
             if isinstance(annot.get(key), pikepdf.Array):
                 annot[key] = moved(annot[key])
@@ -2070,7 +2071,7 @@ def normalize_page_sizes(
             scale = min(avail_w / src_w, avail_h / src_h)
             tx = margin_pt + (avail_w - src_w * scale) / 2.0 - x0 * scale
             ty = margin_pt + (avail_h - src_h * scale) / 2.0 - y0 * scale
-            _scale_page(pdf, page, (x0, y0, x1, y1), scale, tx, ty, (dst_w, dst_h))
+            _scale_page(pdf, page, done, (x0, y0, x1, y1), scale, tx, ty, (dst_w, dst_h))
             affected += 1
         pdf.save(str(out_path))
 
