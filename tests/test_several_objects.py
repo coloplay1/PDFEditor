@@ -10,7 +10,7 @@ import pypdf
 import pytest
 from PIL import Image
 
-from tests.drawing_steps import PASTE, shot
+from tests.drawing_steps import PASTE, printed_page, shot
 from tests.pdfium_guard import picture
 from tests.test_drawn_pages import blank, count, document, drag
 from tests.test_picture_pages import as_shown, items, leave
@@ -339,9 +339,7 @@ def test_the_order_is_the_same_everywhere(tmp_path):
                 page.click("#btn-top-save")  # The print view has the keyboard after printing.
             download.value.save_as(tmp_path / "o.pdf")
             seen.add(color_at(np.asarray(picture(tmp_path / "o.pdf")).astype(int), *spot))
-            with page.expect_response(lambda r: "/api/doc/print_image" in r.url) as printed:
-                page.keyboard.press("Control+p")
-            seen.add(color_at(np.asarray(Image.open(io.BytesIO(printed.value.body())).convert("RGB")).astype(int), *spot))
+            seen.add(color_at(printed_page(page), *spot))
             seen.add(color_at(as_shown(app, page.evaluate("FoldPDFEditor.annotationPayload()"))[0], *spot))
             assert len(seen) == 1, seen
             return seen.pop()

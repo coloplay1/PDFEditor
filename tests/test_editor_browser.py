@@ -600,9 +600,13 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             key("Control+d")
             expect(loc("#info-fields")).to_contain_text("report.pdf")
             key("Escape")
-            # Direct Ctrl+P goes straight to system print without extra modal and suppresses close-X exit prompt.
+            # Ctrl+P opens the print window. Without a printer that can be reached it hands on to the system.
             key("Control+p")
-            expect(loc("#print-dialog")).to_be_hidden()
+            expect(loc("#print-dialog")).to_be_visible()
+            expect(loc("#print-direct")).to_be_hidden()
+            expect(loc("#print-go")).to_be_focused()
+            loc("#print-size").evaluate("e => { e.add(new Option('auto', 'auto')); e.value = 'auto'; }")
+            key("Enter")
             frame = page.frame_locator("#print-frame")
             expect(frame.locator("body")).to_have_attribute("data-printed", "yes")
             assert frame.locator("img").evaluate_all("a => a.map(i => i.alt)") == ["第 1 頁", "第 2 頁", "第 3 頁", "第 4 頁"]
@@ -632,16 +636,17 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
                 frame.locator("body").evaluate("() => window.onafterprint && window.onafterprint()")
             page.wait_for_timeout(600)
             expect(loc("#exit-dialog")).to_be_hidden()
+            expect(loc("#print-dialog")).to_be_hidden()
             assert not server.app_state.printing_active.is_set()
             assert not server.app_state.close_requested.is_set()
 
-            # Advanced Print Options modal remains available under File -> 進階列印選項…
+            # Pages that are chosen while they are arranged
             page.click("#btn-toggle-organize")
             thumbs = loc(".org-thumb")
             thumbs.nth(1).click()
             thumbs.nth(3).click(modifiers=["Control"])
             page.click("#file-button")
-            page.click("#file-print-advanced")
+            page.click("#file-print")
             expect(loc("#print-dialog")).to_be_visible()
             expect(loc("#print-scope")).to_have_value("selected")
             expect(loc("#print-count")).to_have_text("共 2 頁")
@@ -652,10 +657,12 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             loc("#print-range").fill("1-5")
             expect(loc("#print-go")).to_be_disabled()
             loc("#print-range").fill("3, 1-4")
+            loc("#print-more").evaluate("e => { e.open = true; }")
             loc("#print-filter").select_option("odd")
             expect(loc("#print-count")).to_have_text("共 2 頁")
             expect(loc("#print-go")).to_be_enabled()
             expect(loc("#print-go")).to_be_in_viewport(ratio=1)
+            loc("#print-size").select_option("a4")
             if os.environ.get("FOLDPDF_UI_SHOTS"):
                 page.screenshot(path="test-results/print.png")
             page.click("#print-go")

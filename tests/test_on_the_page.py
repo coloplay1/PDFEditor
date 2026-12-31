@@ -3,15 +3,13 @@
 A line below the edge of the page, or a picture under another one, is still in the file. Its text can be extracted and its
 picture counted, so these tests look at the pixels of the saved, printed and exported pages.
 """
-import io
 import re
 
 import numpy as np
 import pypdf
 import pytest
-from PIL import Image
 
-from tests.drawing_steps import PASTE, shot
+from tests.drawing_steps import PASTE, printed_page, shot
 from tests.pdfium_guard import picture
 from tests.test_drawn_pages import blank, count, document, drag, text
 from tests.test_picture_pages import DROP, items, leave
@@ -134,9 +132,7 @@ def test_lines_below_the_page_are_not_saved_or_printed_unnoticed(tmp_path):
         assert len(seen) == 60 and seen[0][0] > 0.02 and seen[-1][1] < 0.98  # Also within what printers can reach
         expect(flag).to_have_count(0)
         # The same on the pages for the printer
-        with page.expect_response(lambda r: "/api/doc/print_image" in r.url) as printed:
-            page.keyboard.press("Control+p")
-        on_paper = np.asarray(Image.open(io.BytesIO(printed.value.body())).convert("RGB")).astype(int)
+        on_paper = printed_page(page)
         assert len(lines_seen(on_paper)) == 60
         assert [a for a, _ in lines_seen(on_paper)] == pytest.approx([a for a, _ in seen], abs=0.004)
         # One step back it is as large as before. Made wider and shorter by hand it is saved without a question.
@@ -189,7 +185,7 @@ def test_every_way_out_asks(tmp_path, way):
                 page.locator("#file-menu").get_by_text("匯出為").click()
                 page.locator("button:visible", has_text="Word 文件").first.click()
             else:
-                page.locator("#file-menu").get_by_text("進階列印選項").click()
+                page.locator("#file-menu").get_by_text("列印…").click()
         else:
             page.evaluate("""(way) => { const page = document.querySelector(".reader-page-item").dataset.uid;
                 window.done = null; const said = (value) => { window.done = value; };

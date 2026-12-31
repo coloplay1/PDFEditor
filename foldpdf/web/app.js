@@ -3569,7 +3569,7 @@
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
     if (!await Editor.fitsPages()) return;
-    await files.printDirect();
+    files.openPrint();
   }
 
   let toolWaiting = "";  // The tool whose panel asked for a document. It stays open once there is one.
@@ -9418,7 +9418,7 @@
     isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({
-    state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, inTurn, openNativeOrBrowserFile,
+    state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, prefs, applyDocState, inTurn, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
     printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
     reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands, showContextMenu,

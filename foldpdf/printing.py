@@ -96,9 +96,10 @@ class PrintQueue:
             size = pages[number - 1]["width"], pages[number - 1]["height"]
             return size, lambda scale: render_page_image(path, number - 1, scale=scale, forms=True)
 
-        options = {"copies": body.get("copies"), "paper": body.get("paper"), "gray": bool(body.get("gray")), "duplex": body.get("duplex"),
+        copies = max(1, min(int(body.get("copies") or 1), 999))
+        options = {"copies": copies, "paper": body.get("paper"), "gray": bool(body.get("gray")), "duplex": body.get("duplex"),
                    "fit": "actual" if body.get("fit") == "actual" else "fit", "driver": self.setups.get(printer)}
-        total = len(numbers) * max(1, min(int(body.get("copies") or 1), 999))
+        total = len(numbers) * copies
         win_print.send(printer, name, [page(number) for number in numbers], options, output,
                        progress and (lambda done: progress(min(1.0, done / total), total)))
         return {"ok": True, "printer": printer, **({"saved_path": output} if output else {})}

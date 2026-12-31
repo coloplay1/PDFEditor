@@ -1,5 +1,5 @@
 /* Desktop File menu and snapshot-based print preview. */
-window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, inTurn,
+window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, prefs, applyDocState, inTurn,
   openNativeOrBrowserFile, openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab,
   reopenTab, canReopen, rightPaneCommands, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan = async () => true, showContextMenu = () => {} }) {
   const $ = id => document.getElementById(id);
@@ -166,12 +166,6 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     ["export", "匯出為", "›", null, hasDoc],
     null,
     ["print", "列印…", "Ctrl+P", printCurrentDocument, hasDoc],
-    ["print-advanced", "進階列印選項…", "", async () => {
-      if (!state.doc.has_document || !await settleScan()) return;
-      Editor.finishInline();
-      if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
-      if (await Editor.fitsPages()) openPrint();
-    }, hasDoc],
     ["info", "文件資訊", "Ctrl+D", properties, hasDoc],
     ["reveal", "開啟檔案所在位置", "", reveal, canReveal],
     null,
@@ -185,7 +179,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     ["exit", "關閉視窗", "Alt+F4", () => workspace.requestExit(), () => BOOT.nativeExit],
   ];
   const wordEntry = ["word", "Word 文件（.docx）", "", async () => { if (await settleScan()) openWord(); }, hasDoc];
-  const documentCommands = new Set(["save", "save-as", "print", "print-advanced", "info", "reveal", "word", "close"]);
+  const documentCommands = new Set(["save", "save-as", "print", "info", "reveal", "word", "close"]);
   // In split view a focused right pane receives document commands. Everything else stays with this window.
   function resolve(entry) {
     const right = rightPaneCommands?.();
@@ -321,8 +315,10 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
 
   const dialog = $("print-dialog"), frame = $("print-frame"), picture = $("print-picture");
   const scope = $("print-scope"), range = $("print-range"), marks = $("print-marks");
-  const message = $("print-message"), go = $("print-go");
-  let snapshot, directJob = null, source, selected, current, edits, tab, pages, index, serial = 0, printing = false, directPrinting = false;
+  const message = $("print-message"), go = $("print-go"), printer = $("print-printer");
+  let snapshot, source, selected, current, edits, tab, pages, index, serial = 0, printing = false;
+  // The printers of this computer and what the chosen one can do. Without any, the print window of the system is used.
+  let direct = false, ability = null, sending = "", asked = 0;
   function release(job) {
     if (job) apiPost("/api/doc/print_release", { job: job.id }).catch(() => {});
   }
@@ -488,6 +484,72 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     }
   };
 
+  function ready(on) {
+    go.disabled = !on || (direct && !ability);
+    $("print-system").disabled = !on;
+    if (!go.disabled && [document.body, dialog, $("print-close")].includes(document.activeElement)) go.focus();
+  }
+  // The sheet in points, turned the way the page lies
+  function sheetFor(w, h) {
+    const size = $("print-size").value;
+    if (!direct && size === "actual") return { width: w, height: h };
+    let [width, height] = size === "letter" ? [612, 792] : [595.28, 841.89];
+    if (direct) {
+      const paper = ability?.papers.find((one) => String(one.id) === $("print-sheet").value);
+      if (paper) [width, height] = [paper.width, paper.height].map((mm) => mm / 25.4 * 72);
+    }
+    if (width > height) [width, height] = [height, width];
+    return { ...(w > h ? { width: height, height: width } : { width, height }), actual: direct && $("print-fit").value === "actual" };
+  }
+  const options = (select, entries, value) => {
+    select.replaceChildren(...entries.map(([id, name]) => new Option(name, id)));
+    if (entries.some(([id]) => String(id) === String(value))) select.value = value;
+  };
+  async function loadPrinters() {
+    const request = ++asked;
+    try {
+      const found = await apiPost("/api/print/printers");
+      if (request !== asked || !dialog.open) return;
+      direct = Boolean(found.available && found.printers.length);
+      showDirect();
+      if (!direct) return showPage(index);
+      const last = prefs.printer && found.printers.includes(prefs.printer) ? prefs.printer : found.default;
+      options(printer, found.printers.map((name) => [name, name]), last);
+      await loadAbility();
+    } catch (err) {
+      if (request !== asked) return;
+      direct = false;
+      showDirect();
+      showPage(index);
+    }
+  }
+  function showDirect() {
+    for (const el of dialog.querySelectorAll(".print-direct")) el.hidden = !direct;
+    $("print-size-row").hidden = direct;
+    $("print-system").hidden = !direct;
+    go.textContent = direct ? "列印" : "列印…";
+  }
+  // One in the network may take a moment, or not answer. Another one can be chosen meanwhile.
+  async function loadAbility(given = null) {
+    const name = printer.value, request = ++asked, kept = ability && ability.printer === name ? $("print-copies").value : null;
+    ability = null;
+    ready(false);
+    if (!given) message.textContent = "正在詢問印表機…";
+    try {
+      const told = given || await apiPost("/api/print/about", { printer: name });
+      if (request !== asked || !dialog.open) return;
+      ability = { ...told, printer: name };
+      $("print-copies").value = kept ?? told.now.copies;
+      options($("print-color"), told.color ? [["color", "彩色"], ["gray", "黑白"]] : [["gray", "黑白"]], told.now.gray ? "gray" : "color");
+      $("print-duplex-row").hidden = !told.duplex;
+      $("print-duplex").value = told.duplex ? told.now.duplex : "off";
+      // The paper that lies in the printer, and not one that has to be put in first
+      options($("print-sheet"), told.papers.map((paper) => [paper.id, paper.name]), told.now.paper);
+      showPage(index);
+    } catch (err) {
+      if (request === asked) message.textContent = err.message + "請選擇其他印表機，或使用系統列印視窗。";
+    }
+  }
   function printPages() {
     let list = source.pages.map(p => p.page_number);
     if (scope.value === "current") list = [current];
@@ -505,23 +567,28 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     $("print-next").disabled = index + 1 >= pages.length;
     const number = pages[index];
     $("print-position").textContent = number ? "第 " + number + " 頁　·　" + (index + 1) + " / " + pages.length : "未選取頁面";
-    go.disabled = true;
+    ready(false);
     if (!snapshot || !number) {
       picture.removeAttribute("src");
       message.textContent = !number ? "請檢查頁碼與奇偶篩選（1–" + source.page_count + "）。" : "準備預覽中…";
       return;
     }
-    const {width:w, height:h} = snapshot.pages[number - 1];
-    const paper = $("print-size").value;
-    const ratio = paper === "letter" ? 612 / 792 : 595.28 / 841.89;
-    const aspect = paper === "actual" ? w / h : w > h ? 1 / ratio : ratio;
-    const box = $("print-paper");
-    box.style.aspectRatio = String(aspect);
-    box.style.width = "min(100%, " + box.parentElement.clientHeight * 0.8 * aspect + "px)";
+    const {width:w, height:h} = snapshot.pages[number - 1], sheet = sheetFor(w, h), box = $("print-paper");
+    box.style.aspectRatio = String(sheet.width / sheet.height);
+    box.style.width = "min(100%, " + box.parentElement.clientHeight * 0.86 * sheet.width / sheet.height + "px)";
+    // As in win_print.placement: in the middle, as large as the sheet or as it is
+    let scale = Math.min(sheet.width / w, sheet.height / h);
+    if (sheet.actual || (scale > 0.997 && scale < 1.012)) scale = 1;
+    Object.assign(picture.style, { width: w * scale / sheet.width * 100 + "%", height: h * scale / sheet.height * 100 + "%",
+      left: (1 - w * scale / sheet.width) * 50 + "%", top: (1 - h * scale / sheet.height) * 50 + "%" });
+    picture.classList.toggle("is-gray", direct && $("print-color").value === "gray");
     message.textContent = "";
-    picture.onload = () => { if (!printing && snapshot && pages.length) go.disabled = false; };
+    picture.onload = () => { if (!printing && snapshot && pages.length) ready(true); };
     picture.onerror = () => { if (picture.hasAttribute("src")) message.textContent = "無法顯示預覽，請重新開啟。"; };
-    picture.src = url("image", { page: number, preview: 1 });
+    // The same picture on another sheet is not fetched again.
+    const place = url("image", { page: number, preview: 1 });
+    if (picture.getAttribute("src") !== place) picture.src = place;
+    else if (picture.complete && picture.naturalWidth) picture.onload();
   }
   async function prepare() {
     const request = ++serial;
@@ -538,8 +605,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     } catch (err) { if (request === serial) message.textContent = err.message; }
   }
   function openPrint() {
-    if (dialog.open) return;
-    if (directPrinting || directJob) finishDirectPrint();
+    if (dialog.open || !state.doc.has_document) return;
     tab = state.activeTabId;
     source = state.doc;
     edits = Editor.annotationPayload();
@@ -555,15 +621,42 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     range.value = "";
     marks.checked = true;
     marks.disabled = !edits.some(item => item.type !== "text_edit");
+    $("print-more").open = scope.value === "custom";
+    index = 0;
+    ability = null;
     dialog.showModal();
+    showDirect();
     prepare();
+    loadPrinters();
   }
-  for (const el of [scope, $("print-filter"), $("print-size")]) el.onchange = () => showPage();
+  for (const el of [scope, $("print-filter"), $("print-size"), $("print-sheet"), $("print-fit"), $("print-color")]) el.onchange = () => showPage();
   range.oninput = () => showPage();
   marks.onchange = prepare;
+  printer.onchange = () => {
+    workspace.savePrefs({ printer: printer.value });
+    loadAbility();
+  };
+  $("print-setup").onclick = async () => {
+    const name = printer.value;
+    $("print-setup").disabled = true;
+    message.textContent = "印表機的設定視窗已開啟。";
+    try {
+      const told = await apiPost("/api/print/setup", { printer: name });
+      if (dialog.open && name === printer.value && told.chosen) await loadAbility(told);
+      else message.textContent = "";
+    } catch (err) { message.textContent = err.message; }
+    $("print-setup").disabled = false;
+  };
   $("print-prev").onclick = () => showPage(index - 1);
   $("print-next").onclick = () => showPage(index + 1);
-  $("print-cancel").onclick = () => dialog.close();
+  // While pages are on their way to the printer this takes back the rest.
+  const leave = () => {
+    if (!sending) return dialog.close();
+    message.textContent = "正在停止列印…";
+    apiPost("/api/tool_cancel", { id: sending }).catch(() => {});
+  };
+  $("print-cancel").onclick = $("print-close").onclick = leave;
+  dialog.oncancel = (ev) => { if (sending) { ev.preventDefault(); leave(); } };
   dialog.addEventListener("keydown", ev => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "p") {
       ev.preventDefault();
@@ -573,56 +666,12 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   function setPrinting(value) {
     printing = value;
     dialog.querySelector(".print-body").inert = value;
-    go.disabled = value;
-  }
-  function finishDirectPrint() {
-    directPrinting = false;
-    frame.src = "about:blank";
-    if (directJob) {
-      release(directJob);
-      directJob = null;
-    } else {
-      apiPost("/api/doc/print_release", {}).catch(() => {});
-    }
-  }
-  async function printDirect() {
-    if (!state.doc.has_document || dialog.open) return;
-    if (directJob) {
-      release(directJob);
-      directJob = null;
-    }
-    const request = ++serial;
-    directPrinting = true;
-    toast("正在開啟系統列印視窗…", "info");
-    try {
-      const job = await apiPost("/api/doc/print_preview", {
-        expected_tab_id: state.activeTabId,
-        revision: state.doc.revision,
-        annotations: Editor.annotationPayload(),
-        include_marks: true,
-      });
-      if (request !== serial) {
-        release(job);
-        return;
-      }
-      directJob = job;
-      const total = Math.max(1, (job.pages || []).length);
-      const pageList = Array.from({ length: total }, (_, idx) => idx + 1).join(",");
-      frame.src = "/api/doc/print_view?" + new URLSearchParams({
-        token: BOOT.token,
-        job: job.id,
-        pages: pageList,
-        paper: "auto",
-      });
-    } catch (err) {
-      if (request === serial) {
-        finishDirectPrint();
-        toast(err.message || "準備列印失敗。", "error");
-      }
-    }
+    if (value) go.disabled = $("print-system").disabled = true;
+    $("print-cancel").textContent = value && sending ? "停止列印" : "取消";
   }
   dialog.onclose = () => {
     serial++;
+    asked++;
     frame.src = "about:blank";
     setPrinting(false);
     if (snapshot) release(snapshot);
@@ -630,24 +679,60 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     snapshot = source = edits = null;
     picture.removeAttribute("src");
   };
-  go.onclick = () => {
+  async function sendToPrinter() {
+    const id = sending = crypto.randomUUID(), copies = Math.max(1, Math.min(999, Math.round(Number($("print-copies").value)) || 1));
+    let timer = 0;
+    setPrinting(true);
+    message.textContent = "正在送出到印表機…";
+    const ask = async () => {
+      try {
+        const { done, pages: all } = await apiGet(`/api/tool_progress?id=${id}`);
+        if (sending === id && all && !message.textContent.includes("停止")) message.textContent = `正在送出第 ${Math.min(all, Math.floor(done * all) + 1)} / ${all} 頁`;
+      } catch { /* The printing itself reports errors. */ }
+      if (sending === id) timer = setTimeout(ask, 300);
+    };
+    timer = setTimeout(ask, 300);
+    try {
+      const res = await apiPost("/api/print/send", { job: snapshot.id, progress_id: id, printer: printer.value, pages, copies,
+        gray: $("print-color").value === "gray", duplex: $("print-duplex").value, paper: Number($("print-sheet").value) || 0, fit: $("print-fit").value });
+      sending = "";
+      if (res.cancelled) {
+        message.textContent = "";
+        setPrinting(false);
+        return ready(true);
+      }
+      dialog.close();
+      if (res.saved_path) showSaved(res.saved_path, "已列印成 PDF");
+      else toast(`已送出 ${pages.length * copies} 頁到「${res.printer}」。`, "success");
+    } catch (err) {
+      sending = "";
+      setPrinting(false);
+      ready(true);
+      message.textContent = err.code === "CANCELLED" ? "已停止列印。" : err.message;
+    } finally {
+      sending = "";
+      clearTimeout(timer);
+    }
+  }
+  function throughSystem(paper) {
     if (!snapshot || !pages.length || printing) return;
     setPrinting(true);
     message.textContent = "正在準備系統列印視窗…";
-    frame.src = url("view", { pages: pages.join(","), paper: $("print-size").value });
+    frame.src = url("view", { pages: pages.join(","), paper });
+  }
+  go.onclick = () => {
+    if (!snapshot || !pages.length || printing) return;
+    if (direct) sendToPrinter();
+    else throughSystem($("print-size").value);
   };
+  $("print-system").onclick = () => throughSystem("auto");
   window.addEventListener("message", ev => {
     if (ev.source !== frame.contentWindow || ev.origin !== location.origin) return;
-    if (directJob && ev.data?.job === directJob.id) {
-      const status = ev.data.status;
-      finishDirectPrint();
-      if (status === "failed") toast("部分頁面載入失敗，已停止列印。", "error");
-      return;
-    }
     if (!snapshot || ev.data?.job !== snapshot.id) return;
     if (ev.data.status === "done") dialog.close();
     if (ev.data.status === "failed") {
       setPrinting(false);
+      ready(true);
       apiPost("/api/doc/print_release", {}).catch(() => {});
       message.textContent = "部分頁面載入失敗，已停止列印。";
     }
@@ -657,5 +742,5 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     return Boolean(entry && (!entry[4] || entry[4]()));
   };
   const runById = id => run(commandById(id));
-  return { parsePages, handleKey, canRun, runById, openPrint, printDirect, isPrinting: () => printing || directPrinting };
+  return { parsePages, handleKey, canRun, runById, openPrint, isPrinting: () => printing };
 };

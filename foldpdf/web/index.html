@@ -2480,7 +2480,12 @@
     </footer>
   </dialog>
   <dialog id="print-dialog" class="modal-card" aria-labelledby="print-title">
-    <header><h3 id="print-title">列印預覽</h3><span id="print-name"></span></header>
+    <header>
+      <h3 id="print-title">列印</h3><span id="print-name"></span>
+      <button type="button" id="print-close" class="btn btn-ghost btn-icon help-close" title="關閉（Esc）" aria-label="關閉列印">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+      </button>
+    </header>
     <div class="print-body">
       <div class="print-left">
         <div id="print-paper"><img id="print-picture" alt="目前列印預覽頁面"></div>
@@ -2491,7 +2496,18 @@
         </div>
       </div>
       <div class="print-controls">
-        <label for="print-scope">列印範圍</label>
+        <div class="print-direct" id="print-direct" hidden>
+          <label for="print-printer">印表機</label>
+          <div class="print-printer-row">
+            <select id="print-printer"></select>
+            <button type="button" class="btn btn-secondary" id="print-setup" title="開啟印表機本身的設定視窗，例如紙匣與裝訂">設定…</button>
+          </div>
+          <div class="print-pair">
+            <div><label for="print-copies">份數</label><input type="number" id="print-copies" min="1" max="999" value="1"></div>
+            <div><label for="print-color">色彩</label><select id="print-color"><option value="color">彩色</option><option value="gray">黑白</option></select></div>
+          </div>
+        </div>
+        <label for="print-scope">頁面</label>
         <select id="print-scope">
           <option value="all">全部頁面</option>
           <option value="current">目前頁面</option>
@@ -2499,18 +2515,37 @@
           <option value="custom">自訂頁碼</option>
         </select>
         <input id="print-range" aria-label="自訂頁碼" placeholder="例如 1-5, 8, 12-20" hidden>
-        <label for="print-filter">頁碼篩選</label>
-        <select id="print-filter"><option value="all">所有頁碼</option><option value="odd">僅奇數頁</option><option value="even">僅偶數頁</option></select>
-        <label for="print-size">紙張與縮放</label>
-        <select id="print-size">
-          <option value="a4">符合 A4 紙張</option><option value="letter">符合 Letter 紙張</option><option value="actual">實際大小（原始紙張）</option>
-        </select>
-        <label class="check-row"><input type="checkbox" id="print-marks" checked> 包含未儲存的批註與簽名</label>
-        <small>改字與已寫入 PDF 的內容會一併列印。印表機、份數及雙面列印請在系統視窗中設定。</small>
+        <div class="print-direct" id="print-direct-more" hidden>
+          <div id="print-duplex-row">
+            <label for="print-duplex">雙面</label>
+            <select id="print-duplex"><option value="off">單面</option><option value="long">雙面，長邊翻頁</option><option value="short">雙面，短邊翻頁</option></select>
+          </div>
+          <div class="print-pair">
+            <div><label for="print-sheet">紙張</label><select id="print-sheet"></select></div>
+            <div><label for="print-fit">大小</label><select id="print-fit"><option value="fit">符合紙張</option><option value="actual">實際大小</option></select></div>
+          </div>
+        </div>
+        <div id="print-size-row">
+          <label for="print-size">紙張與縮放</label>
+          <select id="print-size">
+            <option value="a4">符合 A4 紙張</option><option value="letter">符合 Letter 紙張</option><option value="actual">實際大小（原始紙張）</option>
+          </select>
+        </div>
+        <details id="print-more">
+          <summary>更多選項</summary>
+          <label for="print-filter">頁碼篩選</label>
+          <select id="print-filter"><option value="all">所有頁碼</option><option value="odd">僅奇數頁</option><option value="even">僅偶數頁</option></select>
+          <label class="check-row"><input type="checkbox" id="print-marks" checked> 包含未儲存的批註與簽名</label>
+        </details>
         <div id="print-message" role="status"></div>
       </div>
     </div>
-    <footer class="modal-actions"><strong id="print-count"></strong><button class="btn btn-secondary" id="print-cancel">取消</button><button class="btn btn-primary" id="print-go">列印…</button></footer>
+    <footer class="modal-actions">
+      <button type="button" id="print-system" class="btn btn-link" title="改用系統的列印視窗，套用上方選擇的頁面">使用系統列印視窗…</button>
+      <strong id="print-count"></strong>
+      <button class="btn btn-secondary" id="print-cancel">取消</button>
+      <button class="btn btn-primary" id="print-go">列印</button>
+    </footer>
   </dialog>
 
   <dialog id="update-dialog" class="help-dialog" aria-labelledby="updates-title">

@@ -20,6 +20,20 @@ PASTE = """(data) => {
 }"""
 
 
+def printed_page(page):
+    """The first page as it goes to the printer, through the print window of a computer without one"""
+    page.locator("body").evaluate("() => window.focus()")
+    page.keyboard.press("Control+p")
+    page.wait_for_function("!document.querySelector('#print-go').disabled")
+    with page.expect_response(lambda r: "/api/doc/print_image" in r.url and "preview" not in r.url) as answer:
+        page.click("#print-go")
+    image = np.asarray(Image.open(io.BytesIO(answer.value.body())).convert("RGB")).astype(int)
+    page.wait_for_timeout(100)
+    page.evaluate("document.querySelector('#print-dialog').open && document.querySelector('#print-close').click()")
+    page.locator("body").evaluate("() => window.focus()")
+    return image
+
+
 def shot(width, height, color, text=""):
     """A screenshot with some content as base64"""
     image = Image.new("RGB", (width, height), color)

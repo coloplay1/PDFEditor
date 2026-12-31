@@ -37,7 +37,7 @@ def placement(page: tuple[float, float], sheet: Sheet, actual: bool = False) -> 
     """Where a page of `page` points goes: left, top, width and height in dots, from the corner that can be printed on"""
     width, height = page[0] / 72 * sheet.dpi_x, page[1] / 72 * sheet.dpi_y
     scale = 1.0 if actual else min(sheet.width / width, sheet.height / height)
-    if abs(scale - 1) < 0.012:
+    if 0.997 < scale < 1.012:
         scale = 1.0  # A4 on A4 stays as it is, whatever both are rounded to.
     width, height = width * scale, height * scale
     return (round((sheet.width - width) / 2 - sheet.left), round((sheet.height - height) / 2 - sheet.top), round(width), round(height))
