@@ -651,12 +651,12 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   $("print-next").onclick = () => showPage(index + 1);
   // While pages are on their way to the printer this takes back the rest.
   const leave = () => {
-    if (!sending) return dialog.close();
+    if (!sending) return shut();
     message.textContent = "正在停止列印…";
     apiPost("/api/tool_cancel", { id: sending }).catch(() => {});
   };
   $("print-cancel").onclick = $("print-close").onclick = leave;
-  dialog.oncancel = (ev) => { if (sending) { ev.preventDefault(); leave(); } };
+  dialog.oncancel = (ev) => { ev.preventDefault(); leave(); };
   dialog.addEventListener("keydown", ev => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "p") {
       ev.preventDefault();
@@ -669,7 +669,10 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     if (value) go.disabled = $("print-system").disabled = true;
     $("print-cancel").textContent = value && sending ? "停止列印" : "取消";
   }
-  dialog.onclose = () => {
+  // At once, and not with the event that follows later: the window may be open again by then.
+  function shut() {
+    if (dialog.open) dialog.close();
+    if (!source) return;
     serial++;
     asked++;
     frame.src = "about:blank";
@@ -678,6 +681,12 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     else apiPost("/api/doc/print_release", {}).catch(() => {});
     snapshot = source = edits = null;
     picture.removeAttribute("src");
+  }
+  // Pressed twice, Esc closes a window whatever it says. While pages are on their way it comes back.
+  dialog.onclose = () => {
+    if (dialog.open) return;
+    if (sending) dialog.showModal();
+    else shut();
   };
   async function sendToPrinter() {
     const id = sending = crypto.randomUUID(), copies = Math.max(1, Math.min(999, Math.round(Number($("print-copies").value)) || 1));
@@ -701,7 +710,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
         setPrinting(false);
         return ready(true);
       }
-      dialog.close();
+      shut();
       if (res.saved_path) showSaved(res.saved_path, "已列印成 PDF");
       else toast(`已送出 ${pages.length * copies} 頁到「${res.printer}」。`, "success");
     } catch (err) {
@@ -729,7 +738,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   window.addEventListener("message", ev => {
     if (ev.source !== frame.contentWindow || ev.origin !== location.origin) return;
     if (!snapshot || ev.data?.job !== snapshot.id) return;
-    if (ev.data.status === "done") dialog.close();
+    if (ev.data.status === "done") shut();
     if (ev.data.status === "failed") {
       setPrinting(false);
       ready(true);
