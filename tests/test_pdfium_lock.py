@@ -1,4 +1,5 @@
 """PDFium is only ever used by one thread at a time: while the server draws pages, and when the program ends."""
+import gc
 import subprocess
 import sys
 from contextlib import closing, nullcontext
@@ -54,8 +55,20 @@ def test_a_page_dropped_by_the_program_is_noticed(tmp_path):
 
     with closing(pdfium.PdfDocument(str(make(tmp_path / "a.pdf", LINES)))) as doc:
         drop(doc)
+        gc.collect()  # Some versions of pypdfium2 leave the page in a circle, where it stays until Python cleans up.
     assert any("FPDF_ClosePage from an object left to Python" in call for call in pdfium_guard.unlocked)
+    assert any(f"{Path(__file__).name}:" in place and "in drop" in place for place in pdfium_guard.left_open)
     pdfium_guard.unlocked.clear()
+    pdfium_guard.left_open.clear()
+
+
+def test_a_page_closed_with_its_document_is_noticed(tmp_path):
+    """Until its document is closed, Python may take the page away in another thread. Seen every time, not once in many runs."""
+    with pdf_engine._PDFIUM_LOCK, closing(pdfium.PdfDocument(str(make(tmp_path / "a.pdf", LINES)))) as doc:
+        kept = doc[0]
+    assert kept and not pdfium_guard.unlocked
+    assert [place.split(" opened")[0] for place in pdfium_guard.left_open] == ["PdfPage"]
+    pdfium_guard.left_open.clear()
 
 
 def test_everything_is_closed_after_use(tmp_path):

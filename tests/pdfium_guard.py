@@ -22,6 +22,7 @@ from foldpdf.pdf_engine import _PDFIUM_LOCK
 PROGRAM = str(Path(__file__).resolve().parent.parent / "foldpdf")
 LIBRARY = str(Path(pdfium.__file__).resolve().parent)
 unlocked: list[str] = []
+left_open: list[str] = []
 
 
 def _from_program() -> str:
@@ -60,7 +61,37 @@ class _Guarded:
         setattr(self.function, name, value)
 
 
+def _watch_closing() -> None:
+    """Notes every page, document or picture that nobody closed.
+
+    Python closes it at some time then, in whichever thread happens to clean up, and mostly the lock is held by chance.
+    So the check above sees it once in many runs. This one sees it every time, and tells where it was opened.
+    """
+    from pypdfium2.internal import bases
+
+    if not hasattr(bases, "_close_template") or not hasattr(bases.AutoCloseable, "_attach_finalizer"):
+        return  # Another version, made in another way. The check of the lock remains.
+    opened: dict[int, str] = {}
+    attach, close = bases.AutoCloseable._attach_finalizer, bases._close_template
+
+    def attached(self: Any) -> None:
+        attach(self)
+        frame = sys._getframe(1)
+        while frame.f_back and frame.f_code.co_filename.startswith(LIBRARY):
+            frame = frame.f_back
+        opened[id(self._fin_info)] = f"{type(self).__name__} opened at {Path(frame.f_code.co_filename).name}:{frame.f_lineno} in {frame.f_code.co_name}"
+
+    def closed(info: Any, owner: Any) -> None:
+        place = opened.pop(id(info), owner.type.__name__)
+        if info.state.name != "EXPLICIT":
+            left_open.append(place)
+        close(info, owner)
+
+    bases.AutoCloseable._attach_finalizer, bases._close_template = attached, closed
+
+
 def install() -> None:
+    _watch_closing()
     for name in dir(raw):
         function = getattr(raw, name)
         if name.startswith(("FPDF", "FORM", "FSDK")) and hasattr(function, "argtypes") and not isinstance(function, (type, _Guarded)):
