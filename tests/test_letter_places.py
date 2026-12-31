@@ -268,9 +268,9 @@ def test_a_text_box_leaves_no_frame_on_the_page(tmp_path):
         page.keyboard.type("11")
         page.mouse.click(x + 400, y + 40)
         expect(box).to_have_count(1)
-        assert "selected" not in box.get_attribute("class") and frame() == "none"
+        assert "selected" not in box.get_attribute("class") and until(frame, lambda style: style == "none") == "none"
         page.mouse.move(x + 100, y + 60)  # It shows again when one gets near it.
-        assert frame() == "dashed"
+        assert until(frame, lambda style: style == "dashed") == "dashed"
         assert page.evaluate("FoldPDFEditor.commitAnnotations()")
         saved = app.server.app_state.session.materialize_temp_pdf()
         image = picture(saved)

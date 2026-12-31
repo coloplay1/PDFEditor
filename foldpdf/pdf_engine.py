@@ -1005,11 +1005,16 @@ def _merge_overlay_onto_pdf(
 
     with open(out_path, "wb") as f:
         writer.write(f)
+    size = out_path.stat().st_size
+    if size > 8_000_000:
+        # The parts of the document point at each other, so they would stay until Python looks for such rings by itself.
+        del writer, norm_buf
+        gc.collect()
 
     return {
         "output_path": str(out_path),
         "page_count": total,
-        "size_bytes": out_path.stat().st_size,
+        "size_bytes": size,
     }
 
 

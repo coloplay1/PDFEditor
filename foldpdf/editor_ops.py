@@ -32,6 +32,7 @@ import pikepdf
 import pypdf
 import pypdfium2 as pdfium
 from PIL import Image, ImageDraw, ImageOps
+from reportlab import rl_config
 from reportlab.lib.colors import HexColor
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -1048,6 +1049,20 @@ TEXTBOX_PAD, TEXTBOX_SPACING = 4.0, 1.28
 NOTE_WIDTH, NOTE_SIDE, NOTE_TOP = 60.0, 7.0, 5.0
 
 
+_packing = threading.Lock()
+
+
+def _put_picture(c: rl_canvas.Canvas, picture: ImageReader, x: float, y: float, w: float, h: float, mask: Any = None) -> None:
+    """Pictures go into the file as they are packed. Written as text, as reportlab does by itself, they take a quarter
+    more room and most of the time of saving."""
+    with _packing:
+        before, rl_config.useA85 = rl_config.useA85, 0
+        try:
+            c.drawImage(picture, x, y, width=w, height=h, mask=mask)
+        finally:
+            rl_config.useA85 = before
+
+
 def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, h: float, default_font_name: str) -> None:
     kind = str(ann.get("type") or "").strip().lower()
     nx = float(ann.get("nx", 0.0))
@@ -1222,18 +1237,18 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             if not b64:
                 return
             raw_bytes = _decode_data_url_or_b64(b64)
+            opacity = max(0.05, min(float(ann.get("opacity", 1.0)), 1.0))
             with Image.open(io.BytesIO(raw_bytes)) as im:
-                im_rgba = im.convert("RGBA")
-                opacity = max(0.05, min(float(ann.get("opacity", 1.0)), 1.0))
-                if opacity < 0.99:
-                    r, g, b, a = im_rgba.split()
-                    a = a.point(lambda px: int(px * opacity))
-                    im_rgba.putalpha(a)
-                png_buf = io.BytesIO()
-                im_rgba.save(png_buf, format="PNG")
-                png_buf.seek(0)
-            reader = ImageReader(png_buf)
-            c.drawImage(reader, x, y, width=rect_w, height=rect_h, mask="auto")
+                turned = im.getexif().get(0x0112, 1) not in (0, 1)  # A photo that is shown another way than it is stored
+                if im.format == "JPEG" and im.mode in ("RGB", "L") and opacity >= 0.99 and not turned:
+                    _put_picture(c, ImageReader(io.BytesIO(raw_bytes)), x, y, rect_w, rect_h)  # As it is
+                    return
+                shown = ImageOps.exif_transpose(im) if turned else im
+                clear = opacity < 0.99 or shown.mode in ("RGBA", "LA", "PA", "La", "RGBa") or "transparency" in shown.info
+                picture = shown.convert("RGBA" if clear else "RGB")
+            if opacity < 0.99:
+                picture.putalpha(picture.getchannel("A").point(lambda px: int(px * opacity)))
+            _put_picture(c, ImageReader(picture), x, y, rect_w, rect_h, mask="auto" if clear else None)
 
         elif kind == "text_edit":
             # Light text editing: opaque background cover rect + rewrite in chosen open-source/OS font

@@ -410,6 +410,7 @@
     const saved = tabDrafts.get(tab);
     tabDrafts.delete(tab);
     activeTab = tab;
+    setTimeout(dropPictures);
     historyOffset = saved?.historyOffset || 0;
     track = { ...newTrack(), ...saved?.track };
     undo = saved?.undo || [];
@@ -471,6 +472,7 @@
       historyOffset++;
     }
     dropRedo();
+    if (pictureUrls.size > 20) setTimeout(dropPictures);
   }
 
   // After something new, neither the edits nor the steps of the document that were undone come back.
@@ -2907,6 +2909,54 @@
     host.savePrefs({ noteLook: { color: bgColor, text_color: color, font_id, bg_opacity: bgOpacity, font_size: Math.max(6, Math.min(72, fontSize)) } });
   }
 
+  // --- Pictures: one element for each, and one copy of its content, however often the page is drawn anew ---
+  const pictures = new Map(), pictureUrls = new Map(), pictureIds = new Map();
+
+  function pictureId(data) {
+    if (!pictureIds.has(data)) pictureIds.set(data, "p_" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join(""));
+    return pictureIds.get(data);
+  }
+
+  function pictureOf(item) {
+    const data = item.image_base64;
+    let img = pictures.get(item.id);
+    if (img?.pictureData !== data) {
+      if (!pictureUrls.has(data) && !data.includes(";base64,")) pictureUrls.set(data, data);
+      if (!pictureUrls.has(data)) {
+        const comma = data.indexOf(","), type = /^data:([^;,]+)/.exec(data)?.[1] || "image/png";
+        const bytes = Uint8Array.from(atob(data.slice(comma + 1)), (ch) => ch.charCodeAt(0));
+        pictureUrls.set(data, URL.createObjectURL(new Blob([bytes], { type })));
+      }
+      img = document.createElement("img");
+      img.pictureData = data;
+      img.src = pictureUrls.get(data);
+      pictures.set(item.id, img);
+    }
+    img.alt = item.summaryLabel || "圖片";
+    return img;
+  }
+
+  // What a tab has on its pages, now or in one of its steps
+  const everDrawn = (tab) => [...(tab?.drafts || []), ...[...(tab?.undo || []), ...(tab?.redo || [])].flatMap((entry) => entry.before.drafts)];
+
+  function pictureIdsOf(tab) {
+    const items = everDrawn(tab === activeTab ? { drafts: ed.drafts, undo, redo } : tabDrafts.get(tab));
+    return [...new Set(items.map((item) => item.image_base64).filter(Boolean))].map(pictureId);
+  }
+
+  // Pictures that no document and none of its steps have any more
+  function dropPictures() {
+    const items = [{ drafts: ed.drafts, undo, redo }, ...tabDrafts.values()].flatMap(everDrawn);
+    const data = new Set(items.map((item) => item.image_base64)), here = new Set(ed.drafts.map((item) => item.id));
+    for (const id of pictures.keys()) if (!here.has(id)) pictures.delete(id);
+    for (const content of pictureIds.keys()) if (!data.has(content)) pictureIds.delete(content);
+    for (const [content, url] of pictureUrls) {
+      if (data.has(content)) continue;
+      URL.revokeObjectURL(url);
+      pictureUrls.delete(content);
+    }
+  }
+
   function createDraggableBoxElement(item, isRedact, scaleFactor, layer, uid) {
     const el = document.createElement("div");
     el.dataset.id = item.id;
@@ -2921,10 +2971,7 @@
       const label = el.title = item.label || "待永久塗黑";
       if (item.nw * layer.clientWidth >= label.length * 11 + 4) el.textContent = label;
     } else if (item.type === "stamp" || item.type === "signature" || item.type === "image") {
-      const img = document.createElement("img");
-      img.src = item.image_base64;
-      img.alt = item.summaryLabel || "圖片";
-      el.appendChild(img);
+      el.appendChild(pictureOf(item));
     } else if (item.type === "text_edit") {
       el.style.color = item.color || "#202124";
       applyTypographyCss(el, item, scaleFactor);
@@ -5293,7 +5340,7 @@
     objectAction,
     clipboardEvent,
     pasteAt, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
-    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, pictureId, pictureIdsOf, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

@@ -68,6 +68,27 @@ def test_what_was_drawn_last_is_on_top_and_changed_words_are_below(tmp_path):
     assert left_edge(line, picture, words) == yellow and left_edge(line, words) == red
 
 
+def test_pictures_are_saved_as_they_are(tmp_path):
+    """Photos were packed again and grew to five times their size, and saving many screenshots took long."""
+    noise = np.random.RandomState(1).randint(0, 255, (300, 400, 3)).astype("uint8")
+
+    def saved(image, kind, **options):
+        packed = io.BytesIO()
+        image.save(packed, kind, **options)
+        item = dict(type="image", page_index=0, nx=0.1, ny=0.1, nw=0.5, nh=0.3, image_base64=base64.b64encode(packed.getvalue()).decode())
+        apply_annotations(document(tmp_path / "a.pdf"), tmp_path / "b.pdf", [item, {**item, "ny": 0.5}])
+        size = (tmp_path / "b.pdf").stat().st_size - (tmp_path / "a.pdf").stat().st_size
+        return pypdf.PdfReader(tmp_path / "b.pdf").pages[0].images[0].image.convert("RGB"), size / len(packed.getvalue())
+
+    for kind in ("PNG", "JPEG"):
+        image, share = saved(Image.fromarray(noise), kind)
+        assert image.size == (400, 300) and share < 1.1
+    assert np.array_equal(np.asarray(saved(Image.fromarray(noise), "PNG")[0]), noise)
+    way = Image.Exif()
+    way[0x0112] = 6  # Held upright: the browser shows it turned, and so does the file.
+    assert saved(Image.fromarray(noise), "JPEG", exif=way)[0].size == (300, 400)
+
+
 @pytest.mark.parametrize("turn", [90, 180, 270])
 def test_everything_turns_with_its_page(tmp_path, turn):
     """Drawn on the upright page and then turned, it looks like the turned page of a file with the same things."""
@@ -151,6 +172,23 @@ def test_a_thumbnail_shows_what_is_drawn(server):
 
     [image] = looks([urllib.request.urlopen(request).read()])
     assert image[..., 0].mean() > image[..., 1].mean() + 100
+
+
+def test_the_copy_for_a_crash_takes_each_picture_once(server):
+    state = server.app_state
+    ident, folder = state.session.recovery_id, state.workspace.backups / state.session.recovery_id
+
+    def copy(drafts, **pictures):
+        return post(server, "workspace/checkpoint", tab_id=state.active_tab_id, revision=state.session.revision, drafts=drafts,
+                    redactions=[], pictures=pictures)["status"]
+
+    one, two = {"id": "1", "type": "image", "picture": "p_00000001"}, {"id": "2", "type": "image", "picture": "p_00000002"}
+    assert copy([one], p_00000001="data:one") == "saved"
+    assert copy([one, two], p_00000002="data:two") == "saved" and "data:" not in (folder / "state.json").read_text()
+    assert copy([two]) == "saved" and [f.name for f in folder.glob("p_*")] == ["p_00000002.txt"]
+    assert copy([one]) == "missing" and copy([{**one, "picture": "../../x"}], **{"../../x": "bad"}) == "missing"
+    state.workspace.active.clear()
+    assert state.workspace.restore(ident, state.new_session())["drafts"] == [{"id": "2", "type": "image", "image_base64": "data:two"}]
 
 
 # --- In the window -----------------------------------------------------------
@@ -348,12 +386,14 @@ def test_objects_on_a_turned_page_are_moved_and_resized_where_they_are(tmp_path,
             after, now = what.bounding_box(), page.locator(".page-overlay-layer").first.bounding_box()
             assert after["x"] - now["x"] - before["x"] + sheet["x"] == pytest.approx(40, abs=3)
             assert after["y"] - now["y"] - before["y"] + sheet["y"] == pytest.approx(25, abs=3)
-        grip = page.locator(".shape-grip").last.bounding_box()
-        before = page.locator(".shape-hit").bounding_box()
+        last = page.locator(".shape-grip").last
+        grip = at_rest(last)
+        before, sheet = page.locator(".shape-hit").bounding_box(), page.locator(".page-overlay-layer").first.bounding_box()
         middle = (grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2)
         drag(page, None, middle, (middle[0] + 15, middle[1] + 15))
-        now = page.locator(".shape-grip").last.bounding_box()
-        assert now["x"] - grip["x"] == pytest.approx(15, abs=3) or now["y"] - grip["y"] == pytest.approx(15, abs=3)
+        now, moved = at_rest(last), page.locator(".page-overlay-layer").first.bounding_box()
+        way = [now[axis] - moved[axis] - grip[axis] + sheet[axis] for axis in "xy"]
+        assert all(step == pytest.approx(15, abs=3) or abs(step) < 3 for step in way) and max(way) > 10, way
         assert page.locator(".shape-hit").bounding_box() != before
         with page.expect_download() as download:
             page.keyboard.press("Control+s")

@@ -35,6 +35,9 @@ def _write(path: Path, value):
         tmp.unlink(missing_ok=True)
 
 
+_PICTURE = re.compile(r"p_[a-z0-9]{8,24}")
+
+
 def _preferences(data):
     clean = {}
     for key in (
@@ -422,7 +425,16 @@ class Workspace:
                 self.delete(ident)
                 return "private"
             folder = self._folder(ident)
+            # Pictures come once and are kept beside the plan. Later copies only name them.
+            named = {str(item["picture"]) for item in drafts if item.get("picture")}
+            new = body.get("pictures") or {}
+            if not all(_PICTURE.fullmatch(name) and (name in new or (folder / f"{name}.txt").is_file()) for name in named):
+                return "missing"
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for name in named & set(new):
+                tmp = folder / f"{name}.tmp"
+                tmp.write_text(str(new[name]), encoding="ascii")
+                tmp.replace(folder / f"{name}.txt")
             used = {p["source_id"] for p in session.pages if not p["is_blank"]}
             for sid in used:
                 target = folder / (sid + ".pdf")
@@ -441,6 +453,9 @@ class Workspace:
             self.active.add(ident)
             for file in folder.glob("*.pdf"):
                 if file.stem not in used:
+                    file.unlink()
+            for file in folder.glob("p_*.txt"):
+                if file.stem not in named and file.stem not in (body.get("keep") or []):  # An undone step can come back.
                     file.unlink()
             return "saved"
 
@@ -469,4 +484,9 @@ class Workspace:
             session.dirty = True
             session.recovery_id = ident
             self.active.add(ident)
-            return {key: data.get(key) for key in ("drafts", "redactions", "current")}
+            drafts = data.get("drafts") or []
+            for item in drafts:
+                name = str(item.pop("picture", ""))
+                if name and _PICTURE.fullmatch(name):
+                    item["image_base64"] = (folder / f"{name}.txt").read_text(encoding="ascii")
+            return {"drafts": drafts, "redactions": data.get("redactions"), "current": data.get("current")}

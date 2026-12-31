@@ -32,6 +32,7 @@ const workspace = windowStub.createWorkspace({
   Editor: {
     pending: id => ({total: drafts.get(id)?.length || 0}),
     unsaved: id => drafts.get(id)?.length || 0,
+    pictureIdsOf: () => [],
     finishInline() {},
     recoverySnapshot: id => ({drafts: drafts.get(id) || [], redactions: []}),
   },
