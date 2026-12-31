@@ -1,0 +1,250 @@
+"""Random work on a document with things drawn on it, checked by how its pages look after every step."""
+from __future__ import annotations
+
+import base64
+import io
+import random
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from foldpdf.pdf_engine import render_page_png
+from foldpdf.server import _export_as_shown
+from tests.until import until
+
+PASTE = """(data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), clip = new DataTransfer();
+    clip.items.add(new File([bytes], "shot.png", { type: "image/png" }));
+    document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clip, bubbles: true, cancelable: true }));
+}"""
+
+
+def shot(width, height, color, text=""):
+    """A screenshot with some content as base64"""
+    image = Image.new("RGB", (width, height), color)
+    draw = ImageDraw.Draw(image)
+    for y in range(6, height - 12, 22):
+        draw.text((8, y), f"{text} {y} " * 4, fill="black")
+    draw.rectangle((0, 0, width - 1, height - 1), outline="black", width=3)
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def looks(pages):
+    return [np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(int) for png in pages]
+
+
+def of_file(path, scale=0.5):
+    import pypdf
+
+    return looks([render_page_png(path, i, scale=scale) for i in range(len(pypdf.PdfReader(path).pages))])
+
+
+def same(one, two, share=0.004):
+    return len(one) == len(two) and all(a.shape == b.shape and (np.abs(a - b).max(axis=2) > 70).mean() < share for a, b in zip(one, two))
+
+
+class Work:
+    """The window as somebody uses it. Every step is known by the look of all pages after it."""
+
+    def __init__(self, app, folder, seed=0):
+        self.app, self.page, self.folder, self.random = app, app.page, Path(folder), random.Random(seed)
+        self.count = 0
+        self.log = []
+        self.states = [self.now()]
+        self.at = 0
+
+    @property
+    def session(self):
+        return self.app.server.app_state.session
+
+    def drawn(self):
+        return self.page.evaluate("FoldPDFEditor.annotationPayload()")
+
+    def now(self):
+        self.settled()
+        out = self.folder / "now.pdf"
+        _export_as_shown(self.session, out, self.session.on_pages(self.drawn()))
+        return of_file(out)
+
+    def settled(self):
+        """Nothing is under way, and the window shows the state the server has."""
+        self.page.wait_for_function("""(want) => document.querySelector('#loading-overlay').classList.contains('hidden') &&
+            document.querySelectorAll('.reader-page-item').length === want""", arg=len(self.session.pages))
+        self.page.wait_for_timeout(60)
+
+    def did(self, name):
+        self.log.append(name)
+        look = self.now()
+        if same(look, self.states[self.at], 0.0001):
+            return
+        del self.states[self.at + 1:]
+        self.states.append(look)
+        self.at += 1
+
+    # --- What can be done ---
+    def tool(self, name):
+        self.page.click(f'#edit-rail [data-canvas-tool="{name}"]')
+
+    def put_down(self):
+        for _ in range(3):
+            self.page.keyboard.press("Escape")
+
+    def spot(self):
+        """Somewhere on a page that is in view"""
+        n = self.random.randrange(len(self.session.pages))
+        item = self.page.locator(".reader-page-item").nth(n)
+        item.evaluate("e => e.scrollIntoView({ block: 'center' })")
+        self.page.wait_for_timeout(120)
+        box, view = item.bounding_box(), self.page.locator("#reader-scroll").bounding_box()
+        top, bottom = max(box["y"], view["y"] + 70) + 10, min(box["y"] + box["height"], view["y"] + view["height"]) - 10
+        return (box["x"] + 20 + self.random.random() * (box["width"] - 260), top + self.random.random() * max(1, bottom - top - 160))
+
+    def paste(self):
+        self.count += 1
+        self.spot()
+        before = self.page.evaluate("FoldPDFEditor.pending().edits")
+        color = tuple(self.random.randint(120, 255) for _ in range(3))
+        self.page.evaluate(PASTE, shot(self.random.randint(150, 700), self.random.randint(100, 500), color, f"S{self.count}"))
+        assert until(lambda: self.page.evaluate("FoldPDFEditor.pending().edits") == before + 1)
+
+    def draw(self):
+        x, y = self.spot()
+        self.tool(self.random.choice(["arrow", "rect", "ellipse", "highlight", "ink", "line"]))
+        self.page.mouse.move(x, y)
+        self.page.mouse.down()
+        self.page.mouse.move(x + self.random.randint(40, 200), y + self.random.randint(30, 120), steps=4)
+        self.page.mouse.up()
+        self.put_down()
+
+    def write(self):
+        self.count += 1
+        x, y = self.spot()
+        self.tool("textbox")
+        self.page.mouse.move(x, y)
+        self.page.mouse.down()
+        self.page.mouse.move(x + self.random.randint(80, 220), y + self.random.randint(20, 60), steps=4)
+        self.page.mouse.up()
+        self.page.keyboard.type(f"第{self.count}步：" + self.random.choice(["開啟設定", "確認 IP address 是否為自動取得，再按「確定」。" * 2]))
+        self.page.keyboard.press("Control+Enter")
+        self.put_down()
+
+    def objects(self):
+        return self.page.locator(".overlay-draft-item:not(.source-edit), .shape-hit")
+
+    def pick(self):
+        self.spot()
+        for item in self.random.sample(self.objects().all(), self.objects().count()):
+            box = item.bounding_box()
+            view = self.page.locator("#reader-scroll").bounding_box()
+            if box and box["y"] > view["y"] + 70 and box["y"] + box["height"] < view["y"] + view["height"]:
+                item.dispatch_event("mousedown", {"button": 0, "clientX": box["x"] + 5, "clientY": box["y"] + 5, "bubbles": True})
+                self.page.mouse.up()
+                return True
+        return False
+
+    def nudge(self):
+        if self.pick():
+            for _ in range(3):
+                self.page.keyboard.press(self.random.choice(["Shift+ArrowRight", "Shift+ArrowDown", "Shift+ArrowLeft"]))
+            self.page.wait_for_timeout(950)  # The next one is a step of its own.
+        self.put_down()
+
+    def remove(self):
+        if self.pick():
+            self.page.keyboard.press("Delete")
+        self.put_down()
+
+    def copy(self):
+        if self.pick():
+            self.page.keyboard.press("Control+c")
+            self.page.keyboard.press("Control+v")
+        self.put_down()
+
+    def on_pages(self, act):
+        self.page.click("#btn-toggle-organize")
+        cards = self.page.locator(".org-card")
+        n = self.random.randrange(cards.count())
+        cards.nth(n).locator(".org-thumb").click()
+        act(n, cards.count())
+        until(lambda: self.page.locator("#loading-overlay").is_hidden())
+        self.page.wait_for_timeout(200)
+        self.page.click("#btn-toggle-organize")
+
+    def add_page(self):
+        self.spot()
+        count = len(self.session.pages)
+        if count < 5:
+            self.page.click("#btn-insert-blank")
+            assert until(lambda: len(self.session.pages) == count + 1)
+
+    def turn(self):
+        def act(n, count):
+            before = self.session.pages[n]["rotation"]
+            self.page.click("#org-rot-r")
+            assert until(lambda: self.session.pages[n]["rotation"] != before)
+        self.on_pages(act)
+
+    def delete_page(self):
+        def act(n, count):
+            if count > 1:
+                self.page.click("#org-delete")
+                assert until(lambda: len(self.session.pages) == count - 1)
+        self.on_pages(act)
+
+    def move_page(self):
+        def act(n, count):
+            order = [p["uid"] for p in self.session.pages]
+            if n + 1 < count:
+                self.page.keyboard.press("Alt+ArrowRight")
+                assert until(lambda: [p["uid"] for p in self.session.pages] != order)
+        self.on_pages(act)
+
+    def watermark(self):
+        """A tool that works on the whole document with everything on it"""
+        self.page.evaluate("""() => FoldPDFEditor.commitAnnotations()""")
+        self.settled()
+
+    def save(self):
+        with self.page.expect_download() as download:
+            self.page.keyboard.press("Control+s")
+        path = self.folder / "saved.pdf"
+        download.value.save_as(path)
+        until(lambda: self.page.locator("#status-save").inner_text() == "已儲存")
+        assert self.page.locator("#status-save").inner_text() == "已儲存" and self.page.evaluate("FoldPDFEditor.unsaved()") == 0, self.log
+        assert same(of_file(path), self.states[self.at], 0.0005), ("saved", self.log)
+
+    def step(self, forward):
+        button = self.page.locator("#btn-redo" if forward else "#btn-undo")
+        if button.is_disabled():
+            assert self.at == (len(self.states) - 1 if forward else 0), (forward, self.at, len(self.states), self.log)
+            return
+        # Some steps change nothing that can be seen, so it goes on until something does.
+        look = self.states[self.at]
+        while same(look, self.states[self.at], 0.0001) and button.is_enabled():
+            self.page.keyboard.press("Control+y" if forward else "Control+z")
+            self.page.wait_for_timeout(120)
+            look = self.now()
+        if same(look, self.states[self.at], 0.0001):
+            return
+        self.at += 1 if forward else -1
+        self.log.append("redo" if forward else "undo")
+        assert 0 <= self.at < len(self.states) and same(look, self.states[self.at], 0.0005), (self.at, len(self.states), self.log)
+
+    def at_random(self, steps):
+        acts = [self.paste] * 3 + [self.draw] * 3 + [self.write] * 2 + [self.nudge, self.remove, self.copy, self.add_page, self.add_page,
+                                                                         self.turn, self.move_page, self.delete_page, self.watermark]
+        for _ in range(steps):
+            what = self.random.random()
+            if what < 0.3:
+                self.step(self.random.random() < 0.4)
+            elif what < 0.4:
+                self.save()
+                self.log.append("save")
+            else:
+                act = self.random.choice(acts)
+                act()
+                self.did(act.__name__)
+            assert not self.app.errors, (self.app.errors, self.log)

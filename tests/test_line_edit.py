@@ -307,7 +307,7 @@ def test_replacing_shows_and_saves_the_same_line(tmp_path):
             fonts_ = {a[1] for a in letters(saved.value.path()) if a[0] in "第說請"}
             assert len(fonts_) == 3
 
-            # Typing into a line works the same way. (Saving has put the first edit into the document.)
+            # Typing into a line works the same way. (The first edit is saved, and still open to changes.)
             page.click('#edit-rail [data-canvas-tool="text_edit"]')
             other = loc(".overlay-text-block").first
             other.click()
@@ -315,14 +315,14 @@ def test_replacing_shows_and_saves_the_same_line(tmp_path):
             expect(field).to_have_value("上一行文字不變")
             field.fill("上一行文字改變")
             field.press("Enter")
-            expect(line).to_have_count(1)
-            assert page.evaluate("() => FoldPDFEditor.annotationPayload()[0].in_place") == "上一行文字不變"
+            expect(line).to_have_count(2)
+            assert page.evaluate("() => FoldPDFEditor.annotationPayload().at(-1).in_place") == "上一行文字不變"
 
             # Another look is a matter of the whole line.
             page.keyboard.press("Control+a")
             page.click("#btn-fmt-bold")
             expect(line).to_have_count(0)
-            draft = page.evaluate("() => FoldPDFEditor.annotationPayload()[0]")
+            draft = page.evaluate("() => FoldPDFEditor.annotationPayload().at(-1)")
             assert draft["bold"] and "in_place" not in draft
             assert not errors
             browser.close()

@@ -1192,13 +1192,14 @@ def test_scan_correction_goes_under_drawings_and_comes_first_where_it_must(tmp_p
             page.click("#btn-run-scan")
             expect(loc(".scan-preview")).to_have_count(0, timeout=15000)
             assert session.revision > revision and drafts() == kept
-            # One step back is the drawing, the next one the correction.
+            # The steps go back in the order in which they were made: the correction, then the drawing.
             page.evaluate("document.activeElement.blur()")
+            key("Control+z")
+            page.wait_for_timeout(800)
+            assert drafts() == kept and session.get_state()["history_index"] == 0
             key("Control+z")
             page.wait_for_timeout(300)
             assert drafts() == []
-            key("Control+z")
-            page.wait_for_timeout(800)
 
             # A choice of pages is applied when the drawing starts, and so is any for editing the text.
             for scope, tool in (("current", rail("rect")), ("all", rail("text_edit"))):

@@ -333,11 +333,12 @@
     return top && !top.burnt ? "edit" : null;
   }
 
-  // Whether this tab has edits that were made after the last step of its document. Undoing that step from another
-  // document would take them along.
-  function editedSince(tab) {
-    const data = tab === activeTab ? { undo, track } : tabDrafts.get(tab), top = data?.undo?.[data.undo.length - 1];
-    return Boolean(top && top.at === data.track?.step && !top.burnt) || Boolean(pending(tab).redactions);
+  // Whether an edit of this tab comes before its document's next step back or forward. Then a step that is linked with
+  // another document stays out: it would take the edit along.
+  function editComesFirst(tab, forward = false) {
+    const data = tab === activeTab ? { undo, redo, track } : tabDrafts.get(tab), list = (forward ? data?.redo : data?.undo) || [];
+    const top = list[list.length - 1];
+    return Boolean((top && top.at === data.track?.step && !top.burnt) || (forward && data?.track?.cut) || pending(tab).redactions);
   }
 
   const isText = (item) => item.type === "text_edit" || Boolean(item.below);
@@ -2817,9 +2818,14 @@
 
   // A new font has come in: what was measured with another one is no longer right.
   document.fonts?.addEventListener?.("loadingdone", () => {
+    const look = () => JSON.stringify(live(ed.drafts).filter((d) => d.type === "textbox" && track.order?.[d.page_index]).map((d) => {
+      const page = track.order[d.page_index];
+      return [textboxLines(d, d.turn % 180 ? { width: page.height, height: page.width } : page), firstLineShift(d)];
+    }));
+    const before = look();
     measured.clear();
     metrics.clear();
-    if (!inlineBoxEdit && ed.drafts.some((d) => d.type === "textbox")) refreshAllPageOverlays();
+    if (look() !== before && !inlineBoxEdit) refreshAllPageOverlays();
   });
 
   function textboxLines(item, page) {
@@ -5287,7 +5293,7 @@
     objectAction,
     clipboardEvent,
     pasteAt, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
-    activateTab, follow, unsaved, editedSince, nextStep, staysOnPages, drawnOn, drawnByPage, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

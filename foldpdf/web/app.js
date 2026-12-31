@@ -1043,11 +1043,11 @@
     return IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost.movesPages() : movesPages;
   }
 
-  // Documents that a linked undo may take a step back: nothing was drawn on them since.
-  function tabsWithoutEdits() {
-    if (IS_SPLIT_PANE) return window.parent?.__foldpdfSplitHost?.tabsWithoutEdits() || [];
+  // Documents that a linked undo or redo may take along: nothing was drawn on them since.
+  function tabsWithoutEdits(forward) {
+    if (IS_SPLIT_PANE) return window.parent?.__foldpdfSplitHost?.tabsWithoutEdits(forward) || [];
     const right = hasRightDocument() ? state.splitTabId : "";
-    return state.tabs.map((t) => t.tab_id).filter((id) => !(id === right ? getSplitChild()?.editedSince?.() : Editor.editedSince(id)));
+    return state.tabs.map((t) => t.tab_id).filter((id) => !(id === right ? getSplitChild()?.editComesFirst?.(forward) : Editor.editComesFirst(id, forward)));
   }
 
   // The other half of an undone or repeated move. A document that is not on the screen loads when it is opened.
@@ -7720,7 +7720,7 @@
       if (stepping || Editor?.nextStep(forward) !== "document") return false;
       stepping = true;
       try {
-        const res = await apiPost(forward ? "/api/doc/redo" : "/api/doc/undo", { linked_tabs: tabsWithoutEdits() });
+        const res = await apiPost(forward ? "/api/doc/redo" : "/api/doc/undo", { linked_tabs: tabsWithoutEdits(forward) });
         hidePreviewBanner();
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
@@ -9404,7 +9404,7 @@
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
-      editedSince: () => Editor.editedSince(splitPinnedTabId),
+      editComesFirst: (forward) => Editor.editComesFirst(splitPinnedTabId, forward),
       shownTab: () => splitPinnedTabId,
       applyLinkedDocument: (doc) => applyDocState(doc),
       copyDraggedPages: (id) => copyPagesToTab(id, pageDrag),
