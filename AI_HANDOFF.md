@@ -98,6 +98,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **空白頁尺寸**：「＋」左鍵仍為 A4 直式，右鍵選 A3、A4、A5、B5、Letter 與自訂（20～2000 mm），檔案選單有「新增其他尺寸…」。
   - **縮圖**：`drawn_pages.js` 與 `/api/doc/page/drawn` 讓縮圖、組織頁面與匯出圖片包含尚未寫入的物件。
   - 測試：`tests/test_drawn_pages.py`、`tests/test_picture_pages.py`（含使用者的十步驟情境，比對畫面、檔案與列印）、`tests/drawing_steps.py`（隨機操作，任何時點都能復原、重做與儲存）。收尾時另修正：剛點分頁就放下檔案，較慢的切換回應會讓新分頁暫時消失；頁面步驟進行中連按復原會漏掉一次。
+  - 結果（程式 78632fb）：本機完整測試 702 項通過、2 項略過。GitHub [Test 52920599131](https://github.com/coloplay1/PDFEditor/actions/runs/52920599131) 通過，[Windows 建置 52920596617](https://github.com/coloplay1/PDFEditor/actions/runs/52920596617) 成功（[PR #63](https://github.com/coloplay1/PDFEditor/pull/63)）。隨機操作 200～219、300～311 共 32 組種子（各 30 步）通過。打亂順序並延遲回應時 701 項通過、1 項失敗：`test_crop.py` 在復原尚未回應時就按偵測，屬測試時間差（v1.1.18 行為相同，再按一次即可），已改為等待後重複 6 次通過。
   - 限制與待驗證：Windows 的截圖工具、檔案總管拖曳、`Shift` 拖曳、注音輸入、125%／150% 縮放與實體列印。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
   - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。
