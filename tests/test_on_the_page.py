@@ -7,10 +7,12 @@ import io
 import re
 
 import numpy as np
+import pypdf
 import pytest
 from PIL import Image
 
 from tests.drawing_steps import PASTE, shot
+from tests.pdfium_guard import picture
 from tests.test_drawn_pages import blank, count, document, drag, text
 from tests.test_picture_pages import DROP, items, leave
 from tests.test_speech import App, browser_test
@@ -23,16 +25,7 @@ WIDE = (1920, 1080)
 
 def pages_of(path, scale=2):
     """The pages as another program shows them"""
-    import pypdfium2 as pdfium
-
-    from foldpdf.pdf_engine import _PDFIUM_LOCK
-
-    with _PDFIUM_LOCK:
-        pdf = pdfium.PdfDocument(path)
-        try:
-            return [np.asarray(pdf[n].render(scale=scale).to_pil().convert("RGB")).astype(int) for n in range(len(pdf))]
-        finally:
-            pdf.close()
+    return [np.asarray(picture(path, n, scale)).astype(int) for n in range(len(pypdf.PdfReader(path).pages))]
 
 
 def lines_seen(page, left=0.0, right=1.0):
