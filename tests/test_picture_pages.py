@@ -8,6 +8,7 @@ import pypdf
 import pytest
 from PIL import Image, ImageFilter
 
+from foldpdf.server import _with_pictures
 from tests.drawing_steps import PASTE, of_file, same, shot
 from tests.test_drawn_pages import blank, count, document, drag, server, text  # noqa: F401
 from tests.test_speech import App, browser_test
@@ -424,7 +425,7 @@ def test_a_short_manual_from_screenshots(tmp_path):
             window.fetch = (url, options) => { if (String(url).includes("print")) window.asked.push(options?.body); return plain(url, options); }; }""")
         page.click("#btn-top-print")
         sent = until(lambda: page.evaluate("window.asked").copy())
-        edits = json.loads(next(body for body in sent if body and "annotations" in body))["annotations"]
+        edits = _with_pictures(json.loads(next(body for body in sent if body and "annotations" in body)))["annotations"]
         assert [{k: v for k, v in item.items() if k != "id"} for item in edits] == items(page)
         assert same(as_shown(app, edits), of_file(out, 1), 0.001)
         assert not app.errors
