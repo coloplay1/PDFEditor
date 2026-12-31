@@ -414,3 +414,44 @@ def test_pictures_leave_text_boxes_free_but_go_where_they_are_let_go(tmp_path):
         top = items(page)[3]
         assert top["ny"] + top["nh"] / 2 == pytest.approx(one["ny"] + one["nh"] / 2, abs=0.01)
         assert not app.errors
+
+
+@browser_test
+def test_the_right_side_of_a_split_asks_and_grows_by_itself(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import FoldPDFServer
+    from tests.test_editor_browser import _open_split
+
+    server = FoldPDFServer()
+    try:
+        with sync_playwright() as playwright:
+            browser, page, right = _open_split(playwright, server, tmp_path, [("alpha", 1), ("beta", 1)])
+            box = at_rest(right.locator(".page-overlay-layer").first)
+            files = [[f"{n}.png", "image/png", shot(*WIDE, color)] for n, color in enumerate((ORANGE, BLUE, PINK, GREEN))]
+            page.evaluate("""([files, x, y]) => {
+                const data = new DataTransfer();
+                for (const [name, type, content] of files) data.items.add(new File([Uint8Array.from(atob(content), (c) => c.charCodeAt(0))], name, { type }));
+                const fire = (kind) => document.elementFromPoint(x, y).dispatchEvent(
+                    new DragEvent(kind, { dataTransfer: data, bubbles: true, cancelable: true, clientX: x, clientY: y }));
+                fire("dragover");
+                fire("dragover");
+                fire("drop");
+            }""", [files, box["x"] + box["width"] / 2, box["y"] + 120])
+            expect(right.locator("#app-confirm-dialog")).to_be_visible()
+            expect(page.locator("#app-confirm-dialog")).to_be_hidden()
+            right.locator("#app-confirm-ok").click()
+            drawn = lambda: right.locator("body").evaluate("() => [...FoldPDFEditor.drawnByPage().values()].flat()")  # noqa: E731
+            assert until(lambda: len(drawn()) == 4)
+            apart(drawn())
+            assert {item["page_index"] for item in drawn()} == {0, 1} and count(page) == 0
+            assert sorted(len(tab.pages) for tab in server.app_state.tabs.values()) == [1, 2]
+            right.locator(".page-overlay-layer").first.click(position={"x": 5, "y": 5}, force=True)
+            page.click("#btn-undo")
+            expect(right.locator(".reader-page-item")).to_have_count(1)
+            assert until(lambda: len(drawn()) == 0)
+            page.click("#btn-redo")
+            assert until(lambda: len(drawn()) == 4)
+            browser.close()
+    finally:
+        server.stop()

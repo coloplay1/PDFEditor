@@ -18,6 +18,7 @@ from foldpdf.editor_ops import extract_page_text_blocks
 from foldpdf.mono_ops import _image_stream, _Renderer
 from foldpdf.pdf_engine import PDFEngineError
 from foldpdf.scan_ops import _color_stream, _paint_out, _specks, _whitened, _without_edges, fix_scan_image, fix_scan_pdf, measure_page, measure_tilt
+from tests.until import at_rest
 
 FONT = "foldpdf/assets/fonts/NotoSansTC-Regular.ttf"
 W, H = 595, 842
@@ -595,6 +596,7 @@ def test_batch_step_works_like_the_tool_for_one_document(tmp_path):
             expect(loc("#btn-scan-batch")).to_have_text("改用批次修正多份檔案")
             assert loc("#btn-scan-batch").evaluate("b => getComputedStyle(b).borderTopColor") != "rgba(0, 0, 0, 0)"
             assert loc("#scan-status").evaluate("b => getComputedStyle(b).wordBreak") == "keep-all"
+            at_rest(loc("#btn-scan-batch"))  # The panel makes room for the preview that has just been asked for.
             page.click("#btn-scan-batch")
             expect(summary).to_have_text("轉正 · 變白")
             expect(box("clean")).not_to_be_checked()
