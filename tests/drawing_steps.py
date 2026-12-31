@@ -115,7 +115,15 @@ class Work:
         before = self.page.evaluate("FoldPDFEditor.pending().edits")
         color = tuple(self.random.randint(120, 255) for _ in range(3))
         self.page.evaluate(PASTE, shot(self.random.randint(150, 700), self.random.randint(100, 500), color, f"S{self.count}"))
-        assert until(lambda: self.page.evaluate("FoldPDFEditor.pending().edits") == before + 1)
+        edits, ask = lambda: self.page.evaluate("FoldPDFEditor.pending().edits"), self.page.locator("#app-confirm-dialog")
+        assert until(lambda: edits() == before + 1 or ask.is_visible())
+        if ask.is_visible():  # The page is full.
+            pages, free = len(self.session.pages), self.page.locator("#app-confirm-alt").is_visible()
+            answer = self.random.choice(["ok", "ok", "cancel"] + ["alt"] * free)
+            new = answer == "ok" and "新增" in self.page.locator("#app-confirm-ok").inner_text()
+            self.log.append(f"room: {answer}{' +page' * new}")
+            self.page.click(f"#app-confirm-{answer}")
+            assert until(lambda: edits() == before + (answer != "cancel") and len(self.session.pages) == pages + new)
 
     def draw(self):
         x, y = self.spot()
@@ -246,7 +254,7 @@ class Work:
         look = self.states[self.at]
         while unchanged(look, self.states[self.at]) and button.is_enabled():
             self.page.keyboard.press("Control+y" if forward else "Control+z")
-            self.page.wait_for_timeout(120)
+            self.page.wait_for_timeout(250)  # A page and the picture on it go together, one after the other.
             look = self.now()
         if unchanged(look, self.states[self.at]):
             return
