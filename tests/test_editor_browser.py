@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from reportlab.pdfgen.canvas import Canvas
 
-from foldpdf.server import FoldPDFAppState, FoldPDFServer
+from foldpdf.server import FoldPDFAppState, FoldPDFServer, _export_as_shown
 from tests.until import compare_tabs, until
 
 
@@ -123,7 +123,7 @@ def test_drafts_across_tabs_and_batch_save(tmp_path: Path):
             expect(loc("#pending-save")).to_be_hidden()
             expect(loc("#status-save")).to_have_text("已儲存")
             assert download.value.path().read_bytes().startswith(b"%PDF")
-            expect(drafts).to_have_count(0)
+            expect(drafts).to_have_count(2)  # What was saved can still be changed.
             expect(loc("#btn-undo")).to_be_enabled()
             page.click("#btn-undo")
             expect(loc("#btn-redo")).to_be_enabled()
@@ -2409,22 +2409,18 @@ def test_unified_document_and_draft_history_timeline(tmp_path):
                 re.compile(r"^\d{2}:\d{2}:\d{2}$")
             )
 
-            # Dismissing confirmation preserves draft and stays on 3 pages.
-            loc("#doc-history button").nth(0).click()
-            expect(loc("#app-confirm-dialog")).to_be_visible()
-            loc("#app-confirm-cancel").click()
-            expect(loc("#app-confirm-dialog")).to_be_hidden()
-            expect(loc("#page-total-label")).to_have_text("3")
-            expect(loc(".kind-text_edit")).to_have_count(1)
-
-            # Accepting confirmation clears draft and restores step 0 (2 pages, clean).
-            loc("#doc-history button").nth(0).click()
-            expect(loc("#app-confirm-dialog")).to_be_visible()
+            # Going back to step 0 takes the edit back too, since it was made later. Nothing is lost, so nothing is asked.
             with page.expect_response("**/api/doc/history/jump"):
-                loc("#app-confirm-ok").click()
+                loc("#doc-history button").nth(0).click()
             expect(loc("#page-total-label")).to_have_text("2")
             expect(loc(".kind-text_edit")).to_have_count(0)
             expect(loc("#status-save")).to_have_text("已儲存")
+            for _ in range(3):
+                page.click("#btn-redo")
+                expect(loc("#loading-overlay")).to_be_hidden()
+                page.wait_for_timeout(150)
+            expect(loc("#page-total-label")).to_have_text("3")
+            expect(loc(".kind-text_edit")).to_have_count(1)
             browser.close()
     finally:
         server.stop()
@@ -3377,11 +3373,10 @@ def test_drag_draw_inline_textbox_and_mixed_selection_alignment(tmp_path, monkey
             expect(loc(".overlay-draft-item.kind-textbox")).to_have_count(1)
 
             # 8. Saving embeds the committed textbox into the saved PDF.
-            with page.expect_response("**/api/doc/save") as res:
+            with page.expect_download() as download:
                 page.get_by_role("button", name="儲存 PDF (Ctrl+S)").click()
-            assert res.value.ok
             exported = tmp_path / "saved-textbox.pdf"
-            server.app_state.session.export_assembled_pdf(exported, mark_clean=False)
+            download.value.save_as(exported)
             from foldpdf.editor_ops import extract_page_text_blocks
             saved_texts = " ".join(b["text"] for b in extract_page_text_blocks(exported, 0)["blocks"])
             assert "審核通過 2026" in saved_texts
@@ -6670,7 +6665,7 @@ def test_dragged_pages_keep_unsaved_edits_of_both_documents(tmp_path):
             top.nth(0).drag_to(bottom.nth(0), target_position={"x": 12, "y": 80})
             expect(bottom).to_have_count(3)
             out = tmp_path / "out.pdf"
-            sessions["alpha.pdf"].export_assembled_pdf(out)
+            _export_as_shown(sessions["alpha.pdf"], out, sessions["alpha.pdf"].on_pages(right.locator("body").evaluate("() => FoldPDFEditor.annotationPayload()")))
             found = [" ".join(b["text"] for b in extract_page_text_blocks(out, i)["blocks"]) for i in range(3)]
             assert "LEFT-EDIT" in found[0] and "RIGHT-EDIT" in found[1] and "EDIT" not in found[2], found
             page.click("#btn-toggle-organize")
@@ -6789,7 +6784,8 @@ def test_pages_are_copied_or_moved_between_split_documents(tmp_path):
 
             def texts(name):
                 out = tmp_path / "check.pdf"
-                sessions[name].export_assembled_pdf(out)
+                frame = right if name == "alpha.pdf" else page
+                _export_as_shown(sessions[name], out, sessions[name].on_pages(frame.locator("body").evaluate("() => FoldPDFEditor.annotationPayload()")))
                 return [" ".join(b["text"] for b in extract_page_text_blocks(out, i)["blocks"])
                         for i in range(len(sessions[name].pages))]
 
@@ -7954,11 +7950,11 @@ def test_drawn_lines_and_shapes_can_be_resized(tmp_path):
             expect(loc('#tool-rail-list [data-open-drawer="watermark"]')).to_be_hidden()
             expect(loc('#tool-rail-list [data-open-drawer="scan"]')).to_be_visible()
 
-            # What was resized is what gets saved.
+            # What was resized is what gets saved. It stays selected, so the work goes on.
             with page.expect_download() as saved:
                 key("Control+s")
             assert saved.value.suggested_filename.endswith(".pdf")
-            expect(loc(".shape-frame")).to_have_count(0)
+            expect(loc(".shape-frame")).to_have_count(1)
             assert not errors, errors
             browser.close()
     finally:
@@ -8085,11 +8081,11 @@ def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
             assert 0.2 < shot["nx"] < 0.6 and 0.1 < shot["ny"] < 0.8
             key("Control+v")
             expect(images).to_have_count(2)
-            assert items()[-1]["nx"] > shot["nx"]
+            assert items()[-1]["ny"] >= shot["ny"] + shot["nh"]  # Below the first one
             page.evaluate(picture, [3000, 1000])
             key("Control+v")
             expect(images).to_have_count(3)
-            assert abs(items()[-1]["nw"] - 0.6) < 0.01
+            assert abs(items()[-1]["nw"] - 0.88) < 0.01  # Between the margins
             key("Delete")
             expect(images).to_have_count(2)
 
@@ -8820,11 +8816,10 @@ def test_lines_and_arrows_bend_at_the_node_in_their_middle(tmp_path):
             pull("bend", 250, 500)
             line = items()[-1]
             assert len(line["points"]) == 33 and near(line["points"][16], (250, 500))
-            session = server.app_state.session
-            with page.expect_download():
+            with page.expect_download() as saved:
                 key("Control+s")
             expect(loc(".doc-tab.is-dirty")).to_have_count(0)
-            renderer = _Renderer(session.materialize_temp_pdf().read_bytes())
+            renderer = _Renderer(saved.value.path().read_bytes())
             try:
                 gray = np.asarray(renderer.draw(0, dpi=144).convert("RGB")).min(axis=2)
             finally:

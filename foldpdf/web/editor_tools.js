@@ -62,6 +62,7 @@
       align: "left",
       color: "#202124",
       bg_color: "#FFFFFF",
+      line_spacing: 1.28,
     },
     pendingImageDataUrl: null,
     pendingImageAspect: 2.0,
@@ -83,6 +84,9 @@
   let activeTab = null;
   let undo = [];
   let redo = [];
+  // How the edits of this tab go together with its document, see follow()
+  const newTrack = () => ({ order: null, step: null, newest: 0, saved: [], cut: false });
+  let track = newTrack();
   let selectionRequest = 0;
   let pageRevision = "";
   let inlineEdit = null;
@@ -101,11 +105,11 @@
 
   // --- Lines that run another way on the screen, as on a page that has been turned ---
   // They are told, changed and saved upright. On the screen they lie on a sheet that is turned as a whole.
-  function sheetOf({ layer, pageInfo }, turn) {
-    let sheet = layer.querySelector(".turned-sheet");
+  function sheetOf({ layer, pageInfo }, turn, fresh = false) {
+    let sheet = fresh ? null : layer.querySelector(`.turned-sheet.of-lines[data-turn="${turn}"]`);
     if (!sheet) {
       sheet = document.createElement("div");
-      sheet.className = "turned-sheet";
+      sheet.className = "turned-sheet" + (fresh ? "" : " of-lines");
       sheet.dataset.turn = turn;
       const lying = turn % 180, ratio = lying ? pageInfo.height / pageInfo.width : 1;
       Object.assign(sheet.style, { left: turn === 270 ? 0 : "100%", top: turn === 90 ? 0 : "100%", width: ratio * 100 + "%", height: 100 / ratio + "%", rotate: turn + "deg" });
@@ -134,6 +138,12 @@
     if (turn === 180) return [box.width - x, box.height - y];
     if (turn === 270) return [box.height - y, x];
     return [x, y];
+  }
+
+  // What the pointer is on, for things that lie on a sheet: the place in px, the size of the sheet and its page
+  function pointOn(uid, turn, clientX, clientY) {
+    const { layer, pageInfo } = pageFor(uid, turn || 0), [x, y] = placeOn(layer, clientX, clientY);
+    return { x, y, width: Math.max(1, layer.clientWidth), height: Math.max(1, layer.clientHeight), page: pageInfo };
   }
 
   // Where something on the sheet is on the page as it is shown. The other way round with 360 - turn.
@@ -226,11 +236,130 @@
   let colorGesture = null;
   let historyOffset = 0;
 
+  // --- Edits and the document ---
+  // An edit belongs to a page and not to its number, so pages can be added, moved, turned and deleted below it. Saving
+  // writes the edits into the file and leaves them here, where they can still be changed. The steps of the document
+  // and those of the edits are undone in the order in which they were made.
+  const live = (items) => (items || []).filter((item) => item.page_index >= 0);  // Not on a page that is deleted
+
+  // How much is drawn and not part of the open document. It can have been saved.
   function pending(tab = activeTab) {
     const data = tab === activeTab ? ed : tabDrafts.get(tab);
-    const edits = data?.drafts.length || 0;
-    const redactions = data?.redactions.length || 0;
+    const edits = live(data?.drafts).length;
+    const redactions = live(data?.redactions).length;
     return { edits, redactions, total: edits + redactions };
+  }
+
+  function alike(a, b) {
+    if (!a || !b) return false;
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => a[key] === b[key] ||
+      (typeof a[key] === "object" && typeof b[key] === "object" && JSON.stringify(a[key]) === JSON.stringify(b[key])) || (!a[key] && !b[key]));
+  }
+
+  // How many edits differ from what was saved last
+  function unsaved(tab = activeTab) {
+    const data = tab === activeTab ? { ...ed, track } : tabDrafts.get(tab);
+    if (!data) return 0;
+    const now = live(data.drafts), before = live(data.track?.saved), known = new Map(before.map((d) => [d.id, d]));
+    const here = new Set(now.map((d) => d.id));
+    const count = now.filter((d) => !alike(d, known.get(d.id))).length + before.filter((d) => !here.has(d.id)).length;
+    return live(data.redactions).length + (count || Number(now.some((d, i) => d.id !== before[i].id)));
+  }
+
+  function settle(items) {
+    for (const item of items) {
+      const page = item.place === undefined && track.order?.[item.page_index];
+      if (page) Object.assign(item, { place: page.place, rot: page.turned });
+    }
+    return items;
+  }
+
+  // The pages as they are now: every edit goes where its page went, and turns with it.
+  function followPages(order) {
+    const same = track.order?.length === order.length && order.every((page, i) => page.place === track.order[i].place && page.turned === track.order[i].turned);
+    if (!same && track.order) {
+      settle(ed.drafts);
+      settle(ed.redactions);
+      const at = new Map(order.map((page, i) => [page.place, i])), seen = new Set();
+      const lists = [ed, { drafts: track.saved }, ...[...undo, ...redo].map((entry) => entry.before)];
+      for (const item of lists.flatMap((list) => [...(list.drafts || []), ...(list.redactions || [])])) {
+        if (seen.has(item) || item.place === undefined) continue;
+        seen.add(item);
+        item.page_index = at.get(item.place) ?? -1;
+        if (item.page_index < 0) continue;
+        const turned = order[item.page_index].turned, by = (turned - (item.rot || 0) + 360) % 360;
+        if (by) item.turn = ((item.turn || 0) + by) % 360;
+        item.rot = turned;
+      }
+    }
+    track.order = order;
+  }
+
+  // Called with every state of the document, before it is shown.
+  function follow(doc) {
+    if (!doc?.has_document) return;
+    if (track.session && track.session !== doc.session) {  // Another document took the place of a blank one in this tab.
+      undo = [];
+      redo = [];
+      historyOffset = 0;
+      track = newTrack();
+    }
+    track.session = doc.session;
+    const steps = (doc.history || []).map((entry) => entry.step), here = steps.indexOf(doc.step);
+    if (track.step !== null && doc.step !== track.step) {
+      const last = (list) => steps.indexOf(list[list.length - 1]?.at);
+      if (doc.step > track.newest) redo = [];  // Something new was done to the document.
+      else if (here < steps.indexOf(track.step)) while (undo.length && last(undo) > here) swapStep(false);
+      else while (redo.length && (last(redo) < here || (last(redo) === here && redo[redo.length - 1].burnt))) swapStep(true);
+      track.cut = false;
+    }
+    track.step = doc.step ?? null;
+    track.newest = Math.max(track.newest, doc.step || 0);
+    followPages(doc.pages.map(({ place, turned, width, height }) => ({ place, turned, width, height })));
+  }
+
+  // One step of the edits back or forward
+  function swapStep(forward) {
+    const entry = (forward ? redo : undo).pop(), restore = entry.before;
+    entry.before = snapshot();
+    (forward ? undo : redo).push(entry);
+    Object.assign(ed, restore);
+  }
+
+  // What Ctrl+Z or Ctrl+Y takes next: "edit", "document" or nothing
+  function nextStep(forward = false) {
+    const doc = host?.getDoc?.() || {}, list = forward ? redo : undo, top = list[list.length - 1];
+    if (top && top.at === track.step && !top.burnt) return "edit";
+    if (!live(ed.redactions).length && (forward ? doc.can_redo && !track.cut : doc.can_undo)) return "document";
+    return top && !top.burnt ? "edit" : null;
+  }
+
+  // Whether an edit of this tab comes before its document's next step back or forward. Then a step that is linked with
+  // another document stays out: it would take the edit along.
+  function editComesFirst(tab, forward = false) {
+    const data = tab === activeTab ? { undo, redo, track } : tabDrafts.get(tab), list = (forward ? data?.redo : data?.undo) || [];
+    const top = list[list.length - 1];
+    return Boolean((top && top.at === data.track?.step && !top.burnt) || (forward && data?.track?.cut) || pending(tab).redactions);
+  }
+
+  const isText = (item) => item.type === "text_edit" || Boolean(item.below);
+
+  // Whether an operation on the document leaves the edits as they are. The lines of a page are read anew once it has
+  // been turned, so changes to them go into the document first. Every tool works on the document with all edits in it.
+  function staysOnPages(path, payload) {
+    if (path === "/api/doc/rotate") {
+      const uids = new Set(payload.uids || []), pages = getDocPages();
+      return !ed.drafts.some((d) => isText(d) && uids.has(pages[d.page_index]?.uid)) && !inlineEdit && !inlinePara;
+    }
+    return /^\/api\/doc\/(insert|insert_blank|delete|reorder|page\/export_image)$/.test(path) || path === "/api/dialogs/pick_insert_file";
+  }
+
+  const drawnOn = (uids) => live(ed.drafts).some((d) => uids.includes(getDocPages()[d.page_index]?.uid));
+
+  const savePoint = () => snapshot().drafts;
+  function markSaved(point) {
+    track.saved = point;
+    host?.draftsChanged?.();
   }
 
   function recoverySnapshot(tab) {
@@ -276,12 +405,15 @@
         ocrResult: ed.ocrResult,
         redactLabel: $("redact-label").value, redactColor: $("redact-color").value,
         redactSearch: $("redact-search-input").value,
+        track,
       });
     }
     const saved = tabDrafts.get(tab);
     tabDrafts.delete(tab);
     activeTab = tab;
+    setTimeout(releasePictures);
     historyOffset = saved?.historyOffset || 0;
+    track = { ...newTrack(), ...saved?.track };
     undo = saved?.undo || [];
     redo = saved?.redo || [];
     ed.drafts = restored?.drafts || saved?.drafts || [];
@@ -312,6 +444,8 @@
   }
 
   function snapshot() {
+    settle(ed.drafts);
+    settle(ed.redactions);
     // Completed strokes and image strings never mutate. Share these large
     // values while copying mutable geometry, text and styling for each item.
     return { drafts: ed.drafts.map(d => ({ ...d })), redactions: ed.redactions.map(d => ({ ...d })) };
@@ -333,30 +467,30 @@
 
   function checkpoint(label = TYPE_LABELS[ed.mode] || "修改批註", detail = "") {
     const time = new Date().toTimeString().slice(0, 8);
-    undo.push({ before: snapshot(), label, detail, time });
+    undo.push({ before: snapshot(), label, detail, time, at: track.step });
     while (undo.length > maxDraftHistory) {
       undo.shift();
       historyOffset++;
     }
+    dropRedo();
+    if (pictureUrls.size > 20) setTimeout(releasePictures);
+  }
+
+  // After something new, neither the edits nor the steps of the document that were undone come back.
+  function dropRedo() {
     redo = [];
+    track.cut = Boolean(host?.getDoc?.().can_redo);
   }
 
   function historyState() {
-    return { canUndo: undo.length > 0, canRedo: redo.length > 0 };
+    return { canUndo: nextStep() !== null, canRedo: nextStep(true) !== null };
   }
 
   function jumpHistory(index) {
     if (inlineBoxEdit) finishInlineTextBox(false);
     if (index < 0 || index > undo.length + redo.length || index === undo.length) return false;
     previewFont = colorGesture = null;
-    while (index !== undo.length) {
-      const forward = index > undo.length;
-      const entry = (forward ? redo : undo).pop();
-      const restore = entry.before;
-      entry.before = snapshot();
-      (forward ? undo : redo).push(entry);
-      Object.assign(ed, restore);
-    }
+    while (index !== undo.length) swapStep(index > undo.length);
     // A line or shape stays selected, so after an undo it can be tried again.
     if (!ed.drafts.some((d) => d.id === ed.selectedId && DRAWING_MODES.includes(d.type))) ed.selectedId = null;
     selectionRequest++;
@@ -369,8 +503,43 @@
     return true;
   }
 
+  // False when the step belongs to the document
   function stepHistory(forward = false) {
-    return jumpHistory(undo.length + (forward ? 1 : -1));
+    if (inlineBoxEdit) finishInlineTextBox(false);
+    return nextStep(forward) === "edit" && jumpHistory(undo.length + (forward ? 1 : -1));
+  }
+
+  // What Ctrl+Z or Ctrl+Y does. Steps of one action go together: pictures on several pages, and the page added for them.
+  function takeStep(forward = false) {
+    if (inlineBoxEdit) finishInlineTextBox(false);
+    const next = nextStep(forward), top = (forward ? redo : undo).at(-1);
+    if (next === "edit" && !top.group) return stepHistory(forward);
+    if (next === "edit" || (next && forward && top?.newPage)) return stepGroup(forward);
+    return next ? host.stepDocument(forward) : false;
+  }
+
+  async function stepGroup(forward) {
+    const list = () => (forward ? redo : undo), { group } = list().at(-1);
+    let added = false;
+    while (list().at(-1)?.group === group) {
+      const { newPage } = list().at(-1);
+      if (forward && newPage && !await host.stepDocument(true)) return false;
+      if (!stepHistory(forward)) return false;
+      added ||= forward && newPage;
+      if (!forward && newPage && !await host.stepDocument(false)) return false;
+    }
+    if (added) host.showPage(getDocPages()[ed.drafts.at(-1).page_index]?.uid);  // There it goes on, as when they were pasted.
+    return true;
+  }
+
+  // From the list of steps: all the way there, together with the steps of the document in between
+  async function walkHistory(index) {
+    for (let left = undo.length + redo.length + 100; left && index !== undo.length; left--) {
+      const forward = index > undo.length;
+      const before = undo.length;
+      if (!await takeStep(forward)) return;
+      if (forward ? before < index && undo.length > index : before > index && undo.length < index) return;  // It was in the middle of one action.
+    }
   }
 
   function renderHistory() {
@@ -400,7 +569,7 @@
         info.textContent = detail;
         btn.appendChild(info);
       }
-      btn.addEventListener("click", () => jumpHistory(index));
+      btn.addEventListener("click", () => walkHistory(index));
       list.appendChild(btn);
     });
     const current = list.children[undo.length];
@@ -565,8 +734,10 @@
       const rect = trigger.getBoundingClientRect();
       menu.hidden = false;
       menu.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)) + "px";
-      menu.style.top = rect.bottom + 4 + "px";
-      menu.style.maxHeight = Math.max(90, window.innerHeight - rect.bottom - 12) + "px";
+      const below = window.innerHeight - rect.bottom - 12, above = below < 260 && rect.top > below;  // The bar can be at the bottom.
+      menu.style.top = above ? "auto" : rect.bottom + 4 + "px";
+      menu.style.bottom = above ? window.innerHeight - rect.top + 4 + "px" : "auto";
+      menu.style.maxHeight = Math.max(90, above ? Math.min(460, rect.top - 12) : below) + "px";
       trigger.setAttribute("aria-expanded", "true");
       search.focus();
       list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
@@ -717,6 +888,7 @@
       btn.classList.toggle("active", btn.dataset.fmtAlign === ed.fmt.align);
     });
 
+    $("fmt-line-spacing").value = ed.fmt.line_spacing;
     if ($("fmt-fg-color")) $("fmt-fg-color").value = ed.fmt.color;
     if ($("fmt-bg-color")) $("fmt-bg-color").value = ed.fmt.bg_color;
 
@@ -890,6 +1062,7 @@
     const style = item || (first && blockStyle(first.block));
     if (style && (!item || ["text_edit", "textbox"].includes(item.type))) {
       for (const key of Object.keys(ed.fmt)) ed.fmt[key] = style[key] ?? ed.fmt[key];
+      if (item?.type === "textbox") ed.fmt.line_spacing = boxSpacing(item);
       ed.fmt.font_size = item?.font_size && item.font_size !== first?.block.font_size ? String(item.font_size) : "";
     }
     syncFontFormatUI();
@@ -1093,6 +1266,7 @@
 
   const forbidden = (mode) => mode !== "capture" && !host.allows(changeOf(mode));
 
+  let lineColor = "";
   function setMode(mode) {
     if (painter) setPainter(null);
     if (mode && !hasDoc()) {
@@ -1126,6 +1300,10 @@
     $("brush-opacity").value = mode === "highlight" ? 36 : 100;
     const colInput = $("ann-color");
     if (colInput) {
+      // Text boxes, marks and notes have colors of their own. A line drawn afterwards has the one of the lines before.
+      if (["highlight", "textbox", "note"].includes(ed.mode)) lineColor ||= colInput.value;
+      else if (["line", "arrow", "ellipse"].includes(ed.mode) && lineColor) colInput.value = lineColor;
+      if (DRAWING_MODES.includes(ed.mode) && ed.mode !== "highlight") lineColor = "";
       if (ed.mode === "highlight") colInput.value = "#FDE047";
       else if (ed.mode === "underline" || ed.mode === "ink") colInput.value = "#E11D48";
       else if (ed.mode === "rect") colInput.value = "#00695F";
@@ -1199,8 +1377,12 @@
     $("btn-canvas-commit").disabled = !ed.redactions.length;
     $("btn-canvas-exit").textContent = ed.mode === "text_cover" ? "取消遮蓋" : "完成";
     updateTextHint();
-    $("word-format-bar").classList.toggle("hidden", !typography);
+    const format = $("word-format-bar"), over = !ed.mode && hasActiveTextBox;
+    format.classList.toggle("hidden", !typography);
+    if (over && !format.classList.contains("for-object")) keepClear(format, selected || inlineBoxEdit.item);
+    format.classList.toggle("for-object", over);
     for (const id of ["wf-sel-sep", "wf-sel-group", "fmt-bg-chip", "btn-format-painter"]) $(id).classList.toggle("hidden", !text);
+    $("wf-spacing").classList.toggle("hidden", text);
     document.querySelectorAll("[data-canvas-tool], [data-placement]").forEach(btn => {
       const active = (btn.dataset.canvasTool ?? btn.dataset.placement) === (ed.mode || "");
       btn.classList.toggle("active", active);
@@ -1571,7 +1753,7 @@
     if (!inlineBoxEdit) return;
     const edit = inlineBoxEdit;
     inlineBoxEdit = null;
-    const { item, uid, boxEl, textarea, isNew, origText, origSnapshot, tab } = edit;
+    const { item, uid, boxEl, textarea, isNew, origText, origBox, origSnapshot, tab } = edit;
     textarea.remove();
     boxEl.classList.remove("is-inline-editing");
     if (tab !== activeTab) return;
@@ -1585,13 +1767,14 @@
         ed.drafts = ed.drafts.filter(d => d.id !== item.id);
         if (ed.selectedId === item.id) ed.selectedId = null;
       } else {
-        item.text = origText;
+        Object.assign(item, origBox);
       }
     } else if (isNew && !finalText.trim()) {
       ed.drafts = ed.drafts.filter(d => d.id !== item.id);
       if (ed.selectedId === item.id) ed.selectedId = null;
     } else {
       item.text = finalText;
+      fitTextbox(item, pageFor(uid, item.turn).pageInfo);
       item.summaryLabel = `文字方塊 (${getFontLabel(item.font_id)})`;
       if (isNew || finalText !== origText) {
         const time = new Date().toTimeString().slice(0, 8);
@@ -1600,12 +1783,13 @@
           label: isNew ? "新增文字方塊" : "編輯文字方塊",
           detail: "第 " + (item.page_index + 1) + " 頁",
           time,
+          at: track.step,
         });
         while (undo.length > maxDraftHistory) {
           undo.shift();
           historyOffset++;
         }
-        redo = [];
+        dropRedo();
       }
     }
     syncSelectionStyle();
@@ -1620,7 +1804,7 @@
     const boxEl = entry.layer.querySelector(`.overlay-draft-item[data-id="${item.id}"]`);
     if (!boxEl) return;
     const renderedH = entry.layer.clientHeight || parseFloat(entry.el.style.height) || entry.pageInfo.height || 800;
-    const scaleFactor = renderedH / Math.max(1, entry.pageInfo.height || 842);
+    const scaleFactor = renderedH / Math.max(1, entry.pageInfo.height || 842), page = pageFor(uid, item.turn).pageInfo;
     const origText = item.text || "";
     const origSnapshot = preSnapshot || snapshot();
     const contentEl = boxEl.querySelector(".textbox-content");
@@ -1631,13 +1815,17 @@
     ta.value = origText;
     ta.spellcheck = false;
     ta.style.color = item.color || "#202124";
-    applyTypographyCss(ta, item, scaleFactor);
+    styleTextbox(ta, item, scaleFactor);
     ta.addEventListener("mousedown", (ev) => ev.stopPropagation());
     ta.addEventListener("dblclick", (ev) => ev.stopPropagation());
     ta.addEventListener("input", () => {
       item.text = ta.value;
+      fitTextbox(item, page);
+      boxEl.style.top = item.ny * 100 + "%";
+      sizeTextbox(boxEl, item, page);
     });
     ta.addEventListener("keydown", (ev) => {
+      if (ev.isComposing) return;  // The keys are for the input method.
       if (ev.key === "Escape") {
         ev.preventDefault();
         ev.stopPropagation();
@@ -1652,7 +1840,7 @@
     });
     boxEl.classList.add("is-inline-editing");
     boxEl.appendChild(ta);
-    inlineBoxEdit = { item, uid, boxEl, textarea: ta, isNew, origText, origSnapshot, scaleFactor, tab: activeTab };
+    inlineBoxEdit = { item, uid, boxEl, textarea: ta, isNew, origText, origBox: { text: origText, ny: item.ny, nh: item.nh, min_nh: item.min_nh }, origSnapshot, scaleFactor, tab: activeTab };
     ed.selectedId = item.id;
     syncSelectionStyle();
     updateFloatingBar();
@@ -2356,7 +2544,7 @@
 
   function applyFormatToSelectedBlocks(key = "font_id", continuing = false) {
     const names = { font_id: "字型", font_size: "字級", color: "文字顏色", bg_color: "遮罩底色",
-      bold: "粗體", italic: "斜體", underline: "底線", align: "對齊" };
+      bold: "粗體", italic: "斜體", underline: "底線", align: "對齊", line_spacing: "行距" };
     const value = ed.fmt[key];
     const label = key === "font_id" ? "換字型 · " + getFontLabel(value) :
       key === "font_size" ? "調整字級 · " + (value ? value + " pt" : "原字級") : "修改" + names[key];
@@ -2405,13 +2593,17 @@
     } else {
       selected[key] = key === "font_size" ? Number(value) || 13 : value;
       if (selected.type === "textbox") {
+        const place = entryAt(selected.page_index)?.pageInfo.uid;
+        if (place) fitTextbox(selected, pageFor(place, selected.turn).pageInfo);
         selected.summaryLabel = `文字方塊 (${getFontLabel(selected.font_id)})`;
       }
     }
     if (editingThisBox) {
       const ta = inlineBoxEdit.textarea;
       ta.style.color = selected.color || "#202124";
-      applyTypographyCss(ta, selected, inlineBoxEdit.scaleFactor);
+      styleTextbox(ta, selected, inlineBoxEdit.scaleFactor);
+      inlineBoxEdit.boxEl.style.top = selected.ny * 100 + "%";
+      sizeTextbox(inlineBoxEdit.boxEl, selected, pageFor(inlineBoxEdit.uid, selected.turn).pageInfo);
       updateFloatingBar();
       const activeTag = document.activeElement?.tagName;
       if (activeTag !== "INPUT" && activeTag !== "SELECT") {
@@ -2457,6 +2649,8 @@
     layer.classList.toggle("editing-lines", ed.mode === "text_edit");
     layer.classList.toggle("brushing", ["line", "arrow", "ink", "underline", "eraser", "rect", "ellipse", "highlight"].includes(ed.mode));
     layer.classList.toggle("erasing", ed.mode === "eraser");
+    // Text, notes and stamps can be put onto a screenshot, so a click goes through it.
+    layer.classList.toggle("over-pictures", ["textbox", "note", "stamp", "signature"].includes(ed.mode));
     layer.classList.toggle("capturing", ed.mode === "capture");
     layer.classList.toggle("interactive-click", isClickMode);
 
@@ -2526,12 +2720,41 @@
       });
     }
     const svgNS = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("class", "page-overlay-svg");
-    svg.setAttribute("viewBox", `0 0 ${pageInfo.width} ${pageInfo.height}`);
-    svg.setAttribute("preserveAspectRatio", "none");
+    // Everything lies in the order in which it was drawn, as in the saved file. What follows each other and lies the
+    // same way shares one sheet. Changes to the text of the page belong to the page, so they are at the bottom.
+    let run = null;
+    const lay = (d) => {
+      const turn = d?.turn || 0;
+      if (!run || run.turn !== turn) run = { turn, on: turn ? sheetOf(entry, turn, true) : layer, page: pageFor(uid, turn).pageInfo, svg: null };
+      return run;
+    };
+    const drawing = (d) => {
+      const { on, page } = lay(d);
+      if (run.svg) return run.svg;
+      run.svg = document.createElementNS(svgNS, "svg");
+      run.svg.setAttribute("class", "page-overlay-svg");
+      run.svg.setAttribute("viewBox", `0 0 ${page.width} ${page.height}`);
+      run.svg.setAttribute("preserveAspectRatio", "none");
+      on.appendChild(run.svg);
+      return run.svg;
+    };
+    const boxKinds = new Set(["textbox", "note", "stamp", "signature", "image", "text_edit"]);
+    const renderedH = layer.clientHeight || parseFloat(entry.el.style.height) || pageInfo.height || 800;
+    const scaleFactor = renderedH / Math.max(1, pageInfo.height || 842);
 
-    pageDrafts.forEach((d) => {
+    [...pageDrafts.filter(isText), ...pageDrafts.filter((d) => !isText(d))].forEach((d) => {
+      if (boxKinds.has(d.type)) {
+        const preview = previewFont && (ed.selectedBlocks.has(d.sourceBlockKey) || d.id === ed.selectedId), { on } = lay(d);
+        const itemEl = createDraggableBoxElement(preview ? { ...d, font_id: previewFont } : d, false, scaleFactor, on, uid);
+        if (d.sourceBlockKey) itemEl.classList.add("source-edit");
+        on.appendChild(itemEl);
+        run.svg = null;
+        return;
+      }
+      drawShape(drawing(d), d, run.page);
+    });
+
+    function drawShape(svg, d, pageInfo) {
       if (d.type === "highlight") {
         const r = document.createElementNS(svgNS, "rect");
         r.setAttribute("x", String(d.nx * pageInfo.width));
@@ -2584,8 +2807,10 @@
         svg.appendChild(hit);
       }
       if (ed.mode === "eraser") shape.dataset.id = d.id;
-    });
-    layer.appendChild(svg);
+    }
+    // What is being drawn goes on top.
+    run = null;
+    drawing(null).classList.add("live");
     const chosen = pageDrafts.find((d) => d.id === ed.selectedId && ["highlight", "rect", "ellipse", "ink", "textmark"].includes(d.type));
     // Not after every stroke of the pen, where a frame would only be in the way.
     if (chosen && !["ink", "eraser"].includes(ed.mode)) {
@@ -2604,31 +2829,16 @@
         del.textContent = "✕";
         del.addEventListener("mousedown", (ev) => ev.stopPropagation());
         del.addEventListener("click", () => removeDraftById(chosen.id));
-        if (b.ny * layer.clientHeight < 32) Object.assign(del.style, { top: "auto", bottom: "-26px" });
+        if (b.ny * pageFor(uid, chosen.turn).layer.clientHeight < 32) Object.assign(del.style, { top: "auto", bottom: "-26px" });
         frame.appendChild(del);
       }
       // With its tool in hand a line can be bent at once. Its ends are left alone, since the next line may start there.
       if (!onWords(chosen) && (!ed.mode || ["line", "arrow"].includes(ed.mode))) addGrips(frame, chosen, uid);
-      layer.appendChild(frame);
+      (chosen.turn ? sheetOf(entry, chosen.turn, true) : layer).appendChild(frame);
     }
 
     showWrapOffer(layer, uid);
     if (ed.mode === "capture" && capture?.pageIndex === pageIndex) showCapture(layer);
-
-    // 4. Draggable / Resizable box items (textbox, note, stamp, signature, image, text_edit)
-    const boxKinds = new Set(["textbox", "note", "stamp", "signature", "image", "text_edit"]);
-    const renderedH = layer.clientHeight || parseFloat(entry.el.style.height) || pageInfo.height || 800;
-    const scaleFactor = renderedH / Math.max(1, pageInfo.height || 842);
-
-    pageDrafts
-      .filter((d) => boxKinds.has(d.type))
-      .forEach((d) => {
-        const preview = previewFont && (ed.selectedBlocks.has(d.sourceBlockKey) || d.id === ed.selectedId);
-        const on = d.turn ? sheetOf(entry, d.turn) : layer;
-        const itemEl = createDraggableBoxElement(preview ? { ...d, font_id: previewFont } : d, false, scaleFactor, on, uid);
-        if (d.sourceBlockKey) itemEl.classList.add("source-edit");
-        on.appendChild(itemEl);
-      });
 
     // 5. Redaction preview boxes
     ed.redactions
@@ -2651,6 +2861,168 @@
     }
   }
 
+  // --- Text boxes: the lines are the same on the screen at every zoom, in print and in the saved file ---
+  const BOX_PAD = 4, BOX_SPACING = 1.28;  // Points, and the height of a line for each point of the letters. See editor_ops.py
+  const measured = new Map(), metrics = new Map();
+  let boxRuler = null;
+
+  // A new font has come in: what was measured with another one is no longer right.
+  document.fonts?.addEventListener?.("loadingdone", () => {
+    const look = () => JSON.stringify(live(ed.drafts).filter((d) => d.type === "textbox" && track.order?.[d.page_index]).map((d) => {
+      const page = track.order[d.page_index];
+      return [textboxLines(d, d.turn % 180 ? { width: page.height, height: page.width } : page), firstLineShift(d)];
+    }));
+    const before = look();
+    measured.clear();
+    metrics.clear();
+    if (look() !== before && !inlineBoxEdit) refreshAllPageOverlays();
+  });
+
+  function textboxLines(item, page) {
+    const wide = Math.max(8, item.nw * page.width - 2 * BOX_PAD), text = item.text || "";
+    const key = JSON.stringify([text, item.font_id, item.font_size, item.bold, item.italic, wide.toFixed(3)]);
+    if (measured.has(key)) return measured.get(key);
+    if (!boxRuler?.isConnected) {
+      boxRuler = document.createElement("div");
+      boxRuler.className = "textbox-ruler";
+      document.body.appendChild(boxRuler);
+    }
+    // Four times as large as on paper, so that rounding to pixels does not matter
+    applyTypographyCss(boxRuler, { ...item, align: "left", underline: false }, 4);
+    boxRuler.style.width = wide * 4 + "px";
+    boxRuler.textContent = text;
+    const node = boxRuler.firstChild, range = document.createRange(), lines = [];
+    let line = "", top = null, at = 0;
+    for (const ch of text) {
+      if (ch === "\n") {
+        lines.push(line);
+        [line, top] = ["", null];
+      } else {
+        range.setStart(node, at);
+        range.setEnd(node, at + ch.length);
+        const y = range.getClientRects()[0]?.top;
+        if (y !== undefined && top !== null && y > top + item.font_size * 2) {
+          lines.push(line.replace(/\s+$/, ""));
+          line = "";
+        }
+        if (y !== undefined && (top === null || y > top + item.font_size * 2)) top = y;
+        line += ch;
+      }
+      at += ch.length;
+    }
+    lines.push(line);
+    boxRuler.textContent = "";
+    if (measured.size > 300) measured.clear();
+    measured.set(key, lines);
+    return lines;
+  }
+
+  const boxSpacing = (item) => item.line_spacing || BOX_SPACING;
+  const textboxHeight = (item, page) => 2 * BOX_PAD + textboxLines(item, page).length * item.font_size * boxSpacing(item);
+
+  // A line of the file has its letters 0.88 of their size below its top. The browser puts them in the middle of the line.
+  function firstLineShift(item) {
+    const font = `${item.italic ? "italic" : "normal"} ${item.bold ? 700 : 400} 100px ${getCssFontFamily(item.font_id)}`;
+    if (!metrics.has(font)) {
+      measureCtx ||= document.createElement("canvas").getContext("2d");
+      measureCtx.font = font;
+      const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = measureCtx.measureText("國");
+      metrics.set(font, [up / 100, down / 100]);
+    }
+    const [up, down] = metrics.get(font);
+    return item.font_size * (0.88 - (boxSpacing(item) - up - down) / 2 - up);
+  }
+
+  function styleTextbox(el, item, scale) {
+    applyTypographyCss(el, item, scale);
+    el.style.lineHeight = item.font_size * boxSpacing(item) * scale + "px";
+    el.style.padding = `${BOX_PAD * scale}px ${BOX_PAD * scale}px 0`;
+    el.style.top = firstLineShift(item) * scale + "px";  // Often above the frame, which padding cannot do
+  }
+
+  const textboxRows = (item, page) => textboxLines(item, page).map((line) => Object.assign(document.createElement("div"), { textContent: line || "\u200b" }));
+
+  // The frame is as high as its text, and at least as high as it was drawn. It moves up where the page ends.
+  let longTold = "";
+  function fitTextbox(item, page) {
+    if (item.type !== "textbox" || item.below) return;
+    item.min_nh ??= item.nh;
+    item.nh = Math.max(item.min_nh, textboxHeight(item, page) / page.height);
+    if (item.ny + item.nh > 1) item.ny = Math.max(0, 1 - item.nh);
+    if (overLong(item) && longTold !== item.id) {
+      longTold = item.id;
+      host.toast("文字超過一頁，超出的部分看不到。請縮小字級、加寬文字框，或分成兩個文字框。", "error");
+    }
+  }
+
+  // --- A text box with more lines than its page has room for ---
+  const overLong = (item) => item.type === "textbox" && !item.below && item.nh > 1.0005;
+  const FOOT = 18, LEAST_SIZE = 6;  // What printers leave empty, and letters that can still be read
+
+  function sheetSize(item) {
+    const { width, height } = getDocPages()[item.page_index] || {};
+    return item.turn % 180 ? { width: height, height: width } : { width, height };
+  }
+
+  // How many of its lines are cut or not seen at all
+  function linesLost(item, page) {
+    const seen = Math.floor(((1 - item.ny) * page.height - BOX_PAD) / (item.font_size * boxSpacing(item)) + 0.12);
+    return overLong(item) ? Math.max(1, textboxLines(item, page).length - Math.max(0, seen)) : 0;
+  }
+
+  const tooLong = (tab = activeTab) => live(tab === activeTab ? ed.drafts : tabDrafts.get(tab)?.drafts || []).filter(overLong);
+
+  function fittingSize(item) {
+    const page = sheetSize(item);
+    for (let size = Math.floor(item.font_size * 2 - 0.01) / 2; size >= LEAST_SIZE; size -= 0.5) {
+      if (textboxHeight({ ...item, font_size: size }, page) <= page.height - 2 * FOOT) return size;
+    }
+    return 0;
+  }
+
+  // Before anything is written, printed or handed on. Lines outside of the page are in the file, but nobody sees them.
+  // False when the person goes back to change them.
+  async function fitsPages(uids = null) {
+    finishInline();
+    const long = tooLong().filter((item) => !uids || uids.includes(getDocPages()[item.page_index]?.uid));
+    if (!long.length) return true;
+    const sizes = long.map(fittingSize), can = sizes.every(Boolean), lost = long.reduce((sum, item) => sum + linesLost(item, sheetSize(item)), 0);
+    const pages = [...new Set(long.map((item) => item.page_index + 1))].sort((a, b) => a - b);
+    const answer = await window.foldpdfConfirm(`第 ${pages.join("、")} 頁的文字框超過一頁，有 ${lost} 行不會出現在儲存或列印的結果。`
+      + (can ? "" : "\n文字太多，縮小字級也放不下。請加寬文字框，或分成幾個文字框。"),
+      { title: "文字框超出頁面", okText: "回去調整", cancelText: "", altText: !can ? "" : long.length > 1 ? "縮小字級並繼續" : `縮小為 ${sizes[0]} pt 並繼續` });
+    if (answer !== "alt") {
+      host.showPage(getDocPages()[long[0].page_index].uid);
+      selectObject(long[0].id);
+      return false;
+    }
+    checkpoint("縮小文字框字級", "第 " + pages.join("、") + " 頁");
+    long.forEach((item, i) => {
+      const page = sheetSize(item), nh = textboxHeight({ ...item, font_size: sizes[i] }, page) / page.height;
+      Object.assign(item, { font_size: sizes[i], nh, min_nh: Math.min(item.min_nh ?? nh, nh), ny: FOOT / page.height });
+    });
+    syncSelectionStyle();
+    updateFloatingBar();
+    refreshAllPageOverlays();
+    return true;
+  }
+
+  // The frame holds all of its text, also when it was made smaller.
+  function sizeTextbox(el, item, page) {
+    const nh = Math.max(item.nh, textboxHeight(item, page) / page.height), lost = linesLost(item, page);
+    el.style.height = nh * 100 + "%";
+    el.classList.toggle("too-long", lost > 0);
+    let flag = el.querySelector(".too-long-flag");
+    if (!lost) return flag?.remove();
+    if (!flag) {
+      flag = document.createElement("div");
+      flag.className = "too-long-flag";
+      el.appendChild(flag);
+    }
+    flag.textContent = `超出頁面，有 ${lost} 行看不到`;
+    flag.style.top = (1 - item.ny) / nh * 100 + "%";  // At the foot of the page
+  }
+
   const seeThrough = (hex, opacity) => hex + Math.round(Math.max(0, Math.min(1, opacity)) * 255).toString(16).padStart(2, "0");
   // The edge of a note is a darker shade of its color.
   const darker = (hex) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * 0.72).toString(16).padStart(2, "0")).join("");
@@ -2662,6 +3034,54 @@
   function rememberNote({ fontId, fontSize, color, bgColor, bgOpacity, plainFont }, offered) {
     const font_id = plainFont === fontId ? "" : fontId !== offered ? fontId : noteLook().font_id;
     host.savePrefs({ noteLook: { color: bgColor, text_color: color, font_id, bg_opacity: bgOpacity, font_size: Math.max(6, Math.min(72, fontSize)) } });
+  }
+
+  // --- Pictures: one element for each, and one copy of its content, however often the page is drawn anew ---
+  const pictures = new Map(), pictureUrls = new Map(), pictureIds = new Map();
+
+  function pictureId(data) {
+    if (!pictureIds.has(data)) pictureIds.set(data, "p_" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join(""));
+    return pictureIds.get(data);
+  }
+
+  function pictureOf(item) {
+    const data = item.image_base64;
+    let img = pictures.get(item.id);
+    if (img?.pictureData !== data) {
+      if (!pictureUrls.has(data) && !data.includes(";base64,")) pictureUrls.set(data, data);
+      if (!pictureUrls.has(data)) {
+        const comma = data.indexOf(","), type = /^data:([^;,]+)/.exec(data)?.[1] || "image/png";
+        const bytes = Uint8Array.from(atob(data.slice(comma + 1)), (ch) => ch.charCodeAt(0));
+        pictureUrls.set(data, URL.createObjectURL(new Blob([bytes], { type })));
+      }
+      img = document.createElement("img");
+      img.pictureData = data;
+      img.src = pictureUrls.get(data);
+      pictures.set(item.id, img);
+    }
+    img.alt = item.summaryLabel || "圖片";
+    return img;
+  }
+
+  // What a tab has on its pages, now or in one of its steps
+  const everDrawn = (tab) => [...(tab?.drafts || []), ...[...(tab?.undo || []), ...(tab?.redo || [])].flatMap((entry) => entry.before.drafts)];
+
+  function pictureIdsOf(tab) {
+    const items = everDrawn(tab === activeTab ? { drafts: ed.drafts, undo, redo } : tabDrafts.get(tab));
+    return [...new Set(items.map((item) => item.image_base64).filter(Boolean))].map(pictureId);
+  }
+
+  // Pictures that no document and none of its steps have any more
+  function releasePictures() {
+    const items = [{ drafts: ed.drafts, undo, redo }, ...tabDrafts.values()].flatMap(everDrawn);
+    const data = new Set(items.map((item) => item.image_base64)), here = new Set(ed.drafts.map((item) => item.id));
+    for (const id of pictures.keys()) if (!here.has(id)) pictures.delete(id);
+    for (const content of pictureIds.keys()) if (!data.has(content)) pictureIds.delete(content);
+    for (const [content, url] of pictureUrls) {
+      if (data.has(content)) continue;
+      URL.revokeObjectURL(url);
+      pictureUrls.delete(content);
+    }
   }
 
   function createDraggableBoxElement(item, isRedact, scaleFactor, layer, uid) {
@@ -2678,10 +3098,7 @@
       const label = el.title = item.label || "待永久塗黑";
       if (item.nw * layer.clientWidth >= label.length * 11 + 4) el.textContent = label;
     } else if (item.type === "stamp" || item.type === "signature" || item.type === "image") {
-      const img = document.createElement("img");
-      img.src = item.image_base64;
-      img.alt = item.summaryLabel || "圖片";
-      el.appendChild(img);
+      el.appendChild(pictureOf(item));
     } else if (item.type === "text_edit") {
       el.style.color = item.color || "#202124";
       applyTypographyCss(el, item, scaleFactor);
@@ -2706,13 +3123,14 @@
       });
       showLine(el, item, uid);
     } else if (item.type === "textbox") {
-      el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : item.below ? "transparent" : "rgba(255,255,255,0.88)";
+      el.style.background = item.bg_color && item.bg_color !== "transparent" ? seeThrough(item.bg_color, item.bg_opacity ?? 0.92) : "transparent";
       el.style.color = item.color || "#202124";
-      applyTypographyCss(el, item, scaleFactor);
-      const content = document.createElement("div");
+      const page = pageFor(uid, item.turn).pageInfo, content = document.createElement("div");
       content.className = "textbox-content";
-      content.textContent = item.text || "";
+      styleTextbox(content, item, scaleFactor);
+      content.append(...textboxRows(item, page));
       el.appendChild(content);
+      sizeTextbox(el, item, page);
     } else if (item.type === "note") {
       el.style.background = item.color || "#FEF08A";
       // Drawn like the saved note, see _draw_single_annotation.
@@ -2741,40 +3159,47 @@
     });
     el.appendChild(delBtn);
 
-    // Beside the edge of the page there is no room outside of the box.
-    if (item.ny * layer.clientHeight < 12) delBtn.style.top = "2px";
-    if ((1 - item.nx - item.nw) * layer.clientWidth < 12) delBtn.style.right = "2px";
-    const handle = document.createElement("div");
-    handle.className = "draft-resize-handle";
-    if ((1 - item.ny - item.nh) * layer.clientHeight < 7) handle.style.bottom = "0";
-    if ((1 - item.nx - item.nw) * layer.clientWidth < 7) handle.style.right = "0";
-    handle.title = "拖曳調整大小";
-    const resize = (ev, wide, high) => {
+    // Pictures and text boxes are resized at every side and corner. Beside the edge of the page the button to remove one
+    // comes inside, since there is no room outside.
+    const picture = ["image", "stamp", "signature"].includes(item.type), all = picture || item.type === "textbox";
+    const placeButton = () => {
+      const room = all && el.classList.contains("selected") ? 28 : 12;
+      delBtn.style.top = item.ny * layer.clientHeight < room ? "2px" : "";
+      delBtn.style.right = (1 - item.nx - item.nw) * layer.clientWidth < room ? "2px" : "";
+    };
+    el.classList.toggle("all-sides", all);
+    placeButton();
+    const resize = (ev, name) => {
+      if (ev.button !== 0) return;
       ev.preventDefault();
       ev.stopPropagation();
-      const rect = { width: layer.clientWidth, height: layer.clientHeight }, turn = turnOf(layer);
-      const startX = ev.clientX;
-      const startY = ev.clientY;
-      const origW = item.nw;
+      const rect = { width: Math.max(1, layer.clientWidth), height: Math.max(1, layer.clientHeight) }, turn = turnOf(layer), page = pageFor(uid, item.turn).pageInfo;
       // A note with much text is taller than its frame.
-      const isNote = item.type === "note", origH = isNote ? el.offsetHeight / Math.max(1, layer.clientHeight) : item.nh;
+      const isNote = item.type === "note", origin = { ...item, nh: isNote ? el.offsetHeight / rect.height : item.nh };
       let moved = false;
       const onMove = (mv) => {
-        const [x, y] = along(turn, mv.clientX - startX, mv.clientY - startY);
-        const dx = x / Math.max(1, rect.width);
-        const dy = y / Math.max(1, rect.height);
-        if (!moved && (dx || dy)) {
-          if (!(inlineBoxEdit && inlineBoxEdit.item === item && inlineBoxEdit.isNew)) {
-            checkpoint("調整物件大小");
-          }
+        const [x, y] = along(turn, mv.clientX - ev.clientX, mv.clientY - ev.clientY);
+        if (!moved && !x && !y) return;
+        // The corners of a picture keep its shape, unless Shift is held.
+        const next = withSize(origin, name, x / rect.width, y / rect.height, picture && name.length === 2 && !mv.shiftKey, page);
+        if (!next || next.nw < 0.02 || next.nh < 0.012) return;
+        if (!moved) {
+          if (!(inlineBoxEdit && inlineBoxEdit.item === item && inlineBoxEdit.isNew)) checkpoint("調整物件大小");
           moved = true;
           updateFloatingBar();
         }
-        if (!moved) return;
-        if (wide) item.nw = Math.max(0.025, Math.min(1 - item.nx, origW + dx));
-        if (high) item.nh = Math.max(0.016, Math.min(1 - item.ny, origH + dy));
-        el.style.width = `${item.nw * 100}%`;
+        Object.assign(item, next);
+        if (item.type === "textbox") {
+          if (/[ns]/.test(name)) item.min_nh = next.nh;
+          fitTextbox(item, page);
+          if (name.includes("n")) item.ny = Math.max(0, origin.ny + origin.nh - item.nh);
+          const content = el.querySelector(".textbox-content");
+          if (content) content.replaceChildren(...textboxRows(item, page));
+        }
+        Object.assign(el.style, { left: `${item.nx * 100}%`, top: `${item.ny * 100}%`, width: `${item.nw * 100}%` });
         el.style[isNote ? "minHeight" : "height"] = `${item.nh * 100}%`;
+        if (item.type === "textbox") sizeTextbox(el, item, page);
+        placeButton();
       };
       const onUp = () => {
         window.removeEventListener("mousemove", onMove);
@@ -2783,19 +3208,38 @@
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     };
-    handle.addEventListener("mousedown", (ev) => resize(ev, true, true));
+    const lying = turnOf(layer) % 180, way = (name) => ({ nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" })[name];
+    const cursor = (name) => (lying ? { nwse: "nesw", nesw: "nwse", ns: "ew", ew: "ns" }[way(name)] : way(name)) + "-resize";
+    const handle = document.createElement("div");
+    handle.className = "draft-resize-handle";
+    if ((1 - item.ny - item.nh) * layer.clientHeight < 7) handle.style.bottom = "0";
+    if ((1 - item.nx - item.nw) * layer.clientWidth < 7) handle.style.right = "0";
+    handle.title = picture ? "拖曳調整大小，按住 Shift 可改變比例" : "拖曳調整大小";
+    handle.style.cursor = cursor("se");
+    handle.addEventListener("mousedown", (ev) => resize(ev, "se"));
     el.appendChild(handle);
-    if (["note", "textbox"].includes(item.type)) {
-      for (const side of ["width", "height"]) {
+    if (all || item.type === "note") {
+      for (const [name, kind] of [["e", "for-width"], ["s", "for-height"], ...(all ? [["w", "for-width at-west"], ["n", "for-height at-north"]] : [])]) {
         const edge = document.createElement("div");
-        edge.className = "draft-edge-handle for-" + side;
-        edge.addEventListener("mousedown", (ev) => resize(ev, side === "width", side === "height"));
+        edge.className = "draft-edge-handle " + kind;
+        edge.style.cursor = cursor(name);
+        edge.addEventListener("mousedown", (ev) => resize(ev, name));
         el.appendChild(edge);
+      }
+    }
+    if (all) {
+      for (const name of ["nw", "ne", "sw"]) {
+        const corner = document.createElement("div");
+        corner.className = "draft-corner at-" + name;
+        corner.style.cursor = cursor(name);
+        corner.title = handle.title;
+        corner.addEventListener("mousedown", (ev) => resize(ev, name));
+        el.appendChild(corner);
       }
     }
 
     el.addEventListener("mousedown", (ev) => {
-      if (ev.target === delBtn || ev.target === handle || ev.target.classList?.contains("draft-edge-handle") || ev.target.classList?.contains("inline-textbox-input")) return;
+      if (ev.target === delBtn || ev.target.matches?.(".draft-resize-handle, .draft-edge-handle, .draft-corner, .inline-textbox-input")) return;
       ev.preventDefault();
       ev.stopPropagation();
       const prevSelected = ed.drafts.find(d => d.id === ed.selectedId);
@@ -2803,6 +3247,7 @@
       ed.selectedBlocks.clear();
       document.querySelectorAll(".overlay-draft-item.selected").forEach(node => node.classList.remove("selected"));
       el.classList.add("selected");
+      placeButton();
       syncSelectionStyle();
       document.querySelectorAll(".overlay-text-block.selected").forEach(node => node.classList.remove("selected"));
       if (item.type === "textbox" || prevSelected?.type === "textbox") {
@@ -2860,7 +3305,7 @@
           bgOpacity: item.type === "note" ? (item.bg_opacity ?? 1) : null,
           showBg: true,
           showFontControls: item.type !== "note",
-          noteBox: item.type === "note" ? { nw: item.nw, nh: item.nh, font_id: fontForNewText(uid), scale: scaleFactor, page: ed.pageElements.get(uid).pageInfo } : null,
+          noteBox: item.type === "note" ? { nw: item.nw, nh: item.nh, font_id: fontForNewText(uid), scale: scaleFactor, page: pageFor(uid, item.turn).pageInfo } : null,
           onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor, bgOpacity, size, plainFont }) => {
             checkpoint();
             item.text = text;
@@ -2934,11 +3379,11 @@
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (ed.selectedId !== item.id) selectObject(item.id);
-    const box = ed.pageElements.get(uid).layer.getBoundingClientRect();
+    const { width, height } = pointOn(uid, item.turn, 0, 0);
     const origin = { ...item };
     let moved = false;
     const onMove = (mv) => {
-      const dx = mv.clientX - ev.clientX, dy = mv.clientY - ev.clientY;
+      const [dx, dy] = along(item.turn || 0, mv.clientX - ev.clientX, mv.clientY - ev.clientY);
       if (!moved && Math.hypot(dx, dy) < 3) return;
       if (!moved) {
         if (ev.ctrlKey || ev.metaKey) {
@@ -2948,7 +3393,7 @@
         moved = true;
         updateFloatingBar();
       }
-      Object.assign(item, shiftedObject(origin, dx / Math.max(1, box.width), dy / Math.max(1, box.height)));
+      Object.assign(item, shiftedObject(origin, dx / width, dy / height));
       renderOverlayForPage(uid);
     };
     const onUp = () => {
@@ -2998,7 +3443,7 @@
   }
 
   function addGrips(frame, item, uid) {
-    const { layer } = ed.pageElements.get(uid), b = objectBounds(item);
+    const { layer, pageInfo } = pageFor(uid, item.turn), b = objectBounds(item), lying = (item.turn || 0) % 180;
     const add = (name, x, y, cursor, change) => {
       const grip = document.createElement("div");
       grip.className = "shape-grip";
@@ -3013,7 +3458,7 @@
     if (isLine(item) || isArrow(item)) {
       // The frame lies 5 px outside the line.
       const along = (v, from, size) => `calc(5px + ${size ? (v - from) / size : 0} * (100% - 10px))`;
-      const ends = lineEnds(item), { pageInfo } = ed.pageElements.get(uid);
+      const ends = lineEnds(item);
       const place = ([x, y]) => [along(x, b.nx, b.nw), along(y, b.ny, b.nh)];
       const length = Math.hypot((ends[1][0] - ends[0][0]) * layer.clientWidth, (ends[1][1] - ends[0][1]) * layer.clientHeight);
       if (item.summaryLabel !== MODE_META.underline.pill && (item.bend || length >= 36)) {
@@ -3036,7 +3481,8 @@
     const wide = b.nw * layer.clientWidth >= 26, tall = b.nh * layer.clientHeight >= 26;
     const corners = wide && tall ? ["nw", "ne", "sw", "se"] : !wide && !tall ? ["se"] : [];
     const sides = wide || tall ? ["n", "e", "s", "w"] : [];
-    const cursors = { nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" };
+    const cursors = lying ? { nw: "nesw", se: "nesw", ne: "nwse", sw: "nwse", n: "ew", s: "ew", e: "ns", w: "ns" } :
+      { nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" };
     for (const name of [...sides, ...corners]) {
       const at = (low, high) => (name.includes(low) ? "0%" : name.includes(high) ? "100%" : "50%");
       add(name, at("w", "e"), at("n", "s"), cursors[name] + "-resize", (origin, x, y, shift, page) => withSize(origin, name, x, y, shift, page));
@@ -3047,19 +3493,17 @@
     if (ev.button !== 0) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    const { layer, pageInfo } = ed.pageElements.get(uid);
-    const box = layer.getBoundingClientRect(), origin = { ...item };
+    const turn = item.turn || 0, { width, height, page: pageInfo } = pointOn(uid, turn, 0, 0), origin = { ...item };
     // The pointer need not hit the middle of the grip.
     const grip = ev.currentTarget.getBoundingClientRect();
     const ends = isLine(item) || isArrow(item);
-    const offX = ends ? ev.clientX - grip.left - grip.width / 2 : ev.clientX;
-    const offY = ends ? ev.clientY - grip.top - grip.height / 2 : ev.clientY;
+    const offX = ev.clientX - grip.left - grip.width / 2, offY = ev.clientY - grip.top - grip.height / 2;
     let moved = false;
     const onMove = (mv) => {
       if (!moved && Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) < 2) return;
       // For an end the place on the page, for a corner or side how far it went
-      const x = (mv.clientX - offX - (ends ? box.left : 0)) / box.width, y = (mv.clientY - offY - (ends ? box.top : 0)) / box.height;
-      const next = change(origin, x, y, mv.shiftKey, pageInfo);
+      const to = pointOn(uid, turn, mv.clientX - offX, mv.clientY - offY), [dx, dy] = along(turn, mv.clientX - ev.clientX, mv.clientY - ev.clientY);
+      const next = ends ? change(origin, to.x / width, to.y / height, mv.shiftKey, pageInfo) : change(origin, dx / width, dy / height, mv.shiftKey, pageInfo);
       if (!next) return;
       if (!moved) {
         checkpoint("調整物件大小");
@@ -3135,16 +3579,18 @@
   // With a drawing tool in hand Ctrl reaches the objects below it, so a line just drawn can be pulled out again.
   function objectUnderCtrl(ev, uid) {
     if (!(ev.ctrlKey || ev.metaKey) || !DRAWING_MODES.includes(ed.mode)) return null;
-    const { layer, pageIndex, pageInfo: page } = ed.pageElements.get(uid) || {};
+    const { layer, pageIndex } = ed.pageElements.get(uid) || {};
     if (!layer) return null;
-    const box = layer.getBoundingClientRect(), scale = box.width / page.width;
-    const x = (ev.clientX - box.left) / scale, y = (ev.clientY - box.top) / scale, near = 8 / scale;
+    let x, y, near, page;
     const distance = ([ax, ay], [bx, by]) => {
       const dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
       const t = length ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0;
       return Math.hypot(x - ax - t * dx, y - ay - t * dy);
     };
     const hit = (item) => {
+      const at = pointOn(uid, item.turn, ev.clientX, ev.clientY), scale = at.width / at.page.width;
+      ({ page } = at);
+      [x, y, near] = [at.x / scale, at.y / scale, 8 / scale];
       if (item.points && item.id !== ed.selectedId) {
         const points = item.points.map(([px, py]) => [px * page.width, py * page.height]);
         return points.some((p, i) => i && distance(points[i - 1], p) <= Math.max(near, item.stroke_width / 2));
@@ -3214,10 +3660,10 @@
   function markAt(uid, clientX, clientY) {
     const { layer, pageIndex } = ed.pageElements.get(uid) || {};
     if (!layer) return null;
-    const box = layer.getBoundingClientRect(), x = (clientX - box.left) / box.width, y = (clientY - box.top) / box.height;
-    const reach = 4 / box.height;  // A line is thin
-    return ed.drafts.filter((d) => d.type === "textmark" && d.page_index === pageIndex).reverse().find((d) =>
-      markParts(d).some(([mx, my, mw, mh]) => x >= mx && x <= mx + mw && y >= my - reach && y <= my + mh + reach)) || null;
+    return ed.drafts.filter((d) => d.type === "textmark" && d.page_index === pageIndex).reverse().find((d) => {
+      const at = pointOn(uid, d.turn, clientX, clientY), x = at.x / at.width, y = at.y / at.height, reach = 4 / at.height;  // A line is thin
+      return markParts(d).some(([mx, my, mw, mh]) => x >= mx && x <= mx + mw && y >= my - reach && y <= my + mh + reach);
+    }) || null;
   }
 
   function bindMarks(pageEl, uid) {
@@ -3258,9 +3704,8 @@
   }
 
   function copyObject(item, cut = false) {
-    const uid = host.getCurrentUid(), entry = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index);
-    const { width, height } = (entry || ed.pageElements.get(uid)).pageInfo;
-    const { id, page_index, ...rest } = item;
+    const uid = entryAt(item.page_index)?.pageInfo.uid || host.getCurrentUid(), { width, height } = pageFor(uid, item.turn).pageInfo;
+    const { id, page_index, place, rot, ...rest } = item;
     // By page, how often it was pasted there. A copy goes beside its original, not on top of it.
     const pasted = cut ? {} : { [activeTab + ":" + page_index]: 1 };
     Object.assign(clipboard(), { id: uidShort(), item: rest, width, height, pasted });
@@ -3290,7 +3735,8 @@
     if (!item || (host.settleForDrawing && !await host.settleForDrawing())) return;
     const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry) return;
-    const { pageInfo: page, pageIndex } = entry;
+    const { pageIndex } = entry, page = pageFor(entry.pageInfo.uid, item.turn).pageInfo;
+    if (at) Object.assign(at, shownBox({ nx: at.nx, ny: at.ny, nw: 0, nh: 0 }, (360 - (item.turn || 0)) % 360));
     if (ed.mode) setMode(null);  // What was pasted can be put in its place right away
     // The same size on paper, whatever the size of the other page
     const sx = width / page.width, sy = height / page.height, b = objectBounds(item);
@@ -3298,6 +3744,8 @@
     const resized = ([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy];
     if (item.points) Object.assign(copy, { points: item.points.map(resized), ...(item.bend && { bend: resized(item.bend) }) });
     else Object.assign(copy, { nw: Math.min(1, item.nw * sx), nh: Math.min(1, item.nh * sy) });
+    if (copy.min_nh) copy.min_nh = Math.min(1, copy.min_nh * sy);
+    fitTextbox(copy, page);  // On a narrower page its lines are shorter.
     if (at) {
       const now = objectBounds(copy);
       Object.assign(copy, shiftedObject(copy, at.nx - now.nx - now.nw / 2, at.ny - now.ny - now.nh / 2));
@@ -3462,7 +3910,11 @@
     $("brush-opacity").max = item.type === "highlight" || item.style === "highlight" ? 85 : 100;
     $("brush-opacity").value = Math.round((item.opacity || (item.type === "highlight" ? 0.36 : 1)) * 100);
     $("brush-pattern").value = item.dashed ? "dash" : "solid";
-    // It lies over the page, so that selecting does not move the page, and out of the way of the object.
+    keepClear(bar, item);
+  }
+
+  // The settings lie over the page, so that selecting does not move the page, and out of the way of the object.
+  function keepClear(bar, item) {
     const layer = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index)?.layer, view = $("reader-scroll");
     if (!layer || !view) return;
     const box = layer.getBoundingClientRect(), b = shownBox(objectBounds(item), item.turn), top = view.getBoundingClientRect().top;
@@ -3489,7 +3941,7 @@
     if (item.type === "textmark") Object.assign(MARKS[item.style], { color: item.color, opacity: item.opacity });  // Also for the next one
     if (control === "brush-width") {
       item.stroke_width = style.stroke_width;
-      if (isArrow(item) && entry) item.points = linePoints(true, ...lineEnds(item), item.bend, item.stroke_width, entry.pageInfo);
+      if (isArrow(item) && entry) item.points = linePoints(true, ...lineEnds(item), item.bend, item.stroke_width, pageFor(entry.pageInfo.uid, item.turn).pageInfo);
     }
     updateFloatingBar();
     if (entry) renderOverlayForPage(entry.pageInfo.uid);
@@ -3529,59 +3981,174 @@
       pasteObject();
       return true;
     }
-    const picture = [...data.items].find((entry) => entry.kind === "file" && /^image\/(png|jpe?g|webp|gif|bmp)$/.test(entry.type))?.getAsFile();
+    const picture = [...data.items].find((entry) => entry.kind === "file" && PICTURES.test(entry.type))?.getAsFile();
     if (!picture) return false;
     pastePicture(picture);
     return true;
   }
 
-  async function pastePicture(file, at = null) {
-    if (file.size > 30 * 1024 * 1024) return host.toast("這張圖片超過 30 MB，請先縮小再貼上。", "error");
-    if (!host.allows("annotate")) return host.askUnlock(() => pastePicture(file, at));
-    if (host.settleForDrawing && !await host.settleForDrawing()) return;
-    let dataUrl, image;
-    try {
-      dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
-      image = new Image();
-      image.src = dataUrl;
-      await image.decode();
-    } catch (_) {
-      return host.toast("無法讀取剪貼簿裡的圖片。", "error");
+  const PICTURES = /^image\/(png|jpe?g|webp|gif|bmp)$/;
+
+  async function readPicture(file) {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
+    return { dataUrl, width: image.naturalWidth, height: image.naturalHeight };
+  }
+
+  const pastePicture = (file, at = null) => placePictures([file], at);
+
+  // Pictures from the clipboard or from the file manager, one step to undo. at is where they were let go.
+  // One after the other: a question about the first one is answered before the next one looks for its place.
+  let placing = Promise.resolve();
+  async function placePictures(files, at = null, name = "貼上") {
+    if (files.some((file) => file.size > 30 * 1024 * 1024)) return host.toast(`圖片超過 30 MB，請先縮小再${name}。`, "error");
+    if (!host.allows("annotate")) return host.askUnlock(() => placePictures(files, at, name));
+    const tab = activeTab;
+    placing = placing.then(() => tab === activeTab && putPictures(files, at, name)).catch((err) => host.toast(err.message, "error"));
+    return placing;
+  }
+
+  const PICTURE_GAP = 12, NOT_IN_THE_WAY = ["highlight", "textmark"];
+  // What takes up room on a page, as shown
+  const takenOn = (pageIndex) => live(ed.drafts).filter((d) => d.page_index === pageIndex && !isText(d) && !NOT_IN_THE_WAY.includes(d.type))
+    .map((d) => shownBox(objectBounds(d), d.turn));
+  const beside = (box, nx, nw) => box.nx + box.nw <= nx + 0.0005 || box.nx >= nx + nw - 0.0005;
+
+  // The first height from here down where nothing is in the way. Null when it does not fit on the page any more.
+  function freeHeight(taken, { nx, nw, nh }, from, end, gap) {
+    for (let ny = from; ny + nh <= end + 0.0005;) {
+      const hits = taken.filter((b) => !beside(b, nx, nw) && b.ny < ny + nh - 0.0005 && b.ny + b.nh > ny + 0.0005);
+      if (!hits.length) return ny;
+      ny = Math.max(...hits.map((b) => b.ny + b.nh)) + gap;
     }
-    const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
-    if (!entry) return;
+    return null;
+  }
+
+  // Where a picture goes by itself: its size on this page, a free place for it, and the largest one that is left if there is none.
+  function placeForPicture({ dataUrl, width, height }, entry) {
     const { layer, pageInfo: page, pageIndex } = entry;
-    if (ed.mode) setMode(null);
     const box = layer.getBoundingClientRect(), view = $("reader-scroll").getBoundingClientRect();
     // As large as it was on the screen: one of its pixels is one of the screen, at the zoom in use and the scale of Windows.
-    // What does not fit on the page that way, such as a photo, takes as much of it as is still easy to handle.
+    // What is larger than the page goes between its margins.
     const shown = page.width / box.width / (window.devicePixelRatio || 1);
-    const fits = image.naturalWidth * shown <= page.width && image.naturalHeight * shown <= page.height;
+    const margin = Math.min(36, page.width * 0.06, page.height * 0.06), room = [page.width - 2 * margin, page.height - 2 * margin];
     // What was captured here comes back in its own size. It has more pixels than the screen shows.
-    const own = clipboard().capture;
-    const paper = own && own.width === image.naturalWidth && own.height === image.naturalHeight && own.points / own.width;
-    const size = paper && own.points <= page.width && paper * own.height <= page.height ? paper : fits ? shown : Math.min(page.width * 0.6 / image.naturalWidth, page.height * 0.6 / image.naturalHeight);
-    const nw = Math.max(12, image.naturalWidth * size) / page.width, nh = Math.max(12, image.naturalHeight * size) / page.height;
-    // Where the menu was opened, or in the middle of what is in view
+    const own = clipboard().capture, paper = own && own.width === width && own.height === height && own.points / own.width;
+    const scale = paper && width * paper <= page.width && height * paper <= page.height ? paper : Math.min(shown, room[0] / width, room[1] / height);
+    const size = { nw: Math.max(12, width * scale) / page.width, nh: Math.max(12, height * scale) / page.height };
     const middle = (from, to, low, high) => (Math.min(to, high) > Math.max(from, low) ? ((Math.max(from, low) + Math.min(to, high)) / 2 - from) / (to - from) : 0.5);
-    const item = {
-      id: uidShort(), type: "image", page_index: pageIndex, nw, nh, image_base64: dataUrl, opacity: 1, summaryLabel: "貼上的圖片",
-      nx: Math.max(0, Math.min(1 - nw, (at ? at.nx : middle(box.left, box.right, view.left, view.right)) - nw / 2)),
-      ny: Math.max(0, Math.min(1 - nh, (at ? at.ny : middle(box.top, box.bottom, view.top, view.bottom)) - nh / 2)),
+    const inView = {
+      nx: Math.max(0, Math.min(1 - size.nw, middle(box.left, box.right, view.left, view.right) - size.nw / 2)),
+      ny: Math.max(0, Math.min(1 - size.nh, middle(box.top, box.bottom, view.top, view.bottom) - size.nh / 2)),
     };
-    while (ed.drafts.some((d) => d.page_index === pageIndex && Math.abs(d.nx - item.nx) < 0.002 && Math.abs(d.ny - item.ny) < 0.002)) {
-      const next = shiftedObject(item, 14 / page.width, 14 / page.height);
-      if (next.nx === item.nx && next.ny === item.ny) break;
-      Object.assign(item, next);
+    const top = margin / page.height, end = 1 - top, gap = PICTURE_GAP / page.height, taken = takenOn(pageIndex);
+    const last = live(ed.drafts).filter((d) => d.type === "image" && d.page_index === pageIndex).at(-1);
+    let nx = inView.nx, starts = [inView.ny, top];
+    if (last) {
+      // One under the other, as the steps of a manual
+      const above = shownBox(objectBounds(last), last.turn);
+      nx = above.nx + size.nw <= 1 ? above.nx : (1 - size.nw) / 2;
+      starts = [above.ny + above.nh + gap, top];
+    } else if (page.is_blank && !ed.drafts.some((d) => d.page_index === pageIndex)) {
+      nx = (1 - size.nw) / 2;  // An empty sheet is filled from the top.
+      starts = [top];
     }
-    checkpoint("貼上圖片", "第 " + (pageIndex + 1) + " 頁");
-    ed.drafts.push(item);
+    // In view it may reach into the margin of the page, where it would not go by itself.
+    for (const from of starts) {
+      const ny = freeHeight(taken, { nx, ...size }, from, !last && from === inView.ny ? 1 : end, gap);
+      if (ny !== null) return { size, place: { nx, ny, ...size } };
+    }
+    const rows = taken.filter((b) => !beside(b, nx, size.nw)).sort((a, b) => a.ny - b.ny);
+    let from = top, best = { ny: 0, nh: 0 };
+    for (const [low, high] of [...rows.map((b) => [b.ny - gap, b.ny + b.nh + gap]), [end, end]]) {
+      if (low - from > best.nh) best = { ny: from, nh: low - from };
+      from = Math.max(from, high);
+    }
+    const share = Math.min(1, best.nh / size.nh);
+    const smaller = best.nh * page.height >= 48 && size.nw * share * page.width >= 24 ? { nx, ny: best.ny, nw: size.nw * share, nh: size.nh * share } : null;
+    return { size, place: null, smaller };
+  }
+
+  async function putPictures(files, at, name) {
+    if (host.settleForDrawing && !await host.settleForDrawing()) return;
+    const pictures = [];
+    for (const file of files) {
+      try {
+        pictures.push(await readPicture(file));
+      } catch (_) {
+        host.toast(file.name && name !== "貼上" ? `無法讀取圖片「${file.name}」。` : "無法讀取剪貼簿裡的圖片。", "error");
+      }
+    }
+    let entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
+    if (!entry || !pictures.length) return;
+    if (ed.mode) setMode(null);
+    const group = uidShort(), begun = new Set();
+    let item = null, onward = false, added = false;
+    for (const [n, picture] of pictures.entries()) {
+      let found = placeForPicture(picture, entry), { place } = found;
+      if (at && !n) {
+        // Where it was let go, or where the menu was opened, also on top of something
+        const { nw, nh } = found.size;
+        place = { nw, nh, nx: Math.max(0, Math.min(1 - nw, at.nx - nw / 2)), ny: Math.max(0, Math.min(1 - nh, at.ny - nh / 2)) };
+        while (ed.drafts.some((d) => d.page_index === entry.pageIndex && Math.abs(d.nx - place.nx) < 0.002 && Math.abs(d.ny - place.ny) < 0.002)) {
+          const next = shiftedObject(place, 14 / entry.pageInfo.width, 14 / entry.pageInfo.height);
+          if (next.nx === place.nx && next.ny === place.ny) break;
+          Object.assign(place, next);
+        }
+      }
+      if (!place) {
+        // There is no room for it. Nothing is covered unasked, and what is there stays where it is.
+        const after = getDocPages()[entry.pageIndex + 1]?.is_blank && entryAt(entry.pageIndex + 1), free = after && placeForPicture(picture, after).place;
+        const answer = onward || await window.foldpdfConfirm(`第 ${entry.pageIndex + 1} 頁剩下的空間放不下這張圖片。`, {
+          title: "這一頁放不下", okText: free ? `${name}到下一頁` : `新增下一頁並${name}`, altText: found.smaller ? "縮小放入剩餘空間" : "" });
+        if (!answer) break;
+        if (answer === "alt") place = found.smaller;
+        else {
+          onward = true;  // Also for the others that were let go together with it
+          if (free) entry = after;
+          else {
+            const uid = await host.addPageAfter(entry.pageIndex);
+            for (let left = 100; uid && left && !ed.pageElements.has(uid); left--) await new Promise((done) => setTimeout(done, 20));
+            entry = uid && ed.pageElements.get(uid);
+            if (!entry) break;
+            added = true;
+          }
+          host.showPage(entry.pageInfo.uid);
+          place = placeForPicture(picture, entry).place;
+          if (!place) break;
+        }
+      }
+      if (!begun.has(entry.pageIndex)) {
+        begun.add(entry.pageIndex);
+        checkpoint(name + "圖片", "第 " + (entry.pageIndex + 1) + " 頁" + (pictures.length > 1 ? ` · 共 ${pictures.length} 張` : ""));
+        Object.assign(undo.at(-1), { group, ...(added && { newPage: true }) });
+        added = false;
+      }
+      item = { id: uidShort(), type: "image", page_index: entry.pageIndex, image_base64: picture.dataUrl, opacity: 1, summaryLabel: name === "貼上" ? "貼上的圖片" : "圖片", ...place };
+      ed.drafts.push(item);
+    }
+    if (!item) return;
     selectObject(item.id);
+    entryAt(item.page_index)?.layer.querySelector(`[data-id="${item.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  // Picture files that were let go over a page. False when there is no page under them.
+  function dropPictures(files, clientX, clientY) {
+    const inside = (box) => clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom;
+    if (!hasDoc() || !files.length || !files.every((file) => PICTURES.test(file.type)) || !inside($("reader-scroll").getBoundingClientRect())) return false;
+    const entry = [...ed.pageElements.values()].find(({ layer }) => layer.isConnected && inside(layer.getBoundingClientRect()));
+    if (!entry) return false;
+    finishInline();
+    const box = entry.layer.getBoundingClientRect();
+    placePictures(files, { pageIndex: entry.pageIndex, nx: (clientX - box.left) / box.width, ny: (clientY - box.top) / box.height }, "插入");
+    return true;
   }
 
   let nudged = { id: "", at: 0 };
@@ -3680,10 +4247,9 @@
   // Takes away whatever its circle touches, so that a thin line need not be hit exactly.
   const ERASER = 14;  // Radius on the screen, as large as the circle of the cursor in styles.css
   function erasedAt(uid, clientX, clientY) {
-    const { layer, pageIndex, pageInfo: page } = ed.pageElements.get(uid) || {};
+    const { layer, pageIndex } = ed.pageElements.get(uid) || {};
     if (!layer) return [];
-    const box = layer.getBoundingClientRect();
-    const x = clientX - box.left, y = clientY - box.top;
+    let x, y, box;
     const near = (points, reach) => points.some(([bx, by], i) => {
       if (!i) return false;
       const [ax, ay] = points[i - 1], dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
@@ -3692,11 +4258,12 @@
     });
     return ed.drafts.filter((d) => {
       if (d.page_index !== pageIndex || !["highlight", "rect", "ellipse", "ink", "textmark"].includes(d.type)) return false;
+      ({ x, y, ...box } = pointOn(uid, d.turn, clientX, clientY));
       if (d.type === "textmark") {
         return markParts(d).some(([mx, my, mw, mh]) => x >= mx * box.width - ERASER && x <= (mx + mw) * box.width + ERASER &&
           y >= my * box.height - ERASER && y <= (my + mh) * box.height + ERASER);
       }
-      const reach = ERASER + (d.stroke_width || 0) * box.width / page.width / 2;
+      const reach = ERASER + (d.stroke_width || 0) * box.width / box.page.width / 2;
       if (d.points) return near(d.points.map(([px, py]) => [px * box.width, py * box.height]), reach);
       const left = d.nx * box.width, top = d.ny * box.height, w = d.nw * box.width, h = d.nh * box.height;
       if (d.type === "highlight") return x >= left - ERASER && x <= left + w + ERASER && y >= top - ERASER && y <= top + h + ERASER;
@@ -3714,9 +4281,11 @@
   function pictureAt(uid, clientX, clientY) {
     const { layer, pageIndex } = ed.pageElements.get(uid) || {};
     if (!layer) return [];
-    const box = layer.getBoundingClientRect(), x = (clientX - box.left) / box.width, y = (clientY - box.top) / box.height;
-    return ed.drafts.filter((d) => d.page_index === pageIndex && ["image", "stamp", "signature"].includes(d.type) &&
-      x >= d.nx && x <= d.nx + d.nw && y >= d.ny && y <= d.ny + d.nh).slice(-1).map((d) => d.id);
+    return ed.drafts.filter((d) => {
+      if (d.page_index !== pageIndex || !["image", "stamp", "signature"].includes(d.type)) return false;
+      const at = pointOn(uid, d.turn, clientX, clientY), x = at.x / at.width, y = at.y / at.height;
+      return x >= d.nx && x <= d.nx + d.nw && y >= d.ny && y <= d.ny + d.nh;
+    }).slice(-1).map((d) => d.id);
   }
 
   function bindEraser(layer, uid) {
@@ -3768,7 +4337,7 @@
       if (!ev.isPrimary || ev.button !== 0 || !["underline", "ink", "line", "arrow"].includes(ed.mode) ||
         ev.target?.closest?.(".shape-grip")) return;
       const entry = ed.pageElements.get(uid);
-      const svg = layer.querySelector(".page-overlay-svg");
+      const svg = layer.querySelector(".page-overlay-svg.live");
       if (!entry || !svg) return;
       ev.preventDefault();
       const mode = ed.mode;
@@ -3884,8 +4453,9 @@
         ev.stopPropagation();
         const defaultW = ed.mode === "stamp" ? 0.22 : ed.mode === "signature" ? 0.24 : 0.28;
         const pageAspect = (pageInfo.width || 595) / Math.max(1, pageInfo.height || 842);
-        const defaultH = Math.max(0.04, Math.min(0.45, (defaultW * pageAspect) / Math.max(0.2, aspect)));
-        const nx = Math.max(0, Math.min(1 - defaultW, startNx - defaultW * 0.5));
+        const most = Math.min(1, 0.45 * aspect / (defaultW * pageAspect));  // A tall picture gets narrower, not flatter.
+        const wide = defaultW * most, defaultH = wide * pageAspect / aspect;
+        const nx = Math.max(0, Math.min(1 - wide, startNx - wide * 0.5));
         const ny = Math.max(0, Math.min(1 - defaultH, startNy - defaultH * 0.5));
         const newItem = {
           id: uidShort(),
@@ -3893,7 +4463,7 @@
           page_index: pageIndex,
           nx,
           ny,
-          nw: defaultW,
+          nw: wide,
           nh: defaultH,
           image_base64: dataUrl,
           opacity: ed.mode === "stamp" ? 0.9 : 1.0,
@@ -4028,6 +4598,8 @@
               italic: Boolean(ed.fmt.italic),
               underline: Boolean(ed.fmt.underline),
               align: ed.fmt.align || "left",
+              line_spacing: ed.fmt.line_spacing,
+              min_nh: isClick ? 0 : boxH,
               color: ed.fmt.color || "#202124",
               bg_color: "#FFFFFF",
               border_color: "transparent",
@@ -4157,16 +4729,33 @@
 
   // Save sends edits alongside the document, so cancelling the native dialog
   // leaves the editable objects and their individual undo steps intact.
-  const asPayload = (drafts) => drafts.map(({ id, sourceBlockKey, summaryLabel, ...item }) => item);
+  const asPayload = (drafts, order = track.order) => live(drafts).map(({ id, sourceBlockKey, summaryLabel, rot, ...item }) => {
+    const page = item.type === "textbox" && order?.[item.page_index];
+    if (page) item.lines = textboxLines(item, item.turn % 180 ? { width: page.height, height: page.width } : page);
+    return item;
+  });
 
   function annotationPayload(tab = activeTab) {
     if (tab === activeTab) finishInline();
-    return asPayload(recoverySnapshot(tab).drafts);
+    const { drafts } = recoverySnapshot(tab);
+    if (tab === activeTab) settle(drafts);
+    return asPayload(drafts, tab === activeTab ? track.order : tabDrafts.get(tab)?.track?.order);
+  }
+
+  // What is on each page, by its number from 0, without ending what is being typed
+  function drawnByPage() {
+    const found = new Map();
+    for (const item of asPayload(settle(ed.drafts))) {
+      if (!found.has(item.page_index)) found.set(item.page_index, []);
+      found.get(item.page_index).push(item);
+    }
+    return found;
   }
 
   function clearEdits() {
     undo = [];
     redo = [];
+    track.saved = [];
     historyOffset = 0;
     ed.drafts = [];
     ed.selectedId = null;
@@ -4182,6 +4771,7 @@
     if (!ed.drafts.length) return true;
     if (settle && host.settle && !await host.settle()) return false;
     const tab = activeTab;
+    if (!await fitsPages() || tab !== activeTab) return false;
     host.setLoading(true, `正在寫入 ${ed.drafts.length} 項編輯…`);
     try {
       const payload = annotationPayload();
@@ -4191,7 +4781,15 @@
         preview_only: true,
       });
       if (tab !== activeTab || !res.document) return false;
-      clearEdits();
+      // Undoing this step of the document brings the edits back as they were.
+      undo.push({ before: snapshot(), label: "寫入批註與改字", detail: `共 ${payload.length} 項`, time: new Date().toTimeString().slice(0, 8), at: res.document.step, burnt: true });
+      while (undo.length > maxDraftHistory) {
+        undo.shift();
+        historyOffset++;
+      }
+      ed.drafts = [];
+      ed.selectedId = null;
+      ed.selectedBlocks.clear();
       host.applyDocState(res.document);
       updateFloatingBar();
       return true;
@@ -4685,6 +5283,7 @@
     };
     $("fmt-font-select").addEventListener("change", ev => format("font_id", ev.target.value));
     $("fmt-font-size").addEventListener("change", ev => format("font_size", ev.target.value));
+    $("fmt-line-spacing").addEventListener("change", (ev) => format("line_spacing", Number(ev.target.value)));
     for (const key of ["bold", "italic", "underline"]) {
       $("btn-fmt-" + key).addEventListener("click", () => format(key, !ed.fmt[key]));
     }
@@ -4918,17 +5517,13 @@
     // the PDF. Preserve in-flight requests and selection across that redraw.
     const revision = activeTab + ":" + getDocPages().map(p => p.uid + "/" + p.rotation).join(",");
     if (pageRevision !== revision) {
-      // A prior PDF revision may have a different page order. Its abandoned
-      // redo steps must never land on the current page at the same index.
-      if (pageRevision.startsWith(activeTab + ":") && !pending().total) {
-        undo = [];
-        redo = [];
-        historyOffset = 0;
-      }
       if (painter) setPainter(null);
+      // The lines of a page that was neither changed nor turned are still the same, also those that were recognized.
+      const before = new Set(pageRevision.startsWith(activeTab + ":") ? pageRevision.slice(activeTab.length + 1).split(",") : []);
+      const kept = new Set(getDocPages().filter((p) => before.has(p.uid + "/" + p.rotation)).map((p) => p.uid));
       pageRevision = revision;
       selectionRequest++;
-      ed.textBlocksByUid.clear();
+      for (const uid of ed.textBlocksByUid.keys()) if (!kept.has(uid)) ed.textBlocksByUid.delete(uid);
       ed.loadingTextUids.clear();
       ed.selectedBlocks.clear();
       ed.activeFormHighlight = null;
@@ -4974,12 +5569,13 @@
   function exportTabDraft(tab = activeTab) {
     if (!tab) return null;
     if (tab === activeTab) finishInline();
-    const steps = tab === activeTab ? { undo, redo, historyOffset } : tabDrafts.get(tab);
-    const work = { ...recoverySnapshot(tab), undo: steps?.undo || [], redo: steps?.redo || [], historyOffset: steps?.historyOffset || 0 };
+    if (tab === activeTab) settle(ed.drafts);
+    const steps = tab === activeTab ? { undo, redo, historyOffset, track } : tabDrafts.get(tab);
+    const work = { ...recoverySnapshot(tab), undo: steps?.undo || [], redo: steps?.redo || [], historyOffset: steps?.historyOffset || 0, track: steps?.track };
     return hasWork(work) ? unpackWork(packWork(work)) : null;
   }
 
-  const hasWork = (work) => ["drafts", "redactions", "undo", "redo"].some((key) => work?.[key]?.length);
+  const hasWork = (work) => ["drafts", "redactions", "undo", "redo"].some((key) => work?.[key]?.length) || Boolean(work?.track?.saved?.length);
 
   function importTabDraft(tab, snap) {
     if (!tab) return;
@@ -4988,6 +5584,8 @@
       ed.drafts = drafts;
       ed.redactions = redactions;
       if (steps.undo) ({ undo, redo, historyOffset } = steps);
+      track = { ...newTrack(), ...steps.track };
+      follow(host?.getDoc?.());
       ed.selectedId = null;
       ed.selectedBlocks.clear();
       ed.pageElements.forEach((_entry, uid) => renderOverlayForPage(uid));
@@ -5012,8 +5610,8 @@
     getCssFontFamily, editedLines, lineEdges, replaceLines, setHistoryLimit,
     objectAction,
     clipboardEvent,
-    pasteAt, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
-    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    pasteAt, dropPictures, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
+    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, pictureId, pictureIdsOf, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, takeStep, tooLong, fitsPages, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

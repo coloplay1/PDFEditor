@@ -59,7 +59,7 @@
         <button type="button" class="btn btn-ghost btn-icon tab-arrow hidden" id="tab-scroll-right" title="向右捲動分頁" aria-label="向右捲動分頁" >
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
         </button>
-        <button type="button" class="btn btn-ghost btn-icon" id="btn-new-tab" title="新增空白 PDF 分頁（Ctrl+T）" aria-label="新增空白 PDF 分頁" aria-keyshortcuts="Control+t Control+n">
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-new-tab" title="新增空白 PDF 分頁（Ctrl+T），按右鍵選擇其他尺寸" aria-label="新增空白 PDF 分頁" aria-keyshortcuts="Control+t Control+n">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
         </button>
         <button type="button" class="btn btn-ghost btn-icon tab-search-button hidden" id="tab-search-button" title="搜尋分頁（Ctrl+Shift+A）" aria-label="搜尋分頁（Ctrl+Shift+A）" aria-haspopup="dialog" aria-controls="tab-search" aria-keyshortcuts="Control+Shift+a">
@@ -523,6 +523,17 @@
               <button type="button" class="wf-btn active" data-fmt-align="left" title="靠左對齊">靠左</button>
               <button type="button" class="wf-btn" data-fmt-align="center" title="置中對齊">置中</button>
               <button type="button" class="wf-btn" data-fmt-align="right" title="靠右對齊">靠右</button>
+            </div>
+            <div class="wf-group" id="wf-spacing">
+              <label class="wf-spacing-label">行距
+                <select class="wf-select" id="fmt-line-spacing" title="文字框的行距">
+                  <option value="1">1.0</option>
+                  <option value="1.15">1.15</option>
+                  <option value="1.28">標準</option>
+                  <option value="1.5">1.5</option>
+                  <option value="2">2.0</option>
+                </select>
+              </label>
             </div>
             <span class="wf-sep"></span>
             <div class="wf-group" id="wf-color-group">
@@ -2278,6 +2289,7 @@
     </div>
     <div class="modal-actions">
       <button type="button" class="btn btn-secondary" id="app-confirm-cancel">取消</button>
+      <button type="button" class="btn btn-secondary hidden" id="app-confirm-alt"></button>
       <button type="button" class="btn btn-primary" id="app-confirm-ok">確定</button>
     </div>
   </dialog>
@@ -2505,19 +2517,33 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.18">
-        <strong>本次更新項目 <span class="muted">v1.1.18</span></strong>
+      <div id="whats-new" data-version="1.1.19">
+        <strong>本次更新項目 <span class="muted">v1.1.19</span></strong>
         <ul>
-          <li>禁止修改的文件仍可閱讀，要修改時才詢問權限密碼。作者允許填寫的表單照常可以填。</li>
-          <li>儲存時保留文件原本的密碼與限制。</li>
-          <li>有電子簽章的文件會提醒：修改並儲存後簽章會失效。沒有修改時另存，簽章仍然有效。</li>
-          <li>旋轉過的頁面，改字會順著頁面方向，字型與原本相同。</li>
-          <li>修正旋轉或調整頁面順序後，填寫的表單內容沒有存進檔案。</li>
-          <li>儲存修改過的文件時，會更新 PDF 的修改日期。</li>
-          <li>「組織頁面」只留在上方工具列，右側不再重複。</li>
+          <li>新增頁面、旋轉或儲存後，圖片、文字框與箭頭仍然可以調整。關閉文件後才會固定。</li>
+          <li>圖片可以直接拖到頁面上插入。按住 Shift 再放開，會開成新分頁。</li>
+          <li>拖曳圖片的角落會維持比例，過大的圖片自動縮到頁面以內，放不下時可以貼到新的一頁。</li>
+          <li>文字框會隨內容增高，不再裁掉文字，並可設定行距。</li>
+          <li>在分頁列的「＋」按右鍵，可以選擇紙張尺寸與方向。</li>
         </ul>
       </div>
     </section>
+  </dialog>
+
+  <dialog id="paper-dialog" class="modal-card" aria-labelledby="paper-title">
+    <form id="paper-form">
+      <h3 id="paper-title">自訂空白頁面尺寸</h3>
+      <div class="paper-size">
+        <label>寬 <input type="number" id="paper-width" min="20" max="2000" step="0.1" required /> mm</label>
+        <button type="button" class="btn btn-ghost btn-icon" id="paper-swap" title="寬高對調" aria-label="寬高對調">⇄</button>
+        <label>高 <input type="number" id="paper-height" min="20" max="2000" step="0.1" required /> mm</label>
+      </div>
+      <p class="muted">可輸入 20 至 2000 mm。之後插入的空白頁會沿用同樣尺寸。</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="paper-cancel">取消</button>
+        <button type="submit" class="btn btn-primary">建立</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="about-dialog" class="help-dialog" aria-labelledby="about-title">
@@ -2985,6 +3011,7 @@
   <script src="/selection_bar.js"></script>
   <script src="/scan_fix.js"></script>
   <script src="/crop.js"></script>
+  <script src="/drawn_pages.js"></script>
   <script src="/split_tool.js"></script>
   <script src="/merge_page.js"></script>
   <script src="/batch_preview.js"></script>

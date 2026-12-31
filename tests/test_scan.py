@@ -18,6 +18,7 @@ from foldpdf.editor_ops import extract_page_text_blocks
 from foldpdf.mono_ops import _image_stream, _Renderer
 from foldpdf.pdf_engine import PDFEngineError
 from foldpdf.scan_ops import _color_stream, _paint_out, _specks, _whitened, _without_edges, fix_scan_image, fix_scan_pdf, measure_page, measure_tilt
+from tests.until import at_rest
 
 FONT = "foldpdf/assets/fonts/NotoSansTC-Regular.ttf"
 W, H = 595, 842
@@ -595,6 +596,7 @@ def test_batch_step_works_like_the_tool_for_one_document(tmp_path):
             expect(loc("#btn-scan-batch")).to_have_text("改用批次修正多份檔案")
             assert loc("#btn-scan-batch").evaluate("b => getComputedStyle(b).borderTopColor") != "rgba(0, 0, 0, 0)"
             assert loc("#scan-status").evaluate("b => getComputedStyle(b).wordBreak") == "keep-all"
+            at_rest(loc("#btn-scan-batch"))  # The panel makes room for the preview that has just been asked for.
             page.click("#btn-scan-batch")
             expect(summary).to_have_text("轉正 · 變白")
             expect(box("clean")).not_to_be_checked()
@@ -1192,13 +1194,14 @@ def test_scan_correction_goes_under_drawings_and_comes_first_where_it_must(tmp_p
             page.click("#btn-run-scan")
             expect(loc(".scan-preview")).to_have_count(0, timeout=15000)
             assert session.revision > revision and drafts() == kept
-            # One step back is the drawing, the next one the correction.
+            # The steps go back in the order in which they were made: the correction, then the drawing.
             page.evaluate("document.activeElement.blur()")
+            key("Control+z")
+            page.wait_for_timeout(800)
+            assert drafts() == kept and session.get_state()["history_index"] == 0
             key("Control+z")
             page.wait_for_timeout(300)
             assert drafts() == []
-            key("Control+z")
-            page.wait_for_timeout(800)
 
             # A choice of pages is applied when the drawing starts, and so is any for editing the text.
             for scope, tool in (("current", rail("rect")), ("all", rail("text_edit"))):

@@ -990,7 +990,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
 
   // Keep one in-flight snapshot per workspace. Revisions stop a delayed request
   // from overwriting a saved, reordered or closed document with stale overlays.
-  const sent = new Map();
+  const sent = new Map(), pictures = new Map();  // By tab the pictures the copy already has. They are sent once.
   let backingUp = false, backupFailed = false, exiting = false;
   async function checkpoint() {
     if (backingUp || exiting || prefs.recovery === false || isBusy()) return;
@@ -999,18 +999,30 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       for (const tab of state.tabs) {
         const id = tab.tab_id;
         const edits = Editor.recoverySnapshot(id);
-        const dirty = tab.dirty || edits.drafts.length || edits.redactions.length;
+        const dirty = tab.dirty || Editor.unsaved(id);
         if (!dirty && !sent.has(id)) continue;
-        const data = { tab_id: id, revision: tab.revision, ...edits };
+        if (!dirty) edits.drafts = edits.redactions = [];  // All of it is in the saved file.
+        const known = pictures.get(id) || new Set(), fresh = {};
+        const drafts = edits.drafts.map((item) => {
+          if (!item.image_base64) return item;
+          const { image_base64: content, ...rest } = item, picture = Editor.pictureId(content);
+          if (!known.has(picture)) fresh[picture] = content;
+          return { ...rest, picture };
+        });
+        const data = { tab_id: id, revision: tab.revision, ...edits, drafts };
         const key = JSON.stringify(data);
         if (sent.get(id) === key) continue;
-        const res = await send("checkpoint", { ...data, current: id === state.activeTabId ? state.currentUid : null });
+        const keep = Editor.pictureIdsOf(id);
+        const res = await send("checkpoint", { ...data, pictures: fresh, keep, current: id === state.activeTabId ? state.currentUid : null });
+        // Saving removes the copy with its pictures.
+        pictures.set(id, new Set(res.status === "saved" ? keep.filter((name) => known.has(name) || fresh[name]) : []));
+        if (res.status === "missing") continue;
         if (res.status === "stale") continue;
         if (res.status === "private" && !sent.has(id)) toast("受保護的文件不建立復原草稿，請記得儲存。");
         if (dirty) sent.set(id, key);
         else sent.delete(id);
       }
-      for (const id of sent.keys()) if (!state.tabs.some(t => t.tab_id === id)) sent.delete(id);
+      for (const list of [sent, pictures]) for (const id of list.keys()) if (!state.tabs.some(t => t.tab_id === id)) list.delete(id);
       backupFailed = false;
     } catch {
       if (!backupFailed) toast("本機草稿備份失敗，請立即另存 PDF。", "error");
@@ -1043,7 +1055,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     };
   }
 
-  const dirtyTabs = () => state.tabs.filter(t => t.dirty || hasUnapplied(t.tab_id) || Editor.pending(t.tab_id).total || hasSplitChanges(t.tab_id));
+  const dirtyTabs = () => state.tabs.filter(t => t.dirty || hasUnapplied(t.tab_id) || Editor.unsaved(t.tab_id) || hasSplitChanges(t.tab_id));
   const dialog = $("exit-dialog");
   let showing = false, closingTabs = false, bulkSaving = false;
   const normalHint = $("exit-hint").textContent;

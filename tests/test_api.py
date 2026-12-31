@@ -363,9 +363,9 @@ def test_save_includes_edits_only_after_dialog_confirms(tmp_path: Path):
         result = json.loads(_req(url, state.token, payload)[1])
         assert result["saved_path"] == str(dest)
         assert not result["document"]["dirty"]
-        assert result["document"]["can_undo"]
+        # The edit is in the file. The open document does not change, so the edit can be taken back or saved again.
+        assert result["document"]["pages"] == before["pages"] and not result["document"]["can_undo"]
         assert extract_page_text_blocks(dest, 0)["blocks"][0]["text"] == "Changed"
-        assert state.session.undo()["pages"] == before["pages"]
     finally:
         server.stop()
 

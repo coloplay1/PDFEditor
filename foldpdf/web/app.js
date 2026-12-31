@@ -16,7 +16,7 @@
     document.body.classList.add("is-split-pane");
   }
 
-  function _openAppDialog({ title = "確認操作", message = "", okText = "確定", cancelText = "取消", danger = false, promptMode = false, defaultValue = "", placeholder = "" }) {
+  function _openAppDialog({ title = "確認操作", message = "", okText = "確定", cancelText = "取消", altText = "", danger = false, promptMode = false, defaultValue = "", placeholder = "" }) {
     const dlg = document.getElementById("app-confirm-dialog");
     if (!dlg) return Promise.resolve(promptMode ? null : false);
     const titleEl = document.getElementById("app-confirm-title");
@@ -40,7 +40,14 @@
       okBtn.classList.toggle("btn-danger", Boolean(danger));
       okBtn.classList.toggle("btn-primary", !danger);
     }
-    if (cancelBtn) cancelBtn.textContent = cancelText;
+    if (cancelBtn) {
+      cancelBtn.textContent = cancelText;
+      cancelBtn.classList.toggle("hidden", !cancelText);
+    }
+    // A second way to go on. The answer is "alt" then.
+    const altBtn = document.getElementById("app-confirm-alt");
+    altBtn.textContent = altText;
+    altBtn.classList.toggle("hidden", !altText);
 
     return new Promise((resolve) => {
       let settled = false;
@@ -52,6 +59,7 @@
         resolve(val);
       };
       const onOk = () => finish(promptMode ? (inputEl ? inputEl.value : "") : true);
+      const onAlt = () => finish("alt");
       const onCancel = () => finish(promptMode ? null : false);
       const onKeyDown = (ev) => {
         if (ev.key === "Enter" && promptMode && document.activeElement === inputEl) {
@@ -62,12 +70,14 @@
       const onClose = () => finish(promptMode ? null : false);
       const cleanup = () => {
         okBtn?.removeEventListener("click", onOk);
+        altBtn.removeEventListener("click", onAlt);
         cancelBtn?.removeEventListener("click", onCancel);
         dlg.removeEventListener("cancel", onCancel);
         dlg.removeEventListener("close", onClose);
         inputEl?.removeEventListener("keydown", onKeyDown);
       };
       okBtn?.addEventListener("click", onOk);
+      altBtn.addEventListener("click", onAlt);
       cancelBtn?.addEventListener("click", onCancel);
       dlg.addEventListener("cancel", onCancel);
       dlg.addEventListener("close", onClose);
@@ -439,7 +449,8 @@
   function untouchedBlank() {
     if (!state.doc.untitled || state.doc.dirty || state.doc.page_count !== 1) return false;
     Editor?.finishInline();
-    return !Editor?.pending().total;
+    const steps = Editor?.historyState();
+    return !Editor?.pending().total && !steps?.canUndo && !steps?.canRedo;  // Undone work can be brought back.
   }
 
   // The same tab now holds another document. Nothing remembered for the blank sheet may leak into it.
@@ -450,6 +461,8 @@
     lastPositionKey = "";
     Editor?.activateTab(null, (state.tabs || []).filter((tab) => tab.tab_id !== state.activeTabId));
   }
+
+  const NOT_ON_THE_PAGE = "請先調整超出頁面的文字框。";
 
   async function apiPost(path, payload = {}) {
     if (path.startsWith("/api/tabs/") || path === "/api/window/detach" || payload.new_tab || path === "/api/doc/new" || path === "/api/tools/ocr" ||
@@ -474,10 +487,16 @@
       }
     }
     if (path === "/api/tools/ocr") {
+      if (!await Editor.fitsPages()) throw new Error(NOT_ON_THE_PAGE);
       if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
       payload = { ...payload, revision: state.doc.revision, annotations: Editor.annotationPayload() };
     } else if (needsDocument && Editor?.pending().redactions) {
       throw new Error("請先確認或移除待塗黑區域。");
+    } else if (needsDocument && Editor?.staysOnPages(path, payload)) {
+      // What is drawn stays where it can be changed. It belongs to its page, wherever that goes.
+      Editor.finishInline();
+      if (path === "/api/doc/page/export_image" && !await Editor.fitsPages(payload.uid ? [payload.uid] : payload.uids)) throw new Error(NOT_ON_THE_PAGE);
+      if (path === "/api/doc/page/export_image") payload = { ...payload, annotations: Editor.annotationPayload() };
     } else if (needsDocument && (path === "/api/tools/scan_fix" ? Editor?.changesText() : Editor?.pending().total)) {
       // A scan correction goes under what was drawn, as on screen, and leaves that open to further changes.
       const tab = state.activeTabId;
@@ -911,7 +930,7 @@
     if (!IS_SPLIT_PANE && state.splitOpen && tabId === state.splitTabId) {
       pullSplitDraftToParent();
     }
-    const unapplied = hasUnapplied(tabId), pending = Editor?.pending(tabId).total || 0;
+    const unapplied = hasUnapplied(tabId), pending = Editor?.unsaved(tabId) || 0;
     const changed = Boolean(tab.dirty || pending || unapplied);
     if (isCloseConfirmDisabled() && !changed) {
       inTurn(() => closeDocTab(tabId, tab.revision, { keepSplit }));
@@ -981,7 +1000,7 @@
       // The pages leave this document, so its edits go into the PDF first. That gives the pages new ids.
       let { uids } = drag;
       if (uids.length >= state.doc.pages.length) throw new Error("原文件至少要保留一頁，無法全部移走。請改用「複製」。");
-      if (Editor.pending().total) {
+      if (Editor.drawnOn(uids)) {
         const at = state.doc.pages.flatMap((page, i) => (uids.includes(page.uid) ? [i] : []));
         if (!await Editor.commitAnnotations()) throw new Error("編輯尚未寫入，已停止操作。");
         uids = at.map((i) => state.doc.pages[i].uid);
@@ -992,6 +1011,7 @@
       return res;
     }
     const pages = new Set(drag.uids);
+    if (!await Editor.fitsPages(drag.uids)) throw new Error(NOT_ON_THE_PAGE);
     const annotations = Editor.annotationPayload().filter(a => pages.has(state.doc.pages[a.page_index]?.uid));
     return apiPost("/api/tabs/copy_pages", { ...drag, ...target, annotations });
   }
@@ -1005,8 +1025,6 @@
     try {
       Editor.finishInline();
       if (Editor.pending().redactions) throw new Error("請先確認或移除目標文件的待塗黑區域。");
-      // Edits are placed by page number, so they go into the PDF before its pages shift.
-      if (Editor.pending().total && !await Editor.commitAnnotations()) throw new Error("編輯尚未寫入，已停止操作。");
       const res = await other.requestPageCopy(drag, { target_tab_id: tab, target_revision: state.doc.revision, at_index: index, move });
       syncTabsFromPayload({ ...res, active_tab_id: tab });
       const added = res.document.pages.slice(res.first, res.first + res.copied);
@@ -1041,11 +1059,11 @@
     return IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost.movesPages() : movesPages;
   }
 
-  // Documents whose pages may shift during a linked undo: edits that are not in the PDF yet are placed by page number.
-  function tabsWithoutEdits() {
-    if (IS_SPLIT_PANE) return window.parent?.__foldpdfSplitHost?.tabsWithoutEdits() || [];
+  // Documents that a linked undo or redo may take along: nothing was drawn on them since.
+  function tabsWithoutEdits(forward) {
+    if (IS_SPLIT_PANE) return window.parent?.__foldpdfSplitHost?.tabsWithoutEdits(forward) || [];
     const right = hasRightDocument() ? state.splitTabId : "";
-    return state.tabs.map((t) => t.tab_id).filter((id) => !(id === right ? getSplitChild()?.pendingEdits?.() : Editor.pending(id).total));
+    return state.tabs.map((t) => t.tab_id).filter((id) => !(id === right ? getSplitChild()?.editComesFirst?.(forward) : Editor.editComesFirst(id, forward)));
   }
 
   // The other half of an undone or repeated move. A document that is not on the screen loads when it is opened.
@@ -1117,7 +1135,6 @@
     if (!drag || drag.expected_tab_id !== state.activeTabId || drag.revision !== state.doc.revision) return;
     const target = state.tabs.find(t => t.tab_id === targetId);
     if (!target || targetId === state.activeTabId) return;
-    if (Editor.pending(targetId).total) return toast("請先儲存目標文件的編輯，再複製頁面。", "error");
     setLoading(true, "正在複製頁面…");
     try {
       const res = await requestPageCopy(drag, { target_tab_id: targetId, target_revision: target.revision });
@@ -1473,7 +1490,6 @@
       if (!draggedPages() || !ev.dataTransfer.types.includes(pageDragType)) return;
       ev.preventDefault();
       if (pageDrag) return copyPagesToTab(id, pageDrag);
-      if (Editor.pending(id).total) return toast("請先儲存目標文件的編輯，再複製頁面。", "error");
       return getSplitChild().copyDraggedPages(id);
     });
   }
@@ -1529,7 +1545,7 @@
       // Enter opens the document that was searched for, not the one shown beside it.
       if (!matches(tab)) button.dataset.companion = "true";
       const child = tab.tab_id === state.splitTabId ? state.splitChildState : null;
-      const dirty = tab.dirty || Editor?.pending(tab.tab_id).total || child?.dirty || child?.pending;
+      const dirty = tab.dirty || Editor?.unsaved(tab.tab_id) || child?.dirty || child?.pending;
       button.innerHTML = '<small></small><span></span><small></small>';
       button.firstChild.textContent = index + 1;
       button.querySelector("span").textContent = tab.doc_name;
@@ -1673,7 +1689,7 @@
         el.dataset.tabId = tab.tab_id;
         bindDocTab(el, tab.tab_id, strip);
         el.title = `${tab.doc_name}（${tab.page_count} 頁）· ${side === "left" ? "左側分割" : "右側分割"}`;
-        const isDirty = tab.dirty || hasUnapplied(tab.tab_id) || Editor?.pending(tab.tab_id).total ||
+        const isDirty = tab.dirty || hasUnapplied(tab.tab_id) || Editor?.unsaved(tab.tab_id) ||
           (side === "right" && isLivePair(pair) && state.splitTabId === tab.tab_id && (state.splitChildState?.dirty || state.splitChildState?.pending));
         el.innerHTML = `
           <span class="dirty-dot ${isDirty ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
@@ -1754,7 +1770,7 @@
       el.setAttribute("role", "tab");
       el.title = `${tab.doc_name}（${tab.page_count} 頁）`;
       el.innerHTML = `
-        <span class="dirty-dot ${tab.dirty || hasUnapplied(tab.tab_id) || Editor?.pending(tab.tab_id).total ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
+        <span class="dirty-dot ${tab.dirty || hasUnapplied(tab.tab_id) || Editor?.unsaved(tab.tab_id) ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
         <span class="doc-tab-title">${escapeHtml(tab.doc_name)}</span>
         <button class="tab-close" type="button" title="關閉此分頁">✕</button>
       `;
@@ -2222,9 +2238,9 @@
 
   function syncEditControls() {
     const history = Editor?.historyState();
-    const pending = Editor?.pending().total || 0, unapplied = Boolean(scanFix?.unapplied());
-    $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
-    $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
+    const pending = Editor?.unsaved() || 0, unapplied = Boolean(scanFix?.unapplied());
+    $("btn-undo").disabled = !history?.canUndo;
+    $("btn-redo").disabled = !history?.canRedo;
     $("banner-btn-undo").disabled = $("btn-undo").disabled;
     const crUndoBtn = $("btn-cr-undo");
     if (crUndoBtn) crUndoBtn.disabled = !state.doc.can_undo;
@@ -2234,6 +2250,7 @@
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
       pending || unapplied || state.doc.dirty ? "尚未儲存" : state.doc.untitled ? "空白文件" : "已儲存";
+    drawnPages?.sync();
     $("status-save").classList.toggle("unsaved", !!pending || unapplied || state.doc.dirty);
     const current = document.querySelector(`.doc-tab[data-tab-id="${state.activeTabId}"] .dirty-dot`);
     if (current) current.classList.toggle("hidden", !pending && !unapplied && !state.doc.dirty);
@@ -2246,14 +2263,8 @@
 
   async function jumpDocHistory(entry) {
     if (!entry || entry.current || state.busy) return;
-    if (Editor?.pending().total) {
-      const ok = await window.foldpdfConfirm(
-        "目前有尚未套用的改字或批註草稿，回復到先前的頁面狀態會先清除這些草稿，確定要繼續嗎？",
-        { title: "回復歷史紀錄", okText: "清除草稿並回復", danger: true },
-      );
-      if (!ok) return;
-      Editor.clearEdits();
-    }
+    Editor?.finishInline();
+    if (Editor?.pending().redactions) return warnRedactions(Editor.pending().redactions);
     try {
       const res = await apiPost("/api/doc/history/jump", { index: entry.index });
       hidePreviewBanner();
@@ -2331,6 +2342,7 @@
     if (!IS_SPLIT_PANE) syncMergeStatus();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
+    Editor?.follow(docState);
     syncDocNotice();
     const validUids = new Set(docState.pages.map((p) => p.uid));
     state.selectedUids = new Set([...state.selectedUids].filter((u) => validUids.has(u)));
@@ -2440,6 +2452,10 @@
     }
   }
 
+  // Pages in the lists show what is drawn on them, although it is not part of the document.
+  const drawnPages = window.FoldPDFDrawnPages?.({ state, Editor: () => Editor, token: BOOT.token, tab: () => splitPinnedTabId || state.activeTabId });
+  let stepDocument = async () => false;
+
   function renderThumbnails() {
     const list = $("thumb-list");
     list.innerHTML = "";
@@ -2508,6 +2524,7 @@
 
       list.appendChild(item);
     });
+    drawnPages?.sync(true);
   }
 
   function lastSelection() {
@@ -2657,6 +2674,7 @@
           const img = card.querySelector(".org-thumb img");
           if (page && img) img.src = pageRenderUrl(page.uid, scale, page.rotation);
         });
+        drawnPages?.sync(true);
       }, 140);
     }
   }
@@ -2713,6 +2731,7 @@
     grid.replaceChildren(fragment);
     grid.scrollTop = scroll;
     syncGridSelection();
+    drawnPages?.sync(true);
   }
 
   // The pages, in their present order, before the page that is now at `index`. Null when nothing would change.
@@ -3452,11 +3471,13 @@
         toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
         return false;
       }
-      const annotations = Editor.annotationPayload();
+      Editor.finishInline();
       if (Editor.pending().redactions) {
         warnRedactions(Editor.pending().redactions);
         return false;
       }
+      if (!await Editor.fitsPages() || tabId !== state.activeTabId) return false;
+      const annotations = Editor.annotationPayload(), point = Editor.savePoint();
       let filename = state.doc.doc_name || "FoldPDF_輸出.pdf";
       if (state.doc.signatures && (annotations.length || state.doc.changed)) {
         if (!await window.foldpdfConfirm("這份文件有電子簽章，內容已經修改。儲存後，簽章會變成無效。請存成新檔，並保留原檔。",
@@ -3486,7 +3507,7 @@
         toast(`已下載：${res.filename}`, "success");
         if (Anim) Anim.showFeedback("save", "PDF 已儲存完成");
       } else return false;
-      if (annotations.length) Editor.clearEdits();
+      Editor.markSaved(point);  // It can still be changed. The next time all of it is written again, on the same pages.
       if (res.document) applyDocState(res.document);
       hidePreviewBanner();
       return true;
@@ -3503,8 +3524,7 @@
     await tabSwitch;
     if (state.splitOpen && tabId === state.splitTabId) {
       if (!await getSplitChild()?.save?.()) return false;
-      // The saved edits may also have been copied here for the exit list.
-      Editor.importTabDraft(tabId, null);
+      pullSplitDraftToParent();  // The exit list looks at the copy that is kept here.
       return true;
     }
     if (state.activeTabId !== tabId) await switchDocTab(tabId, { solo: true });
@@ -3547,6 +3567,7 @@
     if (!state.doc.has_document || !await settleScan()) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
+    if (!await Editor.fitsPages()) return;
     await files.printDirect();
   }
 
@@ -3606,6 +3627,7 @@
     setLoading(true, `正在開啟 ${file.name}…`);
     try {
       const b64 = await fileToBase64(file);
+      await tabSwitch;  // A slow answer to the click on a tab just before would hide the new one.
       const res = await apiPost("/api/doc/open", { filename: file.name, data_base64: b64, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       tabSources.set(state.activeTabId, { file });
       if (resume) res.document.resume_page = resume;
@@ -3675,6 +3697,7 @@
   async function openPathWithPassword(filePath, password = "", { resume = 0, view = null, addTab = false } = {}) {
     setLoading(true, password ? "正在解鎖並開啟文件…" : "正在開啟文件…");
     try {
+      await tabSwitch;
       const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       if (resume) res.document.resume_page = resume;
       if (view) res.document.resume_view = view;
@@ -4580,6 +4603,13 @@
   }
 
   async function addTabsToMerge(tabs) {
+    for (const tab of tabs) {
+      const child = state.splitOpen && tab.tab_id === state.splitTabId && getSplitChild(), here = child || tab.tab_id === state.activeTabId;
+      if (here ? !await (child || Editor).fitsPages() : Editor.tooLong(tab.tab_id).length) {
+        if (!here) toast(`「${tab.doc_name}」有文字框超出頁面，請先切換到該文件調整。`, "error");
+        return;
+      }
+    }
     setLoading(true, `正在加入 ${tabs.length} 份文件…`);
     try {
       const res = await apiPost("/api/merge/add_tabs", { tabs: tabs.map((tab) => ({ tab_id: tab.tab_id, annotations: drawnOn(tab.tab_id) })) });
@@ -5451,7 +5481,7 @@
   function notifySplitParentState() {
     if (!IS_SPLIT_PANE || !splitPinnedTabId) return;
     const history = Editor?.historyState?.(), unapplied = Boolean(scanFix?.unapplied());
-    const pending = Editor?.pending?.().total || 0;
+    const pending = Editor?.unsaved?.() || 0;
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const pageNum = curPage ? curPage.page_number : (state.doc.page_count > 0 ? 1 : 0);
     window.parent?.__foldpdfSplitHost?.onChildUpdate?.(splitPinnedTabId, {
@@ -5459,11 +5489,11 @@
       pending: pending || Number(unapplied),
       tabs: state.tabs,
       hasDoc: Boolean(state.doc.has_document),
-      blank: Boolean(state.doc.untitled && !state.doc.dirty && !pending && state.doc.page_count === 1),
+      blank: Boolean(state.doc.untitled && !state.doc.dirty && !Editor?.pending().total && state.doc.page_count === 1),
       page: pageNum,
       total: Number(state.doc.page_count || 0),
-      canUndo: Boolean(history?.canUndo || (!pending && state.doc.can_undo)),
-      canRedo: Boolean(history?.canRedo || (!pending && state.doc.can_redo)),
+      canUndo: Boolean(history?.canUndo),
+      canRedo: Boolean(history?.canRedo),
       zoom: zoomInfo(),
       twoPage: state.twoPageMode,
       cover: state.twoPageCover,
@@ -5556,13 +5586,12 @@
     // Restore shared top actionbar to reflect Left (parent) document state
     const hasDoc = Boolean(state.doc.has_document);
     const history = Editor?.historyState?.();
-    const pending = Editor?.pending?.().total || 0;
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const pageNum = curPage ? curPage.page_number : (hasDoc ? 1 : 0);
     $("btn-top-save").disabled = !hasDoc;
     $("btn-top-print").disabled = !hasDoc;
-    $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
-    $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
+    $("btn-undo").disabled = !history?.canUndo;
+    $("btn-redo").disabled = !history?.canRedo;
     for (const id of ["btn-find", "btn-speech"]) $(id).disabled = !hasDoc;
     $("btn-prev-page").disabled = !hasDoc || pageNum <= 1;
     $("btn-next-page").disabled = !hasDoc || pageNum >= state.doc.page_count;
@@ -5794,7 +5823,7 @@
     others.forEach((t) => {
       const opt = document.createElement("option");
       opt.value = t.tab_id;
-      const dirtyMark = t.dirty || (Editor?.pending(t.tab_id)?.total > 0) ? "● " : "";
+      const dirtyMark = t.dirty || Editor?.unsaved(t.tab_id) ? "● " : "";
       opt.textContent = `${dirtyMark}${t.doc_name}（${t.page_count} 頁）`;
       sel.appendChild(opt);
     });
@@ -7714,36 +7743,49 @@
     }, true);
 
     // Undo / Redo
-    const doUndo = async () => {
-      if (Editor?.stepHistory() || Editor?.pending().total) return;
+    let stepping = false;
+    stepDocument = async (forward) => {
+      if (stepping || Editor?.nextStep(forward) !== "document") return false;
+      stepping = true;
       try {
-        const res = await apiPost("/api/doc/undo", { linked_tabs: tabsWithoutEdits() });
+        const res = await apiPost(forward ? "/api/doc/redo" : "/api/doc/undo", { linked_tabs: tabsWithoutEdits(forward) });
         hidePreviewBanner();
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
         const crBox = $("cr-result-box");
         if (crBox) crBox.classList.add("hidden");
         applyDocState(res.document);
-        showLinkedStep(res, "已復原上一步變更。", "復原");
+        if (forward) showLinkedStep(res, "已重做變更。", "重做");
+        else showLinkedStep(res, "已復原上一步變更。", "復原");
+        return true;
       } catch (err) {
         toast(err.message, "error");
+        return false;
+      } finally {
+        stepping = false;
       }
     };
-    const doRedo = async () => {
-      if (Editor?.stepHistory(true) || Editor?.pending().total) return;
+    // A step of the pages takes a moment. What is pressed meanwhile follows in its order, for the same document.
+    // Only a few wait, so that a key held down stops soon after it is let go.
+    const waitingSteps = [];
+    const takeStep = async (forward) => {
+      if (stepping && !waitingSteps.running) return;  // Several steps chosen from the list are under way.
+      if (waitingSteps.running) {
+        if (waitingSteps.length < 4) waitingSteps.push([forward, state.activeTabId]);
+        return;
+      }
+      waitingSteps.running = true;
       try {
-        const res = await apiPost("/api/doc/redo", { linked_tabs: tabsWithoutEdits() });
-        hidePreviewBanner();
-        const cmpBox = $("cmp-result-box");
-        if (cmpBox) cmpBox.classList.add("hidden");
-        const crBox = $("cr-result-box");
-        if (crBox) crBox.classList.add("hidden");
-        applyDocState(res.document);
-        showLinkedStep(res, "已重做變更。", "重做");
-      } catch (err) {
-        toast(err.message, "error");
+        for (let next = [forward, state.activeTabId]; next; next = waitingSteps.shift()) {
+          const taken = next[1] === state.activeTabId && Editor?.takeStep(next[0]);
+          if (taken?.then) await taken;
+        }
+      } finally {
+        waitingSteps.running = false;
       }
     };
+    const doUndo = () => takeStep(false);
+    const doRedo = () => takeStep(true);
     $("btn-undo").addEventListener("click", () => {
       if (forwardIfRightFocused("undo")) return;
       doUndo();
@@ -8197,6 +8239,16 @@
       const box = ev?.target?.closest?.(".doc-dropzone");
       for (const el of document.querySelectorAll(".doc-dropzone")) el.classList.toggle("is-over", el === box);
     };
+    // Pictures that are let go on a page become part of it. With Shift they are opened as a document of their own.
+    const picturesOnly = (list) => list?.length > 0 && [...list].every((one) => (one.kind || "file") === "file" && /^image\/(png|jpe?g|webp|gif|bmp)$/.test(one.type));
+    const overPage = (ev) => {
+      const pane = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target), child = pane && getSplitChild();
+      if (pane ? !state.splitTabId || !child : state.centerView !== "reader" || !state.doc.has_document || !stage.contains(ev.target)) return null;
+      const from = pane ? $("split-pane-frame").getBoundingClientRect() : { left: 0, top: 0 };
+      return (files) => (pane ? child : Editor).dropPictures(files, ev.clientX - from.left, ev.clientY - from.top);
+    };
+    const dropHint = (ev) => (picturesOnly(ev.dataTransfer?.items) && overPage(ev)
+      ? ev.shiftKey ? "放開以開成新分頁" : "放開以插入圖片，按住 Shift 可開成新分頁" : "");
     const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right, #split-empty-state"));
     for (const shield of [$("split-drop-left"), $("split-drop-right")]) {
       if (IS_SPLIT_PANE) break;
@@ -8206,6 +8258,8 @@
         ev.stopPropagation();
         ev.dataTransfer.dropEffect = "copy";
         shield.classList.add("is-over");
+        shield.dataset.plain ||= shield.textContent;
+        shield.firstElementChild.textContent = dropHint(ev) || shield.dataset.plain;
       });
       // The drop itself goes on to the body, where pywebview adds the path of the file.
       for (const name of ["dragleave", "drop"]) shield.addEventListener(name, () => shield.classList.remove("is-over"));
@@ -8220,6 +8274,9 @@
         stage.classList.remove("drag-active");
       } else {
         stage.classList.toggle("drag-active", !isInsidePanel(ev.target));
+        const hint = dropHint(ev);
+        if (hint) stage.dataset.hint = hint;
+        else delete stage.dataset.hint;
         if (isInsidePanel(ev.target)) clearSplitDropState();
       }
       markCompareDrop(ev);
@@ -8256,6 +8313,12 @@
       ev.preventDefault();
       const box = onBox(ev);
       if (box) droppedOn = { tool: state.activeDrawer, at: Date.now() };
+      if (!box && !inCompare && !droppedFolder(ev) && picturesOnly(ev.dataTransfer.files)) {
+        const files = [...ev.dataTransfer.files], insert = overPage(ev);
+        if (insert && !ev.shiftKey && insert(files)) return;
+        if (insert && ev.shiftKey && files.length > 1) return openSeveral(files.map((file) => ({ name: file.name, file })));
+        if (insert && ev.shiftKey) return openUploadedFile(files[0], "", 0, null, true);
+      }
       if (inCompare) {
         const files = [...ev.dataTransfer.files], id = ev.foldpdfDropId;
         const finish = (paths) => {
@@ -9076,7 +9139,7 @@
       applyMergeQueue(qRes.merge_queue);
       resetMergeFilename();
       if (shown) {
-        if (Editor?.pending().total) {
+        if (Editor?.unsaved()) {
           requestCloseDocTab(state.activeTabId);
           return;
         }
@@ -9234,6 +9297,14 @@
   if (Editor) {
     Editor.init({
       draftsChanged: syncEditControls,
+      stepDocument: (forward) => stepDocument(forward),
+      showPage: (uid) => scrollToPageUid(uid, { smooth: false }),
+      // The new page, or nothing when it could not be added
+      async addPageAfter(index) {
+        const res = await apiPost("/api/doc/insert_blank", { at_index: index + 1, preset: "match" });
+        showInsertion(res.document, index + 1);
+        return res.document.pages[index + 1].uid;
+      },
       prefs,
       savePrefs: (change) => workspace.savePrefs(change),
       apiGet,
@@ -9334,7 +9405,7 @@
     state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, inTurn, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
     printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
-    reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands,
+    reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands, showContextMenu,
   });
   applyRightPaneWidth();
   applyAdvancedRuntime();
@@ -9408,9 +9479,10 @@
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
-      pendingEdits: () => Editor.pending().total,
+      editComesFirst: (forward) => Editor.editComesFirst(splitPinnedTabId, forward),
       shownTab: () => splitPinnedTabId,
       applyLinkedDocument: (doc) => applyDocState(doc),
+      dropPictures: (files, x, y) => Editor.dropPictures(files, x, y),
       copyDraggedPages: (id) => copyPagesToTab(id, pageDrag),
       showPagePanel(open, tab) {
         const opened = open && !state.leftOpen;
@@ -9464,11 +9536,11 @@
       },
       tabMemory: () => tabMemory(splitPinnedTabId),
       drawings: () => Editor.annotationPayload(splitPinnedTabId),
+      fitsPages: () => Editor.fitsPages(),
       exportDraft: () => (splitPinnedTabId ? Editor?.exportTabDraft?.(splitPinnedTabId) || null : null),
       importDraft: (tabId, snap) => {
         if (tabId && Editor?.importTabDraft) Editor.importTabDraft(tabId, snap);
       },
-      hasPendingDrafts: () => Boolean(splitPinnedTabId && Editor?.pending?.(splitPinnedTabId)?.total),
       setScrollRatio(ratio) {
         const el = $("reader-scroll");
         if (!el) return;

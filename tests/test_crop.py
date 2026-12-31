@@ -320,7 +320,9 @@ def test_each_page_close_to_its_own_content(tmp_path):
         assert until(values, lambda now: now == [0, 0, 0, 0]) == [0, 0, 0, 0]
         expect(loc("#cr-own")).to_be_hidden()
 
-        ui.click("#btn-cr-undo")
+        with ui.expect_response("**/api/doc/undo"):
+            ui.click("#btn-cr-undo")
+        ui.wait_for_timeout(200)  # Shown before it is looked at again
         ui.click("#btn-cr-detect")
         expect(loc("#cr-own")).to_be_visible()
         ui.click("#btn-cr-for-all")

@@ -256,7 +256,7 @@ def test_a_text_box_leaves_no_frame_on_the_page(tmp_path):
 
     with sync_playwright() as pw, App(pw, spaced(tmp_path / "a.pdf")) as app:
         page, box = app.page, app.page.locator(".kind-textbox")
-        frame = lambda: box.evaluate("e => getComputedStyle(e).borderTopColor")
+        frame = lambda: box.evaluate("e => getComputedStyle(e).outlineStyle")
         page.click('#edit-rail [data-canvas-tool="textbox"]')
         page.wait_for_timeout(300)
         area = page.locator(".page-overlay-layer").first.bounding_box()
@@ -268,9 +268,9 @@ def test_a_text_box_leaves_no_frame_on_the_page(tmp_path):
         page.keyboard.type("11")
         page.mouse.click(x + 400, y + 40)
         expect(box).to_have_count(1)
-        assert "selected" not in box.get_attribute("class") and frame() == "rgba(0, 0, 0, 0)"
+        assert "selected" not in box.get_attribute("class") and until(frame, lambda style: style == "none") == "none"
         page.mouse.move(x + 100, y + 60)  # It shows again when one gets near it.
-        assert frame() == "rgb(0, 184, 165)"
+        assert until(frame, lambda style: style == "dashed") == "dashed"
         assert page.evaluate("FoldPDFEditor.commitAnnotations()")
         saved = app.server.app_state.session.materialize_temp_pdf()
         image = picture(saved)
@@ -290,6 +290,7 @@ def test_the_buttons_of_boxes_and_notes_are_not_cut_off(tmp_path):
         page.evaluate("([tab, drafts]) => FoldPDFEditor.importTabDraft(tab, { drafts, redactions: [] })",
                       [tab, [item("note", 0.2, 0.3, 0.3, 0.1), item("textbox", 0.2, 0.5, 0.3, 0.08), item("note", 0.7, 0, 0.3, 0.1)]])
         expect(page.locator(".kind-note")).to_have_count(2)
+        page.evaluate("document.fonts.ready.then(() => new Promise((done) => setTimeout(done, 100)))")
         for box in page.locator(".overlay-draft-item").all():
             box.scroll_into_view_if_needed()
             box.hover()

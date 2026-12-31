@@ -82,6 +82,7 @@ class DocumentSession:
         self.original: Optional[Path] = None  # A copy of that file, untouched, while it is protected or signed
         self.no_dates = False  # The user has removed all details of the document
         self.signature_told = False  # That it does not hold for what has been saved
+        self._steps = 0
         self.sources: dict[str, Path] = {}
         self.source_passwords: dict[str, str] = {}
         self.pages: list[dict[str, Any]] = []
@@ -262,10 +263,16 @@ class DocumentSession:
                 "label": label,
                 "detail": detail or f"共 {len(self.pages)} 頁",
                 "time": self._now_label(),
+                "step": self._next_step(),
             }
         ]
         self._history_index = 0
         self._history_trimmed = False
+
+    def _next_step(self) -> int:
+        """Counts up for the whole life of the document, so what is drawn on it can be put in order with its steps."""
+        self._steps += 1
+        return self._steps
 
     def _prepare_history(self) -> None:
         self._remember_clean_layout()
@@ -285,6 +292,7 @@ class DocumentSession:
                 "detail": detail,
                 "time": self._now_label(),
                 "no_dates": self.no_dates,
+                "step": self._next_step(),
             }
         )
         while len(self._history) > self.max_history + 1:
@@ -437,6 +445,8 @@ class DocumentSession:
                 self.revision += 1
             if no_dates is not None:
                 self.no_dates = no_dates
+            # The same pages with other content. What is drawn on them stays with them.
+            before = self.pages if len(self.pages) == len(info["pages"]) else []
             self.pages = [
                 {
                     "uid": uuid.uuid4().hex[:10],
@@ -449,6 +459,8 @@ class DocumentSession:
                 }
                 for page_info in info["pages"]
             ]
+            for page, old in zip(self.pages, before):
+                page.update(place=old.get("place") or old["uid"], turned=old.get("turned", 0))
             if display_name and display_name != self.doc_name:
                 self.origin_path = ""
                 self.origin_stamp = None
@@ -559,13 +571,13 @@ class DocumentSession:
         finally:
             staged.unlink(missing_ok=True)
 
-    def new_blank_document(self, name: str) -> dict[str, Any]:
+    def new_blank_document(self, name: str, size: Optional[tuple[float, float]] = None) -> dict[str, Any]:
         """The initial sheet is the starting state, not an inserted page edit."""
         with self._lock:
             if self.pages:
                 raise PDFEngineError("請先建立新的分頁。")
             self.doc_name = name
-            self.insert_blank_page(preset="a4")
+            self.insert_blank_page(preset="a4", size=size)
             self.untitled = True
             self.dirty = False
             self._init_history("新建空白文件", "共 1 頁")
@@ -581,11 +593,14 @@ class DocumentSession:
         *,
         at_index: Optional[int] = None,
         preset: str = "match",
+        size: Optional[tuple[float, float]] = None,
     ) -> dict[str, Any]:
         with self._lock:
             pos = len(self.pages) if at_index is None else max(0, min(int(at_index), len(self.pages)))
             width, height = 595.28, 841.89
-            if preset == "a4_landscape":
+            if size:
+                width, height = size
+            elif preset == "a4_landscape":
                 width, height = 841.89, 595.28
             elif preset == "match" and self.pages:
                 ref = self.pages[max(0, min(pos - 1, len(self.pages) - 1))]
@@ -652,6 +667,7 @@ class DocumentSession:
             for page in self.pages:
                 if page["uid"] in target:
                     page["rotation"] = (int(page["rotation"]) + delta) % 360
+                    page["turned"] = (page.get("turned", 0) + delta) % 360
                     if delta in (90, 270):
                         page["width"], page["height"] = page["height"], page["width"]
             self.dirty = True
@@ -951,6 +967,14 @@ class DocumentSession:
                 self.doc_name = Path(output_path).name
         return result
 
+    def on_pages(self, annotations: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        """What is drawn on the document, by the numbers its pages have now. A page can have been moved since,
+        and what is on a page that has been deleted stays out."""
+        with self._lock:
+            numbers = {page.get("place") or page["uid"]: i for i, page in enumerate(self.pages)}
+        return [{**ann, "page_index": numbers[ann["place"]]} if ann.get("place") else ann
+                for ann in annotations if isinstance(ann, dict) and (not ann.get("place") or ann["place"] in numbers)]
+
     def export_page_pdf(self, uid: str, output_path: str | Path) -> None:
         """Write one page of the document as it is now."""
         with self._lock:
@@ -1000,6 +1024,7 @@ class DocumentSession:
             return {
                 "revision": self.revision,
                 "has_document": len(self.pages) > 0,
+                "session": self.recovery_id,
                 "doc_name": self.doc_name,
                 "origin_path": self.origin_path,
                 "converted": self.converted,
@@ -1013,6 +1038,7 @@ class DocumentSession:
                 "can_undo": self._history_index > 0,
                 "can_redo": 0 <= self._history_index < len(self._history) - 1,
                 "history_index": self._history_index,
+                "step": self._history[self._history_index]["step"] if self._history_index >= 0 else 0,
                 "history": [
                     {
                         "index": i,
@@ -1020,6 +1046,7 @@ class DocumentSession:
                         "detail": entry["detail"],
                         "time": entry["time"],
                         "page_count": len(entry["pages"]),
+                        "step": entry["step"],
                         "current": i == self._history_index,
                         "future": i > self._history_index,
                     }
@@ -1029,6 +1056,9 @@ class DocumentSession:
                 "pages": [
                     {
                         "uid": p["uid"],
+                        # What is drawn on a page follows its place. It outlasts new content, moving and undoing.
+                        "place": p.get("place") or p["uid"],
+                        "turned": p.get("turned", 0),
                         "page_number": i + 1,
                         "rotation": p["rotation"],
                         "is_blank": p["is_blank"],
