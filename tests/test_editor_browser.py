@@ -8081,11 +8081,11 @@ def test_selected_objects_change_their_style_and_pictures_are_pasted(tmp_path):
             assert 0.2 < shot["nx"] < 0.6 and 0.1 < shot["ny"] < 0.8
             key("Control+v")
             expect(images).to_have_count(2)
-            assert items()[-1]["nx"] > shot["nx"]
+            assert items()[-1]["ny"] >= shot["ny"] + shot["nh"]  # Below the first one
             page.evaluate(picture, [3000, 1000])
             key("Control+v")
             expect(images).to_have_count(3)
-            assert abs(items()[-1]["nw"] - 0.6) < 0.01
+            assert abs(items()[-1]["nw"] - 0.88) < 0.01  # Between the margins
             key("Delete")
             expect(images).to_have_count(2)
 

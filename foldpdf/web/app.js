@@ -3609,6 +3609,7 @@
     setLoading(true, `正在開啟 ${file.name}…`);
     try {
       const b64 = await fileToBase64(file);
+      await tabSwitch;  // A slow answer to the click on a tab just before would hide the new one.
       const res = await apiPost("/api/doc/open", { filename: file.name, data_base64: b64, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       tabSources.set(state.activeTabId, { file });
       if (resume) res.document.resume_page = resume;
@@ -3678,6 +3679,7 @@
   async function openPathWithPassword(filePath, password = "", { resume = 0, view = null, addTab = false } = {}) {
     setLoading(true, password ? "正在解鎖並開啟文件…" : "正在開啟文件…");
     try {
+      await tabSwitch;
       const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       if (resume) res.document.resume_page = resume;
       if (view) res.document.resume_view = view;
@@ -7738,8 +7740,26 @@
         stepping = false;
       }
     };
-    const doUndo = () => Editor?.stepHistory() || stepDocument(false);
-    const doRedo = () => Editor?.stepHistory(true) || stepDocument(true);
+    // A step of the pages takes a moment. What is pressed meanwhile follows in its order, for the same document.
+    // Only a few wait, so that a key held down stops soon after it is let go.
+    const waitingSteps = [];
+    const takeStep = async (forward) => {
+      if (stepping && !waitingSteps.running) return;  // Several steps chosen from the list are under way.
+      if (waitingSteps.running) {
+        if (waitingSteps.length < 4) waitingSteps.push([forward, state.activeTabId]);
+        return;
+      }
+      waitingSteps.running = true;
+      try {
+        for (let next = [forward, state.activeTabId]; next; next = waitingSteps.shift()) {
+          if (next[1] === state.activeTabId && !Editor?.stepHistory(next[0])) await stepDocument(next[0]);
+        }
+      } finally {
+        waitingSteps.running = false;
+      }
+    };
+    const doUndo = () => takeStep(false);
+    const doRedo = () => takeStep(true);
     $("btn-undo").addEventListener("click", () => {
       if (forwardIfRightFocused("undo")) return;
       doUndo();

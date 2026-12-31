@@ -42,8 +42,13 @@ def of_file(path, scale=0.5):
     return looks([render_page_png(path, i, scale=scale) for i in range(len(pypdf.PdfReader(path).pages))])
 
 
-def same(one, two, share=0.004):
-    return len(one) == len(two) and all(a.shape == b.shape and (np.abs(a - b).max(axis=2) > 70).mean() < share for a, b in zip(one, two))
+def same(one, two, share=0.004, least=70):
+    return len(one) == len(two) and all(a.shape == b.shape and (np.abs(a - b).max(axis=2) > least).mean() < share for a, b in zip(one, two))
+
+
+def unchanged(one, two):
+    """Both were made the same way, so also a pale mark counts."""
+    return same(one, two, 0.00001, 12)
 
 
 class Work:
@@ -78,7 +83,9 @@ class Work:
     def did(self, name):
         self.log.append(name)
         look = self.now()
-        if same(look, self.states[self.at], 0.0001):
+        if unchanged(look, self.states[self.at]):
+            if self.page.locator("#btn-redo").is_disabled():
+                del self.states[self.at + 1:]  # Nothing to be seen, but something new was done.
             return
         del self.states[self.at + 1:]
         self.states.append(look)
@@ -237,15 +244,15 @@ class Work:
             return
         # Some steps change nothing that can be seen, so it goes on until something does.
         look = self.states[self.at]
-        while same(look, self.states[self.at], 0.0001) and button.is_enabled():
+        while unchanged(look, self.states[self.at]) and button.is_enabled():
             self.page.keyboard.press("Control+y" if forward else "Control+z")
             self.page.wait_for_timeout(120)
             look = self.now()
-        if same(look, self.states[self.at], 0.0001):
+        if unchanged(look, self.states[self.at]):
             return
         self.at += 1 if forward else -1
         self.log.append("redo" if forward else "undo")
-        assert 0 <= self.at < len(self.states) and same(look, self.states[self.at], 0.0005), (self.at, len(self.states), self.log)
+        assert 0 <= self.at < len(self.states) and unchanged(look, self.states[self.at]), (self.at, len(self.states), self.log)
 
     def at_random(self, steps):
         acts = [self.paste] * 3 + [self.draw] * 3 + [self.write] * 2 + [self.nudge, self.remove, self.copy, self.resize, self.resize, self.add_page, self.add_page,

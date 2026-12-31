@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2026-12-31（台灣）。最新版為 **[v1.1.18](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.18)**（2026-12-31 發布，[PR #62](https://github.com/coloplay1/PDFEditor/pull/62)，合併 6e07636，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52894068605)）。三份下載檔案已回下載核對 SHA-256，main 的 Test 52894068713 通過。Microsoft Store 套件 1.1.18.0（[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52895470247)，SHA-256 `00791cf7d74ccb21005613f6c45e4b25f769f666dd51094bcdd5563f877237bd`）已提供給使用者上傳，尚待使用者回報。下一版 v1.1.19 規劃「掃描檔處理」（掃描檔修正與 OCR 合為一個工具、兩個頁籤），尚未製作。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2026-12-31（台灣）。最新版為 **[v1.1.18](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.18)**（2026-12-31 發布，[PR #62](https://github.com/coloplay1/PDFEditor/pull/62)，合併 6e07636，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52894068605)）。三份下載檔案已回下載核對 SHA-256，main 的 Test 52894068713 通過。Microsoft Store 套件 1.1.18.0（[建置](https://github.com/coloplay1/PDFEditor/actions/runs/52895470247)，SHA-256 `00791cf7d74ccb21005613f6c45e4b25f769f666dd51094bcdd5563f877237bd`）已提供給使用者上傳，尚待使用者回報。**v1.1.19（圖文編輯第一階段）準備中，尚未核准發布**，待使用者 Windows 實機驗收。「掃描檔處理」（掃描檔修正與 OCR 合為一個工具、兩個頁籤）延後到 v1.1.21 之後。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 [原始碼](https://github.com/coloplay1/PDFEditor/tree/main) · [線上使用手冊](https://coloplay1.github.io/PDFEditor/) · [PR](https://github.com/coloplay1/PDFEditor/pulls?q=is%3Apr+v1.1.16) · [Windows 建置](https://github.com/coloplay1/PDFEditor/actions/workflows/build-windows.yml) · [v1.1.15 下載頁](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.15) · [最新版本](https://github.com/coloplay1/PDFEditor/releases/latest)
 
@@ -88,6 +88,17 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - 測試：三種順序加上重複合併，逐頁檢查欄位、重開與平面化結果。工作區另有隨機組合測試 `/tmp/arr/fuzzform.py`（合併、拆分、插入、調序、刪頁、填寫），修正前的程式會失敗，修正後 150 輪通過。
   - e1c04dc 的驗證：本機完整測試 659 passed、2 skipped；隨機組合共 450 輪通過；GitHub Test 52881567919 通過；Windows 建置 52881560567 成功。使用者 2026-12-31 11:04 核准發布。
   - 已知未處理：旋轉或調整頁面順序後，文件資訊（標題、作者）不會保留，v1.1.17 以前就有。
+- **[v1.1.19](releases/RELEASE-1.1.19.md)**（分支 `after-1.1.18`，準備中，尚未核准發布）：使用者 2026-12-31 12:16 要求讓空白 PDF 可以做「截圖 → 貼上 → 調整 → 文字與箭頭 → 儲存」的圖文文件，先評估再開發。12:26 同意[評估文件](https://claude.ai/artifact/XnEQEoDStyHhkNonuyxacV)與三個決策：依 v1.1.19～v1.1.21 分段進行、掃描檔處理延後、同一次開啟期間存檔後仍可編輯即可（關閉重開後保留物件，留待與自訂範本一起設計）。v1.1.19 分兩階段，先修四個已重現的問題並完成回歸測試，再做新功能，**不提前實作 v1.1.20**（多選、框選、輔助線與吸附、上下層、鎖定、`Ctrl+D`）。
+  - **物件跟著頁面**：`session.py` 的每一頁有 `place`（合併、旋轉、套工具後沿用的頁面身分）與 `turned`（累計旋轉）。視窗的草稿記住 `place`，`track`／`follow()`／`followPages()` 依此跟隨頁面，伺服器以 `on_pages()` 對應並略過已刪除頁面的物件。物件在旋轉後的頁面以自己的 `turn` 繪製（`sheetOf`、`pointOn`，伺服器端為 `_SHEETS` 矩陣）。頁面上有改過的原文時，旋轉前仍先寫入。
+  - **儲存不再把物件併入開啟中的文件**：`/api/doc/save` 只把物件寫進輸出檔，目前文件維持原狀，所以連續儲存不會重複，也能繼續調整。`savePoint`／`markSaved` 判斷是否有未儲存變更。
+  - **同一條時間線**：伺服器的歷史紀錄有 `step` 編號，視窗的 `nextStep()` 比較編輯與頁面步驟的先後，依操作順序復原與重做。跳到先前的紀錄不再詢問清除草稿。頁面步驟進行中連按復原會排隊（`takeStep`，最多 4 次）。工具（浮水印、壓縮等）仍會先寫入物件，復原可回到可調整狀態。
+  - **畫面與檔案一致**：依加入順序繪製，改字與其遮蓋固定在最下層（`_is_page_text`）。文字框由視窗以 4 倍尺量好換行（`textboxLines`），把每一行交給伺服器照畫，伺服器核對內容後才採用。內距 4 pt、行距預設 1.28。框隨內容增高，靠近頁尾時往上移。
+  - **圖片**：拖到頁面上插入（`dropPictures`、`placePictures`），`Shift` 放開則開新分頁，拖曳時顯示提示。角落維持比例，`Shift` 自由縮放，四邊可單向調整。JPEG 原樣寫入並依 EXIF 轉正。圖片以 Flate 寫入，不再經過 ASCII85。
+  - **異常復原**：圖片在工作區只存一次（`p_<hex>.txt`），備份只帶編號。先前每 1.8 秒重送全部圖片，80 張 1080p 截圖時伺服器曾用到 1.6 GB（v1.1.18 也有）。目前 100 張時伺服器約 222 MB、視窗約 1.0～1.2 GB（Linux Chromium 量測，Windows 待驗證）。
+  - **空白頁尺寸**：「＋」左鍵仍為 A4 直式，右鍵選 A3、A4、A5、B5、Letter 與自訂（20～2000 mm），檔案選單有「新增其他尺寸…」。
+  - **縮圖**：`drawn_pages.js` 與 `/api/doc/page/drawn` 讓縮圖、組織頁面與匯出圖片包含尚未寫入的物件。
+  - 測試：`tests/test_drawn_pages.py`、`tests/test_picture_pages.py`（含使用者的十步驟情境，比對畫面、檔案與列印）、`tests/drawing_steps.py`（隨機操作，任何時點都能復原、重做與儲存）。收尾時另修正：剛點分頁就放下檔案，較慢的切換回應會讓新分頁暫時消失；頁面步驟進行中連按復原會漏掉一次。
+  - 限制與待驗證：Windows 的截圖工具、檔案總管拖曳、`Shift` 拖曳、注音輸入、125%／150% 縮放與實體列印。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
   - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。
   - 首頁最近開啟與星號文件（使用者 15:23 提出）用 `bindRowPull()`，以檔案路徑加入，不需先開啟。只在合併或比對面板開著時作用。

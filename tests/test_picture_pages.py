@@ -188,6 +188,27 @@ def test_picture_files_are_dropped_onto_the_page_or_opened_with_shift(tmp_path):
 
 
 @browser_test
+def test_a_file_dropped_right_after_a_click_on_a_tab_is_shown(tmp_path):
+    """The answer to the click may come later than the opened file. It must not take its tab away."""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf")) as app:
+        page, tabs = app.page, app.page.locator(".doc-tab[data-tab-id]")
+        blank(page)
+        app.page.evaluate("""() => { const plain = window.fetch;
+            window.fetch = async (...args) => { const answer = await plain(...args);
+                if (String(args[0]).includes("/api/tabs/switch")) await new Promise((done) => setTimeout(done, 900));
+                return answer; }; }""")
+        pdf = base64.b64encode(document(tmp_path / "b.pdf").read_bytes()).decode()
+        tabs.first.click()
+        page.evaluate(DROP, [[["b.pdf", "application/pdf", pdf]], 700, 400, False])
+        page.wait_for_timeout(2500)
+        expect(tabs).to_have_count(3)
+        expect(page.locator(".doc-tab.active")).to_contain_text("b.pdf")
+        assert not app.errors
+
+
+@browser_test
 def test_pictures_go_to_the_side_of_a_split_they_are_dropped_on(tmp_path):
     from playwright.sync_api import sync_playwright
 

@@ -194,7 +194,12 @@ def test_the_copy_for_a_crash_takes_each_picture_once(server):
 # --- In the window -----------------------------------------------------------
 
 def blank(page):
+    # The tab has its own zoom when it opens. What is chosen before that is not for it.
+    before = page.locator("#doc-tabs-strip .doc-tab").count()
     page.click("#btn-new-tab")
+    page.wait_for_function("""n => { const all = document.querySelectorAll("#doc-tabs-strip .doc-tab");
+        return all.length > n && all[all.length - 1].classList.contains("active"); }""", arg=before)
+    at_rest(page.locator(".page-overlay-layer").first)
     page.locator("#zoom-select").select_option("fit-page")
     return at_rest(page.locator(".page-overlay-layer").first)
 
@@ -361,6 +366,31 @@ def test_a_tool_can_be_undone_back_to_objects(tmp_path):
         page.click("#btn-redo")
         expect(page.locator(".kind-image")).to_have_count(0)
         assert len(pypdf.PdfReader(app.server.app_state.session.materialize_temp_pdf()).pages[0].images) == 1
+
+
+@browser_test
+def test_undo_pressed_again_while_a_page_step_is_under_way_is_not_lost(tmp_path):
+    """The pages answer after a moment. Edits and pages are one row of steps, so the next press may be for an edit."""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf")) as app:
+        page = app.page
+        page.evaluate(PASTE, shot(300, 200, "#ffe0c0"))
+        assert until(lambda: count(page) == 1)
+        page.click("#btn-insert-blank")
+        expect(page.locator(".reader-page-item")).to_have_count(2)
+        page.evaluate(PASTE, shot(200, 100, "#c0e0ff"))
+        assert until(lambda: count(page) == 2)
+        slow = lambda route: (page.wait_for_timeout(300), route.continue_())  # noqa: E731
+        page.route("**/api/doc/undo", slow)
+        page.route("**/api/doc/redo", slow)
+        page.evaluate("for (let n = 0; n < 3; n++) document.querySelector('#btn-undo').click()")
+        expect(page.locator(".reader-page-item")).to_have_count(1)
+        assert until(lambda: count(page) == 0)
+        page.evaluate("for (let n = 0; n < 3; n++) document.querySelector('#btn-redo').click()")
+        expect(page.locator(".reader-page-item")).to_have_count(2)
+        assert until(lambda: count(page) == 2)
+        assert not app.errors
 
 
 @browser_test
