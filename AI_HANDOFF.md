@@ -2,7 +2,7 @@
 
 更新日期為 2026-12-31（台灣）。最新版為 **[v1.1.19](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.19)**（2026-12-31 發布，[PR #63](https://github.com/coloplay1/PDFEditor/pull/63)，合併 07ce5a9，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52971820428)）。三份下載檔案已回下載核對 SHA-256。**Microsoft Store 不上 1.1.19**，使用者決定等 v1.1.20 一起提交。Store 的 1.1.18.0 套件先前已提供，上架狀態尚待使用者回報。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-**下一版 v1.1.20**：多選、框選、對齊輔助線與吸附、圖層順序、鎖定、`Ctrl+D` 快速複製，以及**列印介面**（見下方）。之後 v1.1.21 為物件旋轉與手冊教學，再之後是「掃描檔處理」。
+**v1.1.20（圖文編輯第二階段與列印視窗）準備中，尚未核准發布。** 使用者 2026-12-31 21:53 要求依路線圖開發並列出 12 項注意事項，完成後提供驗收報告與 Windows 測試清單，核准後同步提交 Microsoft Store。之後 v1.1.21 為物件旋轉與手冊教學，再之後是「掃描檔處理」。
 
 **列印介面需求**（使用者 2026-12-31 20:49）：很多使用者習慣按右上角的 X 關閉列印。希望列印介面縮小、不要蓋滿視窗，列印項目由左側移到右側。目前的畫面是 WebView2 內建的列印預覽（`printing.py` 呼叫 `window.print()`），版面無法由程式調整，也沒有自己的 X。方向是改用 FoldPDF 自己的列印視窗：左側預覽、右側印表機、份數、範圍、色彩、雙面與紙張，右上角有 X，並保留「使用系統列印視窗」。現有的「進階列印選項」已是左預覽、右選項，可作為基礎。待評估：列舉 Windows 印表機與直接送印的方式（WebView2 `Print` 只印最上層文件，或以 PDFium 輸出到印表機）。
 
@@ -111,6 +111,17 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - **使用者 19:04 轉交 GPT 對 7deb68a 的驗收**：兩項修正均確認有效（60 行完整可見、列印圖片相同、三張截圖不重疊、新頁與圖片一起復原）。另記錄 `test_on_the_page.py` 偶爾在結束時報 PDFium 鎖錯誤。原因在測試的 `pages_of()` 沒有關閉頁面：Python 3.12 加 pypdfium2 5.13 會把頁面留到之後才回收，可能由另一個執行緒在鎖外關閉。已改用 `pdfium_guard.picture()`。以關閉自動回收的方式跑完整套測試，產品程式沒有留下未關閉的物件。原有鎖檢查保留，`tests/pdfium_guard.py` 另加 `left_open`，任何沒有明確關閉的 PDFium 物件每次都會讓測試失敗並指出建立位置。只改測試，安裝檔不變。
     - 便利貼的文字超過一頁時尚未提醒（先前版本亦同），未在本次處理。
   - 限制與待驗證：Windows 的截圖工具、檔案總管拖曳、`Shift` 拖曳、注音輸入、125%／150% 縮放與實體列印。
+- **[v1.1.20](releases/RELEASE-1.1.20.md)**（分支 `after-1.1.19`，準備中，尚未核准發布）：
+  - **選取**：`editor_tools.js` 的 `ed.selectedId` 是單一物件，`ed.chosen` 是同一頁的多個物件。設定 `selectedId` 一律會清空 `chosen`，所以原有只認得單一物件的程式不受影響。`chosenObjects()` 回傳目前選取的全部。選取不建立紀錄，也不影響未儲存狀態（鎖定不寫進檔案，`alike()` 略過 `locked`）。
+  - **框選**：`startsArea()` 決定拖曳是框選還是選字。頁面沒有文字層時直接拖曳，有文字時要按 `Shift` 並從文字旁邊開始。只選完全框住的物件，鎖定的物件不會被框到。
+  - **計算**在 `object_layout.js`（`tests/object_layout.js` 以 Node 測試）：貼齊、對齊、圖層順序與頁面範圍。貼齊距離 6 個螢幕像素（`REACH`），依頁面目前的顯示大小換算，`Alt` 暫停，設定為 `snapObjects`。
+  - **圖層**：`layerObjects()` 只調整 `ed.drafts` 裡同一頁非改字物件的順序。畫面、縮圖、儲存、列印與匯出都依這個順序，改字在最下層、永久塗黑在最上層。「上移一層」會越過下一個真正重疊的物件。
+  - **一個動作一步復原**：群組的移動、方向鍵、`Ctrl` 拖曳、`Ctrl+D`、對齊、圖層、刪除、剪下與貼上都只呼叫一次 `checkpoint()`。圖片以同一個字串共用，存檔時相同圖片只寫一次。
+  - **便利貼**：`noteHeight()` 與檔案的算法相同，`fitTextbox()`、`overLong()`、`fitsPages()` 涵蓋便利貼（最小 8 pt）。伺服器在便利貼高過整頁時改從頁首開始畫。
+  - **點兩下輸入**（`writeHere()`）只用於空白頁。評估結果：一般 PDF 常有人點兩下選字或誤觸，因此不開放。
+  - **列印**：`win_print.py` 直接使用 Windows 的列印功能（winspool、GDI），`#print-dialog` 是唯一的列印入口，移除「進階列印選項」。頁面以最高 300 DPI 的圖片送出，`placement()` 與預覽用同一算法。「設定…」開啟印表機驅動程式的視窗，選擇保留到程式結束。「Microsoft Print to PDF」由 FoldPDF 詢問存檔位置。沒有印表機或非 Windows 時交給系統列印視窗。`scripts/smoke_printing.py` 在 Windows 建置時以真正的驅動程式印成 PDF，核對頁數、方向、位置與顏色。
+  - 測試：`tests/test_several_objects.py`、`tests/test_printing.py`、`tests/object_layout.js`，`tests/drawing_steps.py` 的隨機操作加入多選、群組移動、對齊、圖層與鎖定。
+  - 限制與待驗證：實體印表機的雙面、紙匣與大量頁數，不同廠牌驅動程式的設定視窗，Windows 125%／150% 顯示比例的操作手感。多選不能一起縮放或改色。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
   - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。
   - 首頁最近開啟與星號文件（使用者 15:23 提出）用 `bindRowPull()`，以檔案路徑加入，不需先開啟。只在合併或比對面板開著時作用。
