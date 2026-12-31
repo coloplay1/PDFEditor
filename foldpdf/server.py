@@ -793,6 +793,15 @@ def _export_as_shown(session: DocumentSession, target: Path, drawn: Optional[lis
             plain.unlink(missing_ok=True)
 
 
+def _drawn_page(session: DocumentSession, uid: str, drawn: list[dict[str, Any]], scale: float, folder: Path) -> bytes:
+    """A picture of one page with what is on the screen and not in the document"""
+    with tempfile.TemporaryDirectory(dir=folder) as place:
+        page, edited = Path(place) / "page.pdf", Path(place) / "drawn.pdf"
+        session.export_page_pdf(uid, page)
+        apply_annotations(page, edited, drawn)
+        return render_page_png(edited, 0, scale=scale, forms=True)
+
+
 class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -1294,7 +1303,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             with ExitStack() as self.request_resources:
                 result = self._dispatch_post(path, body)
-                if path in ("/api/doc/embedded_image", "/api/doc/page/capture", "/api/clipboard/picture") and isinstance(result, bytes):
+                if path in ("/api/doc/embedded_image", "/api/doc/page/capture", "/api/doc/page/drawn", "/api/clipboard/picture") and isinstance(result, bytes):
                     self._send_bytes(result, "image/png")
                     return
                 if isinstance(result, dict) and result.get("saved_path"):
@@ -1550,6 +1559,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             raise PDFEngineError("文件已切換，請回到原分頁再操作。")
         queue = self.app_state.merge_queue
         self._require_allowed(path, body, session)
+        if isinstance(body.get("annotations"), list):
+            body["annotations"] = session.on_pages(body["annotations"])
 
         if path in ("/api/update/check", "/api/update/download", "/api/update/progress", "/api/update/cancel"):
             return self.app_state.updates.request(path.rsplit("/", 1)[1], body.get("id"),
@@ -2395,14 +2406,9 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                     use_native_save_dialog=bool(body.get("use_dialog", False)),
                     protected_source=session.ocr_source_path,
                 )
+                # The open document stays as it is, without what is drawn on it: that can still be changed, and is
+                # written anew each time.
                 if not res.get("cancelled") and (res.get("saved_path") or res.get("download_url")):
-                    if annotations:
-                        session.replace_with_pdf(
-                            plain,  # What was saved may be protected.
-                            display_name=session.doc_name or default_name,
-                            history_label="儲存並寫入批註與改字",
-                            history_detail=f"共 {len(annotations)} 項",
-                        )
                     with self.app_state._lock, session._lock:
                         if res.get("saved_path"):
                             dest = Path(res["saved_path"]).resolve()
@@ -2557,7 +2563,8 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             if not page_info:
                 raise PDFEngineError("找不到指定的頁面。")
             dpi = max(72, min(int(body.get("dpi", 200)), 300))
-            png_bytes = session.render_page(uid, scale=dpi / 72.0)
+            drawn = [{**a, "page_index": 0} for a in body.get("annotations") or [] if a.get("page_index") == page_info["page_number"] - 1]
+            png_bytes = _drawn_page(session, uid, drawn, dpi / 72.0, self.app_state.export_dir) if drawn else session.render_page(uid, scale=dpi / 72.0)
             base = Path(session.doc_name or "document").stem
             default_name = str(body.get("filename") or f"{base}_第{page_info['page_number']}頁.png")
             if not default_name.lower().endswith(".png"):
@@ -2571,6 +2578,14 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 mime="image/png",
                 use_native_save_dialog=bool(body.get("use_dialog", False)),
             )
+
+        if path == "/api/doc/page/drawn":
+            # A thumbnail of a page with what is drawn on it
+            uid = str(body.get("uid") or "")
+            drawn = [{**a, "page_index": 0} for a in body.get("annotations") or []]
+            if not drawn:
+                raise PDFEngineError("這一頁沒有編輯。")
+            return _drawn_page(session, uid, drawn, max(0.2, min(float(body.get("scale") or 0.4), 1.5)), self.app_state.export_dir)
 
         if path == "/api/doc/lines":
             edits = body.get("edits") or []

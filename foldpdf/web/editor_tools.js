@@ -83,6 +83,9 @@
   let activeTab = null;
   let undo = [];
   let redo = [];
+  // How the edits of this tab go together with its document, see follow()
+  const newTrack = () => ({ order: null, step: null, newest: 0, saved: [], cut: false });
+  let track = newTrack();
   let selectionRequest = 0;
   let pageRevision = "";
   let inlineEdit = null;
@@ -101,11 +104,11 @@
 
   // --- Lines that run another way on the screen, as on a page that has been turned ---
   // They are told, changed and saved upright. On the screen they lie on a sheet that is turned as a whole.
-  function sheetOf({ layer, pageInfo }, turn) {
-    let sheet = layer.querySelector(".turned-sheet");
+  function sheetOf({ layer, pageInfo }, turn, fresh = false) {
+    let sheet = fresh ? null : layer.querySelector(`.turned-sheet.of-lines[data-turn="${turn}"]`);
     if (!sheet) {
       sheet = document.createElement("div");
-      sheet.className = "turned-sheet";
+      sheet.className = "turned-sheet" + (fresh ? "" : " of-lines");
       sheet.dataset.turn = turn;
       const lying = turn % 180, ratio = lying ? pageInfo.height / pageInfo.width : 1;
       Object.assign(sheet.style, { left: turn === 270 ? 0 : "100%", top: turn === 90 ? 0 : "100%", width: ratio * 100 + "%", height: 100 / ratio + "%", rotate: turn + "deg" });
@@ -134,6 +137,12 @@
     if (turn === 180) return [box.width - x, box.height - y];
     if (turn === 270) return [box.height - y, x];
     return [x, y];
+  }
+
+  // What the pointer is on, for things that lie on a sheet: the place in px, the size of the sheet and its page
+  function pointOn(uid, turn, clientX, clientY) {
+    const { layer, pageInfo } = pageFor(uid, turn || 0), [x, y] = placeOn(layer, clientX, clientY);
+    return { x, y, width: Math.max(1, layer.clientWidth), height: Math.max(1, layer.clientHeight), page: pageInfo };
   }
 
   // Where something on the sheet is on the page as it is shown. The other way round with 360 - turn.
@@ -226,11 +235,129 @@
   let colorGesture = null;
   let historyOffset = 0;
 
+  // --- Edits and the document ---
+  // An edit belongs to a page and not to its number, so pages can be added, moved, turned and deleted below it. Saving
+  // writes the edits into the file and leaves them here, where they can still be changed. The steps of the document
+  // and those of the edits are undone in the order in which they were made.
+  const live = (items) => (items || []).filter((item) => item.page_index >= 0);  // Not on a page that is deleted
+
+  // How much is drawn and not part of the open document. It can have been saved.
   function pending(tab = activeTab) {
     const data = tab === activeTab ? ed : tabDrafts.get(tab);
-    const edits = data?.drafts.length || 0;
-    const redactions = data?.redactions.length || 0;
+    const edits = live(data?.drafts).length;
+    const redactions = live(data?.redactions).length;
     return { edits, redactions, total: edits + redactions };
+  }
+
+  function alike(a, b) {
+    if (!a || !b) return false;
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => a[key] === b[key] ||
+      (typeof a[key] === "object" && typeof b[key] === "object" && JSON.stringify(a[key]) === JSON.stringify(b[key])) || (!a[key] && !b[key]));
+  }
+
+  // How many edits differ from what was saved last
+  function unsaved(tab = activeTab) {
+    const data = tab === activeTab ? { ...ed, track } : tabDrafts.get(tab);
+    if (!data) return 0;
+    const now = live(data.drafts), before = live(data.track?.saved), known = new Map(before.map((d) => [d.id, d]));
+    const here = new Set(now.map((d) => d.id));
+    const count = now.filter((d) => !alike(d, known.get(d.id))).length + before.filter((d) => !here.has(d.id)).length;
+    return live(data.redactions).length + (count || Number(now.some((d, i) => d.id !== before[i].id)));
+  }
+
+  function settle(items) {
+    for (const item of items) {
+      const page = item.place === undefined && track.order?.[item.page_index];
+      if (page) Object.assign(item, { place: page.place, rot: page.turned });
+    }
+    return items;
+  }
+
+  // The pages as they are now: every edit goes where its page went, and turns with it.
+  function followPages(order) {
+    const same = track.order?.length === order.length && order.every((page, i) => page.place === track.order[i].place && page.turned === track.order[i].turned);
+    if (!same && track.order) {
+      settle(ed.drafts);
+      settle(ed.redactions);
+      const at = new Map(order.map((page, i) => [page.place, i])), seen = new Set();
+      const lists = [ed, { drafts: track.saved }, ...[...undo, ...redo].map((entry) => entry.before)];
+      for (const item of lists.flatMap((list) => [...(list.drafts || []), ...(list.redactions || [])])) {
+        if (seen.has(item) || item.place === undefined) continue;
+        seen.add(item);
+        item.page_index = at.get(item.place) ?? -1;
+        if (item.page_index < 0) continue;
+        const turned = order[item.page_index].turned, by = (turned - (item.rot || 0) + 360) % 360;
+        if (by) item.turn = ((item.turn || 0) + by) % 360;
+        item.rot = turned;
+      }
+    }
+    track.order = order;
+  }
+
+  // Called with every state of the document, before it is shown.
+  function follow(doc) {
+    if (!doc?.has_document) return;
+    if (track.session && track.session !== doc.session) {  // Another document took the place of a blank one in this tab.
+      undo = [];
+      redo = [];
+      historyOffset = 0;
+      track = newTrack();
+    }
+    track.session = doc.session;
+    const steps = (doc.history || []).map((entry) => entry.step), here = steps.indexOf(doc.step);
+    if (track.step !== null && doc.step !== track.step) {
+      const last = (list) => steps.indexOf(list[list.length - 1]?.at);
+      if (doc.step > track.newest) redo = [];  // Something new was done to the document.
+      else if (here < steps.indexOf(track.step)) while (undo.length && last(undo) > here) swapStep(false);
+      else while (redo.length && (last(redo) < here || (last(redo) === here && redo[redo.length - 1].burnt))) swapStep(true);
+      track.cut = false;
+    }
+    track.step = doc.step ?? null;
+    track.newest = Math.max(track.newest, doc.step || 0);
+    followPages(doc.pages.map(({ place, turned, width, height }) => ({ place, turned, width, height })));
+  }
+
+  // One step of the edits back or forward
+  function swapStep(forward) {
+    const entry = (forward ? redo : undo).pop(), restore = entry.before;
+    entry.before = snapshot();
+    (forward ? undo : redo).push(entry);
+    Object.assign(ed, restore);
+  }
+
+  // What Ctrl+Z or Ctrl+Y takes next: "edit", "document" or nothing
+  function nextStep(forward = false) {
+    const doc = host?.getDoc?.() || {}, list = forward ? redo : undo, top = list[list.length - 1];
+    if (top && top.at === track.step && !top.burnt) return "edit";
+    if (!live(ed.redactions).length && (forward ? doc.can_redo && !track.cut : doc.can_undo)) return "document";
+    return top && !top.burnt ? "edit" : null;
+  }
+
+  // Whether this tab has edits that were made after the last step of its document. Undoing that step from another
+  // document would take them along.
+  function editedSince(tab) {
+    const data = tab === activeTab ? { undo, track } : tabDrafts.get(tab), top = data?.undo?.[data.undo.length - 1];
+    return Boolean(top && top.at === data.track?.step && !top.burnt) || Boolean(pending(tab).redactions);
+  }
+
+  const isText = (item) => item.type === "text_edit" || Boolean(item.below);
+
+  // Whether an operation on the document leaves the edits as they are. The lines of a page are read anew once it has
+  // been turned, so changes to them go into the document first. Every tool works on the document with all edits in it.
+  function staysOnPages(path, payload) {
+    if (path === "/api/doc/rotate") {
+      const uids = new Set(payload.uids || []), pages = getDocPages();
+      return !ed.drafts.some((d) => isText(d) && uids.has(pages[d.page_index]?.uid)) && !inlineEdit && !inlinePara;
+    }
+    return /^\/api\/doc\/(insert|insert_blank|delete|reorder|page\/export_image)$/.test(path) || path === "/api/dialogs/pick_insert_file";
+  }
+
+  const drawnOn = (uids) => live(ed.drafts).some((d) => uids.includes(getDocPages()[d.page_index]?.uid));
+
+  const savePoint = () => snapshot().drafts;
+  function markSaved(point) {
+    track.saved = point;
+    host?.draftsChanged?.();
   }
 
   function recoverySnapshot(tab) {
@@ -276,12 +403,14 @@
         ocrResult: ed.ocrResult,
         redactLabel: $("redact-label").value, redactColor: $("redact-color").value,
         redactSearch: $("redact-search-input").value,
+        track,
       });
     }
     const saved = tabDrafts.get(tab);
     tabDrafts.delete(tab);
     activeTab = tab;
     historyOffset = saved?.historyOffset || 0;
+    track = { ...newTrack(), ...saved?.track };
     undo = saved?.undo || [];
     redo = saved?.redo || [];
     ed.drafts = restored?.drafts || saved?.drafts || [];
@@ -312,6 +441,8 @@
   }
 
   function snapshot() {
+    settle(ed.drafts);
+    settle(ed.redactions);
     // Completed strokes and image strings never mutate. Share these large
     // values while copying mutable geometry, text and styling for each item.
     return { drafts: ed.drafts.map(d => ({ ...d })), redactions: ed.redactions.map(d => ({ ...d })) };
@@ -333,30 +464,29 @@
 
   function checkpoint(label = TYPE_LABELS[ed.mode] || "修改批註", detail = "") {
     const time = new Date().toTimeString().slice(0, 8);
-    undo.push({ before: snapshot(), label, detail, time });
+    undo.push({ before: snapshot(), label, detail, time, at: track.step });
     while (undo.length > maxDraftHistory) {
       undo.shift();
       historyOffset++;
     }
+    dropRedo();
+  }
+
+  // After something new, neither the edits nor the steps of the document that were undone come back.
+  function dropRedo() {
     redo = [];
+    track.cut = Boolean(host?.getDoc?.().can_redo);
   }
 
   function historyState() {
-    return { canUndo: undo.length > 0, canRedo: redo.length > 0 };
+    return { canUndo: nextStep() !== null, canRedo: nextStep(true) !== null };
   }
 
   function jumpHistory(index) {
     if (inlineBoxEdit) finishInlineTextBox(false);
     if (index < 0 || index > undo.length + redo.length || index === undo.length) return false;
     previewFont = colorGesture = null;
-    while (index !== undo.length) {
-      const forward = index > undo.length;
-      const entry = (forward ? redo : undo).pop();
-      const restore = entry.before;
-      entry.before = snapshot();
-      (forward ? undo : redo).push(entry);
-      Object.assign(ed, restore);
-    }
+    while (index !== undo.length) swapStep(index > undo.length);
     // A line or shape stays selected, so after an undo it can be tried again.
     if (!ed.drafts.some((d) => d.id === ed.selectedId && DRAWING_MODES.includes(d.type))) ed.selectedId = null;
     selectionRequest++;
@@ -369,8 +499,18 @@
     return true;
   }
 
+  // False when the step belongs to the document
   function stepHistory(forward = false) {
-    return jumpHistory(undo.length + (forward ? 1 : -1));
+    if (inlineBoxEdit) finishInlineTextBox(false);
+    return nextStep(forward) === "edit" && jumpHistory(undo.length + (forward ? 1 : -1));
+  }
+
+  // From the list of steps: all the way there, together with the steps of the document in between
+  async function walkHistory(index) {
+    for (let left = undo.length + redo.length + 100; left && index !== undo.length; left--) {
+      const forward = index > undo.length;
+      if (!stepHistory(forward) && !(nextStep(forward) && await host.stepDocument(forward))) return;
+    }
   }
 
   function renderHistory() {
@@ -400,7 +540,7 @@
         info.textContent = detail;
         btn.appendChild(info);
       }
-      btn.addEventListener("click", () => jumpHistory(index));
+      btn.addEventListener("click", () => walkHistory(index));
       list.appendChild(btn);
     });
     const current = list.children[undo.length];
@@ -1600,12 +1740,13 @@
           label: isNew ? "新增文字方塊" : "編輯文字方塊",
           detail: "第 " + (item.page_index + 1) + " 頁",
           time,
+          at: track.step,
         });
         while (undo.length > maxDraftHistory) {
           undo.shift();
           historyOffset++;
         }
-        redo = [];
+        dropRedo();
       }
     }
     syncSelectionStyle();
@@ -1620,7 +1761,7 @@
     const boxEl = entry.layer.querySelector(`.overlay-draft-item[data-id="${item.id}"]`);
     if (!boxEl) return;
     const renderedH = entry.layer.clientHeight || parseFloat(entry.el.style.height) || entry.pageInfo.height || 800;
-    const scaleFactor = renderedH / Math.max(1, entry.pageInfo.height || 842);
+    const scaleFactor = renderedH / Math.max(1, entry.pageInfo.height || 842), page = pageFor(uid, item.turn).pageInfo;
     const origText = item.text || "";
     const origSnapshot = preSnapshot || snapshot();
     const contentEl = boxEl.querySelector(".textbox-content");
@@ -1631,11 +1772,12 @@
     ta.value = origText;
     ta.spellcheck = false;
     ta.style.color = item.color || "#202124";
-    applyTypographyCss(ta, item, scaleFactor);
+    styleTextbox(ta, item, scaleFactor);
     ta.addEventListener("mousedown", (ev) => ev.stopPropagation());
     ta.addEventListener("dblclick", (ev) => ev.stopPropagation());
     ta.addEventListener("input", () => {
       item.text = ta.value;
+      sizeTextbox(boxEl, item, page);
     });
     ta.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") {
@@ -2411,7 +2553,8 @@
     if (editingThisBox) {
       const ta = inlineBoxEdit.textarea;
       ta.style.color = selected.color || "#202124";
-      applyTypographyCss(ta, selected, inlineBoxEdit.scaleFactor);
+      styleTextbox(ta, selected, inlineBoxEdit.scaleFactor);
+      sizeTextbox(inlineBoxEdit.boxEl, selected, pageFor(inlineBoxEdit.uid, selected.turn).pageInfo);
       updateFloatingBar();
       const activeTag = document.activeElement?.tagName;
       if (activeTag !== "INPUT" && activeTag !== "SELECT") {
@@ -2526,12 +2669,41 @@
       });
     }
     const svgNS = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("class", "page-overlay-svg");
-    svg.setAttribute("viewBox", `0 0 ${pageInfo.width} ${pageInfo.height}`);
-    svg.setAttribute("preserveAspectRatio", "none");
+    // Everything lies in the order in which it was drawn, as in the saved file. What follows each other and lies the
+    // same way shares one sheet. Changes to the text of the page belong to the page, so they are at the bottom.
+    let run = null;
+    const lay = (d) => {
+      const turn = d?.turn || 0;
+      if (!run || run.turn !== turn) run = { turn, on: turn ? sheetOf(entry, turn, true) : layer, page: pageFor(uid, turn).pageInfo, svg: null };
+      return run;
+    };
+    const drawing = (d) => {
+      const { on, page } = lay(d);
+      if (run.svg) return run.svg;
+      run.svg = document.createElementNS(svgNS, "svg");
+      run.svg.setAttribute("class", "page-overlay-svg");
+      run.svg.setAttribute("viewBox", `0 0 ${page.width} ${page.height}`);
+      run.svg.setAttribute("preserveAspectRatio", "none");
+      on.appendChild(run.svg);
+      return run.svg;
+    };
+    const boxKinds = new Set(["textbox", "note", "stamp", "signature", "image", "text_edit"]);
+    const renderedH = layer.clientHeight || parseFloat(entry.el.style.height) || pageInfo.height || 800;
+    const scaleFactor = renderedH / Math.max(1, pageInfo.height || 842);
 
-    pageDrafts.forEach((d) => {
+    [...pageDrafts.filter(isText), ...pageDrafts.filter((d) => !isText(d))].forEach((d) => {
+      if (boxKinds.has(d.type)) {
+        const preview = previewFont && (ed.selectedBlocks.has(d.sourceBlockKey) || d.id === ed.selectedId), { on } = lay(d);
+        const itemEl = createDraggableBoxElement(preview ? { ...d, font_id: previewFont } : d, false, scaleFactor, on, uid);
+        if (d.sourceBlockKey) itemEl.classList.add("source-edit");
+        on.appendChild(itemEl);
+        run.svg = null;
+        return;
+      }
+      drawShape(drawing(d), d, run.page);
+    });
+
+    function drawShape(svg, d, pageInfo) {
       if (d.type === "highlight") {
         const r = document.createElementNS(svgNS, "rect");
         r.setAttribute("x", String(d.nx * pageInfo.width));
@@ -2584,8 +2756,10 @@
         svg.appendChild(hit);
       }
       if (ed.mode === "eraser") shape.dataset.id = d.id;
-    });
-    layer.appendChild(svg);
+    }
+    // What is being drawn goes on top.
+    run = null;
+    drawing(null).classList.add("live");
     const chosen = pageDrafts.find((d) => d.id === ed.selectedId && ["highlight", "rect", "ellipse", "ink", "textmark"].includes(d.type));
     // Not after every stroke of the pen, where a frame would only be in the way.
     if (chosen && !["ink", "eraser"].includes(ed.mode)) {
@@ -2604,31 +2778,16 @@
         del.textContent = "✕";
         del.addEventListener("mousedown", (ev) => ev.stopPropagation());
         del.addEventListener("click", () => removeDraftById(chosen.id));
-        if (b.ny * layer.clientHeight < 32) Object.assign(del.style, { top: "auto", bottom: "-26px" });
+        if (b.ny * pageFor(uid, chosen.turn).layer.clientHeight < 32) Object.assign(del.style, { top: "auto", bottom: "-26px" });
         frame.appendChild(del);
       }
       // With its tool in hand a line can be bent at once. Its ends are left alone, since the next line may start there.
       if (!onWords(chosen) && (!ed.mode || ["line", "arrow"].includes(ed.mode))) addGrips(frame, chosen, uid);
-      layer.appendChild(frame);
+      (chosen.turn ? sheetOf(entry, chosen.turn, true) : layer).appendChild(frame);
     }
 
     showWrapOffer(layer, uid);
     if (ed.mode === "capture" && capture?.pageIndex === pageIndex) showCapture(layer);
-
-    // 4. Draggable / Resizable box items (textbox, note, stamp, signature, image, text_edit)
-    const boxKinds = new Set(["textbox", "note", "stamp", "signature", "image", "text_edit"]);
-    const renderedH = layer.clientHeight || parseFloat(entry.el.style.height) || pageInfo.height || 800;
-    const scaleFactor = renderedH / Math.max(1, pageInfo.height || 842);
-
-    pageDrafts
-      .filter((d) => boxKinds.has(d.type))
-      .forEach((d) => {
-        const preview = previewFont && (ed.selectedBlocks.has(d.sourceBlockKey) || d.id === ed.selectedId);
-        const on = d.turn ? sheetOf(entry, d.turn) : layer;
-        const itemEl = createDraggableBoxElement(preview ? { ...d, font_id: previewFont } : d, false, scaleFactor, on, uid);
-        if (d.sourceBlockKey) itemEl.classList.add("source-edit");
-        on.appendChild(itemEl);
-      });
 
     // 5. Redaction preview boxes
     ed.redactions
@@ -2649,6 +2808,84 @@
     if (item.type === "text_edit") {
       el.style.justifyContent = item.align === "center" ? "center" : item.align === "right" ? "flex-end" : "flex-start";
     }
+  }
+
+  // --- Text boxes: the lines are the same on the screen at every zoom, in print and in the saved file ---
+  const BOX_PAD = 4, BOX_SPACING = 1.28;  // Points, and the height of a line for each point of the letters. See editor_ops.py
+  const measured = new Map(), metrics = new Map();
+  let boxRuler = null;
+
+  // A new font has come in: what was measured with another one is no longer right.
+  document.fonts?.addEventListener?.("loadingdone", () => {
+    measured.clear();
+    metrics.clear();
+    if (!inlineBoxEdit && ed.drafts.some((d) => d.type === "textbox")) refreshAllPageOverlays();
+  });
+
+  function textboxLines(item, page) {
+    const wide = Math.max(8, item.nw * page.width - 2 * BOX_PAD), text = item.text || "";
+    const key = JSON.stringify([text, item.font_id, item.font_size, item.bold, item.italic, wide.toFixed(3)]);
+    if (measured.has(key)) return measured.get(key);
+    if (!boxRuler?.isConnected) {
+      boxRuler = document.createElement("div");
+      boxRuler.className = "textbox-ruler";
+      document.body.appendChild(boxRuler);
+    }
+    // Four times as large as on paper, so that rounding to pixels does not matter
+    applyTypographyCss(boxRuler, { ...item, align: "left", underline: false }, 4);
+    boxRuler.style.width = wide * 4 + "px";
+    boxRuler.textContent = text;
+    const node = boxRuler.firstChild, range = document.createRange(), lines = [];
+    let line = "", top = null, at = 0;
+    for (const ch of text) {
+      if (ch === "\n") {
+        lines.push(line);
+        [line, top] = ["", null];
+      } else {
+        range.setStart(node, at);
+        range.setEnd(node, at + ch.length);
+        const y = range.getClientRects()[0]?.top;
+        if (y !== undefined && top !== null && y > top + item.font_size * 2) {
+          lines.push(line.replace(/\s+$/, ""));
+          line = "";
+        }
+        if (y !== undefined && (top === null || y > top + item.font_size * 2)) top = y;
+        line += ch;
+      }
+      at += ch.length;
+    }
+    lines.push(line);
+    boxRuler.textContent = "";
+    if (measured.size > 300) measured.clear();
+    measured.set(key, lines);
+    return lines;
+  }
+
+  const boxSpacing = (item) => item.line_spacing || BOX_SPACING;
+  const textboxHeight = (item, page) => 2 * BOX_PAD + textboxLines(item, page).length * item.font_size * boxSpacing(item);
+
+  // A line of the file has its letters 0.88 of their size below its top. The browser puts them in the middle of the line.
+  function firstLineShift(item) {
+    const font = `${item.italic ? "italic" : "normal"} ${item.bold ? 700 : 400} 100px ${getCssFontFamily(item.font_id)}`;
+    if (!metrics.has(font)) {
+      measureCtx ||= document.createElement("canvas").getContext("2d");
+      measureCtx.font = font;
+      const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = measureCtx.measureText("國");
+      metrics.set(font, [up / 100, down / 100]);
+    }
+    const [up, down] = metrics.get(font);
+    return item.font_size * (0.88 - (boxSpacing(item) - up - down) / 2 - up);
+  }
+
+  function styleTextbox(el, item, scale) {
+    applyTypographyCss(el, item, scale);
+    el.style.lineHeight = item.font_size * boxSpacing(item) * scale + "px";
+    el.style.padding = `${(BOX_PAD + firstLineShift(item)) * scale}px ${BOX_PAD * scale}px 0`;
+  }
+
+  // The frame holds all of its text, also when it was made smaller.
+  function sizeTextbox(el, item, page) {
+    el.style.height = Math.max(item.nh, textboxHeight(item, page) / page.height) * 100 + "%";
   }
 
   const seeThrough = (hex, opacity) => hex + Math.round(Math.max(0, Math.min(1, opacity)) * 255).toString(16).padStart(2, "0");
@@ -2706,13 +2943,18 @@
       });
       showLine(el, item, uid);
     } else if (item.type === "textbox") {
-      el.style.background = item.bg_color && item.bg_color !== "transparent" ? item.bg_color : item.below ? "transparent" : "rgba(255,255,255,0.88)";
+      el.style.background = item.bg_color && item.bg_color !== "transparent" ? seeThrough(item.bg_color, item.bg_opacity ?? 0.92) : "transparent";
       el.style.color = item.color || "#202124";
-      applyTypographyCss(el, item, scaleFactor);
-      const content = document.createElement("div");
+      const page = pageFor(uid, item.turn).pageInfo, content = document.createElement("div");
       content.className = "textbox-content";
-      content.textContent = item.text || "";
+      styleTextbox(content, item, scaleFactor);
+      for (const line of textboxLines(item, page)) {
+        const row = document.createElement("div");
+        row.textContent = line || "\u200b";
+        content.appendChild(row);
+      }
       el.appendChild(content);
+      sizeTextbox(el, item, page);
     } else if (item.type === "note") {
       el.style.background = item.color || "#FEF08A";
       // Drawn like the saved note, see _draw_single_annotation.
@@ -2775,6 +3017,11 @@
         if (high) item.nh = Math.max(0.016, Math.min(1 - item.ny, origH + dy));
         el.style.width = `${item.nw * 100}%`;
         el.style[isNote ? "minHeight" : "height"] = `${item.nh * 100}%`;
+        if (item.type === "textbox") {
+          const page = pageFor(uid, item.turn).pageInfo, content = el.querySelector(".textbox-content");
+          if (content) content.replaceChildren(...textboxLines(item, page).map((line) => Object.assign(document.createElement("div"), { textContent: line || "\u200b" })));
+          sizeTextbox(el, item, page);
+        }
       };
       const onUp = () => {
         window.removeEventListener("mousemove", onMove);
@@ -2860,7 +3107,7 @@
           bgOpacity: item.type === "note" ? (item.bg_opacity ?? 1) : null,
           showBg: true,
           showFontControls: item.type !== "note",
-          noteBox: item.type === "note" ? { nw: item.nw, nh: item.nh, font_id: fontForNewText(uid), scale: scaleFactor, page: ed.pageElements.get(uid).pageInfo } : null,
+          noteBox: item.type === "note" ? { nw: item.nw, nh: item.nh, font_id: fontForNewText(uid), scale: scaleFactor, page: pageFor(uid, item.turn).pageInfo } : null,
           onConfirm: ({ text, fontSize, fontId, bold, italic, underline, align, color, bgColor, bgOpacity, size, plainFont }) => {
             checkpoint();
             item.text = text;
@@ -2934,11 +3181,11 @@
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (ed.selectedId !== item.id) selectObject(item.id);
-    const box = ed.pageElements.get(uid).layer.getBoundingClientRect();
+    const { width, height } = pointOn(uid, item.turn, 0, 0);
     const origin = { ...item };
     let moved = false;
     const onMove = (mv) => {
-      const dx = mv.clientX - ev.clientX, dy = mv.clientY - ev.clientY;
+      const [dx, dy] = along(item.turn || 0, mv.clientX - ev.clientX, mv.clientY - ev.clientY);
       if (!moved && Math.hypot(dx, dy) < 3) return;
       if (!moved) {
         if (ev.ctrlKey || ev.metaKey) {
@@ -2948,7 +3195,7 @@
         moved = true;
         updateFloatingBar();
       }
-      Object.assign(item, shiftedObject(origin, dx / Math.max(1, box.width), dy / Math.max(1, box.height)));
+      Object.assign(item, shiftedObject(origin, dx / width, dy / height));
       renderOverlayForPage(uid);
     };
     const onUp = () => {
@@ -2998,7 +3245,7 @@
   }
 
   function addGrips(frame, item, uid) {
-    const { layer } = ed.pageElements.get(uid), b = objectBounds(item);
+    const { layer, pageInfo } = pageFor(uid, item.turn), b = objectBounds(item), lying = (item.turn || 0) % 180;
     const add = (name, x, y, cursor, change) => {
       const grip = document.createElement("div");
       grip.className = "shape-grip";
@@ -3013,7 +3260,7 @@
     if (isLine(item) || isArrow(item)) {
       // The frame lies 5 px outside the line.
       const along = (v, from, size) => `calc(5px + ${size ? (v - from) / size : 0} * (100% - 10px))`;
-      const ends = lineEnds(item), { pageInfo } = ed.pageElements.get(uid);
+      const ends = lineEnds(item);
       const place = ([x, y]) => [along(x, b.nx, b.nw), along(y, b.ny, b.nh)];
       const length = Math.hypot((ends[1][0] - ends[0][0]) * layer.clientWidth, (ends[1][1] - ends[0][1]) * layer.clientHeight);
       if (item.summaryLabel !== MODE_META.underline.pill && (item.bend || length >= 36)) {
@@ -3036,7 +3283,8 @@
     const wide = b.nw * layer.clientWidth >= 26, tall = b.nh * layer.clientHeight >= 26;
     const corners = wide && tall ? ["nw", "ne", "sw", "se"] : !wide && !tall ? ["se"] : [];
     const sides = wide || tall ? ["n", "e", "s", "w"] : [];
-    const cursors = { nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" };
+    const cursors = lying ? { nw: "nesw", se: "nesw", ne: "nwse", sw: "nwse", n: "ew", s: "ew", e: "ns", w: "ns" } :
+      { nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" };
     for (const name of [...sides, ...corners]) {
       const at = (low, high) => (name.includes(low) ? "0%" : name.includes(high) ? "100%" : "50%");
       add(name, at("w", "e"), at("n", "s"), cursors[name] + "-resize", (origin, x, y, shift, page) => withSize(origin, name, x, y, shift, page));
@@ -3047,19 +3295,17 @@
     if (ev.button !== 0) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    const { layer, pageInfo } = ed.pageElements.get(uid);
-    const box = layer.getBoundingClientRect(), origin = { ...item };
+    const turn = item.turn || 0, { width, height, page: pageInfo } = pointOn(uid, turn, 0, 0), origin = { ...item };
     // The pointer need not hit the middle of the grip.
     const grip = ev.currentTarget.getBoundingClientRect();
     const ends = isLine(item) || isArrow(item);
-    const offX = ends ? ev.clientX - grip.left - grip.width / 2 : ev.clientX;
-    const offY = ends ? ev.clientY - grip.top - grip.height / 2 : ev.clientY;
+    const offX = ev.clientX - grip.left - grip.width / 2, offY = ev.clientY - grip.top - grip.height / 2;
     let moved = false;
     const onMove = (mv) => {
       if (!moved && Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) < 2) return;
       // For an end the place on the page, for a corner or side how far it went
-      const x = (mv.clientX - offX - (ends ? box.left : 0)) / box.width, y = (mv.clientY - offY - (ends ? box.top : 0)) / box.height;
-      const next = change(origin, x, y, mv.shiftKey, pageInfo);
+      const to = pointOn(uid, turn, mv.clientX - offX, mv.clientY - offY), [dx, dy] = along(turn, mv.clientX - ev.clientX, mv.clientY - ev.clientY);
+      const next = ends ? change(origin, to.x / width, to.y / height, mv.shiftKey, pageInfo) : change(origin, dx / width, dy / height, mv.shiftKey, pageInfo);
       if (!next) return;
       if (!moved) {
         checkpoint("調整物件大小");
@@ -3135,16 +3381,18 @@
   // With a drawing tool in hand Ctrl reaches the objects below it, so a line just drawn can be pulled out again.
   function objectUnderCtrl(ev, uid) {
     if (!(ev.ctrlKey || ev.metaKey) || !DRAWING_MODES.includes(ed.mode)) return null;
-    const { layer, pageIndex, pageInfo: page } = ed.pageElements.get(uid) || {};
+    const { layer, pageIndex } = ed.pageElements.get(uid) || {};
     if (!layer) return null;
-    const box = layer.getBoundingClientRect(), scale = box.width / page.width;
-    const x = (ev.clientX - box.left) / scale, y = (ev.clientY - box.top) / scale, near = 8 / scale;
+    let x, y, near, page;
     const distance = ([ax, ay], [bx, by]) => {
       const dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
       const t = length ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length)) : 0;
       return Math.hypot(x - ax - t * dx, y - ay - t * dy);
     };
     const hit = (item) => {
+      const at = pointOn(uid, item.turn, ev.clientX, ev.clientY), scale = at.width / at.page.width;
+      ({ page } = at);
+      [x, y, near] = [at.x / scale, at.y / scale, 8 / scale];
       if (item.points && item.id !== ed.selectedId) {
         const points = item.points.map(([px, py]) => [px * page.width, py * page.height]);
         return points.some((p, i) => i && distance(points[i - 1], p) <= Math.max(near, item.stroke_width / 2));
@@ -3214,10 +3462,10 @@
   function markAt(uid, clientX, clientY) {
     const { layer, pageIndex } = ed.pageElements.get(uid) || {};
     if (!layer) return null;
-    const box = layer.getBoundingClientRect(), x = (clientX - box.left) / box.width, y = (clientY - box.top) / box.height;
-    const reach = 4 / box.height;  // A line is thin
-    return ed.drafts.filter((d) => d.type === "textmark" && d.page_index === pageIndex).reverse().find((d) =>
-      markParts(d).some(([mx, my, mw, mh]) => x >= mx && x <= mx + mw && y >= my - reach && y <= my + mh + reach)) || null;
+    return ed.drafts.filter((d) => d.type === "textmark" && d.page_index === pageIndex).reverse().find((d) => {
+      const at = pointOn(uid, d.turn, clientX, clientY), x = at.x / at.width, y = at.y / at.height, reach = 4 / at.height;  // A line is thin
+      return markParts(d).some(([mx, my, mw, mh]) => x >= mx && x <= mx + mw && y >= my - reach && y <= my + mh + reach);
+    }) || null;
   }
 
   function bindMarks(pageEl, uid) {
@@ -3258,9 +3506,8 @@
   }
 
   function copyObject(item, cut = false) {
-    const uid = host.getCurrentUid(), entry = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index);
-    const { width, height } = (entry || ed.pageElements.get(uid)).pageInfo;
-    const { id, page_index, ...rest } = item;
+    const uid = entryAt(item.page_index)?.pageInfo.uid || host.getCurrentUid(), { width, height } = pageFor(uid, item.turn).pageInfo;
+    const { id, page_index, place, rot, ...rest } = item;
     // By page, how often it was pasted there. A copy goes beside its original, not on top of it.
     const pasted = cut ? {} : { [activeTab + ":" + page_index]: 1 };
     Object.assign(clipboard(), { id: uidShort(), item: rest, width, height, pasted });
@@ -3290,7 +3537,8 @@
     if (!item || (host.settleForDrawing && !await host.settleForDrawing())) return;
     const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry) return;
-    const { pageInfo: page, pageIndex } = entry;
+    const { pageIndex } = entry, page = pageFor(entry.pageInfo.uid, item.turn).pageInfo;
+    if (at) Object.assign(at, shownBox({ nx: at.nx, ny: at.ny, nw: 0, nh: 0 }, (360 - (item.turn || 0)) % 360));
     if (ed.mode) setMode(null);  // What was pasted can be put in its place right away
     // The same size on paper, whatever the size of the other page
     const sx = width / page.width, sy = height / page.height, b = objectBounds(item);
@@ -3489,7 +3737,7 @@
     if (item.type === "textmark") Object.assign(MARKS[item.style], { color: item.color, opacity: item.opacity });  // Also for the next one
     if (control === "brush-width") {
       item.stroke_width = style.stroke_width;
-      if (isArrow(item) && entry) item.points = linePoints(true, ...lineEnds(item), item.bend, item.stroke_width, entry.pageInfo);
+      if (isArrow(item) && entry) item.points = linePoints(true, ...lineEnds(item), item.bend, item.stroke_width, pageFor(entry.pageInfo.uid, item.turn).pageInfo);
     }
     updateFloatingBar();
     if (entry) renderOverlayForPage(entry.pageInfo.uid);
@@ -3680,10 +3928,9 @@
   // Takes away whatever its circle touches, so that a thin line need not be hit exactly.
   const ERASER = 14;  // Radius on the screen, as large as the circle of the cursor in styles.css
   function erasedAt(uid, clientX, clientY) {
-    const { layer, pageIndex, pageInfo: page } = ed.pageElements.get(uid) || {};
+    const { layer, pageIndex } = ed.pageElements.get(uid) || {};
     if (!layer) return [];
-    const box = layer.getBoundingClientRect();
-    const x = clientX - box.left, y = clientY - box.top;
+    let x, y, box;
     const near = (points, reach) => points.some(([bx, by], i) => {
       if (!i) return false;
       const [ax, ay] = points[i - 1], dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy;
@@ -3692,11 +3939,12 @@
     });
     return ed.drafts.filter((d) => {
       if (d.page_index !== pageIndex || !["highlight", "rect", "ellipse", "ink", "textmark"].includes(d.type)) return false;
+      ({ x, y, ...box } = pointOn(uid, d.turn, clientX, clientY));
       if (d.type === "textmark") {
         return markParts(d).some(([mx, my, mw, mh]) => x >= mx * box.width - ERASER && x <= (mx + mw) * box.width + ERASER &&
           y >= my * box.height - ERASER && y <= (my + mh) * box.height + ERASER);
       }
-      const reach = ERASER + (d.stroke_width || 0) * box.width / page.width / 2;
+      const reach = ERASER + (d.stroke_width || 0) * box.width / box.page.width / 2;
       if (d.points) return near(d.points.map(([px, py]) => [px * box.width, py * box.height]), reach);
       const left = d.nx * box.width, top = d.ny * box.height, w = d.nw * box.width, h = d.nh * box.height;
       if (d.type === "highlight") return x >= left - ERASER && x <= left + w + ERASER && y >= top - ERASER && y <= top + h + ERASER;
@@ -3714,9 +3962,11 @@
   function pictureAt(uid, clientX, clientY) {
     const { layer, pageIndex } = ed.pageElements.get(uid) || {};
     if (!layer) return [];
-    const box = layer.getBoundingClientRect(), x = (clientX - box.left) / box.width, y = (clientY - box.top) / box.height;
-    return ed.drafts.filter((d) => d.page_index === pageIndex && ["image", "stamp", "signature"].includes(d.type) &&
-      x >= d.nx && x <= d.nx + d.nw && y >= d.ny && y <= d.ny + d.nh).slice(-1).map((d) => d.id);
+    return ed.drafts.filter((d) => {
+      if (d.page_index !== pageIndex || !["image", "stamp", "signature"].includes(d.type)) return false;
+      const at = pointOn(uid, d.turn, clientX, clientY), x = at.x / at.width, y = at.y / at.height;
+      return x >= d.nx && x <= d.nx + d.nw && y >= d.ny && y <= d.ny + d.nh;
+    }).slice(-1).map((d) => d.id);
   }
 
   function bindEraser(layer, uid) {
@@ -3768,7 +4018,7 @@
       if (!ev.isPrimary || ev.button !== 0 || !["underline", "ink", "line", "arrow"].includes(ed.mode) ||
         ev.target?.closest?.(".shape-grip")) return;
       const entry = ed.pageElements.get(uid);
-      const svg = layer.querySelector(".page-overlay-svg");
+      const svg = layer.querySelector(".page-overlay-svg.live");
       if (!entry || !svg) return;
       ev.preventDefault();
       const mode = ed.mode;
@@ -4157,16 +4407,33 @@
 
   // Save sends edits alongside the document, so cancelling the native dialog
   // leaves the editable objects and their individual undo steps intact.
-  const asPayload = (drafts) => drafts.map(({ id, sourceBlockKey, summaryLabel, ...item }) => item);
+  const asPayload = (drafts, order = track.order) => live(drafts).map(({ id, sourceBlockKey, summaryLabel, rot, ...item }) => {
+    const page = item.type === "textbox" && order?.[item.page_index];
+    if (page) item.lines = textboxLines(item, item.turn % 180 ? { width: page.height, height: page.width } : page);
+    return item;
+  });
 
   function annotationPayload(tab = activeTab) {
     if (tab === activeTab) finishInline();
-    return asPayload(recoverySnapshot(tab).drafts);
+    const { drafts } = recoverySnapshot(tab);
+    if (tab === activeTab) settle(drafts);
+    return asPayload(drafts, tab === activeTab ? track.order : tabDrafts.get(tab)?.track?.order);
+  }
+
+  // What is on each page, by its number from 0, without ending what is being typed
+  function drawnByPage() {
+    const found = new Map();
+    for (const item of asPayload(settle(ed.drafts))) {
+      if (!found.has(item.page_index)) found.set(item.page_index, []);
+      found.get(item.page_index).push(item);
+    }
+    return found;
   }
 
   function clearEdits() {
     undo = [];
     redo = [];
+    track.saved = [];
     historyOffset = 0;
     ed.drafts = [];
     ed.selectedId = null;
@@ -4191,7 +4458,15 @@
         preview_only: true,
       });
       if (tab !== activeTab || !res.document) return false;
-      clearEdits();
+      // Undoing this step of the document brings the edits back as they were.
+      undo.push({ before: snapshot(), label: "寫入批註與改字", detail: `共 ${payload.length} 項`, time: new Date().toTimeString().slice(0, 8), at: res.document.step, burnt: true });
+      while (undo.length > maxDraftHistory) {
+        undo.shift();
+        historyOffset++;
+      }
+      ed.drafts = [];
+      ed.selectedId = null;
+      ed.selectedBlocks.clear();
       host.applyDocState(res.document);
       updateFloatingBar();
       return true;
@@ -4918,17 +5193,13 @@
     // the PDF. Preserve in-flight requests and selection across that redraw.
     const revision = activeTab + ":" + getDocPages().map(p => p.uid + "/" + p.rotation).join(",");
     if (pageRevision !== revision) {
-      // A prior PDF revision may have a different page order. Its abandoned
-      // redo steps must never land on the current page at the same index.
-      if (pageRevision.startsWith(activeTab + ":") && !pending().total) {
-        undo = [];
-        redo = [];
-        historyOffset = 0;
-      }
       if (painter) setPainter(null);
+      // The lines of a page that was neither changed nor turned are still the same, also those that were recognized.
+      const before = new Set(pageRevision.startsWith(activeTab + ":") ? pageRevision.slice(activeTab.length + 1).split(",") : []);
+      const kept = new Set(getDocPages().filter((p) => before.has(p.uid + "/" + p.rotation)).map((p) => p.uid));
       pageRevision = revision;
       selectionRequest++;
-      ed.textBlocksByUid.clear();
+      for (const uid of ed.textBlocksByUid.keys()) if (!kept.has(uid)) ed.textBlocksByUid.delete(uid);
       ed.loadingTextUids.clear();
       ed.selectedBlocks.clear();
       ed.activeFormHighlight = null;
@@ -4974,12 +5245,13 @@
   function exportTabDraft(tab = activeTab) {
     if (!tab) return null;
     if (tab === activeTab) finishInline();
-    const steps = tab === activeTab ? { undo, redo, historyOffset } : tabDrafts.get(tab);
-    const work = { ...recoverySnapshot(tab), undo: steps?.undo || [], redo: steps?.redo || [], historyOffset: steps?.historyOffset || 0 };
+    if (tab === activeTab) settle(ed.drafts);
+    const steps = tab === activeTab ? { undo, redo, historyOffset, track } : tabDrafts.get(tab);
+    const work = { ...recoverySnapshot(tab), undo: steps?.undo || [], redo: steps?.redo || [], historyOffset: steps?.historyOffset || 0, track: steps?.track };
     return hasWork(work) ? unpackWork(packWork(work)) : null;
   }
 
-  const hasWork = (work) => ["drafts", "redactions", "undo", "redo"].some((key) => work?.[key]?.length);
+  const hasWork = (work) => ["drafts", "redactions", "undo", "redo"].some((key) => work?.[key]?.length) || Boolean(work?.track?.saved?.length);
 
   function importTabDraft(tab, snap) {
     if (!tab) return;
@@ -4988,6 +5260,8 @@
       ed.drafts = drafts;
       ed.redactions = redactions;
       if (steps.undo) ({ undo, redo, historyOffset } = steps);
+      track = { ...newTrack(), ...steps.track };
+      follow(host?.getDoc?.());
       ed.selectedId = null;
       ed.selectedBlocks.clear();
       ed.pageElements.forEach((_entry, uid) => renderOverlayForPage(uid));
@@ -5013,7 +5287,7 @@
     objectAction,
     clipboardEvent,
     pasteAt, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
-    activateTab, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, follow, unsaved, editedSince, nextStep, staysOnPages, drawnOn, drawnByPage, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

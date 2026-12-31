@@ -478,6 +478,10 @@
       payload = { ...payload, revision: state.doc.revision, annotations: Editor.annotationPayload() };
     } else if (needsDocument && Editor?.pending().redactions) {
       throw new Error("請先確認或移除待塗黑區域。");
+    } else if (needsDocument && Editor?.staysOnPages(path, payload)) {
+      // What is drawn stays where it can be changed. It belongs to its page, wherever that goes.
+      Editor.finishInline();
+      if (path === "/api/doc/page/export_image") payload = { ...payload, annotations: Editor.annotationPayload() };
     } else if (needsDocument && (path === "/api/tools/scan_fix" ? Editor?.changesText() : Editor?.pending().total)) {
       // A scan correction goes under what was drawn, as on screen, and leaves that open to further changes.
       const tab = state.activeTabId;
@@ -911,7 +915,7 @@
     if (!IS_SPLIT_PANE && state.splitOpen && tabId === state.splitTabId) {
       pullSplitDraftToParent();
     }
-    const unapplied = hasUnapplied(tabId), pending = Editor?.pending(tabId).total || 0;
+    const unapplied = hasUnapplied(tabId), pending = Editor?.unsaved(tabId) || 0;
     const changed = Boolean(tab.dirty || pending || unapplied);
     if (isCloseConfirmDisabled() && !changed) {
       inTurn(() => closeDocTab(tabId, tab.revision, { keepSplit }));
@@ -981,7 +985,7 @@
       // The pages leave this document, so its edits go into the PDF first. That gives the pages new ids.
       let { uids } = drag;
       if (uids.length >= state.doc.pages.length) throw new Error("原文件至少要保留一頁，無法全部移走。請改用「複製」。");
-      if (Editor.pending().total) {
+      if (Editor.drawnOn(uids)) {
         const at = state.doc.pages.flatMap((page, i) => (uids.includes(page.uid) ? [i] : []));
         if (!await Editor.commitAnnotations()) throw new Error("編輯尚未寫入，已停止操作。");
         uids = at.map((i) => state.doc.pages[i].uid);
@@ -1005,8 +1009,6 @@
     try {
       Editor.finishInline();
       if (Editor.pending().redactions) throw new Error("請先確認或移除目標文件的待塗黑區域。");
-      // Edits are placed by page number, so they go into the PDF before its pages shift.
-      if (Editor.pending().total && !await Editor.commitAnnotations()) throw new Error("編輯尚未寫入，已停止操作。");
       const res = await other.requestPageCopy(drag, { target_tab_id: tab, target_revision: state.doc.revision, at_index: index, move });
       syncTabsFromPayload({ ...res, active_tab_id: tab });
       const added = res.document.pages.slice(res.first, res.first + res.copied);
@@ -1041,11 +1043,11 @@
     return IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost.movesPages() : movesPages;
   }
 
-  // Documents whose pages may shift during a linked undo: edits that are not in the PDF yet are placed by page number.
+  // Documents that a linked undo may take a step back: nothing was drawn on them since.
   function tabsWithoutEdits() {
     if (IS_SPLIT_PANE) return window.parent?.__foldpdfSplitHost?.tabsWithoutEdits() || [];
     const right = hasRightDocument() ? state.splitTabId : "";
-    return state.tabs.map((t) => t.tab_id).filter((id) => !(id === right ? getSplitChild()?.pendingEdits?.() : Editor.pending(id).total));
+    return state.tabs.map((t) => t.tab_id).filter((id) => !(id === right ? getSplitChild()?.editedSince?.() : Editor.editedSince(id)));
   }
 
   // The other half of an undone or repeated move. A document that is not on the screen loads when it is opened.
@@ -1117,7 +1119,6 @@
     if (!drag || drag.expected_tab_id !== state.activeTabId || drag.revision !== state.doc.revision) return;
     const target = state.tabs.find(t => t.tab_id === targetId);
     if (!target || targetId === state.activeTabId) return;
-    if (Editor.pending(targetId).total) return toast("請先儲存目標文件的編輯，再複製頁面。", "error");
     setLoading(true, "正在複製頁面…");
     try {
       const res = await requestPageCopy(drag, { target_tab_id: targetId, target_revision: target.revision });
@@ -1473,7 +1474,6 @@
       if (!draggedPages() || !ev.dataTransfer.types.includes(pageDragType)) return;
       ev.preventDefault();
       if (pageDrag) return copyPagesToTab(id, pageDrag);
-      if (Editor.pending(id).total) return toast("請先儲存目標文件的編輯，再複製頁面。", "error");
       return getSplitChild().copyDraggedPages(id);
     });
   }
@@ -1529,7 +1529,7 @@
       // Enter opens the document that was searched for, not the one shown beside it.
       if (!matches(tab)) button.dataset.companion = "true";
       const child = tab.tab_id === state.splitTabId ? state.splitChildState : null;
-      const dirty = tab.dirty || Editor?.pending(tab.tab_id).total || child?.dirty || child?.pending;
+      const dirty = tab.dirty || Editor?.unsaved(tab.tab_id) || child?.dirty || child?.pending;
       button.innerHTML = '<small></small><span></span><small></small>';
       button.firstChild.textContent = index + 1;
       button.querySelector("span").textContent = tab.doc_name;
@@ -1673,7 +1673,7 @@
         el.dataset.tabId = tab.tab_id;
         bindDocTab(el, tab.tab_id, strip);
         el.title = `${tab.doc_name}（${tab.page_count} 頁）· ${side === "left" ? "左側分割" : "右側分割"}`;
-        const isDirty = tab.dirty || hasUnapplied(tab.tab_id) || Editor?.pending(tab.tab_id).total ||
+        const isDirty = tab.dirty || hasUnapplied(tab.tab_id) || Editor?.unsaved(tab.tab_id) ||
           (side === "right" && isLivePair(pair) && state.splitTabId === tab.tab_id && (state.splitChildState?.dirty || state.splitChildState?.pending));
         el.innerHTML = `
           <span class="dirty-dot ${isDirty ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
@@ -1754,7 +1754,7 @@
       el.setAttribute("role", "tab");
       el.title = `${tab.doc_name}（${tab.page_count} 頁）`;
       el.innerHTML = `
-        <span class="dirty-dot ${tab.dirty || hasUnapplied(tab.tab_id) || Editor?.pending(tab.tab_id).total ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
+        <span class="dirty-dot ${tab.dirty || hasUnapplied(tab.tab_id) || Editor?.unsaved(tab.tab_id) ? "" : "hidden"}" title="有尚未儲存的編輯，儲存後就會消失"></span>
         <span class="doc-tab-title">${escapeHtml(tab.doc_name)}</span>
         <button class="tab-close" type="button" title="關閉此分頁">✕</button>
       `;
@@ -2222,9 +2222,9 @@
 
   function syncEditControls() {
     const history = Editor?.historyState();
-    const pending = Editor?.pending().total || 0, unapplied = Boolean(scanFix?.unapplied());
-    $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
-    $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
+    const pending = Editor?.unsaved() || 0, unapplied = Boolean(scanFix?.unapplied());
+    $("btn-undo").disabled = !history?.canUndo;
+    $("btn-redo").disabled = !history?.canRedo;
     $("banner-btn-undo").disabled = $("btn-undo").disabled;
     const crUndoBtn = $("btn-cr-undo");
     if (crUndoBtn) crUndoBtn.disabled = !state.doc.can_undo;
@@ -2234,6 +2234,7 @@
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
       pending || unapplied || state.doc.dirty ? "尚未儲存" : state.doc.untitled ? "空白文件" : "已儲存";
+    drawnPages?.sync();
     $("status-save").classList.toggle("unsaved", !!pending || unapplied || state.doc.dirty);
     const current = document.querySelector(`.doc-tab[data-tab-id="${state.activeTabId}"] .dirty-dot`);
     if (current) current.classList.toggle("hidden", !pending && !unapplied && !state.doc.dirty);
@@ -2246,14 +2247,8 @@
 
   async function jumpDocHistory(entry) {
     if (!entry || entry.current || state.busy) return;
-    if (Editor?.pending().total) {
-      const ok = await window.foldpdfConfirm(
-        "目前有尚未套用的改字或批註草稿，回復到先前的頁面狀態會先清除這些草稿，確定要繼續嗎？",
-        { title: "回復歷史紀錄", okText: "清除草稿並回復", danger: true },
-      );
-      if (!ok) return;
-      Editor.clearEdits();
-    }
+    Editor?.finishInline();
+    if (Editor?.pending().redactions) return warnRedactions(Editor.pending().redactions);
     try {
       const res = await apiPost("/api/doc/history/jump", { index: entry.index });
       hidePreviewBanner();
@@ -2331,6 +2326,7 @@
     if (!IS_SPLIT_PANE) syncMergeStatus();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
+    Editor?.follow(docState);
     syncDocNotice();
     const validUids = new Set(docState.pages.map((p) => p.uid));
     state.selectedUids = new Set([...state.selectedUids].filter((u) => validUids.has(u)));
@@ -2440,6 +2436,10 @@
     }
   }
 
+  // Pages in the lists show what is drawn on them, although it is not part of the document.
+  const drawnPages = window.FoldPDFDrawnPages?.({ state, Editor: () => Editor, token: BOOT.token, tab: () => splitPinnedTabId || state.activeTabId });
+  let stepDocument = async () => false;
+
   function renderThumbnails() {
     const list = $("thumb-list");
     list.innerHTML = "";
@@ -2508,6 +2508,7 @@
 
       list.appendChild(item);
     });
+    drawnPages?.sync(true);
   }
 
   function lastSelection() {
@@ -2657,6 +2658,7 @@
           const img = card.querySelector(".org-thumb img");
           if (page && img) img.src = pageRenderUrl(page.uid, scale, page.rotation);
         });
+        drawnPages?.sync(true);
       }, 140);
     }
   }
@@ -2713,6 +2715,7 @@
     grid.replaceChildren(fragment);
     grid.scrollTop = scroll;
     syncGridSelection();
+    drawnPages?.sync(true);
   }
 
   // The pages, in their present order, before the page that is now at `index`. Null when nothing would change.
@@ -3452,7 +3455,7 @@
         toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
         return false;
       }
-      const annotations = Editor.annotationPayload();
+      const annotations = Editor.annotationPayload(), point = Editor.savePoint();
       if (Editor.pending().redactions) {
         warnRedactions(Editor.pending().redactions);
         return false;
@@ -3486,7 +3489,7 @@
         toast(`已下載：${res.filename}`, "success");
         if (Anim) Anim.showFeedback("save", "PDF 已儲存完成");
       } else return false;
-      if (annotations.length) Editor.clearEdits();
+      Editor.markSaved(point);  // It can still be changed. The next time all of it is written again, on the same pages.
       if (res.document) applyDocState(res.document);
       hidePreviewBanner();
       return true;
@@ -3503,8 +3506,7 @@
     await tabSwitch;
     if (state.splitOpen && tabId === state.splitTabId) {
       if (!await getSplitChild()?.save?.()) return false;
-      // The saved edits may also have been copied here for the exit list.
-      Editor.importTabDraft(tabId, null);
+      pullSplitDraftToParent();  // The exit list looks at the copy that is kept here.
       return true;
     }
     if (state.activeTabId !== tabId) await switchDocTab(tabId, { solo: true });
@@ -5451,7 +5453,7 @@
   function notifySplitParentState() {
     if (!IS_SPLIT_PANE || !splitPinnedTabId) return;
     const history = Editor?.historyState?.(), unapplied = Boolean(scanFix?.unapplied());
-    const pending = Editor?.pending?.().total || 0;
+    const pending = Editor?.unsaved?.() || 0;
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const pageNum = curPage ? curPage.page_number : (state.doc.page_count > 0 ? 1 : 0);
     window.parent?.__foldpdfSplitHost?.onChildUpdate?.(splitPinnedTabId, {
@@ -5459,11 +5461,11 @@
       pending: pending || Number(unapplied),
       tabs: state.tabs,
       hasDoc: Boolean(state.doc.has_document),
-      blank: Boolean(state.doc.untitled && !state.doc.dirty && !pending && state.doc.page_count === 1),
+      blank: Boolean(state.doc.untitled && !state.doc.dirty && !Editor?.pending().total && state.doc.page_count === 1),
       page: pageNum,
       total: Number(state.doc.page_count || 0),
-      canUndo: Boolean(history?.canUndo || (!pending && state.doc.can_undo)),
-      canRedo: Boolean(history?.canRedo || (!pending && state.doc.can_redo)),
+      canUndo: Boolean(history?.canUndo),
+      canRedo: Boolean(history?.canRedo),
       zoom: zoomInfo(),
       twoPage: state.twoPageMode,
       cover: state.twoPageCover,
@@ -5556,13 +5558,12 @@
     // Restore shared top actionbar to reflect Left (parent) document state
     const hasDoc = Boolean(state.doc.has_document);
     const history = Editor?.historyState?.();
-    const pending = Editor?.pending?.().total || 0;
     const curPage = state.doc.pages.find((p) => p.uid === state.currentUid);
     const pageNum = curPage ? curPage.page_number : (hasDoc ? 1 : 0);
     $("btn-top-save").disabled = !hasDoc;
     $("btn-top-print").disabled = !hasDoc;
-    $("btn-undo").disabled = !(history?.canUndo || (!pending && state.doc.can_undo));
-    $("btn-redo").disabled = !(history?.canRedo || (!pending && state.doc.can_redo));
+    $("btn-undo").disabled = !history?.canUndo;
+    $("btn-redo").disabled = !history?.canRedo;
     for (const id of ["btn-find", "btn-speech"]) $(id).disabled = !hasDoc;
     $("btn-prev-page").disabled = !hasDoc || pageNum <= 1;
     $("btn-next-page").disabled = !hasDoc || pageNum >= state.doc.page_count;
@@ -5794,7 +5795,7 @@
     others.forEach((t) => {
       const opt = document.createElement("option");
       opt.value = t.tab_id;
-      const dirtyMark = t.dirty || (Editor?.pending(t.tab_id)?.total > 0) ? "● " : "";
+      const dirtyMark = t.dirty || Editor?.unsaved(t.tab_id) ? "● " : "";
       opt.textContent = `${dirtyMark}${t.doc_name}（${t.page_count} 頁）`;
       sel.appendChild(opt);
     });
@@ -7714,36 +7715,30 @@
     }, true);
 
     // Undo / Redo
-    const doUndo = async () => {
-      if (Editor?.stepHistory() || Editor?.pending().total) return;
+    let stepping = false;
+    stepDocument = async (forward) => {
+      if (stepping || Editor?.nextStep(forward) !== "document") return false;
+      stepping = true;
       try {
-        const res = await apiPost("/api/doc/undo", { linked_tabs: tabsWithoutEdits() });
+        const res = await apiPost(forward ? "/api/doc/redo" : "/api/doc/undo", { linked_tabs: tabsWithoutEdits() });
         hidePreviewBanner();
         const cmpBox = $("cmp-result-box");
         if (cmpBox) cmpBox.classList.add("hidden");
         const crBox = $("cr-result-box");
         if (crBox) crBox.classList.add("hidden");
         applyDocState(res.document);
-        showLinkedStep(res, "已復原上一步變更。", "復原");
+        if (forward) showLinkedStep(res, "已重做變更。", "重做");
+        else showLinkedStep(res, "已復原上一步變更。", "復原");
+        return true;
       } catch (err) {
         toast(err.message, "error");
+        return false;
+      } finally {
+        stepping = false;
       }
     };
-    const doRedo = async () => {
-      if (Editor?.stepHistory(true) || Editor?.pending().total) return;
-      try {
-        const res = await apiPost("/api/doc/redo", { linked_tabs: tabsWithoutEdits() });
-        hidePreviewBanner();
-        const cmpBox = $("cmp-result-box");
-        if (cmpBox) cmpBox.classList.add("hidden");
-        const crBox = $("cr-result-box");
-        if (crBox) crBox.classList.add("hidden");
-        applyDocState(res.document);
-        showLinkedStep(res, "已重做變更。", "重做");
-      } catch (err) {
-        toast(err.message, "error");
-      }
-    };
+    const doUndo = () => Editor?.stepHistory() || stepDocument(false);
+    const doRedo = () => Editor?.stepHistory(true) || stepDocument(true);
     $("btn-undo").addEventListener("click", () => {
       if (forwardIfRightFocused("undo")) return;
       doUndo();
@@ -9076,7 +9071,7 @@
       applyMergeQueue(qRes.merge_queue);
       resetMergeFilename();
       if (shown) {
-        if (Editor?.pending().total) {
+        if (Editor?.unsaved()) {
           requestCloseDocTab(state.activeTabId);
           return;
         }
@@ -9234,6 +9229,7 @@
   if (Editor) {
     Editor.init({
       draftsChanged: syncEditControls,
+      stepDocument: (forward) => stepDocument(forward),
       prefs,
       savePrefs: (change) => workspace.savePrefs(change),
       apiGet,
@@ -9408,7 +9404,7 @@
       draggedPages: () => pageDrag,
       endPageDrag() { pageDrag = null; clearDropMarks(); },
       requestPageCopy,
-      pendingEdits: () => Editor.pending().total,
+      editedSince: () => Editor.editedSince(splitPinnedTabId),
       shownTab: () => splitPinnedTabId,
       applyLinkedDocument: (doc) => applyDocState(doc),
       copyDraggedPages: (id) => copyPagesToTab(id, pageDrag),
@@ -9468,7 +9464,6 @@
       importDraft: (tabId, snap) => {
         if (tabId && Editor?.importTabDraft) Editor.importTabDraft(tabId, snap);
       },
-      hasPendingDrafts: () => Boolean(splitPinnedTabId && Editor?.pending?.(splitPinnedTabId)?.total),
       setScrollRatio(ratio) {
         const el = $("reader-scroll");
         if (!el) return;

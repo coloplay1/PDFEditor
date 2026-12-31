@@ -999,8 +999,9 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       for (const tab of state.tabs) {
         const id = tab.tab_id;
         const edits = Editor.recoverySnapshot(id);
-        const dirty = tab.dirty || edits.drafts.length || edits.redactions.length;
+        const dirty = tab.dirty || Editor.unsaved(id);
         if (!dirty && !sent.has(id)) continue;
+        if (!dirty) edits.drafts = edits.redactions = [];  // All of it is in the saved file.
         const data = { tab_id: id, revision: tab.revision, ...edits };
         const key = JSON.stringify(data);
         if (sent.get(id) === key) continue;
@@ -1043,7 +1044,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     };
   }
 
-  const dirtyTabs = () => state.tabs.filter(t => t.dirty || hasUnapplied(t.tab_id) || Editor.pending(t.tab_id).total || hasSplitChanges(t.tab_id));
+  const dirtyTabs = () => state.tabs.filter(t => t.dirty || hasUnapplied(t.tab_id) || Editor.unsaved(t.tab_id) || hasSplitChanges(t.tab_id));
   const dialog = $("exit-dialog");
   let showing = false, closingTabs = false, bulkSaving = false;
   const normalHint = $("exit-hint").textContent;

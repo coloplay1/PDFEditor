@@ -465,6 +465,7 @@ class Workspace:
             session.pages = data["pages"]
             session.doc_name = data["name"]
             session.bookmarks = data["bookmarks"]
+            session._init_history("復原的草稿")
             session.dirty = True
             session.recovery_id = ident
             self.active.add(ident)

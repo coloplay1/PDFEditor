@@ -1042,6 +1042,8 @@ def _draw_styled_text_line(
             c.restoreState()
 
 
+# Of a text box: the space around its text in points, and the height of a line for each point of the letters
+TEXTBOX_PAD, TEXTBOX_SPACING = 4.0, 1.28
 # Of a sticky note, in points: the least width, and the space around its text
 NOTE_WIDTH, NOTE_SIDE, NOTE_TOP = 60.0, 7.0, 5.0
 
@@ -1133,13 +1135,25 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                 c.drawPath(p, stroke=1, fill=0)
 
         elif kind == "textbox":
-            text = str(ann.get("text") or "").strip()
-            if not text:
+            text = str(ann.get("text") or "")
+            if not text.strip():
                 return
-            font_size = max(7.0, min(float(ann.get("font_size", 13.0)), 72.0))
+            font_size = max(4.0, min(float(ann.get("font_size", 13.0)), 144.0))
             col = _safe_hex_color(ann.get("color"), "#202124")
             bg = ann.get("bg_color")
             border = ann.get("border_color")
+            # The lines as they were on the screen, all of them. The box grows with its text. See layTextbox().
+            pad = TEXTBOX_PAD
+            inner_w = max(8.0, rect_w - pad * 2)
+            spacing = max(0.8, min(float(ann.get("line_spacing") or TEXTBOX_SPACING), 4.0))
+            lines = ann.get("lines")
+            if not isinstance(lines, list) or "".join("".join(map(str, lines)).split()) != "".join(text.split()):
+                lines = _wrap_text_lines(text, font_name, font_size, inner_w)
+            lines = [str(line) for line in lines]
+            line_h = font_size * spacing
+            top = y + rect_h
+            rect_h = max(rect_h, 2 * pad + len(lines) * line_h)
+            y = top - rect_h
             if bg and bg != "transparent":
                 c.setFillColor(_safe_hex_color(bg, "#FFFFFF"))
                 c.setFillAlpha(float(ann.get("bg_opacity", 0.92)))
@@ -1149,15 +1163,9 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
                     c.roundRect(x, y, rect_w, rect_h, 3, fill=1, stroke=1)
                 else:
                     c.rect(x, y, rect_w, rect_h, fill=1, stroke=0)
-            pad = 4.0
-            inner_w = max(24.0, rect_w - pad * 2)
-            lines = _wrap_text_lines(text, font_name, font_size, inner_w)
-            line_h = font_size * 1.28
             top_y = y + rect_h - pad - font_size * 0.88
             for idx, ln in enumerate(lines):
                 cy = top_y - idx * line_h
-                if cy < y - font_size * 0.4:
-                    break
                 _draw_styled_text_line(
                     c,
                     ln,
@@ -1550,6 +1558,19 @@ def _until_border(sheet, line: dict[str, Any], at: float, to: float, space: floa
     return a / width + step - space if to > at else b / width - step + space
 
 
+def _is_page_text(ann: dict[str, Any]) -> bool:
+    """A change to the text of the page itself. It lies under everything that is drawn on the page."""
+    return ann.get("type") == "text_edit" or bool(ann.get("below"))
+
+
+# How a sheet that lies turned on the page is put there: the width and the height of the page as it is shown
+_SHEETS = {
+    90: lambda w, h: (0, -1, 1, 0, 0, h),
+    180: lambda w, h: (-1, 0, 0, -1, w, h),
+    270: lambda w, h: (0, 1, -1, 0, w, 0),
+}
+
+
 def _apply_turned(input_path, output_path, annotations, turned, password) -> dict[str, Any]:
     """Changes to lines that run another way are made while their pages are upright."""
     folder = Path(output_path).parent
@@ -1561,13 +1582,13 @@ def _apply_turned(input_path, output_path, annotations, turned, password) -> dic
             return made[-1]
 
         for turn in turned:
-            some = [{key: value for key, value in ann.items() if key != "turn"} for ann in annotations if _turn_of(ann) == turn]
+            some = [{key: value for key, value in ann.items() if key != "turn"} for ann in annotations if _is_page_text(ann) and _turn_of(ann) == turn]
             numbers = [int(ann.get("page_index", 0)) for ann in some]
             upright = turn_pages(now, step(), numbers, -turn, password=password)
             password = None
             res = apply_annotations(upright, changed := step(), some)
             now = turn_pages(changed, step(), numbers, turn)
-        rest = [ann for ann in annotations if not _turn_of(ann)]
+        rest = [ann for ann in annotations if not (_is_page_text(ann) and _turn_of(ann))]
         if rest:
             res = apply_annotations(now, output_path, rest)
         else:
@@ -1589,7 +1610,7 @@ def apply_annotations(
     """Burn interactive annotations, stamps, signatures, images, and light text edits onto a PDF."""
     if not annotations:
         raise PDFEngineError("目前沒有待套用的批註或文字修改項目。")
-    turned = sorted({_turn_of(ann) for ann in annotations} - {0})
+    turned = sorted({_turn_of(ann) for ann in annotations if _is_page_text(ann)} - {0})
     if turned:
         return _apply_turned(input_path, output_path, annotations, turned, password)
 
@@ -1612,8 +1633,15 @@ def apply_annotations(
             return None
         buf = io.BytesIO()
         c = rl_canvas.Canvas(buf, pagesize=(w, h))
-        for ann in items:
-            _draw_single_annotation(c, ann, w, h, font_name)
+        for ann in sorted(items, key=lambda item: not _is_page_text(item)):  # The rest in the order it was drawn
+            turn = _turn_of(ann)
+            if not turn:
+                _draw_single_annotation(c, ann, w, h, font_name)
+                continue
+            c.saveState()  # Drawn before the page was turned, and turned with it
+            c.transform(*_SHEETS[turn](w, h))
+            _draw_single_annotation(c, ann, *((h, w) if turn % 180 else (w, h)), font_name)
+            c.restoreState()
         c.showPage()
         c.save()
         return buf.getvalue()

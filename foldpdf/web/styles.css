@@ -2206,26 +2206,16 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
 }
 
 /* The frame helps while working on a text box. Otherwise the page looks as it will be saved. */
-.overlay-draft-item.kind-textbox:is(:hover, .selected) { border-color: var(--brand-primary); }
-.overlay-draft-item.kind-textbox {
-  border: 1px dashed transparent;
-  padding: 3px 5px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  line-height: 1.25;
-}
-
-.overlay-draft-item.kind-textbox .textbox-content {
-  width: 100%;
-  height: 100%;
-  white-space: pre-wrap;
-  word-break: break-word;
+.overlay-draft-item.kind-textbox:is(:hover, .selected) { outline-style: dashed; }
+/* The lines are worked out once, see textboxLines(). They are neither broken again nor cut off. */
+.textbox-content { position: absolute; inset: 0; box-sizing: border-box; white-space: pre; text-rendering: geometricPrecision; }
+.textbox-ruler {
+  position: fixed; left: 0; top: 0; visibility: hidden; pointer-events: none; z-index: -1; line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere; line-break: strict; text-rendering: geometricPrecision;
 }
 
 .overlay-draft-item.kind-textbox.is-inline-editing {
-  border-style: solid;
-  border-color: var(--brand-primary);
-  outline: 2px solid rgba(0, 184, 165, 0.28);
+  outline: 2px solid var(--brand-primary);
   outline-offset: 0;
   background: rgba(255, 255, 255, 0.96) !important;
   cursor: text;
@@ -2238,17 +2228,18 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   inset: 0;
   width: 100%;
   height: 100%;
-  padding: 3px 5px;
   margin: 0;
   border: 0;
   outline: none;
   background: transparent;
   resize: none;
-  overflow: auto;
-  line-height: 1.25;
+  overflow: hidden;
   box-sizing: border-box;
-  font: inherit;
   color: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-break: strict;
+  text-rendering: geometricPrecision;
 }
 
 .inline-textbox-input::placeholder {
@@ -2259,7 +2250,7 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
 .overlay-draft-item.kind-note { border-style: solid; line-height: 1.32; white-space: pre-wrap; word-break: break-word; }
 
 /* Only the text ends at the frame. The buttons at its corners stand out. */
-.note-content, .overlay-draft-item.kind-textbox .textbox-content { overflow: hidden; }
+.note-content { overflow: hidden; }
 
 .overlay-draft-item img {
   width: 100%;
@@ -2970,7 +2961,8 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   gap: 8px; padding: 6px 12px; font-size: 13px;
   color: var(--text); background: var(--accent-soft); border-bottom: 1px solid var(--border);
 }
-.turned-sheet { position: absolute; transform-origin: 0 0; pointer-events: none; z-index: 2; }
+.turned-sheet { position: absolute; transform-origin: 0 0; pointer-events: none; }
+.turned-sheet.of-lines { z-index: 2; }
 :where(.turned-sheet > *) { pointer-events: auto; }
 .overlay-text-block { z-index: 2; border: 1px solid transparent; background: transparent; }
 .show-bounds .overlay-text-block:not(.selected) { border-color: rgba(0, 184, 165, .50); }
