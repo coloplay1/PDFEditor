@@ -4,6 +4,7 @@ A line below the edge of the page, or a picture under another one, is still in t
 picture counted, so these tests look at the pixels of the saved, printed and exported pages.
 """
 import io
+import re
 
 import numpy as np
 import pytest
@@ -213,11 +214,12 @@ def test_every_way_out_asks(tmp_path, way):
 
 @browser_test
 def test_a_box_pasted_on_a_smaller_page_keeps_its_lines_on_it(tmp_path):
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf", 1, (842, 1191)), document(tmp_path / "b.pdf", 1, (300, 500))) as app:
         page, tabs = app.page, app.page.locator(".doc-tab[data-tab-id]")
         tabs.nth(0).click()
+        expect(tabs.nth(0)).to_have_class(re.compile("active"))
         page.locator("#zoom-select").select_option("fit-page")
         sheet = at_rest(page.locator(".page-overlay-layer").first)
         drag(page, "textbox", (sheet["x"] + 20, sheet["y"] + 100), (sheet["x"] + sheet["width"] - 20, sheet["y"] + 130))
@@ -228,6 +230,7 @@ def test_a_box_pasted_on_a_smaller_page_keeps_its_lines_on_it(tmp_path):
         page.locator(".kind-textbox").click()
         page.keyboard.press("Control+c")
         tabs.nth(1).click()
+        expect(tabs.nth(1)).to_have_class(re.compile("active"))
         at_rest(page.locator(".page-overlay-layer").first)
         page.keyboard.press("Control+v")
         assert until(lambda: count(page) == 1)
