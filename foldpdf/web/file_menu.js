@@ -170,7 +170,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       if (!state.doc.has_document || !await settleScan()) return;
       Editor.finishInline();
       if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
-      openPrint();
+      if (await Editor.fitsPages()) openPrint();
     }, hasDoc],
     ["info", "文件資訊", "Ctrl+D", properties, hasDoc],
     ["reveal", "開啟檔案所在位置", "", reveal, canReveal],
@@ -393,9 +393,10 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     wordStatus.textContent = count ? "" : choosing ? "請至少選取一頁。" : "請輸入有效頁碼（1–" + input.count + "）。";
     wordGo.disabled = !count;
   }
-  function openWord() {
+  async function openWord() {
     const pending = Editor.pending();
     if (pending.redactions) return warnRedactions(pending.redactions);
+    if (!await Editor.fitsPages()) return;
     const doc = state.doc;
     input = {
       tab: state.activeTabId, revision: doc.revision, count: doc.page_count,

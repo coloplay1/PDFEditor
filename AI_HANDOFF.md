@@ -99,6 +99,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **縮圖**：`drawn_pages.js` 與 `/api/doc/page/drawn` 讓縮圖、組織頁面與匯出圖片包含尚未寫入的物件。
   - 測試：`tests/test_drawn_pages.py`、`tests/test_picture_pages.py`（含使用者的十步驟情境，比對畫面、檔案與列印）、`tests/drawing_steps.py`（隨機操作，任何時點都能復原、重做與儲存）。收尾時另修正：剛點分頁就放下檔案，較慢的切換回應會讓新分頁暫時消失；頁面步驟進行中連按復原會漏掉一次。
   - 結果（程式 78632fb）：本機完整測試 702 項通過、2 項略過。GitHub [Test 52920599131](https://github.com/coloplay1/PDFEditor/actions/runs/52920599131) 通過，[Windows 建置 52920596617](https://github.com/coloplay1/PDFEditor/actions/runs/52920596617) 成功（[PR #63](https://github.com/coloplay1/PDFEditor/pull/63)）。隨機操作 200～219、300～311 共 32 組種子（各 30 步）通過。打亂順序並延遲回應時 701 項通過、1 項失敗：`test_crop.py` 在復原尚未回應時就按偵測，屬測試時間差（v1.1.18 行為相同，再按一次即可），已改為等待後重複 6 次通過。
+  - **使用者 16:48 轉交 GPT 複測資料**（基準 d7cf75a），指出兩個問題：文字框超過一頁時仍直接儲存與列印，末段看不到；連貼第三張全螢幕截圖會蓋住前兩張。要求測試驗證實際可見內容與位置，不能只查 PDF 內是否有文字與圖片，並維持版本範圍。修正：
+    - `tooLong()`／`linesLost()` 找出超出頁面的文字框，頁面底部的 `.too-long-flag` 持續標示行數。`fitsPages()` 在儲存、另存、列印、進階列印、Word、匯出圖片、OCR、合併、複製頁面與所有會寫入物件的工具（`commitAnnotations`）之前詢問，預設「回去調整」並選取該文字框，或縮小字級（最小 6 pt，上下留 18 pt）。貼到較小頁面的文字框會重新計算高度。
+    - `placePictures()` 改為排隊處理，`placeForPicture()` 避開頁面上已有的物件。放不下時詢問「新增下一頁並貼上」（下一頁是有空間的空白頁時改為「貼上到下一頁」）、「縮小放入剩餘空間」或「取消」，不移動既有圖片。刻意拖到圖上或在右鍵位置貼上，仍可重疊。同一次操作的步驟以 `group`／`newPage` 標記，`takeStep()` 一次復原或重做頁面與圖片。
+    - `tests/test_on_the_page.py` 把存出的 PDF 與列印圖片畫成像素，數看得到的完整行數與每張圖片露出的範圍。用複測附檔核對，偵測到 50 行（應為 60 行）與被蓋住的圖片，與複測結論相同。
+    - 便利貼的文字超過一頁時尚未提醒（先前版本亦同），未在本次處理。
   - 限制與待驗證：Windows 的截圖工具、檔案總管拖曳、`Shift` 拖曳、注音輸入、125%／150% 縮放與實體列印。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
   - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。

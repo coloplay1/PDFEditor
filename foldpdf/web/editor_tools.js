@@ -509,11 +509,36 @@
     return nextStep(forward) === "edit" && jumpHistory(undo.length + (forward ? 1 : -1));
   }
 
+  // What Ctrl+Z or Ctrl+Y does. Steps of one action go together: pictures on several pages, and the page added for them.
+  function takeStep(forward = false) {
+    if (inlineBoxEdit) finishInlineTextBox(false);
+    const next = nextStep(forward), top = (forward ? redo : undo).at(-1);
+    if (next === "edit" && !top.group) return stepHistory(forward);
+    if (next === "edit" || (next && forward && top?.newPage)) return stepGroup(forward);
+    return next ? host.stepDocument(forward) : false;
+  }
+
+  async function stepGroup(forward) {
+    const list = () => (forward ? redo : undo), { group } = list().at(-1);
+    let added = false;
+    while (list().at(-1)?.group === group) {
+      const { newPage } = list().at(-1);
+      if (forward && newPage && !await host.stepDocument(true)) return false;
+      if (!stepHistory(forward)) return false;
+      added ||= forward && newPage;
+      if (!forward && newPage && !await host.stepDocument(false)) return false;
+    }
+    if (added) host.showPage(getDocPages()[ed.drafts.at(-1).page_index]?.uid);  // There it goes on, as when they were pasted.
+    return true;
+  }
+
   // From the list of steps: all the way there, together with the steps of the document in between
   async function walkHistory(index) {
     for (let left = undo.length + redo.length + 100; left && index !== undo.length; left--) {
       const forward = index > undo.length;
-      if (!stepHistory(forward) && !(nextStep(forward) && await host.stepDocument(forward))) return;
+      const before = undo.length;
+      if (!await takeStep(forward)) return;
+      if (forward ? before < index && undo.length > index : before > index && undo.length < index) return;  // It was in the middle of one action.
     }
   }
 
@@ -2918,21 +2943,84 @@
   const textboxRows = (item, page) => textboxLines(item, page).map((line) => Object.assign(document.createElement("div"), { textContent: line || "\u200b" }));
 
   // The frame is as high as its text, and at least as high as it was drawn. It moves up where the page ends.
-  let tooLong = "";
+  let longTold = "";
   function fitTextbox(item, page) {
     if (item.type !== "textbox" || item.below) return;
     item.min_nh ??= item.nh;
     item.nh = Math.max(item.min_nh, textboxHeight(item, page) / page.height);
     if (item.ny + item.nh > 1) item.ny = Math.max(0, 1 - item.nh);
-    if (item.nh > 1 && tooLong !== item.id) {
-      tooLong = item.id;
+    if (overLong(item) && longTold !== item.id) {
+      longTold = item.id;
       host.toast("文字超過一頁，超出的部分看不到。請縮小字級、加寬文字框，或分成兩個文字框。", "error");
     }
   }
 
+  // --- A text box with more lines than its page has room for ---
+  const overLong = (item) => item.type === "textbox" && !item.below && item.nh > 1.0005;
+  const FOOT = 18, LEAST_SIZE = 6;  // What printers leave empty, and letters that can still be read
+
+  function sheetSize(item) {
+    const { width, height } = getDocPages()[item.page_index] || {};
+    return item.turn % 180 ? { width: height, height: width } : { width, height };
+  }
+
+  // How many of its lines are cut or not seen at all
+  function linesLost(item, page) {
+    const seen = Math.floor(((1 - item.ny) * page.height - BOX_PAD) / (item.font_size * boxSpacing(item)) + 0.12);
+    return overLong(item) ? Math.max(1, textboxLines(item, page).length - Math.max(0, seen)) : 0;
+  }
+
+  const tooLong = (tab = activeTab) => live(tab === activeTab ? ed.drafts : tabDrafts.get(tab)?.drafts || []).filter(overLong);
+
+  function fittingSize(item) {
+    const page = sheetSize(item);
+    for (let size = Math.floor(item.font_size * 2 - 0.01) / 2; size >= LEAST_SIZE; size -= 0.5) {
+      if (textboxHeight({ ...item, font_size: size }, page) <= page.height - 2 * FOOT) return size;
+    }
+    return 0;
+  }
+
+  // Before anything is written, printed or handed on. Lines outside of the page are in the file, but nobody sees them.
+  // False when the person goes back to change them.
+  async function fitsPages(uids = null) {
+    finishInline();
+    const long = tooLong().filter((item) => !uids || uids.includes(getDocPages()[item.page_index]?.uid));
+    if (!long.length) return true;
+    const sizes = long.map(fittingSize), can = sizes.every(Boolean), lost = long.reduce((sum, item) => sum + linesLost(item, sheetSize(item)), 0);
+    const pages = [...new Set(long.map((item) => item.page_index + 1))].sort((a, b) => a - b);
+    const answer = await window.foldpdfConfirm(`第 ${pages.join("、")} 頁的文字框超過一頁，有 ${lost} 行不會出現在儲存或列印的結果。`
+      + (can ? "" : "\n文字太多，縮小字級也放不下。請加寬文字框，或分成幾個文字框。"),
+      { title: "文字框超出頁面", okText: "回去調整", cancelText: "", altText: !can ? "" : long.length > 1 ? "縮小字級並繼續" : `縮小為 ${sizes[0]} pt 並繼續` });
+    if (answer !== "alt") {
+      host.showPage(getDocPages()[long[0].page_index].uid);
+      selectObject(long[0].id);
+      return false;
+    }
+    checkpoint("縮小文字框字級", "第 " + pages.join("、") + " 頁");
+    long.forEach((item, i) => {
+      const page = sheetSize(item), nh = textboxHeight({ ...item, font_size: sizes[i] }, page) / page.height;
+      Object.assign(item, { font_size: sizes[i], nh, min_nh: Math.min(item.min_nh ?? nh, nh), ny: FOOT / page.height });
+    });
+    syncSelectionStyle();
+    updateFloatingBar();
+    refreshAllPageOverlays();
+    return true;
+  }
+
   // The frame holds all of its text, also when it was made smaller.
   function sizeTextbox(el, item, page) {
-    el.style.height = Math.max(item.nh, textboxHeight(item, page) / page.height) * 100 + "%";
+    const nh = Math.max(item.nh, textboxHeight(item, page) / page.height), lost = linesLost(item, page);
+    el.style.height = nh * 100 + "%";
+    el.classList.toggle("too-long", lost > 0);
+    let flag = el.querySelector(".too-long-flag");
+    if (!lost) return flag?.remove();
+    if (!flag) {
+      flag = document.createElement("div");
+      flag.className = "too-long-flag";
+      el.appendChild(flag);
+    }
+    flag.textContent = `超出頁面，有 ${lost} 行看不到`;
+    flag.style.top = (1 - item.ny) / nh * 100 + "%";  // At the foot of the page
   }
 
   const seeThrough = (hex, opacity) => hex + Math.round(Math.max(0, Math.min(1, opacity)) * 255).toString(16).padStart(2, "0");
@@ -3110,6 +3198,7 @@
         }
         Object.assign(el.style, { left: `${item.nx * 100}%`, top: `${item.ny * 100}%`, width: `${item.nw * 100}%` });
         el.style[isNote ? "minHeight" : "height"] = `${item.nh * 100}%`;
+        if (item.type === "textbox") sizeTextbox(el, item, page);
         placeButton();
       };
       const onUp = () => {
@@ -3655,6 +3744,8 @@
     const resized = ([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy];
     if (item.points) Object.assign(copy, { points: item.points.map(resized), ...(item.bend && { bend: resized(item.bend) }) });
     else Object.assign(copy, { nw: Math.min(1, item.nw * sx), nh: Math.min(1, item.nh * sy) });
+    if (copy.min_nh) copy.min_nh = Math.min(1, copy.min_nh * sy);
+    fitTextbox(copy, page);  // On a narrower page its lines are shorter.
     if (at) {
       const now = objectBounds(copy);
       Object.assign(copy, shiftedObject(copy, at.nx - now.nx - now.nw / 2, at.ny - now.ny - now.nh / 2));
@@ -3914,9 +4005,78 @@
   const pastePicture = (file, at = null) => placePictures([file], at);
 
   // Pictures from the clipboard or from the file manager, one step to undo. at is where they were let go.
+  // One after the other: a question about the first one is answered before the next one looks for its place.
+  let placing = Promise.resolve();
   async function placePictures(files, at = null, name = "貼上") {
     if (files.some((file) => file.size > 30 * 1024 * 1024)) return host.toast(`圖片超過 30 MB，請先縮小再${name}。`, "error");
     if (!host.allows("annotate")) return host.askUnlock(() => placePictures(files, at, name));
+    const tab = activeTab;
+    placing = placing.then(() => tab === activeTab && putPictures(files, at, name)).catch((err) => host.toast(err.message, "error"));
+    return placing;
+  }
+
+  const PICTURE_GAP = 12, NOT_IN_THE_WAY = ["highlight", "textmark"];
+  // What takes up room on a page, as shown
+  const takenOn = (pageIndex) => live(ed.drafts).filter((d) => d.page_index === pageIndex && !isText(d) && !NOT_IN_THE_WAY.includes(d.type))
+    .map((d) => shownBox(objectBounds(d), d.turn));
+  const beside = (box, nx, nw) => box.nx + box.nw <= nx + 0.0005 || box.nx >= nx + nw - 0.0005;
+
+  // The first height from here down where nothing is in the way. Null when it does not fit on the page any more.
+  function freeHeight(taken, { nx, nw, nh }, from, end, gap) {
+    for (let ny = from; ny + nh <= end + 0.0005;) {
+      const hits = taken.filter((b) => !beside(b, nx, nw) && b.ny < ny + nh - 0.0005 && b.ny + b.nh > ny + 0.0005);
+      if (!hits.length) return ny;
+      ny = Math.max(...hits.map((b) => b.ny + b.nh)) + gap;
+    }
+    return null;
+  }
+
+  // Where a picture goes by itself: its size on this page, a free place for it, and the largest one that is left if there is none.
+  function placeForPicture({ dataUrl, width, height }, entry) {
+    const { layer, pageInfo: page, pageIndex } = entry;
+    const box = layer.getBoundingClientRect(), view = $("reader-scroll").getBoundingClientRect();
+    // As large as it was on the screen: one of its pixels is one of the screen, at the zoom in use and the scale of Windows.
+    // What is larger than the page goes between its margins.
+    const shown = page.width / box.width / (window.devicePixelRatio || 1);
+    const margin = Math.min(36, page.width * 0.06, page.height * 0.06), room = [page.width - 2 * margin, page.height - 2 * margin];
+    // What was captured here comes back in its own size. It has more pixels than the screen shows.
+    const own = clipboard().capture, paper = own && own.width === width && own.height === height && own.points / own.width;
+    const scale = paper && width * paper <= page.width && height * paper <= page.height ? paper : Math.min(shown, room[0] / width, room[1] / height);
+    const size = { nw: Math.max(12, width * scale) / page.width, nh: Math.max(12, height * scale) / page.height };
+    const middle = (from, to, low, high) => (Math.min(to, high) > Math.max(from, low) ? ((Math.max(from, low) + Math.min(to, high)) / 2 - from) / (to - from) : 0.5);
+    const inView = {
+      nx: Math.max(0, Math.min(1 - size.nw, middle(box.left, box.right, view.left, view.right) - size.nw / 2)),
+      ny: Math.max(0, Math.min(1 - size.nh, middle(box.top, box.bottom, view.top, view.bottom) - size.nh / 2)),
+    };
+    const top = margin / page.height, end = 1 - top, gap = PICTURE_GAP / page.height, taken = takenOn(pageIndex);
+    const last = live(ed.drafts).filter((d) => d.type === "image" && d.page_index === pageIndex).at(-1);
+    let nx = inView.nx, starts = [inView.ny, top];
+    if (last) {
+      // One under the other, as the steps of a manual
+      const above = shownBox(objectBounds(last), last.turn);
+      nx = above.nx + size.nw <= 1 ? above.nx : (1 - size.nw) / 2;
+      starts = [above.ny + above.nh + gap, top];
+    } else if (page.is_blank && !ed.drafts.some((d) => d.page_index === pageIndex)) {
+      nx = (1 - size.nw) / 2;  // An empty sheet is filled from the top.
+      starts = [top];
+    }
+    // In view it may reach into the margin of the page, where it would not go by itself.
+    for (const from of starts) {
+      const ny = freeHeight(taken, { nx, ...size }, from, !last && from === inView.ny ? 1 : end, gap);
+      if (ny !== null) return { size, place: { nx, ny, ...size } };
+    }
+    const rows = taken.filter((b) => !beside(b, nx, size.nw)).sort((a, b) => a.ny - b.ny);
+    let from = top, best = { ny: 0, nh: 0 };
+    for (const [low, high] of [...rows.map((b) => [b.ny - gap, b.ny + b.nh + gap]), [end, end]]) {
+      if (low - from > best.nh) best = { ny: from, nh: low - from };
+      from = Math.max(from, high);
+    }
+    const share = Math.min(1, best.nh / size.nh);
+    const smaller = best.nh * page.height >= 48 && size.nw * share * page.width >= 24 ? { nx, ny: best.ny, nw: size.nw * share, nh: size.nh * share } : null;
+    return { size, place: null, smaller };
+  }
+
+  async function putPictures(files, at, name) {
     if (host.settleForDrawing && !await host.settleForDrawing()) return;
     const pictures = [];
     for (const file of files) {
@@ -3926,46 +4086,57 @@
         host.toast(file.name && name !== "貼上" ? `無法讀取圖片「${file.name}」。` : "無法讀取剪貼簿裡的圖片。", "error");
       }
     }
-    const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
+    let entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry || !pictures.length) return;
-    const { layer, pageInfo: page, pageIndex } = entry;
     if (ed.mode) setMode(null);
-    const box = layer.getBoundingClientRect(), view = $("reader-scroll").getBoundingClientRect();
-    // As large as it was on the screen: one of its pixels is one of the screen, at the zoom in use and the scale of Windows.
-    // What is larger than the page goes between its margins.
-    const shown = page.width / box.width / (window.devicePixelRatio || 1);
-    const margin = Math.min(36, page.width * 0.06, page.height * 0.06), room = [page.width - 2 * margin, page.height - 2 * margin];
-    const middle = (from, to, low, high) => (Math.min(to, high) > Math.max(from, low) ? ((Math.max(from, low) + Math.min(to, high)) / 2 - from) / (to - from) : 0.5);
-    checkpoint(name + "圖片", "第 " + (pageIndex + 1) + " 頁" + (pictures.length > 1 ? ` · ${pictures.length} 張` : ""));
-    let last = ed.drafts.filter((d) => d.type === "image" && d.page_index === pageIndex && !d.turn).at(-1), first = true, item;
-    for (const { dataUrl, width, height } of pictures) {
-      // What was captured here comes back in its own size. It has more pixels than the screen shows.
-      const own = clipboard().capture, paper = own && own.width === width && own.height === height && own.points / own.width;
-      const scale = paper && width * paper <= page.width && height * paper <= page.height ? paper : Math.min(shown, room[0] / width, room[1] / height);
-      const nw = Math.max(12, width * scale) / page.width, nh = Math.max(12, height * scale) / page.height;
-      item = { id: uidShort(), type: "image", page_index: pageIndex, nw, nh, image_base64: dataUrl, opacity: 1, summaryLabel: name === "貼上" ? "貼上的圖片" : "圖片" };
-      const below = last && last.ny + last.nh + 12 / page.height;
-      if (last && !(at && first) && below + nh <= 1 - margin / page.height) {
-        // One under the other, as the steps of a manual
-        Object.assign(item, { nx: Math.max(0, Math.min(1 - nw, last.nx)), ny: below });
-      } else if (!at && !last && page.is_blank && !ed.drafts.some((d) => d.page_index === pageIndex)) {
-        Object.assign(item, { nx: (1 - nw) / 2, ny: margin / page.height });  // An empty sheet is filled from the top.
-      } else {
-        // Where it was let go, where the menu was opened, or in the middle of what is in view
-        item.nx = Math.max(0, Math.min(1 - nw, (at ? at.nx : middle(box.left, box.right, view.left, view.right)) - nw / 2));
-        item.ny = Math.max(0, Math.min(1 - nh, (at ? at.ny : middle(box.top, box.bottom, view.top, view.bottom)) - nh / 2));
+    const group = uidShort(), begun = new Set();
+    let item = null, onward = false, added = false;
+    for (const [n, picture] of pictures.entries()) {
+      let found = placeForPicture(picture, entry), { place } = found;
+      if (at && !n) {
+        // Where it was let go, or where the menu was opened, also on top of something
+        const { nw, nh } = found.size;
+        place = { nw, nh, nx: Math.max(0, Math.min(1 - nw, at.nx - nw / 2)), ny: Math.max(0, Math.min(1 - nh, at.ny - nh / 2)) };
+        while (ed.drafts.some((d) => d.page_index === entry.pageIndex && Math.abs(d.nx - place.nx) < 0.002 && Math.abs(d.ny - place.ny) < 0.002)) {
+          const next = shiftedObject(place, 14 / entry.pageInfo.width, 14 / entry.pageInfo.height);
+          if (next.nx === place.nx && next.ny === place.ny) break;
+          Object.assign(place, next);
+        }
       }
-      while (ed.drafts.some((d) => d.page_index === pageIndex && Math.abs(d.nx - item.nx) < 0.002 && Math.abs(d.ny - item.ny) < 0.002)) {
-        const next = shiftedObject(item, 14 / page.width, 14 / page.height);
-        if (next.nx === item.nx && next.ny === item.ny) break;
-        Object.assign(item, next);
+      if (!place) {
+        // There is no room for it. Nothing is covered unasked, and what is there stays where it is.
+        const after = getDocPages()[entry.pageIndex + 1]?.is_blank && entryAt(entry.pageIndex + 1), free = after && placeForPicture(picture, after).place;
+        const answer = onward || await window.foldpdfConfirm(`第 ${entry.pageIndex + 1} 頁剩下的空間放不下這張圖片。`, {
+          title: "這一頁放不下", okText: free ? `${name}到下一頁` : `新增下一頁並${name}`, altText: found.smaller ? "縮小放入剩餘空間" : "" });
+        if (!answer) break;
+        if (answer === "alt") place = found.smaller;
+        else {
+          onward = true;  // Also for the others that were let go together with it
+          if (free) entry = after;
+          else {
+            const uid = await host.addPageAfter(entry.pageIndex);
+            for (let left = 100; uid && left && !ed.pageElements.has(uid); left--) await new Promise((done) => setTimeout(done, 20));
+            entry = uid && ed.pageElements.get(uid);
+            if (!entry) break;
+            added = true;
+          }
+          host.showPage(entry.pageInfo.uid);
+          place = placeForPicture(picture, entry).place;
+          if (!place) break;
+        }
       }
+      if (!begun.has(entry.pageIndex)) {
+        begun.add(entry.pageIndex);
+        checkpoint(name + "圖片", "第 " + (entry.pageIndex + 1) + " 頁" + (pictures.length > 1 ? ` · 共 ${pictures.length} 張` : ""));
+        Object.assign(undo.at(-1), { group, ...(added && { newPage: true }) });
+        added = false;
+      }
+      item = { id: uidShort(), type: "image", page_index: entry.pageIndex, image_base64: picture.dataUrl, opacity: 1, summaryLabel: name === "貼上" ? "貼上的圖片" : "圖片", ...place };
       ed.drafts.push(item);
-      last = item;
-      first = false;
     }
+    if (!item) return;
     selectObject(item.id);
-    layer.querySelector(`[data-id="${item.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    entryAt(item.page_index)?.layer.querySelector(`[data-id="${item.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   // Picture files that were let go over a page. False when there is no page under them.
@@ -4600,6 +4771,7 @@
     if (!ed.drafts.length) return true;
     if (settle && host.settle && !await host.settle()) return false;
     const tab = activeTab;
+    if (!await fitsPages() || tab !== activeTab) return false;
     host.setLoading(true, `正在寫入 ${ed.drafts.length} 項編輯…`);
     try {
       const payload = annotationPayload();
@@ -5439,7 +5611,7 @@
     objectAction,
     clipboardEvent,
     pasteAt, dropPictures, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
-    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, pictureId, pictureIdsOf, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
+    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, pictureId, pictureIdsOf, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, takeStep, tooLong, fitsPages, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

@@ -2218,6 +2218,12 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
 .overlay-draft-item.kind-textbox:is(:hover, .selected) { outline-style: dashed; }
 /* The lines are worked out once, see textboxLines(). They are neither broken again nor cut off. */
 .textbox-content { position: absolute; inset: 0; box-sizing: border-box; white-space: pre; text-rendering: geometricPrecision; }
+/* Only on the screen: this box has more lines than the page has room for. */
+.overlay-draft-item.kind-textbox.too-long { outline: 2px dashed #DC2626; }
+.too-long-flag {
+  position: absolute; left: 0; width: 100%; min-width: 96px; translate: 0 -100%; z-index: 3; padding: 4px 6px; pointer-events: none;
+  background: #DC2626; color: #fff; font: 600 12px/1.4 var(--font-sans, sans-serif); text-align: center; white-space: normal;
+}
 .textbox-ruler {
   position: fixed; left: 0; top: 0; visibility: hidden; pointer-events: none; z-index: -1; line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: anywhere; line-break: strict; text-rendering: geometricPrecision;

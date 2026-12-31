@@ -16,7 +16,7 @@
     document.body.classList.add("is-split-pane");
   }
 
-  function _openAppDialog({ title = "確認操作", message = "", okText = "確定", cancelText = "取消", danger = false, promptMode = false, defaultValue = "", placeholder = "" }) {
+  function _openAppDialog({ title = "確認操作", message = "", okText = "確定", cancelText = "取消", altText = "", danger = false, promptMode = false, defaultValue = "", placeholder = "" }) {
     const dlg = document.getElementById("app-confirm-dialog");
     if (!dlg) return Promise.resolve(promptMode ? null : false);
     const titleEl = document.getElementById("app-confirm-title");
@@ -40,7 +40,14 @@
       okBtn.classList.toggle("btn-danger", Boolean(danger));
       okBtn.classList.toggle("btn-primary", !danger);
     }
-    if (cancelBtn) cancelBtn.textContent = cancelText;
+    if (cancelBtn) {
+      cancelBtn.textContent = cancelText;
+      cancelBtn.classList.toggle("hidden", !cancelText);
+    }
+    // A second way to go on. The answer is "alt" then.
+    const altBtn = document.getElementById("app-confirm-alt");
+    altBtn.textContent = altText;
+    altBtn.classList.toggle("hidden", !altText);
 
     return new Promise((resolve) => {
       let settled = false;
@@ -52,6 +59,7 @@
         resolve(val);
       };
       const onOk = () => finish(promptMode ? (inputEl ? inputEl.value : "") : true);
+      const onAlt = () => finish("alt");
       const onCancel = () => finish(promptMode ? null : false);
       const onKeyDown = (ev) => {
         if (ev.key === "Enter" && promptMode && document.activeElement === inputEl) {
@@ -62,12 +70,14 @@
       const onClose = () => finish(promptMode ? null : false);
       const cleanup = () => {
         okBtn?.removeEventListener("click", onOk);
+        altBtn.removeEventListener("click", onAlt);
         cancelBtn?.removeEventListener("click", onCancel);
         dlg.removeEventListener("cancel", onCancel);
         dlg.removeEventListener("close", onClose);
         inputEl?.removeEventListener("keydown", onKeyDown);
       };
       okBtn?.addEventListener("click", onOk);
+      altBtn.addEventListener("click", onAlt);
       cancelBtn?.addEventListener("click", onCancel);
       dlg.addEventListener("cancel", onCancel);
       dlg.addEventListener("close", onClose);
@@ -452,6 +462,8 @@
     Editor?.activateTab(null, (state.tabs || []).filter((tab) => tab.tab_id !== state.activeTabId));
   }
 
+  const NOT_ON_THE_PAGE = "請先調整超出頁面的文字框。";
+
   async function apiPost(path, payload = {}) {
     if (path.startsWith("/api/tabs/") || path === "/api/window/detach" || payload.new_tab || path === "/api/doc/new" || path === "/api/tools/ocr" ||
         path === "/api/workspace/exit") await flushPosition();
@@ -475,6 +487,7 @@
       }
     }
     if (path === "/api/tools/ocr") {
+      if (!await Editor.fitsPages()) throw new Error(NOT_ON_THE_PAGE);
       if (Editor.pending().redactions) throw new Error("請先確認或移除待塗黑區域。");
       payload = { ...payload, revision: state.doc.revision, annotations: Editor.annotationPayload() };
     } else if (needsDocument && Editor?.pending().redactions) {
@@ -482,6 +495,7 @@
     } else if (needsDocument && Editor?.staysOnPages(path, payload)) {
       // What is drawn stays where it can be changed. It belongs to its page, wherever that goes.
       Editor.finishInline();
+      if (path === "/api/doc/page/export_image" && !await Editor.fitsPages(payload.uid ? [payload.uid] : payload.uids)) throw new Error(NOT_ON_THE_PAGE);
       if (path === "/api/doc/page/export_image") payload = { ...payload, annotations: Editor.annotationPayload() };
     } else if (needsDocument && (path === "/api/tools/scan_fix" ? Editor?.changesText() : Editor?.pending().total)) {
       // A scan correction goes under what was drawn, as on screen, and leaves that open to further changes.
@@ -997,6 +1011,7 @@
       return res;
     }
     const pages = new Set(drag.uids);
+    if (!await Editor.fitsPages(drag.uids)) throw new Error(NOT_ON_THE_PAGE);
     const annotations = Editor.annotationPayload().filter(a => pages.has(state.doc.pages[a.page_index]?.uid));
     return apiPost("/api/tabs/copy_pages", { ...drag, ...target, annotations });
   }
@@ -3456,11 +3471,13 @@
         toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
         return false;
       }
-      const annotations = Editor.annotationPayload(), point = Editor.savePoint();
+      Editor.finishInline();
       if (Editor.pending().redactions) {
         warnRedactions(Editor.pending().redactions);
         return false;
       }
+      if (!await Editor.fitsPages() || tabId !== state.activeTabId) return false;
+      const annotations = Editor.annotationPayload(), point = Editor.savePoint();
       let filename = state.doc.doc_name || "FoldPDF_輸出.pdf";
       if (state.doc.signatures && (annotations.length || state.doc.changed)) {
         if (!await window.foldpdfConfirm("這份文件有電子簽章，內容已經修改。儲存後，簽章會變成無效。請存成新檔，並保留原檔。",
@@ -3550,6 +3567,7 @@
     if (!state.doc.has_document || !await settleScan()) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
+    if (!await Editor.fitsPages()) return;
     await files.printDirect();
   }
 
@@ -4585,6 +4603,13 @@
   }
 
   async function addTabsToMerge(tabs) {
+    for (const tab of tabs) {
+      const child = state.splitOpen && tab.tab_id === state.splitTabId && getSplitChild(), here = child || tab.tab_id === state.activeTabId;
+      if (here ? !await (child || Editor).fitsPages() : Editor.tooLong(tab.tab_id).length) {
+        if (!here) toast(`「${tab.doc_name}」有文字框超出頁面，請先切換到該文件調整。`, "error");
+        return;
+      }
+    }
     setLoading(true, `正在加入 ${tabs.length} 份文件…`);
     try {
       const res = await apiPost("/api/merge/add_tabs", { tabs: tabs.map((tab) => ({ tab_id: tab.tab_id, annotations: drawnOn(tab.tab_id) })) });
@@ -7752,7 +7777,8 @@
       waitingSteps.running = true;
       try {
         for (let next = [forward, state.activeTabId]; next; next = waitingSteps.shift()) {
-          if (next[1] === state.activeTabId && !Editor?.stepHistory(next[0])) await stepDocument(next[0]);
+          const taken = next[1] === state.activeTabId && Editor?.takeStep(next[0]);
+          if (taken?.then) await taken;
         }
       } finally {
         waitingSteps.running = false;
@@ -9272,6 +9298,13 @@
     Editor.init({
       draftsChanged: syncEditControls,
       stepDocument: (forward) => stepDocument(forward),
+      showPage: (uid) => scrollToPageUid(uid, { smooth: false }),
+      // The new page, or nothing when it could not be added
+      async addPageAfter(index) {
+        const res = await apiPost("/api/doc/insert_blank", { at_index: index + 1, preset: "match" });
+        showInsertion(res.document, index + 1);
+        return res.document.pages[index + 1].uid;
+      },
       prefs,
       savePrefs: (change) => workspace.savePrefs(change),
       apiGet,
@@ -9503,6 +9536,7 @@
       },
       tabMemory: () => tabMemory(splitPinnedTabId),
       drawings: () => Editor.annotationPayload(splitPinnedTabId),
+      fitsPages: () => Editor.fitsPages(),
       exportDraft: () => (splitPinnedTabId ? Editor?.exportTabDraft?.(splitPinnedTabId) || null : null),
       importDraft: (tabId, snap) => {
         if (tabId && Editor?.importTabDraft) Editor.importTabDraft(tabId, snap);
