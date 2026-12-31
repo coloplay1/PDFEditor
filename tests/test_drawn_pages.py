@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import re
 import urllib.request
 
 import numpy as np
@@ -484,3 +485,50 @@ def test_random_work_can_be_undone_repeated_and_saved_at_any_time(tmp_path, seed
     with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf", 2, (500, 700))) as app:
         app.page.locator("#zoom-select").select_option("fit-page")
         Work(app, tmp_path, seed).at_random(24)
+
+
+@browser_test
+@pytest.mark.parametrize("split", [False, True])
+def test_the_tab_that_closes_is_the_one_that_is_saved(tmp_path, monkeypatch, split):
+    """Clicks on tabs wait for each other. One that came before its turn led to another document, which was saved in place
+    of the one that was then closed, and what was drawn on that one was lost."""
+    import time
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import _FoldPDFRequestHandler as Handler
+
+    plain, slow = Handler.do_POST, []
+
+    def late(self):
+        if slow and self.path.startswith("/api/tabs/switch"):
+            time.sleep(0.4)
+        plain(self)
+
+    monkeypatch.setattr(Handler, "do_POST", late)
+    with sync_playwright() as playwright, App(playwright, *(document(tmp_path / f"{n}.pdf") for n in "abc")) as app:
+        page = app.page
+        tab = lambda name: page.locator("#doc-tabs-strip .doc-tab", has_text=f"{name}.pdf")  # noqa: E731
+        tab("b").click()
+        expect(tab("b")).to_have_class(re.compile("active"))
+        box = at_rest(page.locator(".page-overlay-layer").first)
+        drag(page, "rect", (box["x"] + 60, box["y"] + 160), (box["x"] + 260, box["y"] + 260))
+        assert until(lambda: count(page) == 1)
+        if split:  # a and b side by side, b on the right
+            tab("a").click()
+            expect(tab("a")).to_have_class(re.compile("active"))
+            tab("b").click(button="right")
+            page.locator(".ctx-item", has_text="加入分割").first.click()
+            expect(page.frame_locator("#split-pane-frame").locator(".reader-page-item img").first).to_be_visible()
+        slow.append(True)
+        for name in "cacac":
+            tab(name).click()
+        tab("b").locator(".tab-close").click()
+        with page.expect_download() as saved:
+            page.click("#btn-close-tab-save-and-close")
+        assert saved.value.suggested_filename == "b.pdf"
+        saved.value.save_as(tmp_path / "saved.pdf")
+        expect(tab("b")).to_have_count(0)
+        assert (of_file(tmp_path / "saved.pdf", 1)[0] < 250).any(axis=2)[90:].sum() > 200  # What was drawn is in it.
+        expect(tab("a")).to_have_count(1)
+        expect(tab("c")).to_have_count(1)

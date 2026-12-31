@@ -120,6 +120,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **便利貼**：`noteHeight()` 與檔案的算法相同，`fitTextbox()`、`overLong()`、`fitsPages()` 涵蓋便利貼（最小 8 pt）。伺服器在便利貼高過整頁時改從頁首開始畫。
   - **點兩下輸入**（`writeHere()`）只用於空白頁。評估結果：一般 PDF 常有人點兩下選字或誤觸，因此不開放。
   - **列印**：`win_print.py` 直接使用 Windows 的列印功能（winspool、GDI），`#print-dialog` 是唯一的列印入口，移除「進階列印選項」。頁面以最高 300 DPI 的圖片送出，`placement()` 與預覽用同一算法。「設定…」開啟印表機驅動程式的視窗，選擇保留到程式結束。「Microsoft Print to PDF」由 FoldPDF 詢問存檔位置。沒有印表機或非 Windows 時交給系統列印視窗。`scripts/smoke_printing.py` 在 Windows 建置時以真正的驅動程式印成 PDF，核對頁數、方向、位置與顏色。
+  - **修正舊錯誤（v1.1.19 已存在）**：分頁點選會排隊處理，`saveTab()` 只等目前這一個，後面排隊的切換會插進來，造成存到另一份文件，要關閉的文件沒有儲存就關閉。現在先等 `tabsSettled()`，並由 `saveCurrentDocument(saveAs, wanted)` 核對要存的分頁，不符就停止並提示。重現測試：`tests/test_drawn_pages.py` 的 `test_the_tab_that_closes_is_the_one_that_is_saved`。
   - 測試：`tests/test_several_objects.py`、`tests/test_printing.py`、`tests/object_layout.js`，`tests/drawing_steps.py` 的隨機操作加入多選、群組移動、對齊、圖層與鎖定。
   - 限制與待驗證：實體印表機的雙面、紙匣與大量頁數，不同廠牌驅動程式的設定視窗，Windows 125%／150% 顯示比例的操作手感。多選不能一起縮放或改色。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。

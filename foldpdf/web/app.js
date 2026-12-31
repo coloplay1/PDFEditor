@@ -1896,6 +1896,12 @@
     return run;
   }
 
+  // Every tab that was clicked before now has had its turn.
+  async function tabsSettled() {
+    await tabJobs;
+    await tabSwitch;
+  }
+
   function switchDocTab(tabId, options) {
     const run = runTabSwitch(tabId, options);
     tabSwitch = run.catch(() => {});
@@ -3459,14 +3465,19 @@
     $("pending-cancel").focus();
   }
 
-  async function saveCurrentDocument(saveAs = false) {
+  // wanted: the only tab that may be saved, when something is done with it afterwards, as closing it
+  async function saveCurrentDocument(saveAs = false, wanted = "") {
     if (saving) return false;
     saving = true;
     let shown = false;
     try {
-      await tabSwitch;  // Another tab was clicked just before. It is the one that is meant.
+      await tabsSettled();  // Another tab was clicked just before. It is the one that is meant.
       if (!state.doc.has_document) return false;
       const tabId = state.activeTabId;
+      if (wanted && wanted !== tabId) {
+        toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
+        return false;
+      }
       if (!await settleScan()) return false;
       if (tabId !== state.activeTabId) {
         toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
@@ -3522,14 +3533,15 @@
   }
 
   async function saveTab(tabId) {
-    await tabSwitch;
+    await tabsSettled();
     if (state.splitOpen && tabId === state.splitTabId) {
-      if (!await getSplitChild()?.save?.()) return false;
+      // The right document and its unsaved edits live in the embedded window.
+      if (!await getSplitChild()?.save?.(tabId)) return false;
       pullSplitDraftToParent();  // The exit list looks at the copy that is kept here.
       return true;
     }
     if (state.activeTabId !== tabId) await switchDocTab(tabId, { solo: true });
-    return state.activeTabId === tabId && saveCurrentDocument();
+    return saveCurrentDocument(false, tabId);
   }
 
   // Working through all tabs may leave the split. Returns a function that brings the same view back.
@@ -3628,7 +3640,7 @@
     setLoading(true, `正在開啟 ${file.name}…`);
     try {
       const b64 = await fileToBase64(file);
-      await tabSwitch;  // A slow answer to the click on a tab just before would hide the new one.
+      await tabsSettled();  // A slow answer to the click on a tab just before would hide the new one.
       const res = await apiPost("/api/doc/open", { filename: file.name, data_base64: b64, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       tabSources.set(state.activeTabId, { file });
       if (resume) res.document.resume_page = resume;
@@ -3698,7 +3710,7 @@
   async function openPathWithPassword(filePath, password = "", { resume = 0, view = null, addTab = false } = {}) {
     setLoading(true, password ? "正在解鎖並開啟文件…" : "正在開啟文件…");
     try {
-      await tabSwitch;
+      await tabsSettled();
       const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       if (resume) res.document.resume_page = resume;
       if (view) res.document.resume_view = view;
@@ -7950,8 +7962,7 @@
     // Chrome-Style Split View button & popover menu
     $("btn-split-view")?.addEventListener("click", async (ev) => {
       ev.stopPropagation();
-      await tabJobs;
-      await tabSwitch;
+      await tabsSettled();
       if (state.splitOpen) toggleSplitViewMenu();
       else openSplitView();
     });
@@ -9208,11 +9219,6 @@
       applyDontAskPref();
       closeTabConfirmModal();
       if (!targetTabId) return;
-      if (state.splitOpen && targetTabId === state.splitTabId) {
-        // The right document and its unsaved edits live in the embedded window.
-        if (await getSplitChild()?.save?.()) await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
-        return;
-      }
       if (await saveTab(targetTabId)) {
         await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
       }
@@ -9489,7 +9495,7 @@
         Editor?.closeToolMenus?.();
       },
       getMode: () => Editor?.getMode?.() || "",
-      save: () => saveCurrentDocument(),
+      save: (tabId) => saveCurrentDocument(false, tabId),
       quietSpeech: () => speech.quiet(),
       markSelection: (style) => selectionBar.markSelection(style),
       draggedPages: () => pageDrag,

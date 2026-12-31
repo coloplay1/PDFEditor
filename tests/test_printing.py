@@ -181,6 +181,7 @@ def test_what_is_drawn_is_printed_and_printing_can_be_stopped(tmp_path, monkeypa
         assert app.server.app_state.printing_active.is_set()
         page.click("#print-close")
         expect(loc("#print-message")).to_contain_text("正在停止")
+        assert until(lambda: app.server.app_state.tool_stops or not app.server.app_state.printing_active.is_set())  # The printer was told.
         office.wait.set()
         expect(loc("#print-message")).to_have_text("已停止列印。")
         assert len(office.jobs) == 1
