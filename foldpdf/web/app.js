@@ -921,6 +921,7 @@
   function syncCloseConfirmCheckbox() {
     const chk = $("chk-confirm-close-tab");
     if (chk) chk.checked = !isCloseConfirmDisabled();
+    $("chk-snap-objects").checked = prefs.snapObjects !== false;
   }
 
   function requestCloseDocTab(tabId, { keepSplit = false } = {}) {
@@ -6216,6 +6217,7 @@
   if (!IS_SPLIT_PANE) {
     window.__foldpdfSyncSplitDrafts = pullSplitDraftToParent;
     window.__foldpdfSplitHost = {
+      snaps: () => prefs.snapObjects !== false,
       toolInUse,
       openPagePanel: () => { if (!state.leftOpen) setLeftOpen(true); },
       scanChoices,
@@ -6820,6 +6822,9 @@
     }
 
     const rect = wrap.getBoundingClientRect(), nx = (ev.clientX - rect.left) / rect.width, ny = (ev.clientY - rect.top) / rect.height;
+    // On something that was drawn or pasted the menu is about that.
+    const object = Editor.objectMenu(ev, () => pasteFromMenu({ uid: pageUid, nx, ny }));
+    if (object) return showContextMenu(ev, ...object, targetLabel);
     const mark = Editor.markAt(pageUid, ev.clientX, ev.clientY);
     const unmark = mark ? [{ ico: "✕", label: "移除" + mark.summaryLabel, action: () => Editor.removeObject(mark.id) }] : [];
     const point = { uid: pageUid, expected_tab_id: state.activeTabId, revision: state.doc.revision, nx, ny };
@@ -9170,6 +9175,8 @@
     });
 
     // Close PDF tab confirmation modal & setting toggle
+    const snap = $("chk-snap-objects");
+    snap.addEventListener("change", () => workspace.savePrefs({ snapObjects: snap.checked }));
     const chkConfirmClose = $("chk-confirm-close-tab");
     if (chkConfirmClose) {
       chkConfirmClose.addEventListener("change", (ev) => {
@@ -9246,6 +9253,13 @@
         });
         return;
       }
+      // Ctrl with a key is for the selected objects first, as Ctrl+D. Without one it means what it always did.
+      const forObjects = (ev.ctrlKey || ev.metaKey) && !isRightPaneActive() && Editor?.objectAction(ev);
+      if (forObjects) {
+        ev.preventDefault();
+        forObjects();
+        return;
+      }
       if (reader.handleKey(ev) || speech.handleKey(ev) || files.handleKey(ev)) return;
       // An open menu closes first.
       const action = $("pdf-context-menu").classList.contains("hidden") &&
@@ -9299,6 +9313,8 @@
       draftsChanged: syncEditControls,
       stepDocument: (forward) => stepDocument(forward),
       showPage: (uid) => scrollToPageUid(uid, { smooth: false }),
+      snaps: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.snaps?.() ?? true : prefs.snapObjects !== false),
+      showMenu: (at, label, entries) => showContextMenu(at, label, entries),
       // The new page, or nothing when it could not be added
       async addPageAfter(index) {
         const res = await apiPost("/api/doc/insert_blank", { at_index: index + 1, preset: "match" });

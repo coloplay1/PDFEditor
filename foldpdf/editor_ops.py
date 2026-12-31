@@ -1205,7 +1205,7 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             lines = _wrap_text_lines(text, font_name, font_size, note_w - 2 * NOTE_SIDE)
             line_h = font_size * 1.32
             note_h = max(rect_h, 2 * NOTE_TOP + len(lines) * line_h)
-            top = max(note_h + 4.0, h - ny * h)
+            top = min(h, max(note_h + 4.0, h - ny * h))  # Never above the page: there it begins.
             if opacity:
                 c.setFillColor(_safe_hex_color(ann.get("color"), "#FEF08A"))
                 c.setFillAlpha(opacity)

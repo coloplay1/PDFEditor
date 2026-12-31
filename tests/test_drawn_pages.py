@@ -400,6 +400,7 @@ def test_objects_on_a_turned_page_are_moved_and_resized_where_they_are(tmp_path,
 
     with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf")) as app:
         page = app.page
+        page.evaluate("document.querySelector('#chk-snap-objects').click()")  # Exactly as far as the pointer goes
         sheet = blank(page)
         drag(page, "rect", (sheet["x"] + 150, sheet["y"] + 200), (sheet["x"] + 260, sheet["y"] + 250))
         page.keyboard.press("Escape")

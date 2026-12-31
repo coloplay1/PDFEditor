@@ -469,6 +469,21 @@
             <button type="button" class="btn btn-secondary btn-xs" data-capture="text" title="離線辨識框選範圍的文字">辨識文字</button>
             <button type="button" class="btn btn-ghost btn-xs" data-capture="cancel" title="取消（Esc）" aria-label="取消截圖">✕</button>
           </div>
+          <div class="editor-floating-bar for-object hidden" id="object-bar" role="toolbar" aria-label="已選取的物件">
+            <strong id="object-count"></strong>
+            <span class="object-align" role="group" aria-label="對齊">
+              <button type="button" class="btn btn-ghost btn-icon" data-align="left" title="靠左對齊" aria-label="靠左對齊"><svg viewBox="0 0 16 16"><path d="M2 1.5v13M4.5 4h8M4.5 10h5" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="center" title="水平置中" aria-label="水平置中"><svg viewBox="0 0 16 16"><path d="M8 1.5v13M3.5 4h9M5 10h6" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="right" title="靠右對齊" aria-label="靠右對齊"><svg viewBox="0 0 16 16"><path d="M14 1.5v13M3.5 4h8M6.5 10h5" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="top" title="靠上對齊" aria-label="靠上對齊"><svg viewBox="0 0 16 16"><path d="M1.5 2h13M4 4.5v8M10 4.5v5" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="middle" title="垂直置中" aria-label="垂直置中"><svg viewBox="0 0 16 16"><path d="M1.5 8h13M4 3.5v9M10 5v6" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="bottom" title="靠下對齊" aria-label="靠下對齊"><svg viewBox="0 0 16 16"><path d="M1.5 14h13M4 3.5v8M10 6.5v5" /></svg></button>
+            </span>
+            <button type="button" class="btn btn-ghost" data-object="layers" title="圖層順序" aria-haspopup="menu">圖層 ▾</button>
+            <button type="button" class="btn btn-ghost" data-object="copy" title="快速複製一份（Ctrl+D）">複製</button>
+            <button type="button" class="btn btn-ghost" data-object="lock">鎖定</button>
+            <button type="button" class="btn btn-ghost btn-danger-text" data-object="delete" title="刪除（Delete）">刪除</button>
+          </div>
           <div class="editor-floating-bar hidden" id="editor-floating-bar">
             <strong id="editor-mode-pill"></strong>
             <label class="wf-color-chip" id="draw-color" title="顏色">顏色<input type="color" id="ann-color" value="#FDE047" /></label>
@@ -2200,6 +2215,7 @@
                   </select>
                 </div>
                 <label class="check-row"><input type="checkbox" id="chk-confirm-close-tab" /> 關閉未變更的分頁時也顯示提醒</label>
+                <label class="check-row"><input type="checkbox" id="chk-snap-objects" checked /> 拖曳物件時自動貼齊邊緣與中線（按住 Alt 可暫時停用）</label>
                 <label class="check-row"><input type="checkbox" id="chk-reduced-motion" /> 減少動態效果</label>
                 <button class="btn btn-secondary btn-block" id="btn-replay-splash">重播品牌啟動畫面</button>
                 <button class="btn btn-secondary btn-block" id="btn-open-advanced" style="margin-top:6px;">進階效能與資源設定…</button>
@@ -3002,6 +3018,7 @@
   <input type="file" id="input-batch-wm-image" accept="image/png,image/jpeg,image/webp" hidden />
 
   <script src="/paragraph.js"></script>
+  <script src="/object_layout.js"></script>
   <script src="/editor_tools.js"></script>
   <script src="/workspace.js"></script>
   <script src="/file_menu.js"></script>
