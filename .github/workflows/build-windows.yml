@@ -27,6 +27,9 @@ jobs:
       - name: Pull tabs out into real windows
         run: python scripts/smoke_windows.py
 
+      - name: Print to a real printer driver
+        run: python scripts/smoke_printing.py
+
       - name: Download open-source Traditional Chinese fonts (4 SIL OFL)
         run: python scripts/download_fonts.py --strict
 

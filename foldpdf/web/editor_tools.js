@@ -3200,6 +3200,7 @@
     delBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (isRedact) removeRedactionById(item.id);
+      else if (ev.shiftKey && !ed.mode && ed.selectedId !== item.id) toggleChosen(item);  // One more is meant, not one less.
       else removeDraftById(item.id);
     });
     el.appendChild(delBtn);

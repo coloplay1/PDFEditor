@@ -351,7 +351,7 @@ def test_the_order_is_the_same_everywhere(tmp_path):
             page.keyboard.press("Escape")
             for n, name in enumerate(names):
                 box = page.locator(f'.overlay-draft-item[data-id="{boxes[name]}"]').bounding_box()
-                corner = {"red": (4, 4), "green": (box["width"] - 6, 6), "blue": (box["width"] - 6, box["height"] - 6)}[name]
+                corner = {"red": (4, 4), "green": (box["width"] - 6, 24), "blue": (box["width"] - 6, box["height"] - 6)}[name]
                 page.keyboard.down("Shift") if n else None
                 page.mouse.click(box["x"] + corner[0], box["y"] + corner[1])
                 page.keyboard.up("Shift") if n else None

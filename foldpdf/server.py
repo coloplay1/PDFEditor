@@ -2117,6 +2117,28 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/doc/print_preview":
             return self.app_state.prints.prepare(session, body)
 
+        if path == "/api/print/printers":
+            from . import win_print
+            return {"available": win_print.available(), **win_print.printers()}
+
+        if path == "/api/print/about":
+            return self.app_state.prints.about(str(body.get("printer") or ""))
+
+        if path == "/api/print/setup":
+            printer, handle = str(body.get("printer") or ""), self.app_state.window_handle
+            chosen = self.app_state.prints.setup(printer, handle() if handle else 0)
+            return {"chosen": chosen, **(self.app_state.prints.about(printer) if chosen else {})}
+
+        if path == "/api/print/send":
+            app = self.app_state
+            app.printing_active.set()  # The window is not closed while pages are on their way.
+            try:
+                with self._tracked(body) as progress:
+                    return app.prints.send(str(body.get("job") or ""), body, (app.native_dialogs or {}).get("save_file"), progress)
+            finally:
+                app.close_requested.clear()
+                app.printing_active.clear()
+
         if path == "/api/doc/print_release":
             self.app_state.prints.release(body.get("job"))
             self.app_state.close_requested.clear()

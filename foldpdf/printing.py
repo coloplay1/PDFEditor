@@ -8,7 +8,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from .editor_ops import apply_annotations
-from .pdf_engine import PDFEngineError, inspect_pdf, parse_page_ranges, render_page_png
+from . import win_print
+from .pdf_engine import PDFEngineError, inspect_pdf, parse_page_ranges, render_page_image, render_page_png
 
 
 class PrintQueue:
@@ -16,6 +17,7 @@ class PrintQueue:
         self.directory = directory
         self.lock = threading.RLock()
         self.jobs = {}
+        self.setups: dict[str, bytes] = {}  # What was set in the window of a driver, until the program ends
 
     def prepare(self, session, body):
         with session._lock:
@@ -63,6 +65,43 @@ class PrintQueue:
             if not 1 <= number <= len(pages):
                 raise PDFEngineError("無效的列印頁次。")
             return render_page_png(path, number - 1, scale=0.85 if preview else 2.2, forms=True)
+
+
+    def about(self, name):
+        return win_print.about(name, self.setups.get(name))
+
+    def setup(self, name, owner):
+        """The window of the driver. True when something was chosen there"""
+        chosen = win_print.setup(name, self.setups.get(name), owner)
+        if chosen:
+            self.setups[name] = chosen
+        return bool(chosen)
+
+    def send(self, ident, body, save_dialog=None, progress=None):
+        """To the printer that was chosen. A printer that writes a file asks where to, unless that is closed."""
+        path, name, pages = self.get(ident)
+        printer = str(body.get("printer") or "")
+        if printer not in win_print.printers()["printers"]:
+            raise PDFEngineError("找不到選擇的印表機，請重新選擇。")
+        numbers = [int(number) for number in body.get("pages") or []]
+        if not numbers or not all(1 <= number <= len(pages) for number in numbers):
+            raise PDFEngineError("無效的列印頁次。")
+        output = ""
+        if save_dialog and win_print.writes_a_file(printer):
+            output = save_dialog(Path(name).stem + "_列印.pdf")
+            if not output:
+                return {"cancelled": True}
+
+        def page(number):
+            size = pages[number - 1]["width"], pages[number - 1]["height"]
+            return size, lambda scale: render_page_image(path, number - 1, scale=scale, forms=True)
+
+        options = {"copies": body.get("copies"), "paper": body.get("paper"), "gray": bool(body.get("gray")), "duplex": body.get("duplex"),
+                   "fit": "actual" if body.get("fit") == "actual" else "fit", "driver": self.setups.get(printer)}
+        total = len(numbers) * max(1, min(int(body.get("copies") or 1), 999))
+        win_print.send(printer, name, [page(number) for number in numbers], options, output,
+                       progress and (lambda done: progress(min(1.0, done / total), total)))
+        return {"ok": True, "printer": printer, **({"saved_path": output} if output else {})}
 
 
 def print_html(queue, token, params):
