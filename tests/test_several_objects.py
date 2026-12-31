@@ -2,6 +2,7 @@
 
 What can be seen in the finished pages is looked at, not only the numbers of the window.
 """
+import base64
 import io
 import re
 
@@ -524,6 +525,48 @@ def test_ctrl_d_copies_objects_and_otherwise_tells_about_the_document(tmp_path):
         page.keyboard.press("Control+Enter") if page.locator(".inline-textbox-input").count() else None
         assert count(page) == number + 1
         assert not app.errors
+
+
+@browser_test
+def test_copies_of_a_picture_are_sent_once(tmp_path):
+    """With a few large pictures copied some times the window ran out of memory while it saved, because every copy went along
+    with the whole picture. More than 250 MB in one go are refused, so nothing could have been saved then."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf")) as app:
+        page, sizes = app.page, []
+        page.on("request", lambda r: sizes.append((r.url.split("/api/")[-1], len(r.post_data or ""))) if r.method == "POST" else None)
+        blank(page)
+        noise = Image.fromarray(np.random.default_rng(1).integers(0, 255, (500, 700, 3), dtype=np.uint8))
+        packed = io.BytesIO()
+        noise.save(packed, "PNG")
+        page.evaluate(PASTE, base64.b64encode(packed.getvalue()).decode())
+        assert until(lambda: count(page) == 1)
+        for n in range(2, 13):
+            page.keyboard.press("Control+d")
+            assert until(lambda: count(page) == n)
+        page.wait_for_timeout(1500)  # The small pages are drawn anew.
+        with page.expect_download() as download:
+            page.keyboard.press("Control+s")
+        download.value.save_as(tmp_path / "many.pdf")
+        one = len(packed.getvalue()) * 4 / 3
+        largest = {name: max(size for n, size in sizes if n == name) for name, _size in sizes}
+        assert max(largest.values()) > one and all(size < 1.1 * one for size in largest.values()), (one, largest)
+        assert (tmp_path / "many.pdf").stat().st_size < 1.5 * len(packed.getvalue())
+        assert app.errors == []
+
+
+def test_a_picture_that_was_not_sent_is_refused():
+    from foldpdf.pdf_engine import PDFEngineError
+    from foldpdf.server import _with_pictures
+
+    body = {"annotations": [{"image_base64": {"shared": 0}}, {"image_base64": {"shared": 0}, "nx": 1}], "wanted": {"annotations": [{"image_base64": {"shared": 1}}]}}
+    whole = _with_pictures({"shared_pictures": ["first", "second"], "body": body})
+    assert [a["image_base64"] for a in whole["annotations"]] == ["first", "first"] and whole["wanted"]["annotations"][0]["image_base64"] == "second"
+    assert _with_pictures({"annotations": [{"image_base64": "data"}]}) == {"annotations": [{"image_base64": "data"}]}
+    for number in (1, -1, "0", None):
+        with pytest.raises(PDFEngineError):
+            _with_pictures({"shared_pictures": ["first"], "body": {"annotations": [{"image_base64": {"shared": number}}]}})
 
 
 @browser_test

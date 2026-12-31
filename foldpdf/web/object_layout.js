@@ -92,5 +92,16 @@ window.objectLayout = (() => {
     return (how === "forward" ? done : done.reverse()).map((item) => item.id);
   }
 
-  return { around, inside, overlap, onPage, lines, toLine, snapMove, touched, lineUp, restack };
+  // What is sent to the program. Copies of a picture share its data here, so it is sent once and the copies name it.
+  function asBody(payload) {
+    const pictures = [], known = new Map();
+    const rest = JSON.stringify(payload, (key, part) => {
+      if (key !== "image_base64" || typeof part !== "string" || part.length < 500) return part;
+      if (!known.has(part)) known.set(part, pictures.push(part) - 1);
+      return { shared: known.get(part) };
+    });
+    return pictures.length ? `{"shared_pictures":${JSON.stringify(pictures)},"body":${rest}}` : rest;
+  }
+
+  return { asBody, around, inside, overlap, onPage, lines, toLine, snapMove, touched, lineUp, restack };
 })();

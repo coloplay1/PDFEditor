@@ -228,3 +228,49 @@ def test_only_a_known_printer_and_real_pages(tmp_path, monkeypatch):
         assert [size for size, _ in office.jobs[0]["pages"]] == [(595, 842)] * 2
     finally:
         server.stop()
+
+
+@browser_test
+def test_the_side_of_a_split_that_is_in_use_is_printed(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    files = []
+    for name, color in (("left", (1, 0.5, 0.5)), ("right", (0.5, 0.88, 0.5))):
+        from reportlab.pdfgen import canvas
+
+        drawn = canvas.Canvas(str(tmp_path / f"{name}.pdf"), pagesize=(595, 842))
+        for _ in range(1 if name == "left" else 3):
+            drawn.setFillColorRGB(*color)
+            drawn.rect(100, 300, 300, 300, stroke=0, fill=1)
+            drawn.showPage()
+        drawn.save()
+        files.append(tmp_path / f"{name}.pdf")
+    with sync_playwright() as playwright, App(playwright, *files) as app:
+        from tests.test_editor_browser import _fill_right
+
+        page = app.page
+        page.click("#btn-split-view")
+        _fill_right(page)
+        right = page.frame_locator("#split-pane-frame")
+        expect(right.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+        found = []
+        for side in (right.locator(".reader-page-item").first, page.locator("#reader-scroll .reader-page-item").first):
+            side.click(position={"x": 20, "y": 20})
+            page.keyboard.press("Control+p")
+            dialogs = [d for d in (page.locator("#print-dialog"), right.locator("#print-dialog"))]
+            assert until(lambda: any(d.is_visible() for d in dialogs))
+            shown = next(d for d in dialogs if d.is_visible())
+            expect(shown.locator("#print-go")).to_be_enabled()
+            jobs = len(office.jobs)
+            shown.locator("#print-go").click()
+            assert until(lambda: len(office.jobs) == jobs + 1)
+            expect(shown).to_be_hidden()
+            pages = office.jobs[-1]["pages"]
+            found.append((len(pages), tuple(int(v) for v in pages[0][1][pages[0][1].shape[0] // 2, pages[0][1].shape[1] // 2])))
+        counts = sorted(n for n, _color in found)
+        assert counts == [1, 3], found
+        for n, color in found:
+            wanted = (255, 128, 128) if n == 1 else (128, 224, 128)
+            assert max(abs(a - b) for a, b in zip(color, wanted)) < 12, found
+        assert app.errors == []

@@ -1236,19 +1236,25 @@ def _draw_single_annotation(c: rl_canvas.Canvas, ann: dict[str, Any], w: float, 
             b64 = str(ann.get("image_base64") or "")
             if not b64:
                 return
-            raw_bytes = _decode_data_url_or_b64(b64)
             opacity = max(0.05, min(float(ann.get("opacity", 1.0)), 1.0))
+            known = c.__dict__.setdefault("foldpdf_pictures", {})  # Copies on a page are read once.
+            if (b64, opacity) in known:
+                _put_picture(c, known[b64, opacity][0], x, y, rect_w, rect_h, mask=known[b64, opacity][1])
+                return
+            raw_bytes = _decode_data_url_or_b64(b64)
             with Image.open(io.BytesIO(raw_bytes)) as im:
                 turned = im.getexif().get(0x0112, 1) not in (0, 1)  # A photo that is shown another way than it is stored
                 if im.format == "JPEG" and im.mode in ("RGB", "L") and opacity >= 0.99 and not turned:
-                    _put_picture(c, ImageReader(io.BytesIO(raw_bytes)), x, y, rect_w, rect_h)  # As it is
+                    known[b64, opacity] = ImageReader(io.BytesIO(raw_bytes)), None  # As it is
+                    _put_picture(c, known[b64, opacity][0], x, y, rect_w, rect_h)
                     return
                 shown = ImageOps.exif_transpose(im) if turned else im
                 clear = opacity < 0.99 or shown.mode in ("RGBA", "LA", "PA", "La", "RGBa") or "transparency" in shown.info
                 picture = shown.convert("RGBA" if clear else "RGB")
             if opacity < 0.99:
                 picture.putalpha(picture.getchannel("A").point(lambda px: int(px * opacity)))
-            _put_picture(c, ImageReader(picture), x, y, rect_w, rect_h, mask="auto" if clear else None)
+            known[b64, opacity] = ImageReader(picture), "auto" if clear else None
+            _put_picture(c, known[b64, opacity][0], x, y, rect_w, rect_h, mask=known[b64, opacity][1])
 
         elif kind == "text_edit":
             # Light text editing: opaque background cover rect + rewrite in chosen open-source/OS font

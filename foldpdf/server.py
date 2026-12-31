@@ -820,6 +820,27 @@ def _drawn_page(session: DocumentSession, uid: str, drawn: list[dict[str, Any]],
         return render_page_png(edited, 0, scale=scale, forms=True)
 
 
+def _with_pictures(data: dict[str, Any]) -> dict[str, Any]:
+    """Copies of a picture name its data, which is sent once (objectLayout.asBody). Here they share it again."""
+    pictures = data.get("shared_pictures")
+    if not isinstance(pictures, list) or not isinstance(data.get("body"), dict):
+        return data
+    todo: list[Any] = [data["body"]]
+    while todo:
+        part = todo.pop()
+        if isinstance(part, dict):
+            named = part.get("image_base64")
+            if isinstance(named, dict):
+                number = named.get("shared")
+                if not isinstance(number, int) or not 0 <= number < len(pictures):
+                    raise PDFEngineError("無效的 JSON 請求格式。")
+                part["image_base64"] = pictures[number]
+            todo.extend(value for value in part.values() if isinstance(value, (dict, list)))
+        else:
+            todo.extend(value for value in part if isinstance(value, (dict, list)))
+    return data["body"]
+
+
 class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -884,7 +905,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             raise PDFEngineError("無效的 JSON 請求格式。") from exc
         if not isinstance(data, dict):
             raise PDFEngineError("請求主體必須為 JSON 物件。")
-        return data
+        return _with_pictures(data)
 
     def _serve_static(self, path: str) -> None:
         if path == "/favicon.ico":

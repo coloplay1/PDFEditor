@@ -41,4 +41,9 @@ assert.equal(after(["d"], "backward"), "adbc");
 assert.equal(after(["a", "b"], "forward"), "cdab");
 assert.equal(after(["d"], "forward"), "abcd");
 assert.equal(after(["a", "d"], "forward"), "bacd");
+// Copies of a picture are sent once.
+const picture = "x".repeat(600), sent = o.asBody({ uid: "p", annotations: [{ image_base64: picture }, { image_base64: picture }, { image_base64: "short" }, { text: picture }] });
+assert.deepEqual(JSON.parse(sent), { shared_pictures: [picture],
+  body: { uid: "p", annotations: [{ image_base64: { shared: 0 } }, { image_base64: { shared: 0 } }, { image_base64: "short" }, { text: picture }] } });
+assert.equal(o.asBody({ a: 1 }), '{"a":1}');
 console.log("Objects line up, snap and lie on top as wanted.");

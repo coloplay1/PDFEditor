@@ -519,7 +519,7 @@
     const resp = await fetch(path, {
       method: "POST",
       headers: postHeaders,
-      body: JSON.stringify(payload),
+      body: window.objectLayout.asBody(payload),
     });
     const data = await resp.json();
     if (!resp.ok) {
@@ -6666,7 +6666,7 @@
         if (!navigator.clipboard?.write || !window.ClipboardItem) throw new Error("此環境無法複製圖片，請改用「存成圖片」。");
         const headers = { "Content-Type": "application/json", "X-FoldPDF-Token": BOOT.token };
         if (IS_SPLIT_PANE && splitPinnedTabId) headers["X-FoldPDF-Tab"] = splitPinnedTabId;
-        const resp = await fetch(path, { method: "POST", headers, body: JSON.stringify(request) });
+        const resp = await fetch(path, { method: "POST", headers, body: window.objectLayout.asBody(request) });
         if (!resp.ok) throw new Error((await resp.json()).error);
         const blob = await resp.blob();
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
@@ -9442,7 +9442,7 @@
       // Returns true when the loaded document is still current and can be shown as it is.
       resume(tabId, revision, draft) {
         if (splitPinnedTabId !== tabId || !state.doc.has_document || state.doc.revision !== revision) return false;
-        const edits = (snap) => JSON.stringify([snap?.drafts || [], snap?.redactions || []]);
+        const edits = (snap) => JSON.stringify([snap?.drafts || [], snap?.redactions || []], (key, part) => (key === "image_base64" ? Editor.pictureId(part) : part));
         if (edits(draft) !== edits(Editor.exportTabDraft(tabId))) Editor.importTabDraft(tabId, draft);
         window.parent?.__foldpdfSplitHost?.onChildReady?.(tabId);
         notifySplitParentState();
