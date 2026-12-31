@@ -157,6 +157,20 @@ class Work:
             self.page.keyboard.press("Delete")
         self.put_down()
 
+    def resize(self):
+        """Pulls at one of the handles of a picture or a text box, on pages that lie any way"""
+        if self.pick():
+            grips = self.page.locator(".overlay-draft-item.selected > :is(.draft-resize-handle, .draft-corner, .draft-edge-handle)")
+            if grips.count():
+                box, view = grips.nth(self.random.randrange(grips.count())).bounding_box(), self.page.locator("#reader-scroll").bounding_box()
+                if box and view["y"] < box["y"] < view["y"] + view["height"] - 20:
+                    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                    self.page.mouse.move(x, y)
+                    self.page.mouse.down()
+                    self.page.mouse.move(x + self.random.randint(-60, 60), y + self.random.randint(-60, 60), steps=4)
+                    self.page.mouse.up()
+        self.put_down()
+
     def copy(self):
         if self.pick():
             self.page.keyboard.press("Control+c")
@@ -234,7 +248,7 @@ class Work:
         assert 0 <= self.at < len(self.states) and same(look, self.states[self.at], 0.0005), (self.at, len(self.states), self.log)
 
     def at_random(self, steps):
-        acts = [self.paste] * 3 + [self.draw] * 3 + [self.write] * 2 + [self.nudge, self.remove, self.copy, self.add_page, self.add_page,
+        acts = [self.paste] * 3 + [self.draw] * 3 + [self.write] * 2 + [self.nudge, self.remove, self.copy, self.resize, self.resize, self.add_page, self.add_page,
                                                                          self.turn, self.move_page, self.delete_page, self.watermark]
         for _ in range(steps):
             what = self.random.random()

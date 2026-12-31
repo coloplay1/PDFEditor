@@ -1,20 +1,20 @@
 /* Desktop File menu and snapshot-based print preview. */
 window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, inTurn,
   openNativeOrBrowserFile, openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab,
-  reopenTab, canReopen, rightPaneCommands, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan = async () => true }) {
+  reopenTab, canReopen, rightPaneCommands, saveCurrentDocument, printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan = async () => true, showContextMenu = () => {} }) {
   const $ = id => document.getElementById(id);
   const trigger = $("file-button"), menu = $("file-menu"), sub = $("file-sub");
   const hasDoc = () => state.doc.has_document;
   const canReveal = () => BOOT.canReveal && !!state.doc.origin_path;
   const reveal = () => apiPost("/api/doc/reveal", { expected_tab_id: state.activeTabId });
 
-  async function newDocument() {
+  async function newDocument(paper = null) {
     const button = $("btn-new-tab");
     if (button.disabled) return;
     button.disabled = true;
     try {
       await inTurn(async () => {
-        const result = await apiPost("/api/doc/new");
+        const result = await apiPost("/api/doc/new", paper || {});
         state.currentUid = null;
         state.selectedUids.clear();
         state.docFromMerge = false;
@@ -25,6 +25,41 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       button.disabled = false;
     }
   }
+
+  // The plus button makes an A4 sheet at once. Its menu has the other sizes.
+  const SIZES = [["a4", "A4", 210, 297], ["a3", "A3", 297, 420], ["a5", "A5", 148, 210], ["b5", "B5", 176, 250], ["letter", "Letter", 215.9, 279.4]];
+  const mm = (value) => String(Math.round(value * 10) / 10);
+
+  function paperMenu(ev) {
+    ev.preventDefault();
+    const ways = ([size, name, wide, high]) => ({ ico: "▯", label: `${name}（${mm(wide)} × ${mm(high)} mm）`, items: [
+      { ico: "▯", label: "直式", action: () => newDocument({ size, orientation: "portrait" }) },
+      { ico: "▭", label: "橫式", action: () => newDocument({ size, orientation: "landscape" }) },
+    ] });
+    const box = $("btn-new-tab").getBoundingClientRect();
+    showContextMenu({ target: ev.target, clientX: box.left, clientY: box.bottom + 2 }, "新增空白 PDF", [
+      ...SIZES.map(ways), { sep: true }, { ico: "✎", label: "自訂尺寸…", action: askPaper }]);
+  }
+
+  function askPaper() {
+    const box = $("paper-dialog"), wide = $("paper-width"), high = $("paper-height");
+    let last = {};
+    try { last = JSON.parse(localStorage.getItem("foldpdf.paper")) || {}; } catch {}
+    wide.value = last.width || 210;
+    high.value = last.height || 297;
+    box.returnValue = "";
+    box.showModal();
+    wide.select();
+  }
+  $("paper-swap").onclick = () => { [$("paper-width").value, $("paper-height").value] = [$("paper-height").value, $("paper-width").value]; };
+  $("paper-cancel").onclick = () => $("paper-dialog").close();
+  $("paper-form").onsubmit = (ev) => {
+    ev.preventDefault();
+    const size = { width: Number($("paper-width").value), height: Number($("paper-height").value) };
+    try { localStorage.setItem("foldpdf.paper", JSON.stringify(size)); } catch {}
+    $("paper-dialog").close();
+    newDocument({ width_mm: size.width, height_mm: size.height });
+  };
 
   function fillMetadataForm(data) {
     const m = data?.metadata || {};
@@ -119,7 +154,8 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
 
   // Labels, accelerators, callbacks and enabled conditions share a single source.
   const entries = [
-    ["new", "新增空白 PDF", "Ctrl+N", newDocument],
+    ["new", "新增空白 PDF", "Ctrl+N", () => newDocument()],
+    ["new-size", "新增其他尺寸…", "", askPaper],
     ...(BOOT.moreWindows ? [["window", "開新視窗", "Ctrl+Shift+N", () => apiPost("/api/window/new")]] : []),
     ["open", "開啟檔案…", "Ctrl+O", openNativeOrBrowserFile],
     ["recent", "最近開啟", "›"],
@@ -246,6 +282,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   trigger.onclick = toggle;
   const newEntry = entries.find(row => row?.[0] === "new");
   $("btn-new-tab").onclick = () => run(newEntry);
+  $("btn-new-tab").oncontextmenu = paperMenu;
   trigger.onkeydown = ev => {
     if (ev.key === "ArrowDown") { ev.preventDefault(); toggle(); }
   };

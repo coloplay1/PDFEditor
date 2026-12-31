@@ -59,6 +59,7 @@ from .compare_ops import build_compare_report_html, compare_pdfs
 from .crop_ops import find_margins
 from .split_ops import bookmarks_for, describe_plan, plan_split, write_split
 from .pdf_engine import (
+    MM_TO_PT,
     PAPER_SIZES_PT,
     OperationCancelled,
     PDFEngineError,
@@ -779,6 +780,23 @@ class FoldPDFAppState:
 
 class OpenInOtherWindow(PDFEngineError):
     """Not a fault. The other window shows the document now."""
+
+
+def _paper(wanted: dict[str, Any]) -> tuple[float, float]:
+    """The size of a new sheet in points: a known one, upright or lying, or any in millimetres"""
+    if wanted.get("width_mm") is not None:
+        try:
+            size = float(wanted["width_mm"]), float(wanted["height_mm"])
+        except (KeyError, TypeError, ValueError):
+            size = 0.0, 0.0
+        if not all(20 <= side <= 2000 for side in size):
+            raise PDFEngineError("頁面的寬和高請輸入 20 至 2000 mm。")
+        return size[0] * MM_TO_PT, size[1] * MM_TO_PT
+    key = str(wanted.get("size") or "a4").lower()
+    if key not in PAPER_SIZES_PT:
+        raise PDFEngineError(f"不支援的紙張尺寸：{wanted.get('size')}")
+    width, height = PAPER_SIZES_PT[key]
+    return (height, width) if wanted.get("orientation") == "landscape" else (width, height)
 
 
 def _export_as_shown(session: DocumentSession, target: Path, drawn: Optional[list[dict[str, Any]]]) -> None:
@@ -2071,7 +2089,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 while name in names:
                     number += 1
                     name = f"未命名文件 ({number}).pdf"
-                return {"document": app.session.new_blank_document(name)}
+                return {"document": app.session.new_blank_document(name, _paper(body))}
 
         if path == "/api/saved/reveal":
             # Only what was saved from here

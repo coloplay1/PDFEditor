@@ -439,7 +439,8 @@
   function untouchedBlank() {
     if (!state.doc.untitled || state.doc.dirty || state.doc.page_count !== 1) return false;
     Editor?.finishInline();
-    return !Editor?.pending().total;
+    const steps = Editor?.historyState();
+    return !Editor?.pending().total && !steps?.canUndo && !steps?.canRedo;  // Undone work can be brought back.
   }
 
   // The same tab now holds another document. Nothing remembered for the blank sheet may leak into it.
@@ -8192,6 +8193,16 @@
       const box = ev?.target?.closest?.(".doc-dropzone");
       for (const el of document.querySelectorAll(".doc-dropzone")) el.classList.toggle("is-over", el === box);
     };
+    // Pictures that are let go on a page become part of it. With Shift they are opened as a document of their own.
+    const picturesOnly = (list) => list?.length > 0 && [...list].every((one) => (one.kind || "file") === "file" && /^image\/(png|jpe?g|webp|gif|bmp)$/.test(one.type));
+    const overPage = (ev) => {
+      const pane = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target), child = pane && getSplitChild();
+      if (pane ? !state.splitTabId || !child : state.centerView !== "reader" || !state.doc.has_document || !stage.contains(ev.target)) return null;
+      const from = pane ? $("split-pane-frame").getBoundingClientRect() : { left: 0, top: 0 };
+      return (files) => (pane ? child : Editor).dropPictures(files, ev.clientX - from.left, ev.clientY - from.top);
+    };
+    const dropHint = (ev) => (picturesOnly(ev.dataTransfer?.items) && overPage(ev)
+      ? ev.shiftKey ? "放開以開成新分頁" : "放開以插入圖片，按住 Shift 可開成新分頁" : "");
     const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right, #split-empty-state"));
     for (const shield of [$("split-drop-left"), $("split-drop-right")]) {
       if (IS_SPLIT_PANE) break;
@@ -8201,6 +8212,8 @@
         ev.stopPropagation();
         ev.dataTransfer.dropEffect = "copy";
         shield.classList.add("is-over");
+        shield.dataset.plain ||= shield.textContent;
+        shield.firstElementChild.textContent = dropHint(ev) || shield.dataset.plain;
       });
       // The drop itself goes on to the body, where pywebview adds the path of the file.
       for (const name of ["dragleave", "drop"]) shield.addEventListener(name, () => shield.classList.remove("is-over"));
@@ -8215,6 +8228,9 @@
         stage.classList.remove("drag-active");
       } else {
         stage.classList.toggle("drag-active", !isInsidePanel(ev.target));
+        const hint = dropHint(ev);
+        if (hint) stage.dataset.hint = hint;
+        else delete stage.dataset.hint;
         if (isInsidePanel(ev.target)) clearSplitDropState();
       }
       markCompareDrop(ev);
@@ -8251,6 +8267,12 @@
       ev.preventDefault();
       const box = onBox(ev);
       if (box) droppedOn = { tool: state.activeDrawer, at: Date.now() };
+      if (!box && !inCompare && !droppedFolder(ev) && picturesOnly(ev.dataTransfer.files)) {
+        const files = [...ev.dataTransfer.files], insert = overPage(ev);
+        if (insert && !ev.shiftKey && insert(files)) return;
+        if (insert && ev.shiftKey && files.length > 1) return openSeveral(files.map((file) => ({ name: file.name, file })));
+        if (insert && ev.shiftKey) return openUploadedFile(files[0], "", 0, null, true);
+      }
       if (inCompare) {
         const files = [...ev.dataTransfer.files], id = ev.foldpdfDropId;
         const finish = (paths) => {
@@ -9330,7 +9352,7 @@
     state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, inTurn, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
     printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
-    reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands,
+    reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands, showContextMenu,
   });
   applyRightPaneWidth();
   applyAdvancedRuntime();
@@ -9407,6 +9429,7 @@
       editComesFirst: (forward) => Editor.editComesFirst(splitPinnedTabId, forward),
       shownTab: () => splitPinnedTabId,
       applyLinkedDocument: (doc) => applyDocState(doc),
+      dropPictures: (files, x, y) => Editor.dropPictures(files, x, y),
       copyDraggedPages: (id) => copyPagesToTab(id, pageDrag),
       showPagePanel(open, tab) {
         const opened = open && !state.leftOpen;

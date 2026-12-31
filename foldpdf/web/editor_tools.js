@@ -62,6 +62,7 @@
       align: "left",
       color: "#202124",
       bg_color: "#FFFFFF",
+      line_spacing: 1.28,
     },
     pendingImageDataUrl: null,
     pendingImageAspect: 2.0,
@@ -410,7 +411,7 @@
     const saved = tabDrafts.get(tab);
     tabDrafts.delete(tab);
     activeTab = tab;
-    setTimeout(dropPictures);
+    setTimeout(releasePictures);
     historyOffset = saved?.historyOffset || 0;
     track = { ...newTrack(), ...saved?.track };
     undo = saved?.undo || [];
@@ -472,7 +473,7 @@
       historyOffset++;
     }
     dropRedo();
-    if (pictureUrls.size > 20) setTimeout(dropPictures);
+    if (pictureUrls.size > 20) setTimeout(releasePictures);
   }
 
   // After something new, neither the edits nor the steps of the document that were undone come back.
@@ -708,8 +709,10 @@
       const rect = trigger.getBoundingClientRect();
       menu.hidden = false;
       menu.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)) + "px";
-      menu.style.top = rect.bottom + 4 + "px";
-      menu.style.maxHeight = Math.max(90, window.innerHeight - rect.bottom - 12) + "px";
+      const below = window.innerHeight - rect.bottom - 12, above = below < 260 && rect.top > below;  // The bar can be at the bottom.
+      menu.style.top = above ? "auto" : rect.bottom + 4 + "px";
+      menu.style.bottom = above ? window.innerHeight - rect.top + 4 + "px" : "auto";
+      menu.style.maxHeight = Math.max(90, above ? Math.min(460, rect.top - 12) : below) + "px";
       trigger.setAttribute("aria-expanded", "true");
       search.focus();
       list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
@@ -860,6 +863,7 @@
       btn.classList.toggle("active", btn.dataset.fmtAlign === ed.fmt.align);
     });
 
+    $("fmt-line-spacing").value = ed.fmt.line_spacing;
     if ($("fmt-fg-color")) $("fmt-fg-color").value = ed.fmt.color;
     if ($("fmt-bg-color")) $("fmt-bg-color").value = ed.fmt.bg_color;
 
@@ -1033,6 +1037,7 @@
     const style = item || (first && blockStyle(first.block));
     if (style && (!item || ["text_edit", "textbox"].includes(item.type))) {
       for (const key of Object.keys(ed.fmt)) ed.fmt[key] = style[key] ?? ed.fmt[key];
+      if (item?.type === "textbox") ed.fmt.line_spacing = boxSpacing(item);
       ed.fmt.font_size = item?.font_size && item.font_size !== first?.block.font_size ? String(item.font_size) : "";
     }
     syncFontFormatUI();
@@ -1236,6 +1241,7 @@
 
   const forbidden = (mode) => mode !== "capture" && !host.allows(changeOf(mode));
 
+  let lineColor = "";
   function setMode(mode) {
     if (painter) setPainter(null);
     if (mode && !hasDoc()) {
@@ -1269,6 +1275,10 @@
     $("brush-opacity").value = mode === "highlight" ? 36 : 100;
     const colInput = $("ann-color");
     if (colInput) {
+      // Text boxes, marks and notes have colors of their own. A line drawn afterwards has the one of the lines before.
+      if (["highlight", "textbox", "note"].includes(ed.mode)) lineColor ||= colInput.value;
+      else if (["line", "arrow", "ellipse"].includes(ed.mode) && lineColor) colInput.value = lineColor;
+      if (DRAWING_MODES.includes(ed.mode) && ed.mode !== "highlight") lineColor = "";
       if (ed.mode === "highlight") colInput.value = "#FDE047";
       else if (ed.mode === "underline" || ed.mode === "ink") colInput.value = "#E11D48";
       else if (ed.mode === "rect") colInput.value = "#00695F";
@@ -1342,8 +1352,12 @@
     $("btn-canvas-commit").disabled = !ed.redactions.length;
     $("btn-canvas-exit").textContent = ed.mode === "text_cover" ? "取消遮蓋" : "完成";
     updateTextHint();
-    $("word-format-bar").classList.toggle("hidden", !typography);
+    const format = $("word-format-bar"), over = !ed.mode && hasActiveTextBox;
+    format.classList.toggle("hidden", !typography);
+    if (over && !format.classList.contains("for-object")) keepClear(format, selected || inlineBoxEdit.item);
+    format.classList.toggle("for-object", over);
     for (const id of ["wf-sel-sep", "wf-sel-group", "fmt-bg-chip", "btn-format-painter"]) $(id).classList.toggle("hidden", !text);
+    $("wf-spacing").classList.toggle("hidden", text);
     document.querySelectorAll("[data-canvas-tool], [data-placement]").forEach(btn => {
       const active = (btn.dataset.canvasTool ?? btn.dataset.placement) === (ed.mode || "");
       btn.classList.toggle("active", active);
@@ -1714,7 +1728,7 @@
     if (!inlineBoxEdit) return;
     const edit = inlineBoxEdit;
     inlineBoxEdit = null;
-    const { item, uid, boxEl, textarea, isNew, origText, origSnapshot, tab } = edit;
+    const { item, uid, boxEl, textarea, isNew, origText, origBox, origSnapshot, tab } = edit;
     textarea.remove();
     boxEl.classList.remove("is-inline-editing");
     if (tab !== activeTab) return;
@@ -1728,13 +1742,14 @@
         ed.drafts = ed.drafts.filter(d => d.id !== item.id);
         if (ed.selectedId === item.id) ed.selectedId = null;
       } else {
-        item.text = origText;
+        Object.assign(item, origBox);
       }
     } else if (isNew && !finalText.trim()) {
       ed.drafts = ed.drafts.filter(d => d.id !== item.id);
       if (ed.selectedId === item.id) ed.selectedId = null;
     } else {
       item.text = finalText;
+      fitTextbox(item, pageFor(uid, item.turn).pageInfo);
       item.summaryLabel = `文字方塊 (${getFontLabel(item.font_id)})`;
       if (isNew || finalText !== origText) {
         const time = new Date().toTimeString().slice(0, 8);
@@ -1780,9 +1795,12 @@
     ta.addEventListener("dblclick", (ev) => ev.stopPropagation());
     ta.addEventListener("input", () => {
       item.text = ta.value;
+      fitTextbox(item, page);
+      boxEl.style.top = item.ny * 100 + "%";
       sizeTextbox(boxEl, item, page);
     });
     ta.addEventListener("keydown", (ev) => {
+      if (ev.isComposing) return;  // The keys are for the input method.
       if (ev.key === "Escape") {
         ev.preventDefault();
         ev.stopPropagation();
@@ -1797,7 +1815,7 @@
     });
     boxEl.classList.add("is-inline-editing");
     boxEl.appendChild(ta);
-    inlineBoxEdit = { item, uid, boxEl, textarea: ta, isNew, origText, origSnapshot, scaleFactor, tab: activeTab };
+    inlineBoxEdit = { item, uid, boxEl, textarea: ta, isNew, origText, origBox: { text: origText, ny: item.ny, nh: item.nh, min_nh: item.min_nh }, origSnapshot, scaleFactor, tab: activeTab };
     ed.selectedId = item.id;
     syncSelectionStyle();
     updateFloatingBar();
@@ -2501,7 +2519,7 @@
 
   function applyFormatToSelectedBlocks(key = "font_id", continuing = false) {
     const names = { font_id: "字型", font_size: "字級", color: "文字顏色", bg_color: "遮罩底色",
-      bold: "粗體", italic: "斜體", underline: "底線", align: "對齊" };
+      bold: "粗體", italic: "斜體", underline: "底線", align: "對齊", line_spacing: "行距" };
     const value = ed.fmt[key];
     const label = key === "font_id" ? "換字型 · " + getFontLabel(value) :
       key === "font_size" ? "調整字級 · " + (value ? value + " pt" : "原字級") : "修改" + names[key];
@@ -2550,6 +2568,8 @@
     } else {
       selected[key] = key === "font_size" ? Number(value) || 13 : value;
       if (selected.type === "textbox") {
+        const place = entryAt(selected.page_index)?.pageInfo.uid;
+        if (place) fitTextbox(selected, pageFor(place, selected.turn).pageInfo);
         selected.summaryLabel = `文字方塊 (${getFontLabel(selected.font_id)})`;
       }
     }
@@ -2557,6 +2577,7 @@
       const ta = inlineBoxEdit.textarea;
       ta.style.color = selected.color || "#202124";
       styleTextbox(ta, selected, inlineBoxEdit.scaleFactor);
+      inlineBoxEdit.boxEl.style.top = selected.ny * 100 + "%";
       sizeTextbox(inlineBoxEdit.boxEl, selected, pageFor(inlineBoxEdit.uid, selected.turn).pageInfo);
       updateFloatingBar();
       const activeTag = document.activeElement?.tagName;
@@ -2603,6 +2624,8 @@
     layer.classList.toggle("editing-lines", ed.mode === "text_edit");
     layer.classList.toggle("brushing", ["line", "arrow", "ink", "underline", "eraser", "rect", "ellipse", "highlight"].includes(ed.mode));
     layer.classList.toggle("erasing", ed.mode === "eraser");
+    // Text, notes and stamps can be put onto a screenshot, so a click goes through it.
+    layer.classList.toggle("over-pictures", ["textbox", "note", "stamp", "signature"].includes(ed.mode));
     layer.classList.toggle("capturing", ed.mode === "capture");
     layer.classList.toggle("interactive-click", isClickMode);
 
@@ -2888,7 +2911,23 @@
   function styleTextbox(el, item, scale) {
     applyTypographyCss(el, item, scale);
     el.style.lineHeight = item.font_size * boxSpacing(item) * scale + "px";
-    el.style.padding = `${(BOX_PAD + firstLineShift(item)) * scale}px ${BOX_PAD * scale}px 0`;
+    el.style.padding = `${BOX_PAD * scale}px ${BOX_PAD * scale}px 0`;
+    el.style.top = firstLineShift(item) * scale + "px";  // Often above the frame, which padding cannot do
+  }
+
+  const textboxRows = (item, page) => textboxLines(item, page).map((line) => Object.assign(document.createElement("div"), { textContent: line || "\u200b" }));
+
+  // The frame is as high as its text, and at least as high as it was drawn. It moves up where the page ends.
+  let tooLong = "";
+  function fitTextbox(item, page) {
+    if (item.type !== "textbox" || item.below) return;
+    item.min_nh ??= item.nh;
+    item.nh = Math.max(item.min_nh, textboxHeight(item, page) / page.height);
+    if (item.ny + item.nh > 1) item.ny = Math.max(0, 1 - item.nh);
+    if (item.nh > 1 && tooLong !== item.id) {
+      tooLong = item.id;
+      host.toast("文字超過一頁，超出的部分看不到。請縮小字級、加寬文字框，或分成兩個文字框。", "error");
+    }
   }
 
   // The frame holds all of its text, also when it was made smaller.
@@ -2945,7 +2984,7 @@
   }
 
   // Pictures that no document and none of its steps have any more
-  function dropPictures() {
+  function releasePictures() {
     const items = [{ drafts: ed.drafts, undo, redo }, ...tabDrafts.values()].flatMap(everDrawn);
     const data = new Set(items.map((item) => item.image_base64)), here = new Set(ed.drafts.map((item) => item.id));
     for (const id of pictures.keys()) if (!here.has(id)) pictures.delete(id);
@@ -3001,11 +3040,7 @@
       const page = pageFor(uid, item.turn).pageInfo, content = document.createElement("div");
       content.className = "textbox-content";
       styleTextbox(content, item, scaleFactor);
-      for (const line of textboxLines(item, page)) {
-        const row = document.createElement("div");
-        row.textContent = line || "\u200b";
-        content.appendChild(row);
-      }
+      content.append(...textboxRows(item, page));
       el.appendChild(content);
       sizeTextbox(el, item, page);
     } else if (item.type === "note") {
@@ -3036,45 +3071,46 @@
     });
     el.appendChild(delBtn);
 
-    // Beside the edge of the page there is no room outside of the box.
-    if (item.ny * layer.clientHeight < 12) delBtn.style.top = "2px";
-    if ((1 - item.nx - item.nw) * layer.clientWidth < 12) delBtn.style.right = "2px";
-    const handle = document.createElement("div");
-    handle.className = "draft-resize-handle";
-    if ((1 - item.ny - item.nh) * layer.clientHeight < 7) handle.style.bottom = "0";
-    if ((1 - item.nx - item.nw) * layer.clientWidth < 7) handle.style.right = "0";
-    handle.title = "拖曳調整大小";
-    const resize = (ev, wide, high) => {
+    // Pictures and text boxes are resized at every side and corner. Beside the edge of the page the button to remove one
+    // comes inside, since there is no room outside.
+    const picture = ["image", "stamp", "signature"].includes(item.type), all = picture || item.type === "textbox";
+    const placeButton = () => {
+      const room = all && el.classList.contains("selected") ? 28 : 12;
+      delBtn.style.top = item.ny * layer.clientHeight < room ? "2px" : "";
+      delBtn.style.right = (1 - item.nx - item.nw) * layer.clientWidth < room ? "2px" : "";
+    };
+    el.classList.toggle("all-sides", all);
+    placeButton();
+    const resize = (ev, name) => {
+      if (ev.button !== 0) return;
       ev.preventDefault();
       ev.stopPropagation();
-      const rect = { width: layer.clientWidth, height: layer.clientHeight }, turn = turnOf(layer);
-      const startX = ev.clientX;
-      const startY = ev.clientY;
-      const origW = item.nw;
+      const rect = { width: Math.max(1, layer.clientWidth), height: Math.max(1, layer.clientHeight) }, turn = turnOf(layer), page = pageFor(uid, item.turn).pageInfo;
       // A note with much text is taller than its frame.
-      const isNote = item.type === "note", origH = isNote ? el.offsetHeight / Math.max(1, layer.clientHeight) : item.nh;
+      const isNote = item.type === "note", origin = { ...item, nh: isNote ? el.offsetHeight / rect.height : item.nh };
       let moved = false;
       const onMove = (mv) => {
-        const [x, y] = along(turn, mv.clientX - startX, mv.clientY - startY);
-        const dx = x / Math.max(1, rect.width);
-        const dy = y / Math.max(1, rect.height);
-        if (!moved && (dx || dy)) {
-          if (!(inlineBoxEdit && inlineBoxEdit.item === item && inlineBoxEdit.isNew)) {
-            checkpoint("調整物件大小");
-          }
+        const [x, y] = along(turn, mv.clientX - ev.clientX, mv.clientY - ev.clientY);
+        if (!moved && !x && !y) return;
+        // The corners of a picture keep its shape, unless Shift is held.
+        const next = withSize(origin, name, x / rect.width, y / rect.height, picture && name.length === 2 && !mv.shiftKey, page);
+        if (!next || next.nw < 0.02 || next.nh < 0.012) return;
+        if (!moved) {
+          if (!(inlineBoxEdit && inlineBoxEdit.item === item && inlineBoxEdit.isNew)) checkpoint("調整物件大小");
           moved = true;
           updateFloatingBar();
         }
-        if (!moved) return;
-        if (wide) item.nw = Math.max(0.025, Math.min(1 - item.nx, origW + dx));
-        if (high) item.nh = Math.max(0.016, Math.min(1 - item.ny, origH + dy));
-        el.style.width = `${item.nw * 100}%`;
-        el.style[isNote ? "minHeight" : "height"] = `${item.nh * 100}%`;
+        Object.assign(item, next);
         if (item.type === "textbox") {
-          const page = pageFor(uid, item.turn).pageInfo, content = el.querySelector(".textbox-content");
-          if (content) content.replaceChildren(...textboxLines(item, page).map((line) => Object.assign(document.createElement("div"), { textContent: line || "\u200b" })));
-          sizeTextbox(el, item, page);
+          if (/[ns]/.test(name)) item.min_nh = next.nh;
+          fitTextbox(item, page);
+          if (name.includes("n")) item.ny = Math.max(0, origin.ny + origin.nh - item.nh);
+          const content = el.querySelector(".textbox-content");
+          if (content) content.replaceChildren(...textboxRows(item, page));
         }
+        Object.assign(el.style, { left: `${item.nx * 100}%`, top: `${item.ny * 100}%`, width: `${item.nw * 100}%` });
+        el.style[isNote ? "minHeight" : "height"] = `${item.nh * 100}%`;
+        placeButton();
       };
       const onUp = () => {
         window.removeEventListener("mousemove", onMove);
@@ -3083,19 +3119,38 @@
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     };
-    handle.addEventListener("mousedown", (ev) => resize(ev, true, true));
+    const lying = turnOf(layer) % 180, way = (name) => ({ nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" })[name];
+    const cursor = (name) => (lying ? { nwse: "nesw", nesw: "nwse", ns: "ew", ew: "ns" }[way(name)] : way(name)) + "-resize";
+    const handle = document.createElement("div");
+    handle.className = "draft-resize-handle";
+    if ((1 - item.ny - item.nh) * layer.clientHeight < 7) handle.style.bottom = "0";
+    if ((1 - item.nx - item.nw) * layer.clientWidth < 7) handle.style.right = "0";
+    handle.title = picture ? "拖曳調整大小，按住 Shift 可改變比例" : "拖曳調整大小";
+    handle.style.cursor = cursor("se");
+    handle.addEventListener("mousedown", (ev) => resize(ev, "se"));
     el.appendChild(handle);
-    if (["note", "textbox"].includes(item.type)) {
-      for (const side of ["width", "height"]) {
+    if (all || item.type === "note") {
+      for (const [name, kind] of [["e", "for-width"], ["s", "for-height"], ...(all ? [["w", "for-width at-west"], ["n", "for-height at-north"]] : [])]) {
         const edge = document.createElement("div");
-        edge.className = "draft-edge-handle for-" + side;
-        edge.addEventListener("mousedown", (ev) => resize(ev, side === "width", side === "height"));
+        edge.className = "draft-edge-handle " + kind;
+        edge.style.cursor = cursor(name);
+        edge.addEventListener("mousedown", (ev) => resize(ev, name));
         el.appendChild(edge);
+      }
+    }
+    if (all) {
+      for (const name of ["nw", "ne", "sw"]) {
+        const corner = document.createElement("div");
+        corner.className = "draft-corner at-" + name;
+        corner.style.cursor = cursor(name);
+        corner.title = handle.title;
+        corner.addEventListener("mousedown", (ev) => resize(ev, name));
+        el.appendChild(corner);
       }
     }
 
     el.addEventListener("mousedown", (ev) => {
-      if (ev.target === delBtn || ev.target === handle || ev.target.classList?.contains("draft-edge-handle") || ev.target.classList?.contains("inline-textbox-input")) return;
+      if (ev.target === delBtn || ev.target.matches?.(".draft-resize-handle, .draft-edge-handle, .draft-corner, .inline-textbox-input")) return;
       ev.preventDefault();
       ev.stopPropagation();
       const prevSelected = ed.drafts.find(d => d.id === ed.selectedId);
@@ -3103,6 +3158,7 @@
       ed.selectedBlocks.clear();
       document.querySelectorAll(".overlay-draft-item.selected").forEach(node => node.classList.remove("selected"));
       el.classList.add("selected");
+      placeButton();
       syncSelectionStyle();
       document.querySelectorAll(".overlay-text-block.selected").forEach(node => node.classList.remove("selected"));
       if (item.type === "textbox" || prevSelected?.type === "textbox") {
@@ -3763,7 +3819,11 @@
     $("brush-opacity").max = item.type === "highlight" || item.style === "highlight" ? 85 : 100;
     $("brush-opacity").value = Math.round((item.opacity || (item.type === "highlight" ? 0.36 : 1)) * 100);
     $("brush-pattern").value = item.dashed ? "dash" : "solid";
-    // It lies over the page, so that selecting does not move the page, and out of the way of the object.
+    keepClear(bar, item);
+  }
+
+  // The settings lie over the page, so that selecting does not move the page, and out of the way of the object.
+  function keepClear(bar, item) {
     const layer = [...ed.pageElements.values()].find((e) => e.pageIndex === item.page_index)?.layer, view = $("reader-scroll");
     if (!layer || !view) return;
     const box = layer.getBoundingClientRect(), b = shownBox(objectBounds(item), item.turn), top = view.getBoundingClientRect().top;
@@ -3830,59 +3890,94 @@
       pasteObject();
       return true;
     }
-    const picture = [...data.items].find((entry) => entry.kind === "file" && /^image\/(png|jpe?g|webp|gif|bmp)$/.test(entry.type))?.getAsFile();
+    const picture = [...data.items].find((entry) => entry.kind === "file" && PICTURES.test(entry.type))?.getAsFile();
     if (!picture) return false;
     pastePicture(picture);
     return true;
   }
 
-  async function pastePicture(file, at = null) {
-    if (file.size > 30 * 1024 * 1024) return host.toast("這張圖片超過 30 MB，請先縮小再貼上。", "error");
-    if (!host.allows("annotate")) return host.askUnlock(() => pastePicture(file, at));
+  const PICTURES = /^image\/(png|jpe?g|webp|gif|bmp)$/;
+
+  async function readPicture(file) {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    const image = new Image();
+    image.src = dataUrl;
+    await image.decode();
+    return { dataUrl, width: image.naturalWidth, height: image.naturalHeight };
+  }
+
+  const pastePicture = (file, at = null) => placePictures([file], at);
+
+  // Pictures from the clipboard or from the file manager, one step to undo. at is where they were let go.
+  async function placePictures(files, at = null, name = "貼上") {
+    if (files.some((file) => file.size > 30 * 1024 * 1024)) return host.toast(`圖片超過 30 MB，請先縮小再${name}。`, "error");
+    if (!host.allows("annotate")) return host.askUnlock(() => placePictures(files, at, name));
     if (host.settleForDrawing && !await host.settleForDrawing()) return;
-    let dataUrl, image;
-    try {
-      dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
-      image = new Image();
-      image.src = dataUrl;
-      await image.decode();
-    } catch (_) {
-      return host.toast("無法讀取剪貼簿裡的圖片。", "error");
+    const pictures = [];
+    for (const file of files) {
+      try {
+        pictures.push(await readPicture(file));
+      } catch (_) {
+        host.toast(file.name && name !== "貼上" ? `無法讀取圖片「${file.name}」。` : "無法讀取剪貼簿裡的圖片。", "error");
+      }
     }
     const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
-    if (!entry) return;
+    if (!entry || !pictures.length) return;
     const { layer, pageInfo: page, pageIndex } = entry;
     if (ed.mode) setMode(null);
     const box = layer.getBoundingClientRect(), view = $("reader-scroll").getBoundingClientRect();
     // As large as it was on the screen: one of its pixels is one of the screen, at the zoom in use and the scale of Windows.
-    // What does not fit on the page that way, such as a photo, takes as much of it as is still easy to handle.
+    // What is larger than the page goes between its margins.
     const shown = page.width / box.width / (window.devicePixelRatio || 1);
-    const fits = image.naturalWidth * shown <= page.width && image.naturalHeight * shown <= page.height;
-    // What was captured here comes back in its own size. It has more pixels than the screen shows.
-    const own = clipboard().capture;
-    const paper = own && own.width === image.naturalWidth && own.height === image.naturalHeight && own.points / own.width;
-    const size = paper && own.points <= page.width && paper * own.height <= page.height ? paper : fits ? shown : Math.min(page.width * 0.6 / image.naturalWidth, page.height * 0.6 / image.naturalHeight);
-    const nw = Math.max(12, image.naturalWidth * size) / page.width, nh = Math.max(12, image.naturalHeight * size) / page.height;
-    // Where the menu was opened, or in the middle of what is in view
+    const margin = Math.min(36, page.width * 0.06, page.height * 0.06), room = [page.width - 2 * margin, page.height - 2 * margin];
     const middle = (from, to, low, high) => (Math.min(to, high) > Math.max(from, low) ? ((Math.max(from, low) + Math.min(to, high)) / 2 - from) / (to - from) : 0.5);
-    const item = {
-      id: uidShort(), type: "image", page_index: pageIndex, nw, nh, image_base64: dataUrl, opacity: 1, summaryLabel: "貼上的圖片",
-      nx: Math.max(0, Math.min(1 - nw, (at ? at.nx : middle(box.left, box.right, view.left, view.right)) - nw / 2)),
-      ny: Math.max(0, Math.min(1 - nh, (at ? at.ny : middle(box.top, box.bottom, view.top, view.bottom)) - nh / 2)),
-    };
-    while (ed.drafts.some((d) => d.page_index === pageIndex && Math.abs(d.nx - item.nx) < 0.002 && Math.abs(d.ny - item.ny) < 0.002)) {
-      const next = shiftedObject(item, 14 / page.width, 14 / page.height);
-      if (next.nx === item.nx && next.ny === item.ny) break;
-      Object.assign(item, next);
+    checkpoint(name + "圖片", "第 " + (pageIndex + 1) + " 頁" + (pictures.length > 1 ? ` · ${pictures.length} 張` : ""));
+    let last = ed.drafts.filter((d) => d.type === "image" && d.page_index === pageIndex && !d.turn).at(-1), first = true, item;
+    for (const { dataUrl, width, height } of pictures) {
+      // What was captured here comes back in its own size. It has more pixels than the screen shows.
+      const own = clipboard().capture, paper = own && own.width === width && own.height === height && own.points / own.width;
+      const scale = paper && width * paper <= page.width && height * paper <= page.height ? paper : Math.min(shown, room[0] / width, room[1] / height);
+      const nw = Math.max(12, width * scale) / page.width, nh = Math.max(12, height * scale) / page.height;
+      item = { id: uidShort(), type: "image", page_index: pageIndex, nw, nh, image_base64: dataUrl, opacity: 1, summaryLabel: name === "貼上" ? "貼上的圖片" : "圖片" };
+      const below = last && last.ny + last.nh + 12 / page.height;
+      if (last && !(at && first) && below + nh <= 1 - margin / page.height) {
+        // One under the other, as the steps of a manual
+        Object.assign(item, { nx: Math.max(0, Math.min(1 - nw, last.nx)), ny: below });
+      } else if (!at && !last && page.is_blank && !ed.drafts.some((d) => d.page_index === pageIndex)) {
+        Object.assign(item, { nx: (1 - nw) / 2, ny: margin / page.height });  // An empty sheet is filled from the top.
+      } else {
+        // Where it was let go, where the menu was opened, or in the middle of what is in view
+        item.nx = Math.max(0, Math.min(1 - nw, (at ? at.nx : middle(box.left, box.right, view.left, view.right)) - nw / 2));
+        item.ny = Math.max(0, Math.min(1 - nh, (at ? at.ny : middle(box.top, box.bottom, view.top, view.bottom)) - nh / 2));
+      }
+      while (ed.drafts.some((d) => d.page_index === pageIndex && Math.abs(d.nx - item.nx) < 0.002 && Math.abs(d.ny - item.ny) < 0.002)) {
+        const next = shiftedObject(item, 14 / page.width, 14 / page.height);
+        if (next.nx === item.nx && next.ny === item.ny) break;
+        Object.assign(item, next);
+      }
+      ed.drafts.push(item);
+      last = item;
+      first = false;
     }
-    checkpoint("貼上圖片", "第 " + (pageIndex + 1) + " 頁");
-    ed.drafts.push(item);
     selectObject(item.id);
+    layer.querySelector(`[data-id="${item.id}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  // Picture files that were let go over a page. False when there is no page under them.
+  function dropPictures(files, clientX, clientY) {
+    const inside = (box) => clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom;
+    if (!hasDoc() || !files.length || !files.every((file) => PICTURES.test(file.type)) || !inside($("reader-scroll").getBoundingClientRect())) return false;
+    const entry = [...ed.pageElements.values()].find(({ layer }) => layer.isConnected && inside(layer.getBoundingClientRect()));
+    if (!entry) return false;
+    finishInline();
+    const box = entry.layer.getBoundingClientRect();
+    placePictures(files, { pageIndex: entry.pageIndex, nx: (clientX - box.left) / box.width, ny: (clientY - box.top) / box.height }, "插入");
+    return true;
   }
 
   let nudged = { id: "", at: 0 };
@@ -4187,8 +4282,9 @@
         ev.stopPropagation();
         const defaultW = ed.mode === "stamp" ? 0.22 : ed.mode === "signature" ? 0.24 : 0.28;
         const pageAspect = (pageInfo.width || 595) / Math.max(1, pageInfo.height || 842);
-        const defaultH = Math.max(0.04, Math.min(0.45, (defaultW * pageAspect) / Math.max(0.2, aspect)));
-        const nx = Math.max(0, Math.min(1 - defaultW, startNx - defaultW * 0.5));
+        const most = Math.min(1, 0.45 * aspect / (defaultW * pageAspect));  // A tall picture gets narrower, not flatter.
+        const wide = defaultW * most, defaultH = wide * pageAspect / aspect;
+        const nx = Math.max(0, Math.min(1 - wide, startNx - wide * 0.5));
         const ny = Math.max(0, Math.min(1 - defaultH, startNy - defaultH * 0.5));
         const newItem = {
           id: uidShort(),
@@ -4196,7 +4292,7 @@
           page_index: pageIndex,
           nx,
           ny,
-          nw: defaultW,
+          nw: wide,
           nh: defaultH,
           image_base64: dataUrl,
           opacity: ed.mode === "stamp" ? 0.9 : 1.0,
@@ -4331,6 +4427,8 @@
               italic: Boolean(ed.fmt.italic),
               underline: Boolean(ed.fmt.underline),
               align: ed.fmt.align || "left",
+              line_spacing: ed.fmt.line_spacing,
+              min_nh: isClick ? 0 : boxH,
               color: ed.fmt.color || "#202124",
               bg_color: "#FFFFFF",
               border_color: "transparent",
@@ -5013,6 +5111,7 @@
     };
     $("fmt-font-select").addEventListener("change", ev => format("font_id", ev.target.value));
     $("fmt-font-size").addEventListener("change", ev => format("font_size", ev.target.value));
+    $("fmt-line-spacing").addEventListener("change", (ev) => format("line_spacing", Number(ev.target.value)));
     for (const key of ["bold", "italic", "underline"]) {
       $("btn-fmt-" + key).addEventListener("click", () => format(key, !ed.fmt[key]));
     }
@@ -5339,7 +5438,7 @@
     getCssFontFamily, editedLines, lineEdges, replaceLines, setHistoryLimit,
     objectAction,
     clipboardEvent,
-    pasteAt, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
+    pasteAt, dropPictures, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
     activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, pictureId, pictureIdsOf, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, stepHistory, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,

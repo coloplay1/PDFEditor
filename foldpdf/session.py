@@ -571,13 +571,13 @@ class DocumentSession:
         finally:
             staged.unlink(missing_ok=True)
 
-    def new_blank_document(self, name: str) -> dict[str, Any]:
+    def new_blank_document(self, name: str, size: Optional[tuple[float, float]] = None) -> dict[str, Any]:
         """The initial sheet is the starting state, not an inserted page edit."""
         with self._lock:
             if self.pages:
                 raise PDFEngineError("請先建立新的分頁。")
             self.doc_name = name
-            self.insert_blank_page(preset="a4")
+            self.insert_blank_page(preset="a4", size=size)
             self.untitled = True
             self.dirty = False
             self._init_history("新建空白文件", "共 1 頁")
@@ -593,11 +593,14 @@ class DocumentSession:
         *,
         at_index: Optional[int] = None,
         preset: str = "match",
+        size: Optional[tuple[float, float]] = None,
     ) -> dict[str, Any]:
         with self._lock:
             pos = len(self.pages) if at_index is None else max(0, min(int(at_index), len(self.pages)))
             width, height = 595.28, 841.89
-            if preset == "a4_landscape":
+            if size:
+                width, height = size
+            elif preset == "a4_landscape":
                 width, height = 841.89, 595.28
             elif preset == "match" and self.pages:
                 ref = self.pages[max(0, min(pos - 1, len(self.pages) - 1))]

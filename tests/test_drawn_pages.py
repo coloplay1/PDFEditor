@@ -229,8 +229,10 @@ def test_an_arrow_on_a_screenshot_is_seen_while_editing(tmp_path):
         at = {"x": frame["x"] + frame["width"] / 2, "y": frame["y"] + frame["height"] - 6}
         on_top = "({ x, y }) => document.elementFromPoint(x, y).getAttribute('class')"
         assert until(lambda: page.evaluate(on_top, at), lambda name: name == "shape-hit") == "shape-hit"
-        # And what is pasted afterwards covers the rectangle.
-        page.evaluate(PASTE, shot(500, 300, "#c0ffff"))
+        # And what comes afterwards covers the rectangle.
+        from tests.test_picture_pages import DROP
+
+        page.evaluate(DROP, [[["b.png", "image/png", shot(500, 300, "#c0ffff")]], at["x"], at["y"], False])
         until(lambda: count(page) == 3)
         assert "kind-image" in page.evaluate(on_top, at)
         assert not app.errors
