@@ -335,10 +335,15 @@ def test_pasting_quickly_keeps_the_order_and_the_places(tmp_path):
         all_seen(save(page, tmp_path / "out.pdf"), five, colors)
         # The same page is used again when the one in front of it is full.
         page.locator(".page-overlay-layer").first.evaluate("e => e.scrollIntoView({ block: 'start' })")
-        page.locator("#input-page-jump").fill("2")
-        page.keyboard.press("Enter")
-        at_rest(page.locator(".page-overlay-layer").nth(1))  # A busy computer takes its time to get there.
-        page.wait_for_timeout(300)
+        # A busy computer takes its time to get there, and a late answer to the scrolling above can lead back.
+        for _ in range(5):
+            page.locator("#input-page-jump").fill("2")
+            page.keyboard.press("Enter")
+            at_rest(page.locator(".page-overlay-layer").nth(1))
+            page.wait_for_timeout(300)
+            if "第 2 / 3 頁" in page.locator("#status-page").inner_text():
+                break
+        expect(page.locator("#status-page")).to_have_text("第 2 / 3 頁")
         page.evaluate(PASTE, shot(*WIDE, "#b080ff"))
         expect(ask).to_be_visible()
         expect(page.locator("#app-confirm-ok")).to_have_text("貼上到下一頁")

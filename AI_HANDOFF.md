@@ -115,6 +115,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **裁切跟著旋轉**：`crop.js` 的每一列（`rowOf()`）記住頁面的 `place` 與 `turned`，`follow()` 依旋轉差換邊（`turnedBy()`）。四格數字原本對所有頁相同時，`basis` 記住當時各頁的方向，全部一起轉就換數字，只轉部分頁時改成各頁自己的邊距（`parted`，轉回來後恢復相同）。偵測結果 `seen.rows` 也會跟著轉，「每頁相同」改在前端計算，伺服器不再回傳 `nearest`。按「套用裁切」與偵測前會先等排隊中的旋轉完成。
   - **浮水印拖入圖片**：`ontoWatermark()` 判斷圖片放在浮水印面板（含分割右側自己的視窗），`dropWatermarkImage()` 切到「圖片」後使用。PDF 與分頁維持原本行為。尚未開啟文件時先保留圖片，開啟第一份文件後直接可用。
   - **工具的結果訊息**：`showResult(id, { tab, step, again })` 記住訊息屬於哪個分頁與歷史步驟，`applyDocState()` 內的 `syncResults()` 在換文件、關閉或復原該步驟後隱藏。`again` 用於等待另存的檔案（轉存圖片、加密），切回原本的文件時再顯示。統一尺寸與裁切、拆分、OCR 原本就各自處理。測試：`test_what_a_tool_says_belongs_to_its_document`。
+  - 驗證（程式碼 38cb6cf）：本機打亂順序並放慢回應的完整測試 775 項通過，Windows 建置 53161339521 成功。GitHub Test 53161345740 有 1 項失敗（`test_pasting_quickly_keeps_the_order_and_the_places`），原因是測試在畫面到達第 2 頁前就貼圖，已改為先確認頁碼，程式沒有更動。
   - 測試：`test_the_frame_turns_with_the_page`、`test_a_picture_dropped_on_the_watermark_panel_is_the_watermark`、`test_the_watermark_picture_waits_for_the_first_document`，在修正前都會失敗。從檔案總管實際拖曳待 Windows 實機確認。
 - **[v1.1.20](releases/RELEASE-1.1.20.md)**（分支 `after-1.1.19`，使用者 2027-01-01 22:18 核准發布）：
   - **選取**：`editor_tools.js` 的 `ed.selectedId` 是單一物件，`ed.chosen` 是同一頁的多個物件。設定 `selectedId` 一律會清空 `chosen`，所以原有只認得單一物件的程式不受影響。`chosenObjects()` 回傳目前選取的全部。選取不建立紀錄，也不影響未儲存狀態（鎖定不寫進檔案，`alike()` 略過 `locked`）。
