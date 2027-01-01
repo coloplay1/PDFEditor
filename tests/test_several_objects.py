@@ -242,6 +242,118 @@ def test_several_are_copied_to_a_page_of_another_size(tmp_path):
         assert not app.errors
 
 
+def to_tab(page, n):
+    page.locator(".doc-tab[data-tab-id]").nth(n).click()
+    page.wait_for_function("n => document.querySelectorAll('.doc-tab[data-tab-id]')[n].classList.contains('active')", arg=n)
+    page.locator("#zoom-select").select_option("fit-page")
+    return at_rest(page.locator(".page-overlay-layer").first)
+
+
+def saved(page, path):
+    with page.expect_download() as download:
+        page.keyboard.press("Control+s")
+    download.value.save_as(path)
+    return np.asarray(picture(path)).astype(int)
+
+
+def seen_box(image, color):
+    """Where a color is on the page, in its shares: left, top, right, bottom"""
+    rgb = np.array([int(color[i:i + 2], 16) for i in (1, 3, 5)])
+    rows, columns = np.nonzero(np.abs(image - rgb).max(axis=2) < 10)
+    assert len(rows), color
+    high, wide = image.shape[:2]
+    return columns.min() / wide, rows.min() / high, (columns.max() + 1) / wide, (rows.max() + 1) / high
+
+
+@browser_test
+@pytest.mark.parametrize("several,turns", [(True, 0), (False, 0), (True, 1)])
+def test_what_is_larger_than_the_page_is_pasted_smaller_or_not_at_all(tmp_path, several, turns):
+    """Two large pictures from A4 reached over the edges of A5. A single one was pressed together to its width."""
+    from playwright.sync_api import expect, sync_playwright
+
+    wide, high = (419.53, 595.28)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a5.pdf", 1, (wide, high))) as app:
+        page, ask = app.page, app.page.locator("#app-confirm-dialog")
+        for n in range(turns):
+            page.click("#btn-rotate-right")
+            assert until(lambda: app.server.app_state.session.pages[0]["rotation"] == 90 * (n + 1))
+            wide, high = high, wide
+        blank(page)
+        paste(page, ((1920, 1080), RED), *([((1920, 1080), BLUE)] if several else []))
+        page.keyboard.press("Control+a")
+        number = 2 if several else 1
+        page.keyboard.press("Control+c")
+        to_tab(page, 0)
+        before = undo_steps(page)
+        page.keyboard.press("Control+v")
+        expect(ask).to_be_visible()
+        expect(ask).to_contain_text("超出頁面")
+        page.keyboard.press("Escape")
+        expect(ask).to_be_hidden()
+        assert count(page) == 0 and undo_steps(page) == before  # Nothing was done.
+        page.keyboard.press("Control+v")
+        page.click("#app-confirm-ok")
+        assert until(lambda: count(page) == number) and undo_steps(page) == before + 1
+        image = saved(page, tmp_path / "small.pdf")
+        boxes = [seen_box(image, color) for color in ([RED, BLUE] if several else [RED])]
+        for left, top, right, bottom in boxes:
+            assert left > 0.02 and top > 0.02 and right < 0.98 and bottom < 0.98, boxes  # Whole, and where it can be printed
+            assert (right - left) * wide / ((bottom - top) * high) == pytest.approx(16 / 9, rel=0.02), boxes
+        if several:
+            (_, _, _, end), (_, start, _, _) = boxes
+            assert start > end and boxes[0][2] - boxes[0][0] == pytest.approx(boxes[1][2] - boxes[1][0], abs=0.005)
+        page.click("#btn-undo")
+        assert until(lambda: count(page) == 0)
+        # There is room for it on the sheet it came from: nothing is asked, and it keeps its size.
+        to_tab(page, 1)
+        page.keyboard.press("Control+v")
+        assert until(lambda: count(page) == 2 * number)
+        assert not ask.is_visible() and items(page)[-1]["nw"] == pytest.approx(items(page)[0]["nw"], abs=1e-6)
+
+
+@browser_test
+def test_words_and_lines_get_smaller_together_with_pictures(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a5.pdf", 1, (419.53, 595.28))) as app:
+        page = app.page
+        sheet = blank(page)
+        paste(page, ((1920, 1080), RED))
+        leave(page)
+        at = lambda x, y: (sheet["x"] + x * sheet["width"], sheet["y"] + y * sheet["height"])  # noqa: E731
+        page.mouse.dblclick(*at(0.12, 0.6))
+        expect(page.locator(".inline-textbox-input")).to_be_focused()
+        page.keyboard.insert_text("步驟一　確認設備連線，再按下設定。\n第二行")
+        page.keyboard.press("Control+Enter")
+        leave(page)
+        drag(page, "arrow", at(0.2, 0.9), at(0.8, 0.75))
+        leave(page)
+        page.locator(".kind-image").click()
+        page.keyboard.press("Control+a")
+        assert chosen(page) == 3
+        old = items(page)
+        page.keyboard.press("Control+c")
+        to_tab(page, 0)
+        page.keyboard.press("Control+v")
+        page.click("#app-confirm-ok")
+        assert until(lambda: count(page) == 3)
+        new = items(page)
+        share = new[0]["nw"] * 419.53 / (old[0]["nw"] * 595.28)
+        assert 0.6 < share < 0.8
+        words, arrow = [next(i for i in new if t in i) for t in ("lines", "points")]
+        words_were, arrow_was = [next(i for i in old if t in i) for t in ("lines", "points")]
+        assert words["font_size"] == pytest.approx(words_were["font_size"] * share, rel=0.02)
+        assert words["lines"] == words_were["lines"]  # They break where they did.
+        assert arrow["stroke_width"] == pytest.approx(max(0.8, arrow_was["stroke_width"] * share), rel=0.02)
+        # As far from each other as before, in the same share
+        far = lambda a, b, w, h: ((b["points"][0][0] - a["nx"]) * w, (b["points"][0][1] - a["ny"]) * h)  # noqa: E731
+        for now, then in zip(far(words, arrow, 419.53, 595.28), far(words_were, arrow_was, 595.28, 841.89)):
+            assert now == pytest.approx(then * share, abs=2.5)
+        saved(page, tmp_path / "small.pdf")
+        assert "確認設備連線" in pypdf.PdfReader(tmp_path / "small.pdf").pages[0].extract_text()
+        assert not app.errors
+
+
 # --- Lines to snap to -----------------------------------------------------------
 
 @browser_test

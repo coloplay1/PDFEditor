@@ -258,7 +258,7 @@ def test_print_snapshot_isolation(tmp_path: Path):
             opts = dict(expected_tab_id=data["active_tab_id"], revision=doc["revision"],
                         annotations=[dict(type="highlight", page_index=2, nx=.1, ny=.1, nw=.6, nh=.15)])
             job = post(server, "doc/print_preview", **opts)["id"]
-            plain = post(server, "doc/print_preview", include_marks=False, **opts)["id"]
+            plain = post(server, "doc/print_preview", **{**opts, "annotations": []})["id"]
             assert app.session.get_state() == doc
             assert app.prints.image(job, 3, True) != app.prints.image(plain, 3, True)
             post(server, "doc/new")

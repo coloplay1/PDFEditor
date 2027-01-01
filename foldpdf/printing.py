@@ -29,8 +29,6 @@ class PrintQueue:
         target = self.directory / f"print_{ident}.pdf"
         try:
             edits = body.get("annotations") or []
-            if not body.get("include_marks", True):
-                edits = [a for a in edits if a.get("type") == "text_edit"]
             if edits:
                 apply_annotations(snapshot, target, edits)
             else:
@@ -98,7 +96,8 @@ class PrintQueue:
 
         copies = max(1, min(int(body.get("copies") or 1), 999))
         options = {"copies": copies, "paper": body.get("paper"), "gray": bool(body.get("gray")), "duplex": body.get("duplex"),
-                   "fit": "actual" if body.get("fit") == "actual" else "fit", "driver": self.setups.get(printer)}
+                   "fit": "actual" if body.get("fit") == "actual" else "fit",
+                   "layout": body.get("layout") if body.get("layout") in ("portrait", "landscape") else "auto", "driver": self.setups.get(printer)}
         total = len(numbers) * copies
         win_print.send(printer, name, [page(number) for number in numbers], options, output,
                        progress and (lambda done: progress(min(1.0, done / total), total)))
@@ -112,11 +111,14 @@ def print_html(queue, token, params):
     paper = params.get("paper", "auto")
     if paper not in {"auto", "a4", "letter", "actual"}:
         raise PDFEngineError("無效的列印尺寸。")
+    layout = params.get("layout", "auto")
+    if layout not in {"auto", "portrait", "landscape"}:
+        raise PDFEngineError("無效的列印方向。")
     styles, sheets = [], []
     if paper == "auto":
         # Omit @page size so the OS / WebView2 print dialog controls portrait/landscape
         # orientation and paper size dynamically without locking the preview.
-        styles.append("@page {margin:0;}")
+        styles.append("@page {margin:0;}" if layout == "auto" else f"@page {{size:{layout}; margin:0;}}")
         for i in indices:
             query = urlencode({"job": ident, "page": i + 1, "token": token})
             sheets.append(
@@ -137,7 +139,7 @@ def print_html(queue, token, params):
             w, h = page["width"], page["height"]
             if paper != "actual":
                 pw, ph = (612, 792) if paper == "letter" else (595.28, 841.89)
-                w, h = (ph, pw) if w > h else (pw, ph)
+                w, h = (ph, pw) if win_print.lies((w, h), layout) else (pw, ph)
             styles.append(f"@page p{i} {{size:{w}pt {h}pt; margin:0;}}")
             query = urlencode({"job": ident, "page": i + 1, "token": token})
             sheets.append(

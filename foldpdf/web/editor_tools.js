@@ -92,7 +92,9 @@
   let undo = [];
   let redo = [];
   // How the edits of this tab go together with its document, see follow()
-  const newTrack = () => ({ order: null, step: null, newest: 0, saved: [], cut: false });
+  const newTrack = () => ({ order: null, step: null, newest: 0, saved: [], cut: false,
+    // Steps of the document with which the edits became part of it, and the step it was at when it was saved last
+    written: [], savedAt: 0, astray: false });
   let track = newTrack();
   let selectionRequest = 0;
   let pageRevision = "";
@@ -315,7 +317,11 @@
     const steps = (doc.history || []).map((entry) => entry.step), here = steps.indexOf(doc.step);
     if (track.step !== null && doc.step !== track.step) {
       const last = (list) => steps.indexOf(list[list.length - 1]?.at);
-      if (doc.step > track.newest) redo = [];  // Something new was done to the document.
+      if (doc.step > track.newest) {  // Something new was done to the document. What was undone before is gone.
+        redo = [];
+        if (track.written.some((step) => step > track.step && step <= track.savedAt)) track.astray = true;
+        track.written = track.written.filter((step) => step <= track.step);
+      }
       else if (here < steps.indexOf(track.step)) while (undo.length && last(undo) > here) swapStep(false);
       else while (redo.length && (last(redo) < here || (last(redo) === here && redo[redo.length - 1].burnt))) swapStep(true);
       track.cut = false;
@@ -365,7 +371,7 @@
 
   const savePoint = () => snapshot().drafts;
   function markSaved(point) {
-    track.saved = point;
+    Object.assign(track, { saved: point, savedAt: track.step || 0, astray: false });
     host?.draftsChanged?.();
   }
 
@@ -3832,9 +3838,13 @@
     const { pageIndex } = entry, page = pageFor(entry.pageInfo.uid, item.turn).pageInfo;
     if (at) Object.assign(at, shownBox({ nx: at.nx, ny: at.ny, nw: 0, nh: 0 }, (360 - (item.turn || 0)) % 360));
     if (ed.mode) setMode(null);  // What was pasted can be put in its place right away
-    // The same size on paper, whatever the size of the other page
-    const sx = width / page.width, sy = height / page.height, b = objectBounds(item);
-    const copy = { ...item, id: uidShort(), page_index: pageIndex, ...(item.type === "textmark" && { free: true }) };
+    // The same size on paper, whatever the size of the other page. Text finds its lines anew on a narrower one, anything
+    // else that is larger than the page gets smaller as a whole.
+    const b = objectBounds(item), whole = { nw: b.nw * width / page.width, nh: b.nh * height / page.height };
+    const share = ["textbox", "note"].includes(item.type) || layout.fits(whole) ? 1 : layout.share(whole, pageRoom(page));
+    if (share < 1 && !await askToShrink(1, pageIndex, share)) return;
+    const sx = width / page.width * share, sy = height / page.height * share;
+    const copy = { ...inSize(item, share), id: uidShort(), page_index: pageIndex, ...(item.type === "textmark" && { free: true }) };
     const resized = ([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy];
     if (item.points) Object.assign(copy, { points: item.points.map(resized), ...(item.bend && { bend: resized(item.bend) }) });
     else Object.assign(copy, { nw: Math.min(1, item.nw * sx), nh: Math.min(1, item.nh * sy) });
@@ -3849,6 +3859,7 @@
     }
     const key = activeTab + ":" + pageIndex, times = pasted[key] || 0, step = 14 * times;
     pasted[key] = times + 1;
+    if (share < 1) Object.assign(copy, shiftedObject(copy, ...layout.within(objectBounds(copy), pageRoom(page))));
     const before = objectBounds(copy);
     Object.assign(copy, shiftedObject(copy, step / page.width, step / page.height));
     const after = objectBounds(copy);
@@ -3859,6 +3870,18 @@
     ed.drafts.push(copy);
     selectObject(copy.id);
   }
+
+  // The part of a page that things are made to fit into: printers leave its edge empty.
+  const pageRoom = (page) => [1 - 2 * FOOT / page.width, 1 - 2 * FOOT / page.height];
+
+  const askToShrink = (count, pageIndex, share) => window.foldpdfConfirm(
+    `${count > 1 ? `這 ${count} 個物件` : "這個物件"}比第 ${pageIndex + 1} 頁大，照原本的大小貼上會超出頁面。\n可以等比例縮小為 ${Math.max(1, Math.floor(share * 100))}%，${count > 1 ? "相對位置不變" : "形狀不變"}。`,
+    { title: "這一頁放不下", okText: "縮小並貼上" });
+
+  // Letters and lines get smaller together with the object they belong to, as far as they can be written.
+  const inSize = (item, share) => ({ ...item, ...(share < 1 && {
+    ...(item.font_size && { font_size: Math.max(item.type === "note" ? 8 : 4, item.font_size * share) }),
+    ...(item.stroke_width && { stroke_width: Math.max(0.8, item.stroke_width * share) }) }) });
 
   // An object with the same size on paper on a page of another size, at the same distance from the corner `from`
   function onOtherPage(item, from, scale, page) {
@@ -3879,11 +3902,27 @@
     if (!entry) return;
     const { pageIndex, pageInfo: page } = entry, from = layout.around(items.map(shownBounds));
     if (ed.mode) setMode(null);
-    let copies = items.map((item) => ({ ...onOtherPage(item, from, [width / page.width, height / page.height], page), id: uidShort(), page_index: pageIndex }));
-    for (const copy of copies) fitTextbox(copy, pageFor(entry.pageInfo.uid, copy.turn).pageInfo);
-    const key = activeTab + ":" + pageIndex, times = pasted[key] || 0, area = layout.around(copies.map(shownBounds));
+    const inShare = (share) => items.map((item) => {
+      const copy = onOtherPage(inSize(item, share), from, [width / page.width * share, height / page.height * share], page);
+      const own = pageFor(entry.pageInfo.uid, copy.turn).pageInfo;
+      if (copy.type === "textbox") copy.nw += 2 * BOX_PAD * (1 - share) / own.width;  // Its edge stays as wide, so the lines break where they did.
+      fitTextbox(copy, own);
+      return { ...copy, id: uidShort(), page_index: pageIndex };
+    });
+    let copies = inShare(1), area = layout.around(copies.map(shownBounds)), share = 1;
+    if (!layout.fits(area)) {
+      // Text does not get smaller by quite the same share.
+      for (let tries = 0; tries < 6 && !(area.nw <= pageRoom(page)[0] + 1e-6 && area.nh <= pageRoom(page)[1] + 1e-6); tries++) {
+        share *= layout.share(area, pageRoom(page));
+        copies = inShare(share);
+        area = layout.around(copies.map(shownBounds));
+      }
+      if (!await askToShrink(items.length, pageIndex, share)) return;
+    }
+    const key = activeTab + ":" + pageIndex, times = pasted[key] || 0;
     if (!at) pasted[key] = times + 1;
-    const way = at ? [at.nx - area.nx - area.nw / 2, at.ny - area.ny - area.nh / 2] : [14 * times / page.width, 14 * times / page.height];
+    let way = at ? [at.nx - area.nx - area.nw / 2, at.ny - area.ny - area.nh / 2] : [14 * times / page.width, 14 * times / page.height];
+    if (share < 1) way = layout.within(area, pageRoom(page), way);
     const [dx, dy] = layout.onPage(copies.map(shownBounds), ...way);
     copies = copies.map((copy) => movedOnPage(copy, dx, dy, page));
     checkpoint(`貼上 ${copies.length} 個物件`, "第 " + (pageIndex + 1) + " 頁");
@@ -5278,6 +5317,20 @@
     return asPayload(drafts, tab === activeTab ? track.order : tabDrafts.get(tab)?.track?.order);
   }
 
+  // The same with marks as they were saved last, on the pages as they are now. Changes to the text of the document are
+  // in both. null when there is nothing to leave out, or no telling what: then all that is seen is what counts.
+  function savedPayload() {
+    finishInline();
+    const { written, savedAt, step } = track;
+    // The document was taken back to before marks that are in the file became part of it.
+    if (track.astray || written.some((one) => one > step && one <= savedAt)) return null;
+    // What has become part of the document since then is there already, or was blacked out for good. It must not come back.
+    const inside = written.some((one) => one > savedAt && one <= step);
+    const now = live(settle(ed.drafts)), marks = now.filter((d) => !isText(d)), before = inside ? [] : live(track.saved).filter((d) => !isText(d));
+    if (marks.length === before.length && marks.every((d, i) => alike(d, before[i]))) return null;
+    return asPayload([...now.filter(isText), ...before]);
+  }
+
   // What is on each page, by its number from 0, without ending what is being typed
   function drawnByPage() {
     const found = new Map();
@@ -5327,6 +5380,7 @@
       ed.selectedId = null;
       ed.selectedBlocks.clear();
       host.applyDocState(res.document);
+      track.written.push(res.document.step);
       updateFloatingBar();
       return true;
     } catch (err) {
@@ -5428,6 +5482,7 @@
       ed.mode = null;
       if (res.document) {
         host.applyDocState(res.document, { switchToReader: true });
+        track.written.push(res.document.step);
       }
       const pagesTxt = (res.summary && res.summary.redacted_pages || []).join(", ");
       host.showPreviewBanner(
@@ -6151,7 +6206,7 @@
     objectAction, objectMenu,
     clipboardEvent,
     pasteAt, dropPictures, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
-    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, pictureId, pictureIdsOf, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, takeStep, tooLong, fitsPages, historyState, commitAnnotations,
+    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, pictureId, pictureIdsOf, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, savedPayload, asPayload, changesText, clearEdits, pending, takeStep, tooLong, fitsPages, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

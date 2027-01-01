@@ -20,6 +20,18 @@ window.objectLayout = (() => {
     return [Math.max(Math.min(0, -nx), Math.min(Math.max(0, 1 - nx - nw), dx)), Math.max(Math.min(0, -ny), Math.min(Math.max(0, 1 - ny - nh), dy))];
   }
 
+  // Whether something can lie on the page as a whole
+  const fits = (box) => box.nw <= 1.002 && box.nh <= 1.002;
+
+  // How much smaller it has to be for the room [width, height] in the middle of the page
+  const share = (box, room) => Math.min(1, room[0] / box.nw, room[1] / box.nh);
+
+  // The way [dx, dy], or as much of it as leaves the box in that room
+  function within(box, room, way = [0, 0]) {
+    const one = (from, size, space, by) => Math.max((1 - space) / 2, Math.min((1 + space) / 2 - size, from + by)) - from;
+    return [one(box.nx, box.nw, room[0], way[0]), one(box.ny, box.nh, room[1], way[1])];
+  }
+
   // Edges and middles of the page and of what else is on it. margin: shares [x, y] of an empty sheet
   function lines(boxes, margin = null) {
     const whole = { from: 0, to: 1, page: true };
@@ -103,5 +115,5 @@ window.objectLayout = (() => {
     return pictures.length ? `{"shared_pictures":${JSON.stringify(pictures)},"body":${rest}}` : rest;
   }
 
-  return { asBody, around, inside, overlap, onPage, lines, toLine, snapMove, touched, lineUp, restack };
+  return { asBody, fits, share, within, around, inside, overlap, onPage, lines, toLine, snapMove, touched, lineUp, restack };
 })();

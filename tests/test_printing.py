@@ -6,15 +6,17 @@ import sys
 import threading
 
 import numpy as np
+import pypdf
 import pytest
 
 from foldpdf import win_print
 from foldpdf.pdf_engine import OperationCancelled, PDFEngineError
 from foldpdf.win_print import Sheet, placement
-from tests.drawing_steps import PASTE, shot
-from tests.test_drawn_pages import blank, count, document
+from tests.drawing_steps import PASTE, of_file, same, shot
+from tests.test_drawn_pages import blank, count, document, drag
+from tests.test_picture_pages import leave
 from tests.test_speech import App, browser_test
-from tests.until import until
+from tests.until import at_rest, until
 
 A4 = {"id": 9, "name": "A4", "width": 210, "height": 297}
 A3 = {"id": 8, "name": "A3", "width": 297, "height": 420}
@@ -85,9 +87,9 @@ def test_what_is_chosen_is_printed(tmp_path, monkeypatch):
         expect(dialog).to_be_visible()
         expect(loc("#print-printer")).to_have_value("Office Color")
         expect(loc("#print-go")).to_be_focused()
-        # Small, in the middle, the page on the left and what can be chosen on the right
+        # In the middle, the page on the left and what can be chosen on the right
         box, sheet, side = dialog.bounding_box(), loc("#print-paper").bounding_box(), loc("#print-printer").bounding_box()
-        assert box["width"] < 800 and box["height"] < 720 and box["x"] > 200
+        assert 900 < box["width"] < 1000 and box["height"] < 800 and box["x"] > 200
         assert sheet["x"] + sheet["width"] < side["x"]
         assert sheet["width"] / sheet["height"] == pytest.approx(210 / 297, rel=0.01)
         # Its cross closes the print window and nothing else.
@@ -114,7 +116,6 @@ def test_what_is_chosen_is_printed(tmp_path, monkeypatch):
         loc("#print-duplex").select_option("long")
         loc("#print-sheet").select_option("8")
         loc("#print-fit").select_option("actual")
-        loc("#print-scope").select_option("custom")
         loc("#print-range").fill("1, 3")
         expect(loc("#print-count")).to_have_text("共 2 頁")
         expect(loc("#print-picture")).to_have_class("is-gray")
@@ -275,3 +276,276 @@ def test_the_side_of_a_split_that_is_in_use_is_printed(tmp_path, monkeypatch):
             wanted = (255, 128, 128) if n == 1 else (128, 224, 128)
             assert max(abs(a - b) for a, b in zip(color, wanted)) < 12, found
         assert app.errors == []
+
+
+@browser_test
+def test_the_pages_to_print_are_chosen_where_they_can_be_seen(tmp_path, monkeypatch):
+    """Page numbers could only be written after a choice in a list, where nobody found them."""
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf", 9)) as app:
+        page, loc = app.page, app.page.locator
+        page.keyboard.press("Control+p")
+        expect(loc("#print-go")).to_be_enabled()
+        expect(loc("#print-range")).to_be_in_viewport(ratio=1)
+        expect(loc("#print-scope input[value=all]")).to_be_checked()
+        expect(loc("#print-scope input[value=selected]")).to_be_hidden()
+        # The Tab key passes the field by. A click or a number chooses it.
+        loc("#print-scope input[value=all]").focus()
+        page.keyboard.press("Tab")
+        expect(loc("#print-range")).to_be_focused()
+        expect(loc("#print-count")).to_have_text("共 9 頁")
+        page.keyboard.type("2-4, 7")
+        expect(loc("#print-scope input[value=custom]")).to_be_checked()
+        expect(loc("#print-count")).to_have_text("共 4 頁")
+        loc("#print-filter").select_option("even")
+        expect(loc("#print-count")).to_have_text("共 2 頁")
+        loc("#print-filter").select_option("all")
+        loc("#print-scope").get_by_text("目前頁面").click()
+        expect(loc("#print-count")).to_have_text("共 1 頁")
+        loc("#print-range").click()  # What was written there is still there.
+        expect(loc("#print-count")).to_have_text("共 4 頁")
+        loc("#print-range").fill("")
+        expect(loc("#print-message")).to_contain_text("請輸入頁碼")
+        expect(loc("#print-go")).to_be_disabled()
+        loc("#print-range").fill("12")
+        expect(loc("#print-message")).to_contain_text("沒有符合的頁面")
+        page.keyboard.press("Enter")
+        expect(loc("#print-dialog")).to_be_visible()
+        loc("#print-range").fill("8-6")
+        expect(loc("#print-go")).to_be_enabled()
+        page.keyboard.press("Enter")  # Prints, as everywhere in this window
+        expect(loc("#print-dialog")).to_be_hidden()
+        assert until(lambda: len(office.jobs) == 1) and len(office.jobs[0]["pages"]) == 3
+        for size in ((1000, 620), (700, 600), (1766, 1202)):  # Also in a small window everything can be reached.
+            page.set_viewport_size({"width": size[0], "height": size[1]})
+            page.keyboard.press("Control+p")
+            expect(loc("#print-go")).to_be_enabled()
+            expect(loc("#print-go")).to_be_in_viewport(ratio=1) if size[0] > 700 else None
+            loc("#print-marks").scroll_into_view_if_needed()
+            expect(loc("#print-marks")).to_be_in_viewport()
+            page.click("#print-close")
+        assert app.errors == []
+
+
+@browser_test
+def test_without_unsaved_marks_the_page_is_printed_as_it_was_saved(tmp_path, monkeypatch):
+    """What had been saved and could still be changed was left out together with what had not. The sheet was empty."""
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf")) as app:
+        page, loc = app.page, app.page.locator
+
+        def prints(marks):
+            page.keyboard.press("Control+p")
+            expect(loc("#print-go")).to_be_enabled()
+            if marks is None:
+                expect(loc("#print-marks")).to_be_disabled()  # There is nothing to leave out.
+            elif not marks:
+                with page.expect_response(lambda r: "/api/doc/print_preview" in r.url):
+                    loc("#print-marks").uncheck()
+                expect(loc("#print-go")).to_be_enabled()
+            jobs = len(office.jobs)
+            page.click("#print-go")
+            expect(loc("#print-dialog")).to_be_hidden()
+            assert until(lambda: len(office.jobs) == jobs + 1)
+            return [image for _size, image in office.jobs[-1]["pages"]]
+
+        def save(name):
+            with page.expect_download() as download:
+                page.keyboard.press("Control+s")
+            download.value.save_as(tmp_path / name)
+            expect(loc("#status-save")).to_have_text("已儲存")
+            return of_file(tmp_path / name, 1)
+
+        sheet = blank(page)
+        page.mouse.dblclick(sheet["x"] + 60, sheet["y"] + 90)
+        expect(loc(".inline-textbox-input")).to_be_focused()
+        page.keyboard.insert_text("步驟一　確認設備連線")
+        page.keyboard.press("Control+Enter")
+        leave(page)
+        page.evaluate(PASTE, shot(330, 145, "#81cbd6"))
+        assert until(lambda: count(page) == 2)
+        leave(page)
+        never = prints(False)  # Nothing was saved yet.
+        assert (never[0] > 248).all()
+        kept = save("one.pdf")
+        assert (kept[0] < 248).any(axis=2).sum() > 5000
+        assert same(prints(None), kept)
+        # A new arrow is left out, and nothing else.
+        sheet = at_rest(loc(".page-overlay-layer").first)
+        drag(page, "arrow", (sheet["x"] + 60, sheet["y"] + 350), (sheet["x"] + 155, sheet["y"] + 395))
+        leave(page)
+        assert not same(prints(True), kept, 0.0001) and same(prints(False), kept, 0.0001)
+        # So is what became of the picture: moved, then deleted, and brought back
+        box = loc(".kind-image").bounding_box()
+        drag(page, None, (box["x"] + 20, box["y"] + 20), (box["x"] + 60, box["y"] + 160))
+        leave(page)
+        assert not same(prints(True), kept) and same(prints(False), kept, 0.0001)
+        loc(".kind-image").click()
+        page.keyboard.press("Delete")
+        assert until(lambda: count(page) == 2) and same(prints(False), kept, 0.0001)
+        for _ in range(3):
+            page.click("#btn-undo")
+        assert until(lambda: count(page) == 2) and same(prints(None), kept, 0.0001)
+        # The page is turned: that is no mark. What was saved lies on it as it did.
+        page.click("#btn-rotate-right")
+        assert until(lambda: app.server.app_state.session.pages[0]["rotation"] == 90)
+        at_rest(loc(".page-overlay-layer").first)
+        turned = [np.rot90(kept[0], -1)]
+        assert same(prints(None), turned, 0.02)
+        sheet = at_rest(loc(".page-overlay-layer").first)
+        drag(page, "rect", (sheet["x"] + 260, sheet["y"] + 200), (sheet["x"] + 330, sheet["y"] + 260))
+        leave(page)
+        assert same(prints(False), turned, 0.02)
+        two = save("two.pdf")
+        assert same(prints(None), two, 0.0001)
+        assert len(pypdf.PdfReader(tmp_path / "two.pdf").pages) == 1
+        # All of it becomes part of the document, as before a watermark. It is there once, as it was then, and does not come back as saved.
+        box = loc(".kind-image").bounding_box()
+        drag(page, None, (box["x"] + 20, box["y"] + 20), (box["x"] + 150, box["y"] + 90))
+        leave(page)
+        assert page.evaluate("FoldPDFEditor.commitAnnotations()") and count(page) == 0
+        at_rest(loc(".page-overlay-layer").first)
+        inside = prints(None)
+        assert not same(inside, two)
+        sheet = at_rest(loc(".page-overlay-layer").first)
+        drag(page, "rect", (sheet["x"] + 360, sheet["y"] + 300), (sheet["x"] + 430, sheet["y"] + 360))
+        leave(page)
+        assert not same(prints(True), inside, 0.0001) and same(prints(False), inside, 0.0001)
+        page.click("#btn-undo")
+        page.click("#btn-undo")
+        assert until(lambda: count(page) == 3)  # The objects are back,
+        at_rest(loc(".page-overlay-layer").first)
+        assert not same(prints(True), two) and same(prints(False), two, 0.0001)  # and what was saved is known again.
+        assert app.errors == []
+
+
+@browser_test
+def test_what_was_blacked_out_for_good_does_not_come_back_in_print(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf")) as app:
+        page, loc = app.page, app.page.locator
+        sheet = blank(page)
+        page.evaluate(PASTE, shot(330, 145, "#81cbd6"))
+        assert until(lambda: count(page) == 1)
+        leave(page)
+        with page.expect_download():
+            page.keyboard.press("Control+s")
+        expect(loc("#status-save")).to_have_text("已儲存")
+        page.click('[data-open-drawer="redact"].rail-item')
+        page.click("#btn-start-redact-draw")
+        at_rest(loc(".page-overlay-layer").first)
+        box = loc(".kind-image").bounding_box()
+        drag(page, None, (box["x"] - 10, box["y"] - 10), (box["x"] + box["width"] + 10, box["y"] + box["height"] + 10))
+        assert until(lambda: page.evaluate("FoldPDFEditor.pending().redactions") == 1)
+        page.click("#btn-apply-redactions")
+        if loc("#app-confirm-ok").is_visible():
+            page.click("#app-confirm-ok")
+        assert until(lambda: page.evaluate("FoldPDFEditor.pending().total") == 0)
+        sheet = at_rest(loc(".page-overlay-layer").first)
+        drag(page, "rect", (sheet["x"] + 60, sheet["y"] + 350), (sheet["x"] + 155, sheet["y"] + 395))
+        leave(page)
+        page.keyboard.press("Control+p")
+        expect(loc("#print-go")).to_be_enabled()
+        with page.expect_response(lambda r: "/api/doc/print_preview" in r.url):
+            loc("#print-marks").uncheck()
+        expect(loc("#print-go")).to_be_enabled()
+        page.click("#print-go")
+        assert until(lambda: len(office.jobs) == 1)
+        image = office.jobs[0]["pages"][0][1]
+        assert (np.abs(image - [0x81, 0xCB, 0xD6]).max(axis=2) < 12).sum() == 0 and (image.max(axis=2) < 30).sum() > 5000
+
+
+@browser_test
+def test_pages_that_are_still_being_turned_are_printed_turned(tmp_path, monkeypatch):
+    """The window took the pages as they were before, was refused, and said for ever that it was getting ready."""
+    import time
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import _FoldPDFRequestHandler as Handler
+
+    office, plain, slow = Printer(monkeypatch), Handler._send_json, []
+
+    def late(self, *args, **kw):
+        if slow and self.path.startswith(slow[0]):
+            time.sleep(0.7)
+        return plain(self, *args, **kw)
+
+    monkeypatch.setattr(Handler, "_send_json", late)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf")) as app:
+        page, loc = app.page, app.page.locator
+        slow.append("/api/doc/rotate")
+        page.click("#btn-rotate-right")
+        page.keyboard.press("Control+p")
+        expect(loc("#print-go")).to_be_enabled()
+        page.click("#print-go")
+        assert until(lambda: len(office.jobs) == 1)
+        (width, height), _image = office.jobs[0]["pages"][0]
+        assert width > height
+        # A refusal is told, also after the printer has answered.
+        monkeypatch.setattr(app.server.app_state.prints, "prepare", lambda *a: (_ for _ in ()).throw(PDFEngineError("無法準備這份文件。")))
+        page.keyboard.press("Control+p")
+        expect(loc("#print-sheet")).to_have_value("9")
+        page.wait_for_timeout(300)
+        expect(loc("#print-message")).to_have_text("無法準備這份文件。")
+        expect(loc("#print-go")).to_be_disabled()
+
+
+@browser_test
+def test_all_sheets_can_lie_the_same_way(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    for n, size in enumerate(((595, 842), (842, 595))):
+        document(tmp_path / f"{n}.pdf", 1, size)
+    both = pypdf.PdfWriter()
+    for n in range(2):
+        both.append(tmp_path / f"{n}.pdf")
+    both.write(tmp_path / "both.pdf")
+    with sync_playwright() as playwright, App(playwright, tmp_path / "both.pdf") as app:
+        page, loc = app.page, app.page.locator
+        shape = lambda what: (lambda b: b["width"] / b["height"])(loc(what).bounding_box())  # noqa: E731
+        wide, high = 297 / 210, 210 / 297
+        for layout, sheets in (("auto", (high, wide)), ("landscape", (wide, wide)), ("portrait", (high, high))):
+            page.keyboard.press("Control+p")
+            expect(loc("#print-go")).to_be_enabled()
+            expect(loc("#print-layout")).to_have_value("auto")  # It is chosen anew for every print.
+            loc("#print-layout").select_option(layout)
+            for n, (sheet, own) in enumerate(zip(sheets, (high, wide))):
+                expect(loc("#print-go")).to_be_enabled()
+                assert shape("#print-paper") == pytest.approx(sheet, rel=0.02), (layout, n)
+                assert shape("#print-picture") == pytest.approx(own, rel=0.02)  # The page itself stays upright and whole.
+                outer, inner = loc("#print-paper").bounding_box(), loc("#print-picture").bounding_box()
+                assert inner["width"] <= outer["width"] * 1.005 and inner["height"] <= outer["height"] * 1.005
+                if not n:
+                    page.click("#print-next")
+            page.click("#print-go")
+            expect(loc("#print-dialog")).to_be_hidden()
+            assert until(lambda: office.jobs and office.jobs[-1]["layout"] == layout)
+            assert [win_print.lies(size, layout) for size, _image in office.jobs[-1]["pages"]] == [sheet > 1 for sheet in sheets]
+        # The window of the system gets it as well.
+        page.keyboard.press("Control+p")
+        expect(loc("#print-go")).to_be_enabled()
+        loc("#print-layout").select_option("landscape")
+        with page.expect_response(lambda r: "/api/doc/print_view" in r.url) as answer:
+            page.click("#print-system")
+        assert "@page {size:landscape; margin:0;}" in answer.value.text()
+
+
+def test_the_system_window_gets_the_same_sheets(tmp_path):
+    from foldpdf.printing import PrintQueue, print_html
+
+    queue = PrintQueue(tmp_path)
+    queue.jobs["j"] = (document(tmp_path / "a.pdf"), "a.pdf", [{"width": 595, "height": 842}, {"width": 842, "height": 595}])
+    for layout, first, second in (("auto", "595.28pt 841.89pt", "841.89pt 595.28pt"), ("landscape", "841.89pt 595.28pt", "841.89pt 595.28pt"),
+                                  ("portrait", "595.28pt 841.89pt", "595.28pt 841.89pt")):
+        page = print_html(queue, "t", {"job": "j", "paper": "a4", "layout": layout})
+        assert f"@page p0 {{size:{first};" in page and f"@page p1 {{size:{second};" in page
+    with pytest.raises(PDFEngineError):
+        print_html(queue, "t", {"job": "j", "layout": "x; }"})

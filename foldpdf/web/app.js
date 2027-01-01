@@ -3577,6 +3577,9 @@
   const settleScan = async () => !scanFix?.unapplied() || Boolean(await scanFix.run());
 
   async function printCurrentDocument() {
+    // A page that is still being turned, or a tab that was clicked just before, is what is meant to be printed.
+    await tabsSettled();
+    for (let left = 300; left && workspace.isBusy() && !$("word-dialog").open; left--) await new Promise((done) => setTimeout(done, 50));
     if (!state.doc.has_document || !await settleScan()) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);

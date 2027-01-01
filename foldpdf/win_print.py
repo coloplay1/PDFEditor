@@ -43,6 +43,11 @@ def placement(page: tuple[float, float], sheet: Sheet, actual: bool = False) -> 
     return (round((sheet.width - width) / 2 - sheet.left), round((sheet.height - height) / 2 - sheet.top), round(width), round(height))
 
 
+def lies(page: tuple[float, float], layout: str = "auto") -> bool:
+    """Whether the sheet of a page lies on its long side: as the page does, or as it was chosen for all of them"""
+    return layout == "landscape" if layout in ("portrait", "landscape") else page[0] > page[1]
+
+
 def available() -> bool:
     return sys.platform == "win32"
 
@@ -172,6 +177,7 @@ if sys.platform == "win32":
             "papers": papers,
             "now": {"paper": now, "copies": max(1, mode.dmCopies) if mode.dmFields & DM_COPIES else 1,
                     "gray": bool(mode.dmFields & DM_COLOR and mode.dmColor == 1),
+                    "landscape": bool(mode.dmFields & DM_ORIENTATION and mode.dmOrientation == 2),
                     "duplex": {2: "long", 3: "short"}.get(mode.dmDuplex, "off") if mode.dmFields & DM_DUPLEX else "off"},
         }
 
@@ -211,7 +217,7 @@ if sys.platform == "win32":
              output: str = "", report: Optional[Callable[[int], None]] = None) -> None:
         """Prints the pages, each given by its size in points and a function that draws it at so many dots per point.
 
-        A page that lies turns its sheet. Ending between two pages takes back the whole job.
+        A page that lies turns its sheet, unless one way is chosen for all. Ending between two pages takes back the whole job.
         """
         block = _settings(name, options.get("driver"))
         mode, copies = _mode(block), max(1, min(int(options.get("copies") or 1), 999))
@@ -231,8 +237,8 @@ if sys.platform == "win32":
             mode.dmFields |= DM_DUPLEX
             mode.dmDuplex = DUPLEX[options["duplex"]]
         pages = list(pages)
-        lies = [size[0] > size[1] for size, _ in pages]
-        mode.dmOrientation = 2 if lies[0] else 1
+        turned = [lies(size, options.get("layout") or "auto") for size, _ in pages]
+        mode.dmOrientation = 2 if turned[0] else 1
         block = _settings(name, bytes(block))  # The driver puts right what does not go together.
         mode = _mode(block)
         dc = _gdi.CreateDCW("WINSPOOL", name, None, block)
@@ -246,9 +252,9 @@ if sys.platform == "win32":
                 if code == 1223:  # Closed the window that asked where to put the file
                     raise OperationCancelled()
                 raise PDFEngineError(f"印表機「{name}」無法開始列印（{code}）。請確認印表機已連線。")
-            begun, now, done = True, lies[0], 0
+            begun, now, done = True, turned[0], 0
             for _ in range(1 if mode.dmCopies >= copies else copies):
-                for (size, draw), lying in zip(pages, lies):
+                for (size, draw), lying in zip(pages, turned):
                     if report:
                         report(done)
                     if lying != now:
@@ -307,7 +313,7 @@ def check(folder: Path) -> str:
         return "no printer that writes a file"
     told = about(name)
     logging.info("%s: %s", name, told)
-    out, steps = folder / "printed.pdf", []
+    steps: list[int] = []
 
     def page(color: str) -> Callable[[float], Image.Image]:
         def draw(scale: float) -> Image.Image:
@@ -316,26 +322,36 @@ def check(folder: Path) -> str:
             return image
         return draw
 
-    send(name, "FoldPDF", [((595, 842), page("red")), ((842, 595), page("blue"))], {"copies": 1, "paper": 9, "fit": "fit"}, str(out), steps.append)
-    for _ in range(100):  # The driver writes the file after the last page.
-        if out.is_file() and out.stat().st_size and not threading.Event().wait(0.3):
-            try:
-                pages = inspect_pdf(out)["pages"]
-                break
-            except Exception:  # Not all of it is there yet.
-                continue
-        threading.Event().wait(0.1)
-    else:
+    def printed(layout: str) -> list[tuple[int, int]]:
+        out = folder / f"{layout}.pdf"
+        send(name, "FoldPDF", [((595, 842), page("red")), ((842, 595), page("blue"))], {"copies": 1, "paper": 9, "fit": "fit", "layout": layout}, str(out),
+             steps.append)
+        for _ in range(100):  # The driver writes the file after the last page.
+            if out.is_file() and out.stat().st_size and not threading.Event().wait(0.3):
+                try:
+                    return [(round(one["width"]), round(one["height"])) for one in inspect_pdf(out)["pages"]]
+                except Exception:  # Not all of it is there yet.
+                    continue
+            threading.Event().wait(0.1)
         raise RuntimeError("the printed file did not come")
-    sizes = [(round(one["width"]), round(one["height"])) for one in pages]
-    if len(sizes) != 2 or sizes[0][0] >= sizes[0][1] or sizes[1][0] <= sizes[1][1] or steps != [0, 1, 2]:
+
+    sizes = {layout: printed(layout) for layout in ("auto", "landscape", "portrait")}
+    wanted = {"auto": [False, True], "landscape": [True, True], "portrait": [False, False]}
+    if any([w > h for w, h in sizes[layout]] != wanted[layout] for layout in wanted) or steps != [0, 1, 2] * 3:
         raise RuntimeError(f"unexpected print: {sizes} {steps}")
     from .pdf_engine import render_page_png
     import io
 
-    for number, color in enumerate(((255, 0, 0), (0, 0, 255))):
-        image = Image.open(io.BytesIO(render_page_png(out, number, scale=0.5))).convert("RGB")
-        near = lambda spot, want: all(abs(a - b) < 40 for a, b in zip(image.getpixel((round(spot[0] * image.width), round(spot[1] * image.height))), want))  # noqa: E731
-        if not near((0.25, 0.25), color) or not near((0.75, 0.75), (255, 255, 255)):
-            raise RuntimeError(f"page {number + 1} looks wrong")
+    def near(image: Image.Image, spot: tuple[float, float], want: tuple[int, int, int]) -> bool:
+        seen = image.getpixel((round(spot[0] * image.width), round(spot[1] * image.height)))
+        return all(abs(a - b) < 40 for a, b in zip(seen, want))
+
+    red, blue, white = (255, 0, 0), (0, 0, 255), (255, 255, 255)
+    # Upright in the middle of a sheet that lies, a page is half as wide as the sheet: its colored quarter ends in the middle.
+    for layout, number, spots in (("auto", 0, {(0.25, 0.25): red, (0.75, 0.75): white}), ("auto", 1, {(0.25, 0.25): blue, (0.75, 0.75): white}),
+                                  ("landscape", 0, {(0.4, 0.25): red, (0.1, 0.25): white, (0.6, 0.25): white, (0.4, 0.75): white}),
+                                  ("portrait", 1, {(0.25, 0.4): blue, (0.25, 0.1): white, (0.25, 0.6): white, (0.75, 0.4): white})):
+        image = Image.open(io.BytesIO(render_page_png(folder / f"{layout}.pdf", number, scale=0.5))).convert("RGB")
+        if not all(near(image, spot, want) for spot, want in spots.items()):
+            raise RuntimeError(f"page {number + 1} of {layout} looks wrong")
     return f"{name}: {sizes}"

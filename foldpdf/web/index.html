@@ -2507,19 +2507,21 @@
             <div><label for="print-color">色彩</label><select id="print-color"><option value="color">彩色</option><option value="gray">黑白</option></select></div>
           </div>
         </div>
-        <label for="print-scope">頁面</label>
-        <select id="print-scope">
-          <option value="all">全部頁面</option>
-          <option value="current">目前頁面</option>
-          <option value="selected">已選取頁面</option>
-          <option value="custom">自訂頁碼</option>
-        </select>
-        <input id="print-range" aria-label="自訂頁碼" placeholder="例如 1-5, 8, 12-20" hidden>
+        <fieldset id="print-scope">
+          <legend>列印頁面</legend>
+          <label><input type="radio" name="print-scope" value="all" checked> <span>全部頁面</span></label>
+          <label><input type="radio" name="print-scope" value="current"> <span>目前頁面</span></label>
+          <label><input type="radio" name="print-scope" value="selected"> <span>已選取頁面</span></label>
+          <label class="print-custom"><input type="radio" name="print-scope" value="custom" aria-label="自訂頁碼"> <span>自訂</span>
+            <input id="print-range" type="text" autocomplete="off" aria-label="要列印的頁碼" placeholder="例如 1-5, 8, 12-20"></label>
+          <select id="print-filter" aria-label="奇數頁與偶數頁"><option value="all">奇數頁與偶數頁</option><option value="odd">只印奇數頁</option><option value="even">只印偶數頁</option></select>
+        </fieldset>
+        <div class="print-pair">
+          <div><label for="print-layout">配置</label><select id="print-layout" title="自動：依每一頁的方向。直向、橫向：所有頁面使用同一個方向的紙張"><option value="auto">自動</option><option value="portrait">直向</option><option value="landscape">橫向</option></select></div>
+          <div id="print-duplex-row" hidden><label for="print-duplex">雙面</label>
+            <select id="print-duplex"><option value="off">單面</option><option value="long">雙面，長邊翻頁</option><option value="short">雙面，短邊翻頁</option></select></div>
+        </div>
         <div class="print-direct" id="print-direct-more" hidden>
-          <div id="print-duplex-row">
-            <label for="print-duplex">雙面</label>
-            <select id="print-duplex"><option value="off">單面</option><option value="long">雙面，長邊翻頁</option><option value="short">雙面，短邊翻頁</option></select>
-          </div>
           <div class="print-pair">
             <div><label for="print-sheet">紙張</label><select id="print-sheet"></select></div>
             <div><label for="print-fit">大小</label><select id="print-fit"><option value="fit">符合紙張</option><option value="actual">實際大小</option></select></div>
@@ -2531,12 +2533,7 @@
             <option value="a4">符合 A4 紙張</option><option value="letter">符合 Letter 紙張</option><option value="actual">實際大小（原始紙張）</option>
           </select>
         </div>
-        <details id="print-more">
-          <summary>更多選項</summary>
-          <label for="print-filter">頁碼篩選</label>
-          <select id="print-filter"><option value="all">所有頁碼</option><option value="odd">僅奇數頁</option><option value="even">僅偶數頁</option></select>
-          <label class="check-row"><input type="checkbox" id="print-marks" checked> 包含未儲存的批註與簽名</label>
-        </details>
+        <label class="check-row" id="print-marks-row" title="取消勾選時，圖文與批註以上次儲存的內容列印"><input type="checkbox" id="print-marks" checked> 包含未儲存的圖文、批註與簽名</label>
         <div id="print-message" role="status"></div>
       </div>
     </div>
@@ -2574,7 +2571,7 @@
           <li>按住 Shift 點選，或在空白處拖曳框選，可以一次移動、複製、對齊多個物件。</li>
           <li>拖曳物件會自動貼齊並顯示輔助線，按住 Alt 暫時停用。</li>
           <li>可以調整圖層順序與鎖定物件。按物件旁的「⋯」或滑鼠右鍵。</li>
-          <li>新的列印視窗，右上角可以關閉，預覽在左、選項在右。</li>
+          <li>新的列印視窗，右上角可以關閉，可以自訂頁碼與直向、橫向。</li>
           <li>在空白頁面點兩下，就能直接輸入文字。</li>
         </ul>
       </div>

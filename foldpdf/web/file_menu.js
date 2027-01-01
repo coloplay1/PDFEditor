@@ -314,9 +314,11 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   }
 
   const dialog = $("print-dialog"), frame = $("print-frame"), picture = $("print-picture");
-  const scope = $("print-scope"), range = $("print-range"), marks = $("print-marks");
+  const scopes = [...document.getElementsByName("print-scope")], scope = () => scopes.find((one) => one.checked).value;
+  const chooseScope = (value) => { for (const one of scopes) one.checked = one.value === value; };
+  const range = $("print-range"), marks = $("print-marks");
   const message = $("print-message"), go = $("print-go"), printer = $("print-printer");
-  let snapshot, source, selected, current, edits, tab, pages, index, serial = 0, printing = false;
+  let snapshot, source, selected, current, edits, kept, tab, pages, index, serial = 0, printing = false, refused = "";
   // The printers of this computer and what the chosen one can do. Without any, the print window of the system is used.
   let direct = false, ability = null, sending = "", asked = 0;
   function release(job) {
@@ -499,7 +501,8 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       if (paper) [width, height] = [paper.width, paper.height].map((mm) => mm / 25.4 * 72);
     }
     if (width > height) [width, height] = [height, width];
-    return { ...(w > h ? { width: height, height: width } : { width, height }), actual: direct && $("print-fit").value === "actual" };
+    const layout = $("print-layout").value;
+    return { ...((layout === "auto" ? w > h : layout === "landscape") ? { width: height, height: width } : { width, height }), actual: direct && $("print-fit").value === "actual" };
   }
   const options = (select, entries, value) => {
     select.replaceChildren(...entries.map(([id, name]) => new Option(name, id)));
@@ -523,9 +526,13 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       showPage(index);
     }
   }
+  // A sheet as large as the page itself lies as the page does.
+  const layoutCounts = () => { $("print-layout").disabled = !direct && $("print-size").value === "actual"; };
   function showDirect() {
     for (const el of dialog.querySelectorAll(".print-direct")) el.hidden = !direct;
     $("print-size-row").hidden = direct;
+    $("print-duplex-row").hidden = !direct || !ability?.duplex;
+    layoutCounts();
     $("print-system").hidden = !direct;
     go.textContent = direct ? "列印" : "列印…";
   }
@@ -539,6 +546,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       const told = given || await apiPost("/api/print/about", { printer: name });
       if (request !== asked || !dialog.open) return;
       ability = { ...told, printer: name };
+      if (given && told.now.landscape) $("print-layout").value = "landscape";  // Chosen in the window of the printer just now
       $("print-copies").value = kept ?? told.now.copies;
       options($("print-color"), told.color ? [["color", "彩色"], ["gray", "黑白"]] : [["gray", "黑白"]], told.now.gray ? "gray" : "color");
       $("print-duplex-row").hidden = !told.duplex;
@@ -552,15 +560,14 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   }
   function printPages() {
     let list = source.pages.map(p => p.page_number);
-    if (scope.value === "current") list = [current];
-    if (scope.value === "selected") list = selected;
-    if (scope.value === "custom") list = parsePages(range.value, source.page_count);
+    if (scope() === "current") list = [current];
+    if (scope() === "selected") list = selected;
+    if (scope() === "custom") list = parsePages(range.value, source.page_count);
     const filter = $("print-filter").value;
     return list.filter(n => filter === "all" || (n % 2 === 1) === (filter === "odd"));
   }
   function showPage(offset = 0) {
     index = offset;
-    range.hidden = scope.value !== "custom";
     pages = printPages();
     $("print-count").textContent = "共 " + pages.length + " 頁";
     $("print-prev").disabled = !index;
@@ -570,7 +577,8 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     ready(false);
     if (!snapshot || !number) {
       picture.removeAttribute("src");
-      message.textContent = !number ? "請檢查頁碼與奇偶篩選（1–" + source.page_count + "）。" : "準備預覽中…";
+      message.textContent = number ? refused || "準備預覽中…" : scope() === "custom" && !range.value.trim() ? "請輸入頁碼，例如 1-5, 8（共 " + source.page_count + " 頁）。"
+        : "沒有符合的頁面，請檢查頁碼與奇偶數頁（1–" + source.page_count + "）。";
       return;
     }
     const {width:w, height:h} = snapshot.pages[number - 1], sheet = sheetFor(w, h), box = $("print-paper");
@@ -594,34 +602,35 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     const request = ++serial;
     release(snapshot);
     snapshot = null;
+    refused = "";
     showPage();
     try {
       const job = await apiPost("/api/doc/print_preview", {
-        expected_tab_id: tab, revision: source.revision, annotations: edits, include_marks: marks.checked,
+        expected_tab_id: tab, revision: source.revision, annotations: marks.checked ? edits : kept,
       });
       if (request !== serial) return release(job);
       snapshot = job;
       showPage();
-    } catch (err) { if (request === serial) message.textContent = err.message; }
+    } catch (err) { if (request === serial) message.textContent = refused = err.message; }
   }
   function openPrint() {
     if (dialog.open || !state.doc.has_document) return;
     tab = state.activeTabId;
     source = state.doc;
     edits = Editor.annotationPayload();
+    kept = Editor.savedPayload();
     current = source.pages.find(p => p.uid === state.currentUid)?.page_number || 1;
     selected = source.pages.filter(p => state.selectedUids.has(p.uid)).map(p => p.page_number);
     $("print-name").textContent = source.doc_name;
-    scope.options[0].textContent = "全部頁面（" + source.page_count + " 頁）";
-    scope.options[1].textContent = "目前頁面（第 " + current + " 頁）";
-    scope.options[2].textContent = "已選取頁面（" + selected.length + " 頁）";
-    scope.options[2].disabled = !selected.length;
-    scope.value = selected.length && state.centerView === "organize" ? "selected" : "all";
+    const names = ["全部頁面（" + source.page_count + " 頁）", "目前頁面（第 " + current + " 頁）", "已選取頁面（" + selected.length + " 頁）"];
+    names.forEach((name, i) => { scopes[i].nextElementSibling.textContent = name; });
+    scopes[2].parentElement.hidden = !selected.length;
+    chooseScope(selected.length && state.centerView === "organize" ? "selected" : "all");
     $("print-filter").value = "all";
+    $("print-layout").value = "auto";
     range.value = "";
     marks.checked = true;
-    marks.disabled = !edits.some(item => item.type !== "text_edit");
-    $("print-more").open = scope.value === "custom";
+    marks.disabled = !kept;  // All of it is saved.
     index = 0;
     ability = null;
     dialog.showModal();
@@ -629,8 +638,21 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     prepare();
     loadPrinters();
   }
-  for (const el of [scope, $("print-filter"), $("print-size"), $("print-sheet"), $("print-fit"), $("print-color")]) el.onchange = () => showPage();
-  range.oninput = () => showPage();
+  for (const el of [...scopes, $("print-filter")]) el.onchange = () => showPage();
+  for (const el of ["size", "layout", "sheet", "fit", "color"].map((name) => $("print-" + name))) el.onchange = () => { layoutCounts(); showPage(index); };
+  // Writing page numbers chooses them. Passing by with the Tab key does not.
+  const own = () => {
+    chooseScope("custom");
+    showPage();
+  };
+  range.oninput = own;
+  range.onclick = () => { if (scope() !== "custom") own(); };
+  range.onkeydown = (ev) => {
+    if (ev.key !== "Enter" || ev.isComposing) return;
+    ev.preventDefault();
+    go.click();
+  };
+  scopes[3].onchange = () => { own(); range.focus(); };
   marks.onchange = prepare;
   printer.onchange = () => {
     workspace.savePrefs({ printer: printer.value });
@@ -679,7 +701,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     setPrinting(false);
     if (snapshot) release(snapshot);
     else apiPost("/api/doc/print_release", {}).catch(() => {});
-    snapshot = source = edits = null;
+    snapshot = source = edits = kept = null;
     picture.removeAttribute("src");
   }
   // Pressed twice, Esc closes a window whatever it says. While pages are on their way it comes back.
@@ -703,7 +725,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     timer = setTimeout(ask, 300);
     try {
       const res = await apiPost("/api/print/send", { job: snapshot.id, progress_id: id, printer: printer.value, pages, copies,
-        gray: $("print-color").value === "gray", duplex: $("print-duplex").value, paper: Number($("print-sheet").value) || 0, fit: $("print-fit").value });
+        gray: $("print-color").value === "gray", duplex: $("print-duplex").value, paper: Number($("print-sheet").value) || 0, fit: $("print-fit").value, layout: $("print-layout").value });
       sending = "";
       if (res.cancelled) {
         message.textContent = "";
@@ -727,7 +749,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     if (!snapshot || !pages.length || printing) return;
     setPrinting(true);
     message.textContent = "正在準備系統列印視窗…";
-    frame.src = url("view", { pages: pages.join(","), paper });
+    frame.src = url("view", { pages: pages.join(","), paper, layout: $("print-layout").value });
   }
   go.onclick = () => {
     if (!snapshot || !pages.length || printing) return;

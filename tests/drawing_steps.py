@@ -74,6 +74,7 @@ class Work:
         self.log = []
         self.states = [self.now()]
         self.at = 0
+        self.kept = {}  # By the step of the document: how its pages look without marks that are not saved
 
     @property
     def session(self):
@@ -87,6 +88,15 @@ class Work:
         out = self.folder / "now.pdf"
         _export_as_shown(self.session, out, self.session.on_pages(self.drawn()))
         return of_file(out)
+
+    def only_saved(self):
+        """Printed without unsaved marks, the pages are as they were saved, or as they were when all of it became part of the document."""
+        look = self.kept.get(self.session.get_state()["step"])
+        if look is None:
+            return
+        marks, out = self.page.evaluate("FoldPDFEditor.savedPayload()"), self.folder / "kept.pdf"
+        _export_as_shown(self.session, out, self.session.on_pages(self.drawn() if marks is None else marks))
+        assert same(of_file(out), look, 0.0005), ("without unsaved marks", self.log)
 
     def settled(self):
         """Nothing is under way, and the window shows the state the server has."""
@@ -204,6 +214,9 @@ class Work:
         if self.pick():
             self.page.keyboard.press("Control+c")
             self.page.keyboard.press("Control+v")
+            self.page.wait_for_timeout(120)
+            if self.page.locator("#app-confirm-dialog").is_visible():  # Larger than the page it goes to
+                self.page.click(self.random.choice(["#app-confirm-ok", "#app-confirm-cancel"]))
         self.put_down()
 
     # --- Several at once ---
@@ -305,8 +318,11 @@ class Work:
 
     def watermark(self):
         """A tool that works on the whole document with everything on it"""
+        before = self.session.get_state()["step"]
         self.page.evaluate("""() => FoldPDFEditor.commitAnnotations()""")
         self.settled()
+        if self.session.get_state()["step"] != before:
+            self.kept[self.session.get_state()["step"]] = self.now()
 
     def save(self):
         with self.page.expect_download() as download:
@@ -316,6 +332,7 @@ class Work:
         until(lambda: self.page.locator("#status-save").inner_text() == "已儲存")
         assert self.page.locator("#status-save").inner_text() == "已儲存" and self.page.evaluate("FoldPDFEditor.unsaved()") == 0, self.log
         assert same(of_file(path), self.states[self.at], 0.0005), ("saved", self.log)
+        self.kept = {self.session.get_state()["step"]: self.states[self.at]}
 
     def step(self, forward):
         button = self.page.locator("#btn-redo" if forward else "#btn-undo")
@@ -349,4 +366,5 @@ class Work:
                 act = self.random.choice(acts)
                 act()
                 self.did(act.__name__)
+            self.only_saved()
             assert not self.app.errors, (self.app.errors, self.log)

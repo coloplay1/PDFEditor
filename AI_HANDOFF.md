@@ -119,7 +119,9 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **一個動作一步復原**：群組的移動、方向鍵、`Ctrl` 拖曳、`Ctrl+D`、對齊、圖層、刪除、剪下與貼上都只呼叫一次 `checkpoint()`。圖片以同一個字串共用，存檔時相同圖片只寫一次。送給後端的內容由 `objectLayout.asBody()` 產生，相同圖片只送一次，後端的 `_with_pictures()` 接回（修正前 6 張大圖複製成 27 個物件後存檔，視窗會因記憶體不足當掉，總量超過 250 MB 也會被拒絕）。新增帶有圖片的請求時請使用 `asBody()`。
   - **便利貼**：`noteHeight()` 與檔案的算法相同，`fitTextbox()`、`overLong()`、`fitsPages()` 涵蓋便利貼（最小 8 pt）。伺服器在便利貼高過整頁時改從頁首開始畫。
   - **點兩下輸入**（`writeHere()`）只用於空白頁。評估結果：一般 PDF 常有人點兩下選字或誤觸，因此不開放。
-  - **列印**：`win_print.py` 直接使用 Windows 的列印功能（winspool、GDI），`#print-dialog` 是唯一的列印入口，移除「進階列印選項」。頁面以最高 300 DPI 的圖片送出，`placement()` 與預覽用同一算法。「設定…」開啟印表機驅動程式的視窗，選擇保留到程式結束。「Microsoft Print to PDF」由 FoldPDF 詢問存檔位置。沒有印表機或非 Windows 時交給系統列印視窗。`scripts/smoke_printing.py` 在 Windows 建置時以真正的驅動程式印成 PDF，核對頁數、方向、位置與顏色。
+  - **列印**：`win_print.py` 直接使用 Windows 的列印功能（winspool、GDI），`#print-dialog` 是唯一的列印入口，移除「進階列印選項」。頁面以最高 300 DPI 的圖片送出，`placement()` 與預覽用同一算法。「設定…」開啟印表機驅動程式的視窗，選擇保留到程式結束。「Microsoft Print to PDF」由 FoldPDF 詢問存檔位置。沒有印表機或非 Windows 時交給系統列印視窗。配置（自動、直向、橫向）由 `win_print.lies()` 決定，預覽的 `sheetFor()` 與 `print_html()` 用同一規則。列印前會等進行中的旋轉與分頁切換完成。`scripts/smoke_printing.py` 在 Windows 建置時以真正的驅動程式印成 PDF，核對頁數、方向、位置與顏色。
+  - **只印已儲存的內容**：取消勾選時送出 `Editor.savedPayload()`，也就是上次儲存時的物件，位置依頁面目前的狀態換算。物件寫入文件（`commitAnnotations()`）或永久塗黑後，步驟記在 `track.written`，已在文件裡的物件不會再送一次，塗黑的內容不會回來。文件復原到無法判斷的狀態時回傳 `null`，停用勾選框並照畫面列印。
+  - **貼到較小的頁面**：`layout.fits()` 判斷整組外框，放不下時詢問，再以 `layout.share()` 等比例縮到離頁緣 18 pt 以內，字級與線條粗細一起縮。單一圖片原本會被壓縮變形，也一併修正。
   - **修正舊錯誤（v1.1.19 已存在）**：分頁點選會排隊處理，`saveTab()` 只等目前這一個，後面排隊的切換會插進來，造成存到另一份文件，要關閉的文件沒有儲存就關閉。現在先等 `tabsSettled()`，並由 `saveCurrentDocument(saveAs, wanted)` 核對要存的分頁，不符就停止並提示。重現測試：`tests/test_drawn_pages.py` 的 `test_the_tab_that_closes_is_the_one_that_is_saved`。
   - 測試：`tests/test_several_objects.py`、`tests/test_printing.py`、`tests/object_layout.js`，`tests/drawing_steps.py` 的隨機操作加入多選、群組移動、對齊、圖層與鎖定。
   - 驗證（程式碼 134ea8d）：GitHub Test 53006214151、本機完整測試、打亂順序並放慢回應的完整測試（Python 3.12）各 746 項通過。Windows 建置 53006203204 成功，含印表機驅動程式測試。隨機操作 40 組（每組 30 步）沒有失敗。驗收報告與 Windows 測試清單：https://claude.ai/artifact/3CMUAigMnmFovjpYmaMFeS 。PR #64。
