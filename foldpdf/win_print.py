@@ -131,7 +131,7 @@ if sys.platform == "win32":
         (_user, "GetWindow", wintypes.HWND, wintypes.HWND, wintypes.UINT),
         (_user, "GetParent", wintypes.HWND, wintypes.HWND),
         (_user, "EnumChildWindows", wintypes.BOOL, wintypes.HWND, _Each, wintypes.LPARAM),
-        (_user, "IsWindowVisible", wintypes.BOOL, wintypes.HWND),
+        (_user, "GetWindowLongW", wintypes.LONG, wintypes.HWND, ctypes.c_int),
         (_user, "EnableWindow", wintypes.BOOL, wintypes.HWND, wintypes.BOOL),
         (_user, "SetWindowPos", wintypes.BOOL, wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT),
         (_user, "CreateWindowExW", wintypes.HWND, wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, *[ctypes.c_int] * 4,
@@ -436,7 +436,7 @@ if sys.platform == "win32":
             places = {child: place(child) for child in children if _user.GetParent(child) == window}
             accept, model = _user.GetDlgItem(window, self.OK), place(_user.GetDlgItem(window, self.PRINTERS))
             top, high = places[accept].top, model.bottom - model.top
-            above = [one for child, one in places.items() if one.top < top and _user.IsWindowVisible(child)]
+            above = [one for child, one in places.items() if one.top < top and _user.GetWindowLongW(child, -16) & 0x10000000]  # Shown as soon as the window is
             left, right, bottom = min(one.left for one in above), max(one.right for one in above), max(one.bottom for one in above)
             gap, between = max(high // 3, top - bottom), high // 3
             more = 2 * high + between + gap
