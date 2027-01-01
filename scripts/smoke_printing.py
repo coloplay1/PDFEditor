@@ -14,6 +14,8 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
 logging.basicConfig(level=logging.INFO, stream=sys.stdout)
 
 from foldpdf import win_print  # noqa: E402
