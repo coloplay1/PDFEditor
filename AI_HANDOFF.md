@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2027-01-01（台灣）。最新版為 **[v1.1.19](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.19)**（2026-12-31 發布，[PR #63](https://github.com/coloplay1/PDFEditor/pull/63)，合併 07ce5a9，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52971820428)）。三份下載檔案已回下載核對 SHA-256。**Microsoft Store 不上 1.1.19**，使用者決定等 v1.1.20 一起提交。Store 的 1.1.18.0 套件先前已提供，上架狀態尚待使用者回報。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2027-01-01（台灣）。最新版為 **[v1.1.20](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.20)**（2027-01-01 發布，[PR #64](https://github.com/coloplay1/PDFEditor/pull/64)，合併 86a0d26，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/53154967610)）。三份下載檔案已回下載核對 SHA-256。**Store 套件 1.1.20.0** 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/53155025443) 建置並提供給使用者，由使用者自行送審，結果尚待回報（1.1.19 沒有上 Store，1.1.18.0 的上架狀態也尚待回報）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-**v1.1.20（圖文編輯第二階段與列印視窗）使用者 2027-01-01 22:18 核准上架**（GitHub 發布並產生 Microsoft Store 套件，由使用者自行送審）。換印表機的實機測試由使用者上班後進行，結果尚待回報。使用者 2026-12-31 21:53 要求依路線圖開發並列出 12 項注意事項，完成後提供驗收報告與 Windows 測試清單，核准後同步提交 Microsoft Store。之後 v1.1.21 為物件旋轉與手冊教學，再之後是「掃描檔處理」。
+**下一步**：使用者上班後以實體印表機測試 v1.1.20 的雙面、換印表機與系統列印視窗，有問題先修。之後依規劃進行 v1.1.21（物件旋轉與手冊教學），再之後是「掃描檔處理」。v1.1.20 由使用者 2027-01-01 22:18 核准上架。
 
 **列印介面需求**（使用者 2026-12-31 20:49）：很多使用者習慣按右上角的 X 關閉列印。希望列印介面縮小、不要蓋滿視窗，列印項目由左側移到右側。目前的畫面是 WebView2 內建的列印預覽（`printing.py` 呼叫 `window.print()`），版面無法由程式調整，也沒有自己的 X。方向是改用 FoldPDF 自己的列印視窗：左側預覽、右側印表機、份數、範圍、色彩、雙面與紙張，右上角有 X，並保留「使用系統列印視窗」。現有的「進階列印選項」已是左預覽、右選項，可作為基礎。待評估：列舉 Windows 印表機與直接送印的方式（WebView2 `Print` 只印最上層文件，或以 PDFium 輸出到印表機）。
 
