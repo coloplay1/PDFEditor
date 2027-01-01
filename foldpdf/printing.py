@@ -66,7 +66,7 @@ class PrintQueue:
 
 
     def about(self, name):
-        return win_print.about(name, self.setups.get(name))
+        return {**win_print.about(name, self.setups.get(name)), "file": win_print.writes_a_file(name)}
 
     def setup(self, name, owner):
         """The window of the driver. True when something was chosen there"""

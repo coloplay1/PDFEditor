@@ -42,7 +42,7 @@ def _preferences(data):
     clean = {}
     for key in (
         "compact", "rightOpen", "compareWords", "skipClose", "motion", "recovery", "remember",
-        "ocrEnabled", "lowMemoryPreview", "disableThumbnails", "readerTextLayer", "selectionBar", "skipSplash", "snapObjects",
+        "ocrEnabled", "lowMemoryPreview", "disableThumbnails", "readerTextLayer", "selectionBar", "skipSplash", "snapObjects", "printMore",
     ):
         if type(data.get(key)) is bool:
             clean[key] = data[key]

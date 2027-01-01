@@ -76,6 +76,12 @@ class Printer:
         self.jobs.append({"printer": name, "title": title, "pages": seen, "output": output, **options})
 
 
+def unfold(page):
+    """The settings that are not needed every time"""
+    if not page.evaluate("document.querySelector('#print-more').open"):
+        page.click("#print-more summary")
+
+
 @browser_test
 def test_what_is_chosen_is_printed(tmp_path, monkeypatch):
     from playwright.sync_api import expect, sync_playwright
@@ -111,6 +117,13 @@ def test_what_is_chosen_is_printed(tmp_path, monkeypatch):
         # Two copies of two pages on both sides of A3, without colors
         page.keyboard.press("Control+p")
         expect(loc("#print-go")).to_be_enabled()
+        # What is needed every time is in sight. The rest is folded, and told in short.
+        for name in ("printer", "range", "copies", "layout", "color"):
+            expect(loc(f"#print-{name}")).to_be_in_viewport(ratio=1)
+        for name in ("sheet", "fit", "duplex", "filter", "marks", "setup", "system"):
+            expect(loc(f"#print-{name}")).to_be_hidden()
+        expect(loc("#print-more-now")).to_have_text("A4、單面")
+        unfold(page)
         loc("#print-copies").fill("2")
         loc("#print-color").select_option("gray")
         loc("#print-duplex").select_option("long")
@@ -121,6 +134,8 @@ def test_what_is_chosen_is_printed(tmp_path, monkeypatch):
         expect(loc("#print-picture")).to_have_class("is-gray")
         paper, shown = loc("#print-paper").bounding_box(), loc("#print-picture").bounding_box()
         assert shown["width"] / paper["width"] == pytest.approx(210 / 297, rel=0.02)  # A4 in the middle of A3
+        page.click("#print-more summary")
+        expect(loc("#print-more-now")).to_have_text("A3、實際大小、雙面")
         page.click("#print-go")
         expect(dialog).to_be_hidden()
         assert until(lambda: len(office.jobs) == 2)
@@ -134,7 +149,11 @@ def test_what_is_chosen_is_printed(tmp_path, monkeypatch):
         page.click("#print-close")
         page.keyboard.press("Control+p")
         expect(loc("#print-printer")).to_have_value("Label")
-        # The settings of the driver go along with the pages.
+        # The settings of the driver go along with the pages. Whoever unfolds them finds them unfolded the next time.
+        unfold(page)
+        page.click("#print-close")
+        page.keyboard.press("Control+p")
+        expect(loc("#print-setup")).to_be_visible()
         loc("#print-printer").select_option("Office Color")
         expect(loc("#print-go")).to_be_enabled()
         page.click("#print-setup")
@@ -195,6 +214,7 @@ def test_what_is_drawn_is_printed_and_printing_can_be_stopped(tmp_path, monkeypa
         page.keyboard.press("Control+p")
         loc("#print-printer").select_option("Microsoft Print to PDF")
         expect(loc("#print-go")).to_be_enabled()
+        expect(loc("#print-copies")).to_be_hidden()  # There is one file.
         page.click("#print-go")
         assert until(lambda: len(asked) == 1)
         expect(loc("#print-go")).to_be_enabled()  # Closed without a name: nothing happens.
@@ -203,7 +223,8 @@ def test_what_is_drawn_is_printed_and_printing_can_be_stopped(tmp_path, monkeypa
         assert asked == ["未命名文件_列印.pdf"] * 2 and office.jobs[-1]["output"] == str(tmp_path / "p.pdf")
         # The window of the system is still there for those who want it.
         page.keyboard.press("Control+p")
-        expect(loc("#print-system")).to_be_enabled()
+        expect(loc("#print-go")).to_be_enabled()
+        unfold(page)
         page.click("#print-system")
         expect(page.frame_locator("#print-frame").locator("img")).to_have_count(2)
         assert not app.errors
@@ -299,6 +320,7 @@ def test_the_pages_to_print_are_chosen_where_they_can_be_seen(tmp_path, monkeypa
         page.keyboard.type("2-4, 7")
         expect(loc("#print-scope input[value=custom]")).to_be_checked()
         expect(loc("#print-count")).to_have_text("共 4 頁")
+        unfold(page)
         loc("#print-filter").select_option("even")
         expect(loc("#print-count")).to_have_text("共 2 頁")
         loc("#print-filter").select_option("all")
@@ -323,6 +345,7 @@ def test_the_pages_to_print_are_chosen_where_they_can_be_seen(tmp_path, monkeypa
             page.keyboard.press("Control+p")
             expect(loc("#print-go")).to_be_enabled()
             expect(loc("#print-go")).to_be_in_viewport(ratio=1) if size[0] > 700 else None
+            unfold(page)
             loc("#print-marks").scroll_into_view_if_needed()
             expect(loc("#print-marks")).to_be_in_viewport()
             page.click("#print-close")
@@ -341,6 +364,7 @@ def test_without_unsaved_marks_the_page_is_printed_as_it_was_saved(tmp_path, mon
         def prints(marks):
             page.keyboard.press("Control+p")
             expect(loc("#print-go")).to_be_enabled()
+            unfold(page)
             if marks is None:
                 expect(loc("#print-marks")).to_be_disabled()  # There is nothing to leave out.
             elif not marks:
@@ -452,6 +476,7 @@ def test_what_was_blacked_out_for_good_does_not_come_back_in_print(tmp_path, mon
         leave(page)
         page.keyboard.press("Control+p")
         expect(loc("#print-go")).to_be_enabled()
+        unfold(page)
         with page.expect_response(lambda r: "/api/doc/print_preview" in r.url):
             loc("#print-marks").uncheck()
         expect(loc("#print-go")).to_be_enabled()
@@ -533,6 +558,7 @@ def test_all_sheets_can_lie_the_same_way(tmp_path, monkeypatch):
         page.keyboard.press("Control+p")
         expect(loc("#print-go")).to_be_enabled()
         loc("#print-layout").select_option("landscape")
+        unfold(page)
         with page.expect_response(lambda r: "/api/doc/print_view" in r.url) as answer:
             page.click("#print-system")
         assert "@page {size:landscape; margin:0;}" in answer.value.text()
@@ -549,3 +575,21 @@ def test_the_system_window_gets_the_same_sheets(tmp_path):
         assert f"@page p0 {{size:{first};" in page and f"@page p1 {{size:{second};" in page
     with pytest.raises(PDFEngineError):
         print_html(queue, "t", {"job": "j", "layout": "x; }"})
+
+
+@browser_test
+def test_a_printer_that_does_not_answer_leaves_the_window_of_the_system(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    Printer(monkeypatch)
+
+    def gone(*a):
+        raise PDFEngineError("印表機暫時無法使用。")
+    monkeypatch.setattr(win_print, "about", gone)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf")) as app:
+        page, loc = app.page, app.page.locator
+        page.keyboard.press("Control+p")
+        expect(loc("#print-message")).to_contain_text("印表機暫時無法使用。")
+        expect(loc("#print-system")).to_be_enabled()  # It is unfolded for that.
+        expect(loc("#print-system")).to_be_in_viewport()
+        expect(loc("#print-go")).to_be_disabled()

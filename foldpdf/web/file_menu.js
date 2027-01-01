@@ -528,12 +528,25 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   }
   // A sheet as large as the page itself lies as the page does.
   const layoutCounts = () => { $("print-layout").disabled = !direct && $("print-size").value === "actual"; };
+  // Folded, the other settings are still seen in short.
+  const more = $("print-more");
+  function inShort() {
+    const name = (id) => $(id).selectedOptions[0]?.textContent || "";
+    const parts = direct ? [name("print-sheet")] : [$("print-size").value === "actual" ? "原始紙張" : $("print-size").value === "a4" ? "A4" : "Letter"];
+    if (direct && $("print-fit").value === "actual") parts.push("實際大小");
+    if (!$("print-duplex-row").hidden) parts.push($("print-duplex").value === "off" ? "單面" : "雙面");
+    if ($("print-filter").value !== "all") parts.push(name("print-filter"));
+    if (!marks.checked) parts.push("不含未儲存內容");
+    $("print-more-now").textContent = parts.filter(Boolean).join("、");
+  }
+  more.ontoggle = () => { if (dialog.open && more.open !== Boolean(prefs.printMore)) workspace.savePrefs({ printMore: more.open }); };
   function showDirect() {
     for (const el of dialog.querySelectorAll(".print-direct")) el.hidden = !direct;
     $("print-size-row").hidden = direct;
     $("print-duplex-row").hidden = !direct || !ability?.duplex;
     layoutCounts();
-    $("print-system").hidden = !direct;
+    $("print-copies-row").hidden = !direct || Boolean(ability?.file);  // One file is enough.
+    inShort();
     go.textContent = direct ? "列印" : "列印…";
   }
   // One in the network may take a moment, or not answer. Another one can be chosen meanwhile.
@@ -543,19 +556,22 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     ready(false);
     if (!given) message.textContent = "正在詢問印表機…";
     try {
-      const told = given || await apiPost("/api/print/about", { printer: name });
+      const about = given || await apiPost("/api/print/about", { printer: name });
       if (request !== asked || !dialog.open) return;
-      ability = { ...told, printer: name };
-      if (given && told.now.landscape) $("print-layout").value = "landscape";  // Chosen in the window of the printer just now
-      $("print-copies").value = kept ?? told.now.copies;
-      options($("print-color"), told.color ? [["color", "彩色"], ["gray", "黑白"]] : [["gray", "黑白"]], told.now.gray ? "gray" : "color");
-      $("print-duplex-row").hidden = !told.duplex;
-      $("print-duplex").value = told.duplex ? told.now.duplex : "off";
+      ability = { ...about, printer: name };
+      if (given && about.now.landscape) $("print-layout").value = "landscape";  // Chosen in the window of the printer just now
+      $("print-copies").value = kept ?? about.now.copies;
+      options($("print-color"), about.color ? [["color", "彩色"], ["gray", "黑白"]] : [["gray", "黑白"]], about.now.gray ? "gray" : "color");
+      $("print-duplex-row").hidden = !about.duplex;
+      $("print-copies-row").hidden = Boolean(about.file);
+      $("print-duplex").value = about.duplex ? about.now.duplex : "off";
       // The paper that lies in the printer, and not one that has to be put in first
-      options($("print-sheet"), told.papers.map((paper) => [paper.id, paper.name]), told.now.paper);
+      options($("print-sheet"), about.papers.map((paper) => [paper.id, paper.name]), about.now.paper);
       showPage(index);
     } catch (err) {
-      if (request === asked) message.textContent = err.message + "請選擇其他印表機，或使用系統列印視窗。";
+      if (request !== asked) return;
+      message.textContent = err.message + "請選擇其他印表機，或使用系統列印視窗。";
+      more.open = true;  // That is where it is.
     }
   }
   function printPages() {
@@ -568,6 +584,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   }
   function showPage(offset = 0) {
     index = offset;
+    inShort();
     pages = printPages();
     $("print-count").textContent = "共 " + pages.length + " 頁";
     $("print-prev").disabled = !index;
@@ -633,6 +650,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     marks.disabled = !kept;  // All of it is saved.
     index = 0;
     ability = null;
+    more.open = Boolean(prefs.printMore);
     dialog.showModal();
     showDirect();
     prepare();
@@ -654,6 +672,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   };
   scopes[3].onchange = () => { own(); range.focus(); };
   marks.onchange = prepare;
+  $("print-duplex").onchange = inShort;
   printer.onchange = () => {
     workspace.savePrefs({ printer: printer.value });
     loadAbility();
@@ -711,7 +730,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     else shut();
   };
   async function sendToPrinter() {
-    const id = sending = crypto.randomUUID(), copies = Math.max(1, Math.min(999, Math.round(Number($("print-copies").value)) || 1));
+    const id = sending = crypto.randomUUID(), copies = ability.file ? 1 : Math.max(1, Math.min(999, Math.round(Number($("print-copies").value)) || 1));
     let timer = 0;
     setPrinting(true);
     message.textContent = "正在送出到印表機…";

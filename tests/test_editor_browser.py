@@ -656,6 +656,7 @@ def test_file_menu_and_print_preview(tmp_path, monkeypatch):
             loc("#print-range").fill("1-5")
             expect(loc("#print-go")).to_be_disabled()
             loc("#print-range").fill("3, 1-4")
+            loc("#print-more summary").click()
             loc("#print-filter").select_option("odd")
             expect(loc("#print-count")).to_have_text("共 2 頁")
             expect(loc("#print-go")).to_be_enabled()

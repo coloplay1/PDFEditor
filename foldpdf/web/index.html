@@ -2496,49 +2496,42 @@
         </div>
       </div>
       <div class="print-controls">
-        <div class="print-direct" id="print-direct" hidden>
-          <label for="print-printer">印表機</label>
-          <div class="print-printer-row">
-            <select id="print-printer"></select>
-            <button type="button" class="btn btn-secondary" id="print-setup" title="開啟印表機本身的設定視窗，例如紙匣與裝訂">設定…</button>
+        <div class="print-row print-direct" hidden><label for="print-printer">印表機</label><select id="print-printer"></select></div>
+        <fieldset id="print-scope" class="print-row">
+          <legend>頁面</legend>
+          <div>
+            <label><input type="radio" name="print-scope" value="all" checked> <span>全部頁面</span></label>
+            <label><input type="radio" name="print-scope" value="current"> <span>目前頁面</span></label>
+            <label><input type="radio" name="print-scope" value="selected"> <span>已選取頁面</span></label>
+            <label class="print-custom"><input type="radio" name="print-scope" value="custom" aria-label="自訂頁碼"> <span>自訂</span>
+              <input id="print-range" type="text" autocomplete="off" aria-label="要列印的頁碼" placeholder="例如 1-5, 8"></label>
           </div>
-          <div class="print-pair">
-            <div><label for="print-copies">份數</label><input type="number" id="print-copies" min="1" max="999" value="1"></div>
-            <div><label for="print-color">色彩</label><select id="print-color"><option value="color">彩色</option><option value="gray">黑白</option></select></div>
-          </div>
-        </div>
-        <fieldset id="print-scope">
-          <legend>列印頁面</legend>
-          <label><input type="radio" name="print-scope" value="all" checked> <span>全部頁面</span></label>
-          <label><input type="radio" name="print-scope" value="current"> <span>目前頁面</span></label>
-          <label><input type="radio" name="print-scope" value="selected"> <span>已選取頁面</span></label>
-          <label class="print-custom"><input type="radio" name="print-scope" value="custom" aria-label="自訂頁碼"> <span>自訂</span>
-            <input id="print-range" type="text" autocomplete="off" aria-label="要列印的頁碼" placeholder="例如 1-5, 8, 12-20"></label>
-          <select id="print-filter" aria-label="奇數頁與偶數頁"><option value="all">奇數頁與偶數頁</option><option value="odd">只印奇數頁</option><option value="even">只印偶數頁</option></select>
         </fieldset>
-        <div class="print-pair">
-          <div><label for="print-layout">配置</label><select id="print-layout" title="自動：依每一頁的方向。直向、橫向：所有頁面使用同一個方向的紙張"><option value="auto">自動</option><option value="portrait">直向</option><option value="landscape">橫向</option></select></div>
-          <div id="print-duplex-row" hidden><label for="print-duplex">雙面</label>
+        <div class="print-row print-direct" id="print-copies-row" hidden><label for="print-copies">份數</label><input type="number" id="print-copies" min="1" max="999" value="1"></div>
+        <div class="print-row"><label for="print-layout">配置</label><select id="print-layout" title="自動：依每一頁的方向。直向、橫向：所有頁面使用同一個方向的紙張"><option value="auto">自動</option><option value="portrait">直向</option><option value="landscape">橫向</option></select></div>
+        <div class="print-row print-direct" hidden><label for="print-color">彩色</label><select id="print-color"><option value="color">彩色</option><option value="gray">黑白</option></select></div>
+        <details id="print-more">
+          <summary>更多設定<span id="print-more-now"></span></summary>
+          <div class="print-row print-direct" hidden><label for="print-sheet">紙張</label><select id="print-sheet"></select></div>
+          <div class="print-row print-direct" hidden><label for="print-fit">大小</label><select id="print-fit"><option value="fit">符合紙張</option><option value="actual">實際大小</option></select></div>
+          <div class="print-row" id="print-size-row"><label for="print-size">紙張</label>
+            <select id="print-size">
+              <option value="a4">符合 A4 紙張</option><option value="letter">符合 Letter 紙張</option><option value="actual">實際大小（原始紙張）</option>
+            </select></div>
+          <div class="print-row" id="print-duplex-row" hidden><label for="print-duplex">雙面</label>
             <select id="print-duplex"><option value="off">單面</option><option value="long">雙面，長邊翻頁</option><option value="short">雙面，短邊翻頁</option></select></div>
-        </div>
-        <div class="print-direct" id="print-direct-more" hidden>
-          <div class="print-pair">
-            <div><label for="print-sheet">紙張</label><select id="print-sheet"></select></div>
-            <div><label for="print-fit">大小</label><select id="print-fit"><option value="fit">符合紙張</option><option value="actual">實際大小</option></select></div>
+          <div class="print-row"><label for="print-filter">奇偶頁</label>
+            <select id="print-filter"><option value="all">全部</option><option value="odd">只印奇數頁</option><option value="even">只印偶數頁</option></select></div>
+          <label class="check-row" id="print-marks-row" title="取消勾選時，圖文與批註以上次儲存的內容列印"><input type="checkbox" id="print-marks" checked> 包含未儲存的圖文、批註與簽名</label>
+          <div class="print-links print-direct" hidden>
+            <button type="button" class="btn-link" id="print-setup" title="開啟印表機本身的設定視窗，例如紙匣與裝訂">印表機設定…</button>
+            <button type="button" class="btn-link" id="print-system" title="改用系統的列印視窗，套用上方選擇的頁面">使用系統列印視窗…</button>
           </div>
-        </div>
-        <div id="print-size-row">
-          <label for="print-size">紙張與縮放</label>
-          <select id="print-size">
-            <option value="a4">符合 A4 紙張</option><option value="letter">符合 Letter 紙張</option><option value="actual">實際大小（原始紙張）</option>
-          </select>
-        </div>
-        <label class="check-row" id="print-marks-row" title="取消勾選時，圖文與批註以上次儲存的內容列印"><input type="checkbox" id="print-marks" checked> 包含未儲存的圖文、批註與簽名</label>
+        </details>
         <div id="print-message" role="status"></div>
       </div>
     </div>
     <footer class="modal-actions">
-      <button type="button" id="print-system" class="btn btn-link" title="改用系統的列印視窗，套用上方選擇的頁面">使用系統列印視窗…</button>
       <strong id="print-count"></strong>
       <button class="btn btn-secondary" id="print-cancel">取消</button>
       <button class="btn btn-primary" id="print-go">列印</button>
