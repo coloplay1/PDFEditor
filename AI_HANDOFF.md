@@ -136,7 +136,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **設定回應綁定列印視窗**（GPT 2027-01-01 第二次印表機複測）：`turn` 在開啟、關閉與換印表機時遞增，舊回應直接作廢。等待期間不能送印。驅動程式設定先放在 `PrintQueue.answers`，前端確認仍是同一次列印後才以 `/api/print/keep` 寫入 `setups`。
   - 「實際大小」每次開啟都重設，頁面比紙張大時提醒會被裁切。多份且總頁數達 300（`MANY`）時先確認，從系統視窗帶回的份數也會檢查。
   - `scripts/smoke_printing.py` 在 Windows 建置時會實際開啟這兩個視窗並按下按鈕，核對帶入與帶回的設定。畫面存於建置的 `print-windows` 檔案（保留 7 天）。
-  - 驗證（程式碼 982a209）：GitHub Test 53123802617、打亂順序並放慢回應的完整測試（Python 3.12）各 765 項通過。Windows 建置 53123797151 成功，以印表機驅動程式核對自動、直向、橫向。隨機操作 36 組（74624f0 以前，之後只改列印視窗）（含不印未儲存物件的核對）沒有失敗。驗收報告與 Windows 測試清單：https://claude.ai/artifact/3CMUAigMnmFovjpYmaMFeS 。PR #64。
+  - 驗證（程式碼 5609654）：GitHub Test 53130958081 共 768 項通過。打亂順序並放慢回應的完整測試（Python 3.12）767 項通過、1 項失敗，原因是測試在畫面重畫時量位置，已改測試。Windows 建置 53130950922 成功，以印表機驅動程式核對自動、直向、橫向。隨機操作 36 組（74624f0 以前，之後只改列印視窗）（含不印未儲存物件的核對）沒有失敗。驗收報告與 Windows 測試清單：https://claude.ai/artifact/3CMUAigMnmFovjpYmaMFeS 。PR #64。
   - 限制與待驗證：實體印表機的雙面、紙匣與大量頁數，不同廠牌驅動程式的設定視窗，Windows 125%／150% 顯示比例的操作手感。多選不能一起縮放或改色。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
   - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。

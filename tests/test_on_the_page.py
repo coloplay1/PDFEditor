@@ -105,7 +105,7 @@ def test_lines_below_the_page_are_not_saved_or_printed_unnoticed(tmp_path):
         # It says so on the page as long as it is so, not only for a moment.
         flag = page.locator(".too-long-flag")
         expect(flag).to_have_text("超出頁面，有 10 行看不到")
-        sheet, mark = page.locator(".page-overlay-layer").first.bounding_box(), flag.bounding_box()
+        sheet, mark = at_rest(page.locator(".page-overlay-layer").first), at_rest(flag)
         assert mark["y"] + mark["height"] == pytest.approx(sheet["y"] + sheet["height"], abs=2)
         # Saving, saving under another name and printing ask first. Nothing is written until it is settled.
         for keys in ("Control+s", "Control+Shift+S", "Control+p"):
