@@ -73,6 +73,9 @@ if sys.platform == "win32":
     _gdi = ctypes.WinDLL("gdi32", use_last_error=True)
     _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     _dialogs = ctypes.WinDLL("comdlg32", use_last_error=True)
+    _user = ctypes.WinDLL("user32", use_last_error=True)
+    _Hook = ctypes.WINFUNCTYPE(ctypes.c_size_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    _Each = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     class _DevMode(ctypes.Structure):
         _fields_ = [
@@ -119,6 +122,20 @@ if sys.platform == "win32":
         (_kernel, "GlobalUnlock", wintypes.BOOL, wintypes.HGLOBAL),
         (_kernel, "GlobalSize", ctypes.c_size_t, wintypes.HGLOBAL),
         (_kernel, "GlobalFree", wintypes.HGLOBAL, wintypes.HGLOBAL),
+        (_user, "SendMessageW", ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p),
+        (_user, "GetDlgItem", wintypes.HWND, wintypes.HWND, ctypes.c_int),
+        (_user, "GetDlgItemInt", wintypes.UINT, wintypes.HWND, ctypes.c_int, ctypes.c_void_p, wintypes.BOOL),
+        (_user, "SetDlgItemInt", wintypes.BOOL, wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.BOOL),
+        (_user, "GetWindowRect", wintypes.BOOL, wintypes.HWND, ctypes.POINTER(wintypes.RECT)),
+        (_user, "MapWindowPoints", ctypes.c_int, wintypes.HWND, wintypes.HWND, ctypes.c_void_p, wintypes.UINT),
+        (_user, "GetWindow", wintypes.HWND, wintypes.HWND, wintypes.UINT),
+        (_user, "GetParent", wintypes.HWND, wintypes.HWND),
+        (_user, "EnumChildWindows", wintypes.BOOL, wintypes.HWND, _Each, wintypes.LPARAM),
+        (_user, "IsWindowVisible", wintypes.BOOL, wintypes.HWND),
+        (_user, "EnableWindow", wintypes.BOOL, wintypes.HWND, wintypes.BOOL),
+        (_user, "SetWindowPos", wintypes.BOOL, wintypes.HWND, wintypes.HWND, *[ctypes.c_int] * 4, wintypes.UINT),
+        (_user, "CreateWindowExW", wintypes.HWND, wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, *[ctypes.c_int] * 4,
+         wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, ctypes.c_void_p),
         (_dialogs, "PrintDlgW", wintypes.BOOL, ctypes.POINTER(_PrintDlg)),
         (_dialogs, "CommDlgExtendedError", wintypes.DWORD),
         (_spool, "EnumPrintersW", wintypes.BOOL, wintypes.DWORD, wintypes.LPWSTR, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
@@ -305,13 +322,152 @@ if sys.platform == "win32":
         finally:
             _kernel.GlobalUnlock(handle)
 
+    class _Added:
+        """What FoldPDF adds to the print window of Windows: colors, the way the sheets lie, paper and both sides.
+
+        That window only knows the printer, the pages and the copies. All else is behind a button, where nobody sees how it is set.
+        """
+        FIRST = 0x7F01  # Number of the first list. The numbers of Windows itself are in dlgs.h.
+        PRINTERS, PROPERTIES, COPIES, OK = 0x473, 0x401, 0x482, 1
+        LISTS = (("gray", "彩色："), ("layout", "方向："), ("paper", "紙張："), ("duplex", "雙面："))
+
+        def __init__(self, name: str, options: dict[str, Any]) -> None:
+            self.printer, self.lying, self.wish = name, bool(options.get("lying")), set(options.get("wish") or [])
+            self.layout = options.get("layout") or "auto"
+            self.block = _ready(name, options, self.landscape())
+            set_now = _now(self.block)
+            self.now = {"gray": bool(options.get("gray")), "layout": self.layout, "paper": set_now["paper"], "duplex": set_now["duplex"]}
+            self.changed: set[str] = set()
+            self.lists: dict[str, int] = {}
+            self.entries = self.offered()
+            self.call = _Hook(self.hear)
+
+        def landscape(self) -> bool:
+            return lies((2, 1) if self.lying else (1, 2), self.layout)
+
+        def offered(self) -> dict[str, list[tuple[Any, str]]]:
+            can = lambda what: _spool.DeviceCapabilitiesW(self.printer, None, what, None, None) == 1  # noqa: E731
+            known = set(_numbers(self.printer, 2))
+            papers = [(number, paper) for paper, number, *_ in PAPERS if number in known]
+            if self.now["paper"] not in [number for number, _ in papers]:
+                papers.insert(0, (self.now["paper"], "印表機目前的紙張"))
+            return {"gray": [(False, "彩色"), (True, "黑白")] if can(32) else [(True, "黑白")],
+                    "layout": [("auto", "自動"), ("portrait", "直向"), ("landscape", "橫向")], "paper": papers,
+                    "duplex": [("off", "單面"), ("long", "雙面，長邊翻頁"), ("short", "雙面，短邊翻頁")] if can(7) else [("off", "單面")]}
+
+        def hear(self, window: int, what: int, first: int, _second: int) -> int:
+            try:
+                if what == 0x110:
+                    self.build(window)
+                    return 1
+                if what == 0x111:
+                    return self.press(window, first & 0xFFFF, first >> 16 & 0xFFFF)
+            except Exception:  # The window itself goes on.
+                logging.exception("The print window")
+            return 0
+
+        def press(self, window: int, number: int, code: int) -> int:
+            place = number - self.FIRST
+            if 0 <= place < len(self.LISTS) and code == 1:
+                what = self.LISTS[place][0]
+                self.now[what] = self.entries[what][_user.SendMessageW(self.lists[what], 0x147, 0, None)][0]
+                self.layout = self.now["layout"]
+                self.changed.add(what)
+            elif number == self.PRINTERS and code == 1:
+                box = _user.GetDlgItem(window, number)
+                name = ctypes.create_unicode_buffer(_user.SendMessageW(box, 0x149, at := _user.SendMessageW(box, 0x147, 0, None), None) + 1)
+                _user.SendMessageW(box, 0x148, at, ctypes.addressof(name))
+                self.take(name.value)
+            elif number == self.PROPERTIES and code == 0:
+                self.properties(window)
+                return 1  # Windows does not open it as well.
+            return 0
+
+        def take(self, name: str) -> None:
+            """Another printer, with its own settings but for what was chosen"""
+            self.block, before, self.printer = _settings(name), self.now, name
+            self.now = {**_now(self.block), "layout": self.layout}
+            self.entries = self.offered()
+            for what in self.wish | self.changed:
+                if what in before and before[what] in [value for value, _ in self.entries.get(what, [])]:
+                    self.now[what] = before[what]
+            self.fill()
+
+        def properties(self, window: int) -> None:
+            """The window of the driver, which begins with what the lists say and tells them what was changed there"""
+            copies = max(1, min(_user.GetDlgItemInt(window, self.COPIES, None, False), 999))
+            given = _ready(self.printer, {"driver": bytes(self.block), "copies": copies, **self.now}, self.landscape())
+            answer = _settings(self.printer, bytes(given), window, ask=True)
+            if answer is None:
+                return
+            before, now = _now(given), _now(answer)
+            self.block = answer
+            for what in ("gray", "paper", "duplex"):
+                if now[what] != before[what]:
+                    self.now[what] = now[what]
+                    self.changed.add(what)
+            if now["landscape"] != before["landscape"]:
+                self.now["layout"] = self.layout = "landscape" if now["landscape"] else "portrait"
+                self.changed.add("layout")
+            if now["copies"] != before["copies"]:
+                _user.SetDlgItemInt(window, self.COPIES, now["copies"], False)
+            self.entries = self.offered()
+            self.fill()
+
+        def fill(self) -> None:
+            for what, box in self.lists.items():
+                _user.SendMessageW(box, 0x14B, 0, None)
+                for _, text in self.entries[what]:
+                    _user.SendMessageW(box, 0x143, 0, ctypes.cast(ctypes.c_wchar_p(text), ctypes.c_void_p))
+                values = [value for value, _ in self.entries[what]]
+                _user.SendMessageW(box, 0x14E, values.index(self.now[what]) if self.now[what] in values else 0, None)
+                _user.EnableWindow(box, len(values) > 1)
+
+        def build(self, window: int) -> None:
+            """Two rows above the buttons, in the size of what is there already, whatever the scale of the screen is"""
+            def place(child: int) -> wintypes.RECT:
+                found = wintypes.RECT()
+                _user.GetWindowRect(child, ctypes.byref(found))
+                _user.MapWindowPoints(None, window, ctypes.byref(found), 2)
+                return found
+
+            children: list[int] = []
+            _user.EnumChildWindows(window, _Each(lambda child, _: children.append(child) or True), 0)
+            places = {child: place(child) for child in children if _user.GetParent(child) == window}
+            accept, model = _user.GetDlgItem(window, self.OK), place(_user.GetDlgItem(window, self.PRINTERS))
+            top, high = places[accept].top, model.bottom - model.top
+            above = [one for child, one in places.items() if one.top < top and _user.IsWindowVisible(child)]
+            left, right, bottom = min(one.left for one in above), max(one.right for one in above), max(one.bottom for one in above)
+            gap, between = max(high // 3, top - bottom), high // 3
+            more = 2 * high + between + gap
+            for child, one in places.items():
+                if one.top >= top:
+                    _user.SetWindowPos(child, None, one.left, one.top + more, 0, 0, 0x1 | 0x4 | 0x10)
+            whole = wintypes.RECT()
+            _user.GetWindowRect(window, ctypes.byref(whole))
+            _user.SetWindowPos(window, None, whole.left, max(0, whole.top - more // 2), whole.right - whole.left, whole.bottom - whole.top + more, 0x4 | 0x10)
+            font, half, label = _user.SendMessageW(window, 0x31, 0, None), (right - left) // 2, high * 2
+            last = _user.GetWindow(accept, 3)
+            for n, (what, text) in enumerate(self.LISTS):
+                x, y = left + n % 2 * half, bottom + gap + n // 2 * (high + between)
+                for kind, words, style, at, width, height, number in (
+                        ("STATIC", text, 0x50000200, x, label, high, 0),
+                        ("COMBOBOX", "", 0x50210003, x + label, half - label - between, high * 9, self.FIRST + n)):
+                    box = _user.CreateWindowExW(0, kind, words, style, at, y, width, height, window, number or None, None, None)
+                    _user.SendMessageW(box, 0x30, font or 0, 1)
+                    _user.SetWindowPos(box, last, 0, 0, 0, 0, 0x1 | 0x2 | 0x10)  # The Tab key comes by in this order.
+                    last = box
+                self.lists[what] = last
+            self.fill()
+
     def system(name: str, options: dict[str, Any], owner: int, span: Optional[tuple[int, int]], last: int) -> Optional[dict[str, Any]]:
         """The print window of Windows, which begins with what was chosen in FoldPDF. None when it was closed without printing.
 
         span: the first and the last page, or None for pages that do not follow each other. They cannot be changed there.
-        The answer is that of `setup`, with the printer and the pages that were chosen.
+        The answer is that of `setup`, with the printer and the pages that were chosen, and `layout` in place of landscape.
         """
-        given = _ready(name, options, bool(options.get("landscape")))
+        added = _Added(name, options)
+        given = ctypes.create_string_buffer(bytes(added.block), len(added.block))
         mode = _mode(given)
         mode.dmFields |= DM_COPIES
         mode.dmCopies = copies = max(1, min(int(options.get("copies") or 1), 999))  # Also when the driver leaves the copies to us
@@ -320,12 +476,13 @@ if sys.platform == "win32":
             places.append(4 + len(names))
             names += part + "\0"
         last = max(1, min(last, 0xFFFF))
-        flags = 0x4 | 0x80000 | 0x100000  # No choice of objects, and no printing into a file of the printer
+        flags = 0x4 | 0x1000 | 0x80000 | 0x100000  # No choice of objects, with our lists, and no printing into a file of the printer
         if span is None:
             flags |= 0x8
         elif span != (1, last):
             flags |= 0x2
-        asked = _PrintDlg(lStructSize=ctypes.sizeof(_PrintDlg), hwndOwner=owner or None, Flags=flags, nMinPage=1, nMaxPage=last, nCopies=copies)
+        asked = _PrintDlg(lStructSize=ctypes.sizeof(_PrintDlg), hwndOwner=owner or None, Flags=flags, nMinPage=1, nMaxPage=last, nCopies=copies,
+                          lpfnPrintHook=ctypes.cast(added.call, ctypes.c_void_p))
         asked.nFromPage, asked.nToPage = span or (1, last)
         try:
             asked.hDevMode = _memory(bytes(given))
@@ -342,14 +499,12 @@ if sys.platform == "win32":
                     _kernel.GlobalFree(handle)
         place = int.from_bytes(told[2:4], "little") * 2
         printer = told[place:].decode("utf-16-le", "ignore").split("\0", 1)[0] or name
-        block = ctypes.create_string_buffer(driver, len(driver))
-        # Another printer begins with its own settings there. Only what was set in the window counts then, not that.
-        before, now = _now(given if printer == name else _settings(printer)), _now(block)
-        now["copies"] = max(asked.nCopies, now["copies"])
-        changed = ["copies", *(what for what in now if what != "copies" and now[what] != before[what])]
-        rare = "paper" in changed and now["paper"] not in [number for _, number, *_ in PAPERS]  # FoldPDF has no name for it.
-        return {"printer": printer, "now": now, "changed": changed,
-                "driver": _for_later(printer, options if printer == name else {}, driver, ["paper"] if rare else []),
+        if printer != added.printer:
+            added.take(printer)
+        now = {**added.now, "copies": max(asked.nCopies, _now(ctypes.create_string_buffer(driver, len(driver)))["copies"])}
+        rare = "paper" in added.changed and now["paper"] not in [number for _, number, *_ in PAPERS]  # FoldPDF has no name for it.
+        return {"printer": printer, "now": now, "changed": ["copies", *sorted(added.changed)],
+                "driver": _for_later(printer, options if printer == name else {}, bytes(added.block), ["paper"] if rare else []),
                 "span": None if span is None else (asked.nFromPage, asked.nToPage) if asked.Flags & 0x2 else (1, last)}
 
     def _draw(dc: int, image: Image.Image, place: tuple[int, int, int, int]) -> None:

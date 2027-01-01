@@ -18,6 +18,7 @@ class PrintQueue:
         self.lock = threading.RLock()
         self.jobs = {}
         self.setups: dict[str, bytes] = {}  # What was set in the window of a driver, until the program ends
+        self.answers: dict[str, tuple[str, bytes]] = {}  # The same, before the print window that asked for it has taken it
 
     def prepare(self, session, body):
         with session._lock:
@@ -79,12 +80,23 @@ class PrintQueue:
         """What the person chose in a window of Windows, for the print window of FoldPDF"""
         if not found:
             return {"chosen": False}
-        self.setups[printer] = found["driver"]
-        told = self.about(printer)
+        ident = uuid.uuid4().hex
+        self.answers[ident] = printer, found["driver"]
+        for old in list(self.answers)[:-8]:
+            self.answers.pop(old, None)
+        told = {**win_print.about(printer, found["driver"]), "file": win_print.writes_a_file(printer)}
         now = dict(found["now"])
         if now["paper"] not in [paper["id"] for paper in told["papers"]]:
             now["paper"] = told["now"]["paper"]
-        return {**told, "chosen": True, "printer": printer, "changed": found["changed"], "now": now}
+        return {**told, "chosen": True, "printer": printer, "changed": found["changed"], "now": now, "settings": ident}
+
+    def keep(self, ident):
+        """The print window is still the one that asked. An answer that comes after it was closed is never kept."""
+        if ident not in self.answers:
+            raise PDFEngineError("印表機設定已失效，請重新設定。")
+        printer, driver = self.answers.pop(ident)
+        self.setups[printer] = driver
+        return {"ok": True}
 
     def setup(self, body, owner):
         """The window of the driver"""
@@ -98,7 +110,9 @@ class PrintQueue:
             span = int(span[0]), int(span[1])
             if not 1 <= span[0] <= span[1] <= last:
                 raise PDFEngineError("無效的列印頁次。")
-        found = win_print.system(printer, {**self._options(printer, body), "landscape": bool(body.get("landscape"))}, owner, span, last)
+        layout = body.get("layout") if body.get("layout") in ("portrait", "landscape") else "auto"
+        found = win_print.system(printer, {**self._options(printer, body), "layout": layout, "lying": bool(body.get("lying")),
+                                           "wish": [str(what) for what in body.get("wish") or []]}, owner, span, last)
         return {**self._chosen(found["printer"] if found else printer, found), "span": found and found["span"]}
 
     def send(self, ident, body, save_dialog=None, progress=None):
