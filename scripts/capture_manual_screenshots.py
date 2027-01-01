@@ -975,9 +975,10 @@ def capture_details() -> list[Path]:
                 shoot("24-print", [
                     {"num": 1, "box": box("#print-printer"), "pos": "left-center"},
                     {"num": 2, "box": box("#print-scope"), "pos": "left-center"},
-                    {"num": 3, "box": box("#print-sheet"), "pos": "left-center"},
-                    {"num": 4, "box": box("#print-layout"), "pos": "left-center"},
-                    {"num": 5, "box": box("#print-system"), "pos": "left-center"},
+                    {"num": 3, "box": box("#print-layout"), "pos": "left-center"},
+                    {"num": 4, "box": box("#print-sheet"), "pos": "left-center"},
+                    {"num": 5, "box": box("#print-marks-row"), "pos": "left-center"},
+                    {"num": 6, "box": box("#print-system"), "pos": "left-center"},
                 ], clip=part(max(0, w["x"] - 30), max(0, w["y"] - 20), min(1360, w["width"] + 60), min(840 - max(0, w["y"] - 20), w["height"] + 40)))
                 page.click("#print-cancel")
 
