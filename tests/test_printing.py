@@ -144,8 +144,11 @@ def test_what_is_chosen_is_printed(tmp_path, monkeypatch):
         # A printer that cannot do something does not offer it, and is remembered.
         page.keyboard.press("Control+p")
         loc("#print-printer").select_option("Label")
+        expect(loc("#print-color option")).to_have_text(["黑白"])
+        unfold(page)
+        expect(loc("#print-sheet")).to_be_visible()
         expect(loc("#print-duplex-row")).to_be_hidden()
-        assert loc("#print-color option").all_inner_texts() == ["黑白"]
+        page.click("#print-more summary")
         page.click("#print-close")
         page.keyboard.press("Control+p")
         expect(loc("#print-printer")).to_have_value("Label")
@@ -513,6 +516,7 @@ def test_pages_that_are_still_being_turned_are_printed_turned(tmp_path, monkeypa
         assert until(lambda: len(office.jobs) == 1)
         (width, height), _image = office.jobs[0]["pages"][0]
         assert width > height
+        expect(loc("#print-dialog")).to_be_hidden()
         # A refusal is told, also after the printer has answered.
         monkeypatch.setattr(app.server.app_state.prints, "prepare", lambda *a: (_ for _ in ()).throw(PDFEngineError("無法準備這份文件。")))
         page.keyboard.press("Control+p")
