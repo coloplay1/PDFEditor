@@ -536,7 +536,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     if (direct && $("print-fit").value === "actual") parts.push("實際大小");
     if (!$("print-duplex-row").hidden) parts.push($("print-duplex").value === "off" ? "單面" : "雙面");
     if ($("print-filter").value !== "all") parts.push(name("print-filter"));
-    if (!marks.checked) parts.push("不含未儲存內容");
+    if (!marks.checked) parts.push("不含未儲存的圖片與批註");
     $("print-more-now").textContent = parts.filter(Boolean).join("、");
   }
   more.ontoggle = () => { if (dialog.open && more.open !== Boolean(prefs.printMore)) workspace.savePrefs({ printMore: more.open }); };

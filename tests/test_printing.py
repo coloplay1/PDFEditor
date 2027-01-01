@@ -451,6 +451,75 @@ def test_without_unsaved_marks_the_page_is_printed_as_it_was_saved(tmp_path, mon
 
 
 @browser_test
+def test_changed_words_of_the_document_are_printed_as_they_are_seen(tmp_path, monkeypatch):
+    """Leaving out marks that are not saved does not bring back an old amount, and the window says so."""
+    from playwright.sync_api import expect, sync_playwright
+    from reportlab.pdfgen.canvas import Canvas
+
+    def invoice(amount):
+        path = tmp_path / f"{amount}.pdf"
+        pdf = Canvas(str(path), pagesize=(500, 600))
+        pdf.setFont("Helvetica", 15)
+        pdf.drawString(42, 510, f"Amount {amount}")
+        pdf.save()
+        return path
+
+    office = Printer(monkeypatch)
+    with sync_playwright() as playwright, App(playwright, invoice("1234")) as app:
+        page, loc = app.page, app.page.locator
+
+        def prints(marks):
+            page.keyboard.press("Control+p")
+            expect(loc("#print-go")).to_be_enabled()
+            unfold(page)
+            expect(loc("#print-marks-note")).to_be_visible()
+            expect(loc("#print-marks-note")).to_contain_text("改字與頁面調整一律照目前畫面列印")
+            if marks is None:
+                expect(loc("#print-marks")).to_be_disabled()
+            elif not marks:
+                with page.expect_response(lambda r: "/api/doc/print_preview" in r.url):
+                    loc("#print-marks").uncheck()
+                expect(loc("#print-go")).to_be_enabled()
+                expect(loc("#print-more-now")).to_contain_text("不含未儲存的圖片與批註")
+            jobs = len(office.jobs)
+            page.click("#print-go")
+            expect(loc("#print-dialog")).to_be_hidden()
+            assert until(lambda: len(office.jobs) == jobs + 1)
+            return [image for _size, image in office.jobs[-1]["pages"]]
+
+        def change(was, now):
+            page.click('#edit-rail [data-canvas-tool="text_edit"]')
+            loc(".overlay-text-block").first.dblclick()
+            field = loc(".inline-pdf-text")
+            expect(field).to_have_value(f"Amount {was}")
+            field.fill(f"Amount {now}")
+            page.keyboard.press("Enter")
+            expect(field).to_have_count(0)
+            leave(page)
+
+        looks = {amount: of_file(invoice(amount), 1) for amount in ("1234", "9999", "5678")}
+        assert not same(looks["1234"], looks["9999"], 0.0001)
+        assert same(prints(None), looks["1234"], 0.0001)
+        change("1234", "9999")
+        assert same(prints(None), looks["9999"], 0.0001)  # Only words have changed: there is nothing to leave out.
+        sheet = at_rest(loc(".page-overlay-layer").first)
+        drag(page, "arrow", (sheet["x"] + 60, sheet["y"] + 350), (sheet["x"] + 155, sheet["y"] + 395))
+        leave(page)
+        both = prints(True)
+        assert not same(both, looks["9999"], 0.0001)
+        assert same(prints(False), looks["9999"], 0.0001)  # The new amount, without the arrow
+        with page.expect_download():
+            page.keyboard.press("Control+s")
+        expect(loc("#status-save")).to_have_text("已儲存")
+        assert same(prints(None), both, 0.0001)
+        change("9999", "5678")
+        assert not same(prints(None), both, 0.0001)
+        page.click("#btn-undo")
+        assert until(lambda: page.evaluate("FoldPDFEditor.savedPayload()") is None) and same(prints(None), both, 0.0001)
+        assert app.errors == []
+
+
+@browser_test
 def test_what_was_blacked_out_for_good_does_not_come_back_in_print(tmp_path, monkeypatch):
     from playwright.sync_api import expect, sync_playwright
 

@@ -2522,7 +2522,8 @@
             <select id="print-duplex"><option value="off">單面</option><option value="long">雙面，長邊翻頁</option><option value="short">雙面，短邊翻頁</option></select></div>
           <div class="print-row"><label for="print-filter">奇偶頁</label>
             <select id="print-filter"><option value="all">全部</option><option value="odd">只印奇數頁</option><option value="even">只印偶數頁</option></select></div>
-          <label class="check-row" id="print-marks-row" title="取消勾選時，圖文與批註以上次儲存的內容列印"><input type="checkbox" id="print-marks" checked> 包含未儲存的圖文、批註與簽名</label>
+          <label class="check-row" id="print-marks-row"><input type="checkbox" id="print-marks" aria-describedby="print-marks-note" checked> 包含未儲存的文字框、圖片、批註與簽名</label>
+          <p id="print-marks-note">改字與頁面調整一律照目前畫面列印。</p>
           <div class="print-links print-direct" hidden>
             <button type="button" class="btn-link" id="print-setup" title="開啟印表機本身的設定視窗，例如紙匣與裝訂">印表機設定…</button>
             <button type="button" class="btn-link" id="print-system" title="改用系統的列印視窗，套用上方選擇的頁面">使用系統列印視窗…</button>

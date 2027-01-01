@@ -3319,6 +3319,7 @@ button.work-file { display: block; font-size: 13px; text-align: left; }
 .print-links button:disabled { opacity: .5; cursor: default; }
 #print-marks-row:has(:disabled) { opacity: .55; }
 #print-marks { width: auto; margin: 0; }
+#print-marks-note { margin: 5px 0 0 21px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 #print-dialog footer { margin: 0; padding: 11px 18px; border-top: 1px solid var(--border); }
 #print-count { margin-right: auto; font-size: 13px; font-weight: 600; align-self: center; }
 #print-message { color: var(--accent-text); line-height: 1.5; min-height: 1.5em; }

@@ -120,13 +120,13 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **便利貼**：`noteHeight()` 與檔案的算法相同，`fitTextbox()`、`overLong()`、`fitsPages()` 涵蓋便利貼（最小 8 pt）。伺服器在便利貼高過整頁時改從頁首開始畫。
   - **點兩下輸入**（`writeHere()`）只用於空白頁。評估結果：一般 PDF 常有人點兩下選字或誤觸，因此不開放。
   - **列印**：`win_print.py` 直接使用 Windows 的列印功能（winspool、GDI），`#print-dialog` 是唯一的列印入口，移除「進階列印選項」。頁面以最高 300 DPI 的圖片送出，`placement()` 與預覽用同一算法。常用選項（印表機、頁面、份數、配置、彩色）直接顯示，其他放在 `#print-more`，展開狀態存於設定 `printMore`。「印表機設定…」開啟印表機驅動程式的視窗，選擇保留到程式結束。「Microsoft Print to PDF」由 FoldPDF 詢問存檔位置。沒有印表機或非 Windows 時交給系統列印視窗。配置（自動、直向、橫向）由 `win_print.lies()` 決定，預覽的 `sheetFor()` 與 `print_html()` 用同一規則。列印前會等進行中的旋轉與分頁切換完成。`scripts/smoke_printing.py` 在 Windows 建置時以真正的驅動程式印成 PDF，核對頁數、方向、位置與顏色。
-  - **只印已儲存的內容**：取消勾選時送出 `Editor.savedPayload()`，也就是上次儲存時的物件，位置依頁面目前的狀態換算。物件寫入文件（`commitAnnotations()`）或永久塗黑後，步驟記在 `track.written`，已在文件裡的物件不會再送一次，塗黑的內容不會回來。文件復原到無法判斷的狀態時回傳 `null`，停用勾選框並照畫面列印。
+  - **不印未儲存的物件**：只影響文字框、圖片、批註與簽名，改字與頁面調整照目前畫面列印（GPT 2027-01-01 複測後確認保留，並寫明在選項下方、摘要、手冊與更新說明）。取消勾選時送出 `Editor.savedPayload()`，也就是上次儲存時的物件，位置依頁面目前的狀態換算。物件寫入文件（`commitAnnotations()`）或永久塗黑後，步驟記在 `track.written`，已在文件裡的物件不會再送一次，塗黑的內容不會回來。文件復原到無法判斷的狀態時回傳 `null`，停用勾選框並照畫面列印。
   - **貼到較小的頁面**：`layout.fits()` 判斷整組外框，放不下時詢問，再以 `layout.share()` 等比例縮到離頁緣 18 pt 以內，字級與線條粗細一起縮。單一圖片原本會被壓縮變形，也一併修正。
   - **連續詢問**：`<dialog>` 的 `close` 事件較晚送達，會把緊接著開啟的下一個 `foldpdfConfirm()` 當成取消。現在只有視窗確實關閉時才算回答，被取代的詢問會先回覆取消。首頁清單改由 `askRecent()` 依請求順序顯示。
   - **修正舊錯誤（v1.1.19 已存在）**：分頁點選會排隊處理，`saveTab()` 只等目前這一個，後面排隊的切換會插進來，造成存到另一份文件，要關閉的文件沒有儲存就關閉。現在先等 `tabsSettled()`，並由 `saveCurrentDocument(saveAs, wanted)` 核對要存的分頁，不符就停止並提示。重現測試：`tests/test_drawn_pages.py` 的 `test_the_tab_that_closes_is_the_one_that_is_saved`。
   - 測試：`tests/test_several_objects.py`、`tests/test_printing.py`、`tests/object_layout.js`，`tests/drawing_steps.py` 的隨機操作加入多選、群組移動、對齊、圖層與鎖定。
   - 2027-01-01 依使用者實機回饋與 GPT 複測（`FoldPDF-v1.1.20-驗收與重現.zip`）調整列印視窗，並修正漏印與跨尺寸貼上。
-  - 驗證（程式碼 74624f0）：GitHub Test 53071385040、打亂順序並放慢回應的完整測試（Python 3.12）各 759 項通過。Windows 建置 53071376651 成功，以印表機驅動程式核對自動、直向、橫向。隨機操作 36 組（含「只印已儲存內容」的核對）沒有失敗。驗收報告與 Windows 測試清單：https://claude.ai/artifact/3CMUAigMnmFovjpYmaMFeS 。PR #64。
+  - 驗證（程式碼 74624f0）：GitHub Test 53071385040、打亂順序並放慢回應的完整測試（Python 3.12）各 759 項通過。Windows 建置 53071376651 成功，以印表機驅動程式核對自動、直向、橫向。隨機操作 36 組（含不印未儲存物件的核對）沒有失敗。驗收報告與 Windows 測試清單：https://claude.ai/artifact/3CMUAigMnmFovjpYmaMFeS 。PR #64。
   - 限制與待驗證：實體印表機的雙面、紙匣與大量頁數，不同廠牌驅動程式的設定視窗，Windows 125%／150% 顯示比例的操作手感。多選不能一起縮放或改色。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
   - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。
