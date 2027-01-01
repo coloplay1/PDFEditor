@@ -163,10 +163,25 @@ if printer:
     threading.Thread(target=in_time, daemon=True).start()
     chosen = {"copies": 2, "gray": True, "duplex": "off", "paper": 8, "landscape": True, "layout": "landscape", "lying": False, "wish": {"gray": True}}
 
+    user.CreateWindowExW.restype, user.CreateWindowExW.argtypes = wintypes.HWND, [
+        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, *[ctypes.c_int] * 4, wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, ctypes.c_void_p]
+    program = user.CreateWindowExW(0, "STATIC", "FoldPDF", 0x10CF0000, 250, 120, 740, 560, None, None, None, None)
+
     def system(span, **other):
-        return win_print.system(printer, {**chosen, **other}, 0, span, 5)
+        return win_print.system(printer, {**chosen, **other}, program, span, 5)
+
+    def in_the_middle(window, of):
+        a, b = area(window), area(of)
+        print("middle", a, "of", b, flush=True)
+        screen = wintypes.RECT()
+        user.SystemParametersInfoW(0x30, 0, ctypes.byref(screen), 0)
+        for n, (low, high) in enumerate(((screen.left, screen.right), (screen.top, screen.bottom))):
+            size = a[n + 2] - a[n]
+            wanted = max(low, min((b[n] + b[n + 2] - size) // 2, high - size))
+            assert abs(a[n] - wanted) <= 2, (n, a, b, wanted)
 
     def look(window):
+        in_the_middle(window, program)
         nothing_overlaps(window)
         assert seen(window) == {"gray": "黑白", "layout": "橫向", "paper": "A3", "duplex": "單面"}, seen(window)
 
@@ -191,6 +206,7 @@ if printer:
         user.PostMessageW(window, 0x111, 0x401, user.GetDlgItem(window, 0x401))
         inner = dialog(but=[window])
         picture("system-properties")
+        in_the_middle(inner, window)
         boxes = [(box, *chosen_in(box)) for box in windows(inner) if words(box)[0] == "ComboBox"]
         way = next(box for box in boxes if "Landscape" in box[2])
         assert way[1] == "Portrait", boxes
@@ -235,7 +251,7 @@ if printer:
         assert told["printer"] == printer and told["now"] == {"gray": False, "layout": "landscape", "paper": 8, "duplex": "off", "copies": 2}, told
     assert opened("system-some", 1, lambda: system(None, layout="auto"))["now"]["layout"] == "auto"
     assert opened("system-cancel", 2, lambda: system(None)) is None
-    told = opened("driver", 1, lambda: win_print.setup(printer, chosen, 0))
+    told = opened("driver", 1, lambda: win_print.setup(printer, chosen, program), lambda window: in_the_middle(window, program))
     assert told["changed"] == [] and told["now"]["landscape"] and told["now"]["paper"] == 8, told
     assert opened("driver-cancel", 2, lambda: win_print.setup(printer, chosen, 0)) is None
     print("Both windows begin with what was chosen, and tell it back.")

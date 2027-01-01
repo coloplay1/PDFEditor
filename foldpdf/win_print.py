@@ -84,6 +84,10 @@ if sys.platform == "win32":
     _user = ctypes.WinDLL("user32", use_last_error=True)
     _Hook = ctypes.WINFUNCTYPE(ctypes.c_size_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
     _Each = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    _Watch = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+    class _Screen(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
 
     class _DevMode(ctypes.Structure):
         _fields_ = [
@@ -136,6 +140,12 @@ if sys.platform == "win32":
         (_user, "SetDlgItemInt", wintypes.BOOL, wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.BOOL),
         (_user, "GetWindowRect", wintypes.BOOL, wintypes.HWND, ctypes.POINTER(wintypes.RECT)),
         (_user, "MapWindowPoints", ctypes.c_int, wintypes.HWND, wintypes.HWND, ctypes.c_void_p, wintypes.UINT),
+        (_user, "GetClassNameW", ctypes.c_int, wintypes.HWND, wintypes.LPWSTR, ctypes.c_int),
+        (_user, "MonitorFromWindow", wintypes.HMONITOR, wintypes.HWND, wintypes.DWORD),
+        (_user, "GetMonitorInfoW", wintypes.BOOL, wintypes.HMONITOR, ctypes.POINTER(_Screen)),
+        (_user, "SetWindowsHookExW", wintypes.HHOOK, ctypes.c_int, _Watch, wintypes.HINSTANCE, wintypes.DWORD),
+        (_user, "CallNextHookEx", ctypes.c_ssize_t, wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM),
+        (_user, "UnhookWindowsHookEx", wintypes.BOOL, wintypes.HHOOK),
         (_user, "GetWindow", wintypes.HWND, wintypes.HWND, wintypes.UINT),
         (_user, "GetParent", wintypes.HWND, wintypes.HWND),
         (_user, "EnumChildWindows", wintypes.BOOL, wintypes.HWND, _Each, wintypes.LPARAM),
@@ -291,15 +301,42 @@ if sys.platform == "win32":
         finally:
             _gdi.DeleteDC(dc)
 
-    def _with_windows(show: Callable[[], Any]) -> Any:
-        """Some drivers show parts of Explorer in their windows."""
-        ole = ctypes.windll.ole32
-        started = ole.CoInitializeEx(None, 2) in (0, 1)
+    def _to_the_middle(window: int, owner: int) -> None:
+        """In the middle of the window it belongs to, and as a whole on that screen"""
+        screen, own, around = _Screen(cbSize=ctypes.sizeof(_Screen)), wintypes.RECT(), wintypes.RECT()
+        _user.GetMonitorInfoW(_user.MonitorFromWindow(owner or window, 2), ctypes.byref(screen))
+        _user.GetWindowRect(window, ctypes.byref(own))
+        room = screen.rcWork
+        if not owner or not _user.GetWindowRect(owner, ctypes.byref(around)):
+            around = room
+        wide, high = own.right - own.left, own.bottom - own.top
+        x = max(room.left, min((around.left + around.right - wide) // 2, room.right - wide))
+        y = max(room.top, min((around.top + around.bottom - high) // 2, room.bottom - high))
+        _user.SetWindowPos(window, None, x, y, 0, 0, 0x1 | 0x4 | 0x10)
+
+    def _with_windows(show: Callable[[], Any], owner: int) -> Any:
+        """Opens a window of Windows or of a driver. They would begin at the corner of FoldPDF, far from where the person looks."""
+        ole, placed = ctypes.windll.ole32, []
+
+        def watch(what: int, window: int, more: int) -> int:
+            if what == 5 and not placed:  # It is about to become active, in its final size. Those it opens itself stay where they are.
+                kind = ctypes.create_unicode_buffer(16)
+                _user.GetClassNameW(window, kind, 16)
+                if kind.value == "#32770":
+                    placed.append(window)
+                    _to_the_middle(window, owner)
+            return _user.CallNextHookEx(None, what, window, more)
+
+        call = _Watch(watch)
+        hook = _user.SetWindowsHookExW(5, call, None, _kernel.GetCurrentThreadId())
+        started = ole.CoInitializeEx(None, 2) in (0, 1)  # Some drivers show parts of Explorer in theirs.
         try:
             return show()
         finally:
             if started:
                 ole.CoUninitialize()
+            if hook:
+                _user.UnhookWindowsHookEx(hook)
 
     def setup(name: str, options: dict[str, Any], owner: int) -> Optional[dict[str, Any]]:
         """The window of the driver, which begins with what was chosen in FoldPDF. None when it was closed without OK.
@@ -307,7 +344,7 @@ if sys.platform == "win32":
         driver: the settings as data for the next call. changed: what is different now, by the names of `about`
         """
         given = _ready(name, options, bool(options.get("landscape")))
-        block = _with_windows(lambda: _settings(name, bytes(given), owner, ask=True))
+        block = _with_windows(lambda: _settings(name, bytes(given), owner, ask=True), owner)
         if block is None:
             return None
         before, now = _now(given), _now(block)
@@ -408,7 +445,7 @@ if sys.platform == "win32":
             """The window of the driver, which begins with what the lists say and tells them what was changed there"""
             copies = max(1, min(_user.GetDlgItemInt(window, self.COPIES, None, False), 999))
             given = _ready(self.printer, {"driver": bytes(self.block), "copies": copies, **self.now}, self.landscape())
-            answer = _settings(self.printer, bytes(given), window, ask=True)
+            answer = _with_windows(lambda: _settings(self.printer, bytes(given), window, ask=True), window)
             if answer is None:
                 return
             before, now = _now(given), _now(answer)
@@ -456,7 +493,7 @@ if sys.platform == "win32":
                     _user.SetWindowPos(child, None, one.left, one.top + more, 0, 0, 0x1 | 0x4 | 0x10)
             whole = wintypes.RECT()
             _user.GetWindowRect(window, ctypes.byref(whole))
-            _user.SetWindowPos(window, None, whole.left, max(0, whole.top - more // 2), whole.right - whole.left, whole.bottom - whole.top + more, 0x4 | 0x10)
+            _user.SetWindowPos(window, None, 0, 0, whole.right - whole.left, whole.bottom - whole.top + more, 0x2 | 0x4 | 0x10)
             font, half, label = _user.SendMessageW(window, 0x31, 0, None), (right - left) // 2, high * 2
             last = _user.GetWindow(accept, 3)
             for n, (what, text) in enumerate(self.LISTS):
@@ -498,7 +535,7 @@ if sys.platform == "win32":
         try:
             asked.hDevMode = _memory(bytes(given))
             asked.hDevNames = _memory(b"".join(place.to_bytes(2, "little") for place in [*places, 0]) + names.encode("utf-16-le"))
-            if not _with_windows(lambda: _dialogs.PrintDlgW(ctypes.byref(asked))):
+            if not _with_windows(lambda: _dialogs.PrintDlgW(ctypes.byref(asked)), owner):
                 code = _dialogs.CommDlgExtendedError()
                 if code:
                     raise PDFEngineError(f"無法開啟系統列印視窗（{code:#x}）。")
