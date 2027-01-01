@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as folder:
 printer = next((name for name in win_print.printers()["printers"] if win_print.writes_a_file(name)), "")
 if printer:
     threading.Thread(target=in_time, daemon=True).start()
-    chosen = {"copies": 2, "gray": False, "duplex": "off", "paper": 8, "landscape": True}
+    chosen = {"copies": 2, "gray": True, "duplex": "off", "paper": 8, "landscape": True}
     told = opened("system", 1, lambda: win_print.system(printer, chosen, 0, (2, 3), 5))
     # Nobody changed anything: it lies, on A3, twice, pages 2 and 3.
     assert told["printer"] == printer and told["span"] == (2, 3) and told["changed"] == ["copies"], told

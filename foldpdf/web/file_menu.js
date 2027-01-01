@@ -534,6 +534,12 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     return { printer: printer.value, copies: copies(), gray: $("print-color").value === "gray", duplex: $("print-duplex").value,
       paper: Number($("print-sheet").value) || 0, landscape: sheet ? sheet.width > sheet.height : $("print-layout").value === "landscape" };
   }
+  // Those windows do not show all of it at once.
+  function taken() {
+    const now = choices(), paper = $("print-sheet").selectedOptions[0]?.textContent;
+    return "已帶入：" + [now.landscape ? "橫向" : "直向", now.gray ? "黑白" : "彩色", paper, ability.duplex && (now.duplex === "off" ? "單面" : "雙面"), !ability.file && now.copies + " 份"]
+      .filter(Boolean).join("、") + "。";
+  }
   const layoutCounts = () => { $("print-layout").disabled = !direct && $("print-size").value === "actual"; };
   // Folded, the other settings are still seen in short.
   const more = $("print-more");
@@ -691,9 +697,10 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     loadAbility();
   };
   $("print-setup").onclick = async () => {
+    if (!ability) return;
     const name = printer.value;
     $("print-setup").disabled = true;
-    message.textContent = "印表機的設定視窗已開啟。";
+    message.textContent = "印表機的設定視窗已開啟，" + taken();
     try {
       const told = await apiPost("/api/print/setup", choices());
       if (dialog.open && name === printer.value && told.chosen) await loadAbility(told);
@@ -792,7 +799,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     if (!snapshot || !pages.length || printing) return;
     const at = serial, last = source.page_count, span = pages.every((n, i) => n === pages[0] + i) ? [pages[0], pages[pages.length - 1]] : null;
     setPrinting(true);
-    message.textContent = "系統列印視窗已開啟。";
+    message.textContent = "系統列印視窗已開啟，" + taken();
     let told = null, failed = "";
     try {
       told = await apiPost("/api/print/system", { ...choices(), span, last });
