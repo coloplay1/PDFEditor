@@ -701,6 +701,7 @@
         <a class="toc-sub" href="#textbox">文字框與便利貼</a>
         <a class="toc-sub" href="#marks">選取文字後畫重點</a>
         <a class="toc-sub" href="#shapes">螢光筆、線條與圖形</a>
+        <a class="toc-sub" href="#several">一次調整多個物件</a>
         <a class="toc-sub" href="#eraser">橡皮擦</a>
         <a class="toc-sub" href="#picture">插入圖片</a>
         <a class="toc-sub" href="#paste">貼上截圖或圖片</a>
@@ -832,10 +833,11 @@
               <li><a href="#textbox"><span>5.3 文字框與便利貼</span><span data-page="textbox"></span></a></li>
               <li><a href="#marks"><span>5.4 選取文字後畫重點</span><span data-page="marks"></span></a></li>
               <li><a href="#shapes"><span>5.5 螢光筆、線條與圖形</span><span data-page="shapes"></span></a></li>
-              <li><a href="#eraser"><span>5.6 橡皮擦</span><span data-page="eraser"></span></a></li>
-              <li><a href="#picture"><span>5.7 插入圖片</span><span data-page="picture"></span></a></li>
-              <li><a href="#paste"><span>5.8 貼上截圖或圖片</span><span data-page="paste"></span></a></li>
-              <li><a href="#capture"><span>5.9 截圖：取出頁面的一部分</span><span data-page="capture"></span></a></li>
+              <li><a href="#several"><span>5.6 一次調整多個物件</span><span data-page="several"></span></a></li>
+              <li><a href="#eraser"><span>5.7 橡皮擦</span><span data-page="eraser"></span></a></li>
+              <li><a href="#picture"><span>5.8 插入圖片</span><span data-page="picture"></span></a></li>
+              <li><a href="#paste"><span>5.9 貼上截圖或圖片</span><span data-page="paste"></span></a></li>
+              <li><a href="#capture"><span>5.10 截圖：取出頁面的一部分</span><span data-page="capture"></span></a></li>
             </ol></li>
           <li><a class="contents-chapter" href="#ch6"><span>第 6 章　印章、簽名、表單與浮水印</span><span data-page="ch6"></span></a>
             <ol>
@@ -918,8 +920,8 @@
             <tr><td>同一個詞整份換掉</td><td>搜尋取代</td><td><a class="ref" href="#replace">5.2 搜尋取代</a></td></tr>
             <tr><td>在一段文字上畫重點</td><td>選取文字，再按旁邊的圖示</td><td><a class="ref" href="#marks">5.4 選取文字後畫重點</a></td></tr>
             <tr><td>畫線、框重點、寫註解</td><td>螢光筆、圖形、文字框、便利貼</td><td><a class="ref" href="#shapes">5.5 螢光筆、線條與圖形</a></td></tr>
-            <tr><td>把畫面截圖貼進 PDF</td><td>直接按 <kbd>Ctrl+V</kbd> 貼上</td><td><a class="ref" href="#paste">5.8 貼上截圖或圖片</a></td></tr>
-            <tr><td>截下 PDF 的一部分給別人看</td><td>截圖</td><td><a class="ref" href="#capture">5.9 截圖：取出頁面的一部分</a></td></tr>
+            <tr><td>把畫面截圖貼進 PDF</td><td>直接按 <kbd>Ctrl+V</kbd> 貼上</td><td><a class="ref" href="#paste">5.9 貼上截圖或圖片</a></td></tr>
+            <tr><td>截下 PDF 的一部分給別人看</td><td>截圖</td><td><a class="ref" href="#capture">5.10 截圖：取出頁面的一部分</a></td></tr>
             <tr><td>蓋章、簽名</td><td>印章與簽核、簽名</td><td><a class="ref" href="#stamp">6.1 公司章與職章</a></td></tr>
             <tr><td>填寫 PDF 表單</td><td>表單填寫</td><td><a class="ref" href="#forms">6.3 填寫 PDF 表單</a></td></tr>
             <tr><td>加上浮水印或頁碼</td><td>浮水印、頁碼與頁首頁尾</td><td><a class="ref" href="#watermark">6.4 浮水印</a></td></tr>
@@ -1121,7 +1123,7 @@
         </ol>
         <div class="callout callout-tip">
           <strong class="callout-title">掃描檔搜尋不到文字</strong>
-          掃描檔的每一頁其實是一張圖片。先用 <a class="ref" href="#ocr">7.2 文字辨識（OCR）</a> 加上文字層，就可以搜尋與複製。只需要一小段文字時，用 <a class="ref" href="#capture">5.9 截圖：取出頁面的一部分</a> 的「辨識文字」比較快。
+          掃描檔的每一頁其實是一張圖片。先用 <a class="ref" href="#ocr">7.2 文字辨識（OCR）</a> 加上文字層，就可以搜尋與複製。只需要一小段文字時，用 <a class="ref" href="#capture">5.10 截圖：取出頁面的一部分</a> 的「辨識文字」比較快。
         </div>
         </section>
         <section class="topic" id="speech">
@@ -1514,7 +1516,7 @@
         <section class="topic" id="textbox">
         <h3>5.3 文字框與便利貼</h3>
         <ul class="points">
-          <li><span><strong>文字框</strong>：在頁面上拖曳拉出範圍，放開後直接輸入。按 <kbd>Ctrl+Enter</kbd> 或點一下框外完成。點兩下可以再次編輯。框會隨文字自動增高，超過一頁時會標示有幾行看不到，儲存或列印前也會提醒。拖曳四個角或四個邊可以調整大小。選取後，上方可以設定字型、字級、對齊、行距與顏色。</span></li>
+          <li><span><strong>文字框</strong>：在頁面上拖曳拉出範圍，放開後直接輸入。空白頁面上點兩下也能直接輸入。按 <kbd>Ctrl+Enter</kbd> 或點一下框外完成。點兩下可以再次編輯。框會隨文字自動增高，超過一頁時會標示有幾行看不到，儲存或列印前也會提醒。拖曳四個角或四個邊可以調整大小。選取後，上方可以設定字型、字級、對齊、行距與顏色。</span></li>
           <li><span><strong>便利貼</strong>：點一下頁面，輸入內容並選好底色後，就會貼上去。拖曳輸入框右下角可以調整寬度與高度。下次會沿用上次的字型、顏色與透明度，按「還原預設」可以回到原本的樣子。可以移動和縮放，點兩下可以修改內容、字型、字級、文字顏色、底色與透明度。</span></li>
         </ul>
         </section>
@@ -1587,20 +1589,54 @@
         <h4>複製物件</h4>
         <ul class="points">
           <li><span>按住 <kbd>Ctrl</kbd> 拖曳，可以直接拉出一份。</span></li>
-          <li><span>按 <kbd>Ctrl+C</kbd>、<kbd>Ctrl+V</kbd>，可以貼到其他頁面或另一份文件。<kbd>Ctrl+X</kbd> 是剪下。</span></li>
+          <li><span>按 <kbd>Ctrl+C</kbd>、<kbd>Ctrl+V</kbd>，可以貼到其他頁面或另一份文件。比那一頁大時，可以選擇等比例縮小。<kbd>Ctrl+X</kbd> 是剪下。</span></li>
+          <li><span>按 <kbd>Ctrl+D</kbd>，在旁邊快速複製一份。沒有選取物件時，這個快速鍵會開啟文件資訊。</span></li>
+        </ul>
+        </section>
+        <section class="topic" id="several">
+        <h3>5.6 一次調整多個物件</h3>
+        <p>圖片、文字框、箭頭、圖形、便利貼與印章，都可以一起處理。多選只限同一頁。</p>
+        <figure class="figure-card">
+          <img src="{{IMG:26-several}}" alt="選取多個物件" />
+          <figcaption class="figure-caption">
+            <div class="figure-title">圖 5-5：選取多個物件後的工具列</div>
+            <ul class="legend-list">
+              <li><span class="num-dot">1</span><span>對齊：靠左、置中、靠右、靠上、垂直置中、靠下。</span></li>
+              <li><span class="num-dot">2</span><span>圖層順序：調整誰在上面。</span></li>
+              <li><span class="num-dot">3</span><span>快速複製、鎖定與刪除。</span></li>
+            </ul>
+          </figcaption>
+        </figure>
+        <table class="info-table cols-2">
+          <thead><tr><th>想做的事</th><th>做法</th></tr></thead>
+          <tbody>
+            <tr><td>選取多個物件</td><td>按住 <kbd>Shift</kbd> 逐一點選，或在頁面空白處拖曳，完全框住的物件都會選取</td></tr>
+            <tr><td>在有文字的頁面框選</td><td>按住 <kbd>Shift</kbd>，從文字旁邊的空白處開始拖曳。直接拖曳是選取文字</td></tr>
+            <tr><td>選取這一頁全部物件</td><td>先選一個物件，再按 <kbd>Ctrl+A</kbd></td></tr>
+            <tr><td>一起移動</td><td>拖曳其中一個，或按方向鍵</td></tr>
+            <tr><td>取消選取</td><td>按 <kbd>Esc</kbd>，或點一下空白處</td></tr>
+          </tbody>
+        </table>
+        <h4>自動貼齊</h4>
+        <p>拖曳或縮放時，物件靠近頁面邊緣、中線或其他物件，就會自動貼齊並出現輔助線。按住 <kbd>Alt</kbd> 可以暫時停用。不需要時，在「設定」取消勾選「拖曳物件時自動貼齊邊緣與中線」。</p>
+        <h4>圖層與鎖定</h4>
+        <ul class="points">
+          <li><span>選取物件後按旁邊的「⋯」，或按右鍵，可以調整圖層順序、對齊頁面與鎖定。</span></li>
+          <li><span><kbd>Ctrl+]</kbd> 上移一層，<kbd>Ctrl+[</kbd> 下移一層，加按 <kbd>Shift</kbd> 直接移到最上或最下。</span></li>
+          <li><span>鎖定的物件左上角有鎖頭，不能移動或刪除，按一下鎖頭就能解除。在鎖定的底圖上仍可加上文字框與箭頭。</span></li>
         </ul>
         </section>
         <section class="topic" id="eraser">
-        <h3>5.6 橡皮擦</h3>
+        <h3>5.7 橡皮擦</h3>
         <p>按住滑鼠拖過筆畫就能清除，游標的圓圈就是清除範圍。圖片、印章與簽名請點一下，避免拖曳時不小心刪除。</p>
         <p>橡皮擦只能清除這次新增、還沒有儲存的內容，不會擦掉 PDF 原本的文字和圖片。</p>
         </section>
         <section class="topic" id="picture">
-        <h3>5.7 插入圖片</h3>
+        <h3>5.8 插入圖片</h3>
         <p>按左側「圖片」，選擇檔案後點一下頁面放上去。拖曳可以移動，拖曳控制點可以縮放。去背的 PNG 會保留透明背景。</p>
         </section>
         <section class="topic" id="paste">
-        <h3>5.8 貼上截圖或圖片</h3>
+        <h3>5.9 貼上截圖或圖片</h3>
         <ol class="steps">
           <li><span>用 Windows 的 <kbd>Win+Shift+S</kbd> 截圖，或在其他程式複製圖片。</span></li>
           <li><span>回到 FoldPDF，按 <kbd>Ctrl+V</kbd>，或在頁面上按右鍵選「貼上」。</span></li>
@@ -1609,11 +1645,11 @@
         <p>也可以把圖片檔拖到頁面上，一次拖多張會由上往下排列。比頁面大的圖片會自動縮到邊界以內。這一頁放不下時，可以選擇新增下一頁並貼上，或縮小放入剩餘空間。插入後可以繼續加上文字框、箭頭與矩形。</p>
         </section>
         <section class="topic" id="capture">
-        <h3>5.9 截圖：取出頁面的一部分</h3>
+        <h3>5.10 截圖：取出頁面的一部分</h3>
         <figure class="figure-card">
           <img src="{{IMG:18-capture}}" alt="頁面內截圖" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 5-5：框選範圍後的截圖工具</div>
+            <div class="figure-title">圖 5-6：框選範圍後的截圖工具</div>
             <ul class="legend-list">
               <li><span class="num-dot">1</span><span>按左側「截圖」。</span></li>
               <li><span class="num-dot">2</span><span>在頁面上拖曳框出範圍，也可以拖曳邊框調整。</span></li>
@@ -1936,19 +1972,16 @@
         </section>
         <section class="topic" id="print">
         <h3>9.3 列印</h3>
-        <ul class="points">
-          <li><span>按 <kbd>Ctrl+P</kbd>，直接開啟 Windows 的列印視窗。</span></li>
-          <li><span>只想印部分頁面、奇數頁或偶數頁時，選「檔案 → 進階列印選項…」。</span></li>
-        </ul>
+        <p>按 <kbd>Ctrl+P</kbd> 開啟列印視窗，左側是預覽，右側選擇印表機與選項，再按「列印」。按右上角的 ✕ 或 <kbd>Esc</kbd> 可以關閉。還沒儲存的批註與簽名也會一起列印。</p>
         <figure class="figure-card">
-          <img src="{{IMG:24-print}}" alt="進階列印選項" />
+          <img src="{{IMG:24-print}}" alt="列印視窗" />
           <figcaption class="figure-caption">
-            <div class="figure-title">圖 9-2：進階列印選項</div>
+            <div class="figure-title">圖 9-2：列印視窗</div>
             <ul class="legend-list">
-              <li><span class="num-dot">1</span><span>列印範圍：全部、目前、已選取或自訂頁碼。</span></li>
-              <li><span class="num-dot">2</span><span>只印奇數頁或偶數頁，適合手動雙面列印。</span></li>
-              <li><span class="num-dot">3</span><span>符合 A4、符合 Letter，或維持原始大小。</span></li>
-              <li><span class="num-dot">4</span><span>包含還沒儲存的批註與簽名。</span></li>
+              <li><span class="num-dot">1</span><span>印表機。</span></li>
+              <li><span class="num-dot">2</span><span>頁面：全部、目前或已選取的頁面，也可以直接輸入頁碼，例如 <code>1-5, 8</code>。</span></li>
+              <li><span class="num-dot">3</span><span>配置：自動、直向或橫向。選「自動」時，會依每一頁的方向使用紙張。</span></li>
+              <li><span class="num-dot">4</span><span>更多設定：紙張、大小、雙面、只印奇數頁或偶數頁、印表機設定與系統列印視窗。後兩者開啟時會帶入已選好的設定，在裡面改過的設定也會帶回 FoldPDF。系統列印視窗下方可以直接選擇彩色、方向、紙張與雙面。取消勾選「包含未儲存的文字框、圖片、批註與簽名」時，這些物件會照上次儲存的樣子列印。改字與頁面調整仍照目前畫面列印。</span></li>
             </ul>
           </figcaption>
         </figure>

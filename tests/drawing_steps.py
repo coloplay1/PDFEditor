@@ -20,6 +20,20 @@ PASTE = """(data) => {
 }"""
 
 
+def printed_page(page):
+    """The first page as it goes to the printer, through the print window of a computer without one"""
+    page.locator("body").evaluate("() => window.focus()")
+    page.keyboard.press("Control+p")
+    page.wait_for_function("!document.querySelector('#print-go').disabled")
+    with page.expect_response(lambda r: "/api/doc/print_image" in r.url and "preview" not in r.url) as answer:
+        page.click("#print-go")
+    image = np.asarray(Image.open(io.BytesIO(answer.value.body())).convert("RGB")).astype(int)
+    page.wait_for_timeout(100)
+    page.evaluate("document.querySelector('#print-dialog').open && document.querySelector('#print-close').click()")
+    page.locator("body").evaluate("() => window.focus()")
+    return image
+
+
 def shot(width, height, color, text=""):
     """A screenshot with some content as base64"""
     image = Image.new("RGB", (width, height), color)
@@ -60,6 +74,7 @@ class Work:
         self.log = []
         self.states = [self.now()]
         self.at = 0
+        self.kept = {}  # By the step of the document: how its pages look without marks that are not saved
 
     @property
     def session(self):
@@ -73,6 +88,15 @@ class Work:
         out = self.folder / "now.pdf"
         _export_as_shown(self.session, out, self.session.on_pages(self.drawn()))
         return of_file(out)
+
+    def only_saved(self):
+        """Printed without unsaved marks, the pages are as they were saved, or as they were when all of it became part of the document."""
+        look = self.kept.get(self.session.get_state()["step"])
+        if look is None:
+            return
+        marks, out = self.page.evaluate("FoldPDFEditor.savedPayload()"), self.folder / "kept.pdf"
+        _export_as_shown(self.session, out, self.session.on_pages(self.drawn() if marks is None else marks))
+        assert same(of_file(out), look, 0.0005), ("without unsaved marks", self.log)
 
     def settled(self):
         """Nothing is under way, and the window shows the state the server has."""
@@ -190,6 +214,67 @@ class Work:
         if self.pick():
             self.page.keyboard.press("Control+c")
             self.page.keyboard.press("Control+v")
+            self.page.wait_for_timeout(120)
+            if self.page.locator("#app-confirm-dialog").is_visible():  # Larger than the page it goes to
+                self.page.click(self.random.choice(["#app-confirm-ok", "#app-confirm-cancel"]))
+        self.put_down()
+
+    # --- Several at once ---
+    def choose(self):
+        """All of a page, or some of them one by one. Answers how many."""
+        if not self.pick():
+            return 0
+        if self.random.random() < 0.6:
+            self.page.keyboard.press("Control+a")
+        else:
+            for item in self.random.sample(self.objects().all(), min(2, self.objects().count())):
+                box, view = item.bounding_box(), self.page.locator("#reader-scroll").bounding_box()
+                if box and box["y"] > view["y"] + 70 and box["y"] + box["height"] < view["y"] + view["height"]:
+                    item.dispatch_event("mousedown", {"button": 0, "clientX": box["x"] + 5, "clientY": box["y"] + 5, "bubbles": True, "shiftKey": True})
+                    self.page.mouse.up()
+        return self.page.locator(".chosen-frame").count()
+
+    def act_on(self, act):
+        """Whatever is done with several is one step to undo, and choosing them is none."""
+        steps = lambda: self.page.evaluate("document.querySelectorAll('#edit-history button').length")  # noqa: E731
+        before = steps(), self.page.evaluate("JSON.stringify([...FoldPDFEditor.drawnByPage()])")
+        if self.choose():
+            assert (steps(), self.page.evaluate("JSON.stringify([...FoldPDFEditor.drawnByPage()])")) == before, self.log
+            act()
+            self.page.wait_for_timeout(60)
+            assert steps() - before[0] <= 1 or before[0] > 40, (steps(), before[0], self.log)
+        self.put_down()
+
+    def shift_all(self):
+        def act():
+            box = self.page.locator(".chosen-frame").first.bounding_box()
+            x, y = box["x"] + box["width"] / 2, box["y"] + min(8, box["height"] / 2)
+            self.page.mouse.move(x, y)
+            self.page.mouse.down()
+            self.page.mouse.move(x + self.random.randint(-90, 90), y + self.random.randint(-90, 90), steps=5)
+            self.page.mouse.up()
+        self.act_on(act)
+
+    def copy_all(self):
+        self.act_on(lambda: self.page.keyboard.press("Control+d"))
+
+    def line_up(self):
+        self.act_on(lambda: self.page.click(f"[data-align={self.random.choice(['left', 'center', 'right', 'top', 'middle', 'bottom'])}]"))
+
+    def restack(self):
+        self.act_on(lambda: self.page.keyboard.press(self.random.choice(["Control+]", "Control+[", "Control+Shift+]", "Control+Shift+["])))
+
+    def remove_all(self):
+        self.act_on(lambda: self.page.keyboard.press("Delete"))
+
+    def lock(self):
+        """Locked and, some time later, open again. What is locked does not change."""
+        marks = self.page.locator(".lock-mark button")
+        if marks.count():
+            self.spot()
+            marks.first.dispatch_event("click")
+        else:
+            self.act_on(lambda: self.page.click("[data-object=lock]"))
         self.put_down()
 
     def on_pages(self, act):
@@ -233,8 +318,11 @@ class Work:
 
     def watermark(self):
         """A tool that works on the whole document with everything on it"""
+        before = self.session.get_state()["step"]
         self.page.evaluate("""() => FoldPDFEditor.commitAnnotations()""")
         self.settled()
+        if self.session.get_state()["step"] != before:
+            self.kept[self.session.get_state()["step"]] = self.now()
 
     def save(self):
         with self.page.expect_download() as download:
@@ -244,6 +332,7 @@ class Work:
         until(lambda: self.page.locator("#status-save").inner_text() == "已儲存")
         assert self.page.locator("#status-save").inner_text() == "已儲存" and self.page.evaluate("FoldPDFEditor.unsaved()") == 0, self.log
         assert same(of_file(path), self.states[self.at], 0.0005), ("saved", self.log)
+        self.kept = {self.session.get_state()["step"]: self.states[self.at]}
 
     def step(self, forward):
         button = self.page.locator("#btn-redo" if forward else "#btn-undo")
@@ -264,7 +353,8 @@ class Work:
 
     def at_random(self, steps):
         acts = [self.paste] * 3 + [self.draw] * 3 + [self.write] * 2 + [self.nudge, self.remove, self.copy, self.resize, self.resize, self.add_page, self.add_page,
-                                                                         self.turn, self.move_page, self.delete_page, self.watermark]
+                                                                         self.turn, self.move_page, self.delete_page, self.watermark,
+                                                                         self.shift_all, self.shift_all, self.copy_all, self.line_up, self.restack, self.restack, self.remove_all, self.lock]
         for _ in range(steps):
             what = self.random.random()
             if what < 0.3:
@@ -276,4 +366,5 @@ class Work:
                 act = self.random.choice(acts)
                 act()
                 self.did(act.__name__)
+            self.only_saved()
             assert not self.app.errors, (self.app.errors, self.log)

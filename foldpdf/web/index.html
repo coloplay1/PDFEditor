@@ -469,6 +469,21 @@
             <button type="button" class="btn btn-secondary btn-xs" data-capture="text" title="離線辨識框選範圍的文字">辨識文字</button>
             <button type="button" class="btn btn-ghost btn-xs" data-capture="cancel" title="取消（Esc）" aria-label="取消截圖">✕</button>
           </div>
+          <div class="editor-floating-bar for-object hidden" id="object-bar" role="toolbar" aria-label="已選取的物件">
+            <strong id="object-count"></strong>
+            <span class="object-align" role="group" aria-label="對齊">
+              <button type="button" class="btn btn-ghost btn-icon" data-align="left" title="靠左對齊" aria-label="靠左對齊"><svg viewBox="0 0 16 16"><path d="M2 1.5v13M4.5 4h8M4.5 10h5" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="center" title="水平置中" aria-label="水平置中"><svg viewBox="0 0 16 16"><path d="M8 1.5v13M3.5 4h9M5 10h6" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="right" title="靠右對齊" aria-label="靠右對齊"><svg viewBox="0 0 16 16"><path d="M14 1.5v13M3.5 4h8M6.5 10h5" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="top" title="靠上對齊" aria-label="靠上對齊"><svg viewBox="0 0 16 16"><path d="M1.5 2h13M4 4.5v8M10 4.5v5" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="middle" title="垂直置中" aria-label="垂直置中"><svg viewBox="0 0 16 16"><path d="M1.5 8h13M4 3.5v9M10 5v6" /></svg></button>
+              <button type="button" class="btn btn-ghost btn-icon" data-align="bottom" title="靠下對齊" aria-label="靠下對齊"><svg viewBox="0 0 16 16"><path d="M1.5 14h13M4 3.5v8M10 6.5v5" /></svg></button>
+            </span>
+            <button type="button" class="btn btn-ghost" data-object="layers" title="圖層順序" aria-haspopup="menu">圖層 ▾</button>
+            <button type="button" class="btn btn-ghost" data-object="copy" title="快速複製一份（Ctrl+D）">複製</button>
+            <button type="button" class="btn btn-ghost" data-object="lock">鎖定</button>
+            <button type="button" class="btn btn-ghost btn-danger-text" data-object="delete" title="刪除（Delete）">刪除</button>
+          </div>
           <div class="editor-floating-bar hidden" id="editor-floating-bar">
             <strong id="editor-mode-pill"></strong>
             <label class="wf-color-chip" id="draw-color" title="顏色">顏色<input type="color" id="ann-color" value="#FDE047" /></label>
@@ -2200,6 +2215,7 @@
                   </select>
                 </div>
                 <label class="check-row"><input type="checkbox" id="chk-confirm-close-tab" /> 關閉未變更的分頁時也顯示提醒</label>
+                <label class="check-row"><input type="checkbox" id="chk-snap-objects" checked /> 拖曳物件時自動貼齊邊緣與中線（按住 Alt 可暫時停用）</label>
                 <label class="check-row"><input type="checkbox" id="chk-reduced-motion" /> 減少動態效果</label>
                 <button class="btn btn-secondary btn-block" id="btn-replay-splash">重播品牌啟動畫面</button>
                 <button class="btn btn-secondary btn-block" id="btn-open-advanced" style="margin-top:6px;">進階效能與資源設定…</button>
@@ -2464,7 +2480,12 @@
     </footer>
   </dialog>
   <dialog id="print-dialog" class="modal-card" aria-labelledby="print-title">
-    <header><h3 id="print-title">列印預覽</h3><span id="print-name"></span></header>
+    <header>
+      <h3 id="print-title">列印</h3><span id="print-name"></span>
+      <button type="button" id="print-close" class="btn btn-ghost btn-icon help-close" title="關閉（Esc）" aria-label="關閉列印">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>
+      </button>
+    </header>
     <div class="print-body">
       <div class="print-left">
         <div id="print-paper"><img id="print-picture" alt="目前列印預覽頁面"></div>
@@ -2475,26 +2496,47 @@
         </div>
       </div>
       <div class="print-controls">
-        <label for="print-scope">列印範圍</label>
-        <select id="print-scope">
-          <option value="all">全部頁面</option>
-          <option value="current">目前頁面</option>
-          <option value="selected">已選取頁面</option>
-          <option value="custom">自訂頁碼</option>
-        </select>
-        <input id="print-range" aria-label="自訂頁碼" placeholder="例如 1-5, 8, 12-20" hidden>
-        <label for="print-filter">頁碼篩選</label>
-        <select id="print-filter"><option value="all">所有頁碼</option><option value="odd">僅奇數頁</option><option value="even">僅偶數頁</option></select>
-        <label for="print-size">紙張與縮放</label>
-        <select id="print-size">
-          <option value="a4">符合 A4 紙張</option><option value="letter">符合 Letter 紙張</option><option value="actual">實際大小（原始紙張）</option>
-        </select>
-        <label class="check-row"><input type="checkbox" id="print-marks" checked> 包含未儲存的批註與簽名</label>
-        <small>改字與已寫入 PDF 的內容會一併列印。印表機、份數及雙面列印請在系統視窗中設定。</small>
+        <div class="print-row print-direct" hidden><label for="print-printer">印表機</label><select id="print-printer"></select></div>
+        <fieldset id="print-scope" class="print-row">
+          <legend>頁面</legend>
+          <div>
+            <label><input type="radio" name="print-scope" value="all" checked> <span>全部頁面</span></label>
+            <label><input type="radio" name="print-scope" value="current"> <span>目前頁面</span></label>
+            <label><input type="radio" name="print-scope" value="selected"> <span>已選取頁面</span></label>
+            <label class="print-custom"><input type="radio" name="print-scope" value="custom" aria-label="自訂頁碼"> <span>自訂</span>
+              <input id="print-range" type="text" autocomplete="off" aria-label="要列印的頁碼" placeholder="例如 1-5, 8"></label>
+          </div>
+        </fieldset>
+        <div class="print-row print-direct" id="print-copies-row" hidden><label for="print-copies">份數</label><input type="number" id="print-copies" min="1" max="999" value="1"></div>
+        <div class="print-row"><label for="print-layout">配置</label><select id="print-layout" title="自動：依每一頁的方向。直向、橫向：所有頁面使用同一個方向的紙張"><option value="auto">自動</option><option value="portrait">直向</option><option value="landscape">橫向</option></select></div>
+        <div class="print-row print-direct" hidden><label for="print-color">彩色</label><select id="print-color"><option value="color">彩色</option><option value="gray">黑白</option></select></div>
+        <details id="print-more">
+          <summary>更多設定<span id="print-more-now"></span></summary>
+          <div class="print-row print-direct" hidden><label for="print-sheet">紙張</label><select id="print-sheet"></select></div>
+          <div class="print-row print-direct" hidden><label for="print-fit">大小</label><select id="print-fit"><option value="fit">符合紙張</option><option value="actual">實際大小</option></select></div>
+          <div class="print-row" id="print-size-row"><label for="print-size">紙張</label>
+            <select id="print-size">
+              <option value="a4">符合 A4 紙張</option><option value="letter">符合 Letter 紙張</option><option value="actual">實際大小（原始紙張）</option>
+            </select></div>
+          <div class="print-row" id="print-duplex-row" hidden><label for="print-duplex">雙面</label>
+            <select id="print-duplex"><option value="off">單面</option><option value="long">雙面，長邊翻頁</option><option value="short">雙面，短邊翻頁</option></select></div>
+          <div class="print-row"><label for="print-filter">奇偶頁</label>
+            <select id="print-filter"><option value="all">全部</option><option value="odd">只印奇數頁</option><option value="even">只印偶數頁</option></select></div>
+          <label class="check-row" id="print-marks-row"><input type="checkbox" id="print-marks" aria-describedby="print-marks-note" checked> 包含未儲存的文字框、圖片、批註與簽名</label>
+          <p id="print-marks-note">改字與頁面調整一律照目前畫面列印。</p>
+          <div class="print-links print-direct" hidden>
+            <button type="button" class="btn-link" id="print-setup" title="開啟印表機本身的設定視窗，例如紙匣與裝訂，並帶入這裡選好的設定">印表機設定…</button>
+            <button type="button" class="btn-link" id="print-system" title="開啟 Windows 的列印視窗，並帶入這裡選好的設定">使用系統列印視窗…</button>
+          </div>
+        </details>
         <div id="print-message" role="status"></div>
       </div>
     </div>
-    <footer class="modal-actions"><strong id="print-count"></strong><button class="btn btn-secondary" id="print-cancel">取消</button><button class="btn btn-primary" id="print-go">列印…</button></footer>
+    <footer class="modal-actions">
+      <strong id="print-count"></strong>
+      <button class="btn btn-secondary" id="print-cancel">取消</button>
+      <button class="btn btn-primary" id="print-go">列印</button>
+    </footer>
   </dialog>
 
   <dialog id="update-dialog" class="help-dialog" aria-labelledby="updates-title">
@@ -2517,14 +2559,14 @@
       <details id="update-notes" hidden><summary>查看更新內容</summary><div></div></details>
     </section>
     <section class="update-panel" aria-label="本次更新項目">
-      <div id="whats-new" data-version="1.1.19">
-        <strong>本次更新項目 <span class="muted">v1.1.19</span></strong>
+      <div id="whats-new" data-version="1.1.20">
+        <strong>本次更新項目 <span class="muted">v1.1.20</span></strong>
         <ul>
-          <li>新增頁面、旋轉或儲存後，圖片、文字框與箭頭仍然可以調整。關閉文件後才會固定。</li>
-          <li>圖片可以直接拖到頁面上插入。按住 Shift 再放開，會開成新分頁。</li>
-          <li>拖曳圖片的角落會維持比例，過大的圖片自動縮到頁面以內，放不下時可以貼到新的一頁。</li>
-          <li>文字框會隨內容增高，不再裁掉文字，並可設定行距。</li>
-          <li>在分頁列的「＋」按右鍵，可以選擇紙張尺寸與方向。</li>
+          <li>按住 Shift 點選，或在空白處拖曳框選，可以一次移動、複製、對齊多個物件。</li>
+          <li>拖曳物件會自動貼齊並顯示輔助線，按住 Alt 暫時停用。</li>
+          <li>可以調整圖層順序與鎖定物件。按物件旁的「⋯」或滑鼠右鍵。</li>
+          <li>新的列印視窗，右上角可以關閉，可以自訂頁碼與直向、橫向。</li>
+          <li>在空白頁面點兩下，就能直接輸入文字。</li>
         </ul>
       </div>
     </section>
@@ -2602,7 +2644,7 @@
         <div class="about-shortcut-row"><span>另存新檔</span><kbd>Ctrl+Shift+S</kbd></div>
         <div class="about-shortcut-row"><span>全部儲存</span><kbd>Ctrl+Alt+S</kbd></div>
         <div class="about-shortcut-row"><span>列印</span><kbd>Ctrl+P</kbd></div>
-        <div class="about-shortcut-row"><span>文件資訊與個資</span><kbd>Ctrl+D</kbd></div>
+        <div class="about-shortcut-row"><span>文件資訊與個資（未選取物件時）</span><kbd>Ctrl+D</kbd></div>
       </div>
       <div class="about-shortcut-group">
         <h4>分頁與瀏覽</h4>
@@ -2635,6 +2677,10 @@
         <div class="about-shortcut-row"><span>複製框好的截圖</span><kbd>Enter / Ctrl+C</kbd></div>
         <div class="about-shortcut-row"><span>貼上截圖或圖片</span><kbd>Ctrl+V</kbd></div>
         <div class="about-shortcut-row"><span>直接拉出一份物件</span><kbd>Ctrl+拖曳</kbd></div>
+        <div class="about-shortcut-row"><span>快速複製選取的物件</span><kbd>Ctrl+D</kbd></div>
+        <div class="about-shortcut-row"><span>加選物件</span><kbd>Shift+點選</kbd></div>
+        <div class="about-shortcut-row"><span>上移／下移一層</span><kbd>Ctrl+] / [</kbd></div>
+        <div class="about-shortcut-row"><span>暫停自動貼齊</span><kbd>Alt+拖曳</kbd></div>
         <div class="about-shortcut-row"><span>畫完後調整物件</span><kbd>Esc</kbd></div>
         <div class="about-shortcut-row"><span>微調物件位置</span><kbd>← → ↑ ↓</kbd></div>
         <div class="about-shortcut-row"><span>刪除物件</span><kbd>Delete</kbd></div>
@@ -3002,6 +3048,7 @@
   <input type="file" id="input-batch-wm-image" accept="image/png,image/jpeg,image/webp" hidden />
 
   <script src="/paragraph.js"></script>
+  <script src="/object_layout.js"></script>
   <script src="/editor_tools.js"></script>
   <script src="/workspace.js"></script>
   <script src="/file_menu.js"></script>

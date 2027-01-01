@@ -42,7 +42,7 @@ def _preferences(data):
     clean = {}
     for key in (
         "compact", "rightOpen", "compareWords", "skipClose", "motion", "recovery", "remember",
-        "ocrEnabled", "lowMemoryPreview", "disableThumbnails", "readerTextLayer", "selectionBar", "skipSplash",
+        "ocrEnabled", "lowMemoryPreview", "disableThumbnails", "readerTextLayer", "selectionBar", "skipSplash", "snapObjects", "printMore",
     ):
         if type(data.get(key)) is bool:
             clean[key] = data[key]
@@ -54,6 +54,8 @@ def _preferences(data):
         clean["scanChoice"] = {key: scan[key] for key in ("straighten", "clean", "edges", "white", "level")}
     if type(data.get("speechRate")) in (int, float) and 0.5 <= data["speechRate"] <= 2.5:
         clean["speechRate"] = round(data["speechRate"], 1)
+    if isinstance(data.get("printer"), str) and len(data["printer"]) <= 260:
+        clean["printer"] = data["printer"]
     if isinstance(data.get("speechVoice"), str) and len(data["speechVoice"]) <= 200:
         clean["speechVoice"] = data["speechVoice"]
     note = data.get("noteLook")  # How the last sticky note looked. An empty font follows the document.

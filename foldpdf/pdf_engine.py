@@ -385,7 +385,21 @@ def render_page_png(
     forms: bool = False,
 ) -> bytes:
     """Render a PDF page to PNG bytes using PDFium via streaming file handle (low-memory & Unicode-path-safe)."""
-    scale = max(0.2, min(float(scale), 4.0))
+    pil_img = render_page_image(path, page_index, scale=max(0.2, min(float(scale), 4.0)), extra_rotation=extra_rotation, password=password, forms=forms)
+    buf = io.BytesIO()
+    pil_img.save(buf, format="PNG", optimize=False)
+    return buf.getvalue()
+
+
+def render_page_image(
+    path: str | Path,
+    page_index: int,
+    *,
+    scale: float = 1.5,
+    extra_rotation: int = 0,
+    password: Optional[str] = None,
+    forms: bool = False,
+) -> Image.Image:
     p = Path(path)
     if not p.is_file():
         raise PDFEngineError(f"找不到要渲染的 PDF 檔案：{p.name}")
@@ -438,10 +452,7 @@ def render_page_png(
             raise
         except Exception as repair_exc:
             raise PDFEngineError("無法顯示此 PDF 頁面：檔案內容損壞或格式不受支援。") from repair_exc
-
-    buf = io.BytesIO()
-    pil_img.save(buf, format="PNG", optimize=False)
-    return buf.getvalue()
+    return pil_img
 
 
 def render_page_fitted(path: Path, index: int, width: int) -> bytes:

@@ -820,6 +820,27 @@ def _drawn_page(session: DocumentSession, uid: str, drawn: list[dict[str, Any]],
         return render_page_png(edited, 0, scale=scale, forms=True)
 
 
+def _with_pictures(data: dict[str, Any]) -> dict[str, Any]:
+    """Copies of a picture name its data, which is sent once (objectLayout.asBody). Here they share it again."""
+    pictures = data.get("shared_pictures")
+    if not isinstance(pictures, list) or not isinstance(data.get("body"), dict):
+        return data
+    todo: list[Any] = [data["body"]]
+    while todo:
+        part = todo.pop()
+        if isinstance(part, dict):
+            named = part.get("image_base64")
+            if isinstance(named, dict):
+                number = named.get("shared")
+                if not isinstance(number, int) or not 0 <= number < len(pictures):
+                    raise PDFEngineError("無效的 JSON 請求格式。")
+                part["image_base64"] = pictures[number]
+            todo.extend(value for value in part.values() if isinstance(value, (dict, list)))
+        else:
+            todo.extend(value for value in part if isinstance(value, (dict, list)))
+    return data["body"]
+
+
 class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -884,7 +905,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             raise PDFEngineError("無效的 JSON 請求格式。") from exc
         if not isinstance(data, dict):
             raise PDFEngineError("請求主體必須為 JSON 物件。")
-        return data
+        return _with_pictures(data)
 
     def _serve_static(self, path: str) -> None:
         if path == "/favicon.ico":
@@ -2116,6 +2137,34 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/doc/print_preview":
             return self.app_state.prints.prepare(session, body)
+
+        if path == "/api/print/printers":
+            from . import win_print
+            return {"available": win_print.available(), **win_print.printers()}
+
+        if path == "/api/print/about":
+            return self.app_state.prints.about(str(body.get("printer") or ""))
+
+        if path == "/api/print/setup":
+            handle = self.app_state.window_handle
+            return self.app_state.prints.setup(body, handle() if handle else 0)
+
+        if path == "/api/print/keep":
+            return self.app_state.prints.keep(str(body.get("settings") or ""))
+
+        if path == "/api/print/system":
+            handle = self.app_state.window_handle
+            return self.app_state.prints.system(body, handle() if handle else 0)
+
+        if path == "/api/print/send":
+            app = self.app_state
+            app.printing_active.set()  # The window is not closed while pages are on their way.
+            try:
+                with self._tracked(body) as progress:
+                    return app.prints.send(str(body.get("job") or ""), body, (app.native_dialogs or {}).get("save_file"), progress)
+            finally:
+                app.close_requested.clear()
+                app.printing_active.clear()
 
         if path == "/api/doc/print_release":
             self.app_state.prints.release(body.get("job"))

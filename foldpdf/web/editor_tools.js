@@ -42,13 +42,20 @@
 
 
   let host = null; // Supplied by app.js via init(ctx)
+  let onlyOne = null;
 
   const ed = {
     mode: null,
     drafts: [],
     redactions: [],
     ocrResult: null,
-    selectedId: null,
+    // One object, or several of the same page. Whoever selects one lets go of the others.
+    chosen: new Set(),
+    get selectedId() { return onlyOne; },
+    set selectedId(id) {
+      onlyOne = id;
+      if (ed.chosen.size) ed.chosen = new Set();
+    },
     selectedBlocks: new Map(), // blockKey ("uid::blockId") -> { uid, pageIndex, block }
     fonts: [], // catalog from /api/fonts
     fontsById: new Map(),
@@ -85,7 +92,9 @@
   let undo = [];
   let redo = [];
   // How the edits of this tab go together with its document, see follow()
-  const newTrack = () => ({ order: null, step: null, newest: 0, saved: [], cut: false });
+  const newTrack = () => ({ order: null, step: null, newest: 0, saved: [], cut: false,
+    // Steps of the document with which the edits became part of it, and the step it was at when it was saved last
+    written: [], savedAt: 0, astray: false });
   let track = newTrack();
   let selectionRequest = 0;
   let pageRevision = "";
@@ -252,7 +261,7 @@
 
   function alike(a, b) {
     if (!a || !b) return false;
-    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => a[key] === b[key] ||
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => key === "locked" || a[key] === b[key] ||
       (typeof a[key] === "object" && typeof b[key] === "object" && JSON.stringify(a[key]) === JSON.stringify(b[key])) || (!a[key] && !b[key]));
   }
 
@@ -308,7 +317,11 @@
     const steps = (doc.history || []).map((entry) => entry.step), here = steps.indexOf(doc.step);
     if (track.step !== null && doc.step !== track.step) {
       const last = (list) => steps.indexOf(list[list.length - 1]?.at);
-      if (doc.step > track.newest) redo = [];  // Something new was done to the document.
+      if (doc.step > track.newest) {  // Something new was done to the document. What was undone before is gone.
+        redo = [];
+        if (track.written.some((step) => step > track.step && step <= track.savedAt)) track.astray = true;
+        track.written = track.written.filter((step) => step <= track.step);
+      }
       else if (here < steps.indexOf(track.step)) while (undo.length && last(undo) > here) swapStep(false);
       else while (redo.length && (last(redo) < here || (last(redo) === here && redo[redo.length - 1].burnt))) swapStep(true);
       track.cut = false;
@@ -358,7 +371,7 @@
 
   const savePoint = () => snapshot().drafts;
   function markSaved(point) {
-    track.saved = point;
+    Object.assign(track, { saved: point, savedAt: track.step || 0, astray: false });
     host?.draftsChanged?.();
   }
 
@@ -490,9 +503,11 @@
     if (inlineBoxEdit) finishInlineTextBox(false);
     if (index < 0 || index > undo.length + redo.length || index === undo.length) return false;
     previewFont = colorGesture = null;
+    const several = [...ed.chosen];
     while (index !== undo.length) swapStep(index > undo.length);
     // A line or shape stays selected, so after an undo it can be tried again.
     if (!ed.drafts.some((d) => d.id === ed.selectedId && DRAWING_MODES.includes(d.type))) ed.selectedId = null;
+    if (several.length) chooseOnly(several);
     selectionRequest++;
     styleShown = null;
     restyling = "";
@@ -1353,7 +1368,8 @@
     const bar = $("editor-floating-bar");
     if (!bar) return;
     const text = ed.mode === "text_edit";
-    const selected = ed.drafts.find(d => d.id === ed.selectedId);
+    const selected = ed.drafts.find(d => d.id === ed.selectedId && !d.locked);
+    showGroupBar();
     const hasActiveTextBox = Boolean(inlineBoxEdit || selected?.type === "textbox");
     const typography = text || hasActiveTextBox;
     // A line or shape that is selected shows the same settings as the tool it was drawn with.
@@ -2655,6 +2671,8 @@
     layer.classList.toggle("interactive-click", isClickMode);
 
     layer.innerHTML = "";
+    layer.classList.toggle("selecting", !ed.mode);
+    layer.classList.toggle("has-group", ed.chosen.size > 0);
 
     // 1. Active form field highlight box
     if (ed.activeFormHighlight && ed.activeFormHighlight.page_index === pageIndex) {
@@ -2803,6 +2821,7 @@
         const filled = ["highlight", "textmark"].includes(d.type);
         if (filled) hit.setAttribute("fill", "transparent");
         hit.style.pointerEvents = filled ? "all" : "stroke";
+        hit.dataset.id = d.id;
         hit.addEventListener("mousedown", (ev) => dragObject(ev, d, uid));
         svg.appendChild(hit);
       }
@@ -2817,10 +2836,13 @@
       const frame = document.createElement("div"), b = objectBounds(chosen);
       frame.className = "shape-frame";
       Object.assign(frame.style, { left: `${b.nx * 100}%`, top: `${b.ny * 100}%`, width: `${b.nw * 100}%`, height: `${b.nh * 100}%` });
-      if (!ed.mode) {
+      frame.dataset.id = chosen.id;
+      if (chosen.locked) frame.classList.add("is-locked");
+      else if (!ed.mode) {
         if (!onWords(chosen)) {
           frame.classList.add("can-move");
           frame.addEventListener("mousedown", (ev) => dragObject(ev, chosen, uid));
+          frame.appendChild(moreButton(chosen));
         }
         const del = document.createElement("button");
         del.type = "button";
@@ -2833,10 +2855,11 @@
         frame.appendChild(del);
       }
       // With its tool in hand a line can be bent at once. Its ends are left alone, since the next line may start there.
-      if (!onWords(chosen) && (!ed.mode || ["line", "arrow"].includes(ed.mode))) addGrips(frame, chosen, uid);
+      if (!onWords(chosen) && !chosen.locked && (!ed.mode || ["line", "arrow"].includes(ed.mode))) addGrips(frame, chosen, uid);
       (chosen.turn ? sheetOf(entry, chosen.turn, true) : layer).appendChild(frame);
     }
 
+    showGroup(layer, pageIndex);
     showWrapOffer(layer, uid);
     if (ed.mode === "capture" && capture?.pageIndex === pageIndex) showCapture(layer);
 
@@ -2944,20 +2967,38 @@
 
   // The frame is as high as its text, and at least as high as it was drawn. It moves up where the page ends.
   let longTold = "";
+  // As much of a note as in the file, see _draw_single_annotation.
+  const NOTE = { wide: 60, side: 7, top: 5, line: 1.32, foot: 4 };
+  function noteHeight(item, page) {
+    const size = Math.max(8, Math.min(72, item.font_size || 10.5)), inner = Math.max(NOTE.wide, item.nw * page.width) - 2 * NOTE.side;
+    const lines = textboxLines({ ...item, text: (item.text || "").trim(), font_size: size, nw: (inner + 2 * BOX_PAD) / page.width }, page);
+    return 2 * NOTE.top + lines.length * size * NOTE.line;
+  }
+  const heightOf = (item, page) => (item.type === "note" ? noteHeight : textboxHeight)(item, page);
+
   function fitTextbox(item, page) {
-    if (item.type !== "textbox" || item.below) return;
-    item.min_nh ??= item.nh;
-    item.nh = Math.max(item.min_nh, textboxHeight(item, page) / page.height);
-    if (item.ny + item.nh > 1) item.ny = Math.max(0, 1 - item.nh);
+    if (item.type === "note") {
+      const tall = Math.max(item.nh, noteHeight(item, page) / page.height), end = 1 - NOTE.foot / page.height;
+      if (item.ny + tall > end) item.ny = Math.max(0, end - tall);
+    } else {
+      if (item.type !== "textbox" || item.below) return;
+      item.min_nh ??= item.nh;
+      item.nh = Math.max(item.min_nh, textboxHeight(item, page) / page.height);
+      if (item.ny + item.nh > 1) item.ny = Math.max(0, 1 - item.nh);
+    }
     if (overLong(item) && longTold !== item.id) {
       longTold = item.id;
-      host.toast("文字超過一頁，超出的部分看不到。請縮小字級、加寬文字框，或分成兩個文字框。", "error");
+      host.toast("文字超過一頁，超出的部分看不到。請縮小字級、加寬，或分成兩個。", "error");
     }
   }
 
   // --- A text box with more lines than its page has room for ---
-  const overLong = (item) => item.type === "textbox" && !item.below && item.nh > 1.0005;
-  const FOOT = 18, LEAST_SIZE = 6;  // What printers leave empty, and letters that can still be read
+  function overLong(item) {
+    if (item.type !== "note") return item.type === "textbox" && !item.below && item.nh > 1.0005;
+    const page = sheetSize(item);
+    return Boolean(page.height) && noteHeight(item, page) + NOTE.foot > page.height;
+  }
+  const FOOT = 18, LEAST_SIZE = { textbox: 6, note: 8 };  // What printers leave empty, and letters that can still be read
 
   function sheetSize(item) {
     const { width, height } = getDocPages()[item.page_index] || {};
@@ -2966,16 +3007,18 @@
 
   // How many of its lines are cut or not seen at all
   function linesLost(item, page) {
-    const seen = Math.floor(((1 - item.ny) * page.height - BOX_PAD) / (item.font_size * boxSpacing(item)) + 0.12);
-    return overLong(item) ? Math.max(1, textboxLines(item, page).length - Math.max(0, seen)) : 0;
+    if (!overLong(item)) return 0;
+    const note = item.type === "note", top = note ? NOTE.top : BOX_PAD, line = item.font_size * (note ? NOTE.line : boxSpacing(item));
+    const seen = Math.floor(((1 - item.ny) * page.height - top) / line + 0.12), all = Math.round((heightOf(item, page) - 2 * top) / line);
+    return Math.max(1, all - Math.max(0, seen));
   }
 
   const tooLong = (tab = activeTab) => live(tab === activeTab ? ed.drafts : tabDrafts.get(tab)?.drafts || []).filter(overLong);
 
   function fittingSize(item) {
     const page = sheetSize(item);
-    for (let size = Math.floor(item.font_size * 2 - 0.01) / 2; size >= LEAST_SIZE; size -= 0.5) {
-      if (textboxHeight({ ...item, font_size: size }, page) <= page.height - 2 * FOOT) return size;
+    for (let size = Math.floor(item.font_size * 2 - 0.01) / 2; size >= LEAST_SIZE[item.type]; size -= 0.5) {
+      if (heightOf({ ...item, font_size: size }, page) <= page.height - 2 * FOOT) return size;
     }
     return 0;
   }
@@ -2988,18 +3031,19 @@
     if (!long.length) return true;
     const sizes = long.map(fittingSize), can = sizes.every(Boolean), lost = long.reduce((sum, item) => sum + linesLost(item, sheetSize(item)), 0);
     const pages = [...new Set(long.map((item) => item.page_index + 1))].sort((a, b) => a - b);
-    const answer = await window.foldpdfConfirm(`第 ${pages.join("、")} 頁的文字框超過一頁，有 ${lost} 行不會出現在儲存或列印的結果。`
-      + (can ? "" : "\n文字太多，縮小字級也放不下。請加寬文字框，或分成幾個文字框。"),
-      { title: "文字框超出頁面", okText: "回去調整", cancelText: "", altText: !can ? "" : long.length > 1 ? "縮小字級並繼續" : `縮小為 ${sizes[0]} pt 並繼續` });
+    const kinds = new Set(long.map((item) => item.type)), name = kinds.size > 1 ? "文字框與便利貼" : kinds.has("note") ? "便利貼" : "文字框";
+    const answer = await window.foldpdfConfirm(`第 ${pages.join("、")} 頁的${name}超過一頁，有 ${lost} 行不會出現在儲存或列印的結果。`
+      + (can ? "" : `\n文字太多，縮小字級也放不下。請加寬${name}，或分成幾個${name}。`),
+      { title: name + "超出頁面", okText: "回去調整", cancelText: "", altText: !can ? "" : long.length > 1 ? "縮小字級並繼續" : `縮小為 ${sizes[0]} pt 並繼續` });
     if (answer !== "alt") {
       host.showPage(getDocPages()[long[0].page_index].uid);
       selectObject(long[0].id);
       return false;
     }
-    checkpoint("縮小文字框字級", "第 " + pages.join("、") + " 頁");
+    checkpoint("縮小字級", "第 " + pages.join("、") + " 頁");
     long.forEach((item, i) => {
-      const page = sheetSize(item), nh = textboxHeight({ ...item, font_size: sizes[i] }, page) / page.height;
-      Object.assign(item, { font_size: sizes[i], nh, min_nh: Math.min(item.min_nh ?? nh, nh), ny: FOOT / page.height });
+      const page = sheetSize(item), nh = heightOf({ ...item, font_size: sizes[i] }, page) / page.height;
+      Object.assign(item, { font_size: sizes[i], nh, ny: FOOT / page.height }, item.type === "textbox" && { min_nh: Math.min(item.min_nh ?? nh, nh) });
     });
     syncSelectionStyle();
     updateFloatingBar();
@@ -3009,8 +3053,8 @@
 
   // The frame holds all of its text, also when it was made smaller.
   function sizeTextbox(el, item, page) {
-    const nh = Math.max(item.nh, textboxHeight(item, page) / page.height), lost = linesLost(item, page);
-    el.style.height = nh * 100 + "%";
+    const nh = Math.max(item.nh, heightOf(item, page) / page.height), lost = linesLost(item, page);
+    if (item.type === "textbox") el.style.height = nh * 100 + "%";
     el.classList.toggle("too-long", lost > 0);
     let flag = el.querySelector(".too-long-flag");
     if (!lost) return flag?.remove();
@@ -3143,9 +3187,16 @@
       content.className = "note-content";
       content.textContent = item.text;
       el.appendChild(content);
+      sizeTextbox(el, item, pageFor(uid, item.turn).pageInfo);
     }
 
     if (item.sourceBlockKey) return el;
+    if (item.locked) {
+      // It lies there like a part of the page: a click selects it, and it can be unlocked.
+      el.classList.add("is-locked");
+      el.addEventListener("mousedown", (ev) => dragObject(ev, item, uid));
+      return el;
+    }
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "draft-del-btn";
@@ -3155,9 +3206,12 @@
     delBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (isRedact) removeRedactionById(item.id);
+      else if (ev.shiftKey && !ed.mode && ed.selectedId !== item.id) toggleChosen(item);  // One more is meant, not one less.
       else removeDraftById(item.id);
     });
     el.appendChild(delBtn);
+    const more = !isRedact && item.type !== "text_edit" && moreButton(item);
+    if (more) el.appendChild(more);
 
     // Pictures and text boxes are resized at every side and corner. Beside the edge of the page the button to remove one
     // comes inside, since there is no room outside.
@@ -3166,22 +3220,29 @@
       const room = all && el.classList.contains("selected") ? 28 : 12;
       delBtn.style.top = item.ny * layer.clientHeight < room ? "2px" : "";
       delBtn.style.right = (1 - item.nx - item.nw) * layer.clientWidth < room ? "2px" : "";
+      if (more) Object.assign(more.style, { top: delBtn.style.top, right: delBtn.style.right && "26px" });
+      // At the edge of the page what is dragged comes inside, too.
+      const edges = { left: item.nx * layer.clientWidth, right: (1 - item.nx - item.nw) * layer.clientWidth, top: item.ny * layer.clientHeight, bottom: (1 - item.ny - item.nh) * layer.clientHeight };
+      for (const [side, way] of Object.entries(edges)) el.classList.toggle("by-" + side, way < 7);
     };
     el.classList.toggle("all-sides", all);
     placeButton();
     const resize = (ev, name) => {
       if (ev.button !== 0) return;
+      if (ev.shiftKey && !isRedact && !ed.mode && !inlineBoxEdit && ed.selectedId !== item.id) return dragObject(ev, item, uid);  // One more
       ev.preventDefault();
       ev.stopPropagation();
       const rect = { width: Math.max(1, layer.clientWidth), height: Math.max(1, layer.clientHeight) }, turn = turnOf(layer), page = pageFor(uid, item.turn).pageInfo;
       // A note with much text is taller than its frame.
       const isNote = item.type === "note", origin = { ...item, nh: isNote ? el.offsetHeight / rect.height : item.nh };
+      const snap = isRedact ? null : snapping(uid, [item], turn);
       let moved = false;
       const onMove = (mv) => {
         const [x, y] = along(turn, mv.clientX - ev.clientX, mv.clientY - ev.clientY);
         if (!moved && !x && !y) return;
         // The corners of a picture keep its shape, unless Shift is held.
-        const next = withSize(origin, name, x / rect.width, y / rect.height, picture && name.length === 2 && !mv.shiftKey, page);
+        const shape = picture && name.length === 2 && !mv.shiftKey;
+        const next = (snap?.size || withSize)(origin, name, x / rect.width, y / rect.height, shape, page, mv.altKey);
         if (!next || next.nw < 0.02 || next.nh < 0.012) return;
         if (!moved) {
           if (!(inlineBoxEdit && inlineBoxEdit.item === item && inlineBoxEdit.isNew)) checkpoint("調整物件大小");
@@ -3198,12 +3259,18 @@
         }
         Object.assign(el.style, { left: `${item.nx * 100}%`, top: `${item.ny * 100}%`, width: `${item.nw * 100}%` });
         el.style[isNote ? "minHeight" : "height"] = `${item.nh * 100}%`;
-        if (item.type === "textbox") sizeTextbox(el, item, page);
+        if (isNote) fitTextbox(item, page);
+        if (item.type === "textbox" || isNote) sizeTextbox(el, item, page);
+        if (isNote) el.style.top = `${item.ny * 100}%`;
         placeButton();
+        snap?.show(item, name, mv.altKey);
       };
       const onUp = () => {
+        snap?.done();
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        // Its corner belongs to it: pressed there, it is selected like anywhere else.
+        if (!isRedact && !ed.mode && !inlineBoxEdit && ed.selectedId !== item.id) selectObject(item.id);
       };
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
@@ -3239,9 +3306,11 @@
     }
 
     el.addEventListener("mousedown", (ev) => {
-      if (ev.target === delBtn || ev.target.matches?.(".draft-resize-handle, .draft-edge-handle, .draft-corner, .inline-textbox-input")) return;
+      if (ev.target === delBtn || ev.target.matches?.(".draft-resize-handle, .draft-edge-handle, .draft-corner, .draft-more-btn, .inline-textbox-input")) return;
+      if (!isRedact && !ed.mode && (ev.shiftKey || ed.chosen.has(item.id))) return dragObject(ev, item, uid);
       ev.preventDefault();
       ev.stopPropagation();
+      dropGroupFrames();
       const prevSelected = ed.drafts.find(d => d.id === ed.selectedId);
       ed.selectedId = item.id;
       ed.selectedBlocks.clear();
@@ -3258,6 +3327,7 @@
       const startY = ev.clientY;
       const origX = item.nx;
       const origY = item.ny;
+      const snap = isRedact ? null : snapping(uid, [item], turn);
       let moved = false;
       const onMove = (mv) => {
         const [x, y] = along(turn, mv.clientX - startX, mv.clientY - startY);
@@ -3271,11 +3341,14 @@
         }
         if (!moved) return;
         item.nx = Math.max(0, Math.min(1 - item.nw, origX + dx));
-        item.ny = Math.max(0, Math.min(1 - item.nh, origY + dy));
+        item.ny = Math.max(0, Math.min(1 - objectBounds(item).nh, origY + dy));
+        if (snap) Object.assign(item, snap.move(item, mv.altKey));
         el.style.left = `${item.nx * 100}%`;
         el.style.top = `${item.ny * 100}%`;
+        snap?.show(item, "", mv.altKey);
       };
       const onUp = () => {
+        snap?.done();
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
       };
@@ -3324,6 +3397,7 @@
               item.ny = Math.max(0, Math.min(1 - item.nh, item.ny));
               rememberNote({ fontId, fontSize, color, bgColor, bgOpacity, plainFont }, item.font_id);
               item.font_id = fontId;
+              fitTextbox(item, pageFor(uid, item.turn).pageInfo);
             }
             updateFloatingBar();
             renderOverlayForPage(uid);
@@ -3346,6 +3420,10 @@
   const selectedObject = () => ed.drafts.find((d) => d.id === ed.selectedId && !d.sourceBlockKey);
 
   function objectBounds(item) {
+    if (item.type === "note") {  // As high as its text, and never narrower than it can be
+      const page = sheetSize(item);
+      if (page.height) return { nx: item.nx, ny: item.ny, nw: Math.max(item.nw, NOTE.wide / page.width), nh: Math.max(item.nh, noteHeight(item, page) / page.height) };
+    }
     if (!item.points) return { nx: item.nx, ny: item.ny, nw: item.nw, nh: item.nh };
     const xs = item.points.map((p) => p[0]), ys = item.points.map((p) => p[1]);
     const nx = Math.min(...xs), ny = Math.min(...ys);
@@ -3362,8 +3440,9 @@
     return { points: item.points.map(moved), ...(item.bend && { bend: moved(item.bend) }) };
   }
 
+  const KEEP = {};  // What is selected stays selected
   function selectObject(id) {
-    ed.selectedId = id;
+    if (id !== KEEP) ed.selectedId = id;
     ed.selectedBlocks.clear();
     if (id) {
       window.getSelection()?.removeAllRanges();  // Ctrl+C is for the object now
@@ -3378,8 +3457,12 @@
     if (ev.button !== 0) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
+    if (ev.shiftKey && !ed.mode && !onWords(item)) return toggleChosen(item);
+    if (item.locked && !ed.chosen.has(item.id)) return dragArea(ev, uid, item);
+    if (ed.chosen.has(item.id)) return dragChosen(ev, item, uid);
     if (ed.selectedId !== item.id) selectObject(item.id);
     const { width, height } = pointOn(uid, item.turn, 0, 0);
+    const snap = snapping(uid, [item], item.turn || 0);
     const origin = { ...item };
     let moved = false;
     const onMove = (mv) => {
@@ -3394,9 +3477,12 @@
         updateFloatingBar();
       }
       Object.assign(item, shiftedObject(origin, dx / width, dy / height));
+      Object.assign(item, snap.move(item, mv.altKey));
       renderOverlayForPage(uid);
+      snap.show(item, "", mv.altKey);
     };
     const onUp = () => {
+      snap.done();
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
@@ -3485,7 +3571,7 @@
       { nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" };
     for (const name of [...sides, ...corners]) {
       const at = (low, high) => (name.includes(low) ? "0%" : name.includes(high) ? "100%" : "50%");
-      add(name, at("w", "e"), at("n", "s"), cursors[name] + "-resize", (origin, x, y, shift, page) => withSize(origin, name, x, y, shift, page));
+      add(name, at("w", "e"), at("n", "s"), cursors[name] + "-resize", (origin, x, y, shift, page, snap, free) => snap.size(origin, name, x, y, shift, page, free)).dataset.sizes = name;
     }
   }
 
@@ -3496,14 +3582,14 @@
     const turn = item.turn || 0, { width, height, page: pageInfo } = pointOn(uid, turn, 0, 0), origin = { ...item };
     // The pointer need not hit the middle of the grip.
     const grip = ev.currentTarget.getBoundingClientRect();
-    const ends = isLine(item) || isArrow(item);
+    const ends = isLine(item) || isArrow(item), snap = snapping(uid, [item], turn), { sizes } = ev.currentTarget.dataset;
     const offX = ev.clientX - grip.left - grip.width / 2, offY = ev.clientY - grip.top - grip.height / 2;
     let moved = false;
     const onMove = (mv) => {
       if (!moved && Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) < 2) return;
       // For an end the place on the page, for a corner or side how far it went
       const to = pointOn(uid, turn, mv.clientX - offX, mv.clientY - offY), [dx, dy] = along(turn, mv.clientX - ev.clientX, mv.clientY - ev.clientY);
-      const next = ends ? change(origin, to.x / width, to.y / height, mv.shiftKey, pageInfo) : change(origin, dx / width, dy / height, mv.shiftKey, pageInfo);
+      const next = ends ? change(origin, to.x / width, to.y / height, mv.shiftKey, pageInfo) : change(origin, dx / width, dy / height, mv.shiftKey, pageInfo, snap, mv.altKey);
       if (!next) return;
       if (!moved) {
         checkpoint("調整物件大小");
@@ -3513,8 +3599,10 @@
       }
       Object.assign(item, next);
       renderOverlayForPage(uid);
+      if (sizes) snap.show(item, sizes, mv.altKey);
     };
     const onUp = () => {
+      snap.done();
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       document.body.style.cursor = "";
@@ -3599,7 +3687,7 @@
       return x >= b.nx * page.width - near && x <= (b.nx + b.nw) * page.width + near &&
         y >= b.ny * page.height - near && y <= (b.ny + b.nh) * page.height + near;
     };
-    const here = ed.drafts.filter((d) => d.page_index === pageIndex && DRAWING_MODES.includes(d.type));
+    const here = ed.drafts.filter((d) => d.page_index === pageIndex && DRAWING_MODES.includes(d.type) && !d.locked);
     return here.find((d) => d.id === ed.selectedId && hit(d)) || here.reverse().find(hit) || markAt(uid, ev.clientX, ev.clientY);
   }
 
@@ -3674,6 +3762,8 @@
       const item = ev.button === 0 && underCtrl(ev);
       if (item) dragObject(ev, item, uid);
     }, true);
+    pageEl.addEventListener("mousedown", (ev) => { if (startsArea(ev, pageEl)) dragArea(ev, uid); });
+    pageEl.addEventListener("dblclick", (ev) => writeHere(ev, uid));
     pageEl.addEventListener("pointermove", (ev) => pageEl.classList.toggle("copying", Boolean(underCtrl(ev))));
     pageEl.addEventListener("click", (ev) => {
       if (ed.mode || ev.button || !(window.getSelection()?.isCollapsed ?? true) ||
@@ -3703,12 +3793,21 @@
     return copy;
   }
 
+  // What several objects have in common goes with each of them: the size of their page, and that they were one.
+  function copyObjects(items, cut = false) {
+    const { width, height } = getDocPages()[items[0].page_index], key = activeTab + ":" + items[0].page_index;
+    const plain = items.map(({ id, page_index, place, rot, locked, ...rest }) => rest);
+    Object.assign(clipboard(), { id: uidShort(), item: plain[0], items: plain, width, height, pasted: cut ? {} : { [key]: 1 } });
+    if (cut) removeObjects(items, "剪下");
+    host.toast(`已${cut ? "剪下" : "複製"} ${items.length} 個物件，按 Ctrl+V 貼上。`);
+  }
+
   function copyObject(item, cut = false) {
     const uid = entryAt(item.page_index)?.pageInfo.uid || host.getCurrentUid(), { width, height } = pageFor(uid, item.turn).pageInfo;
-    const { id, page_index, place, rot, ...rest } = item;
+    const { id, page_index, place, rot, locked, ...rest } = item;
     // By page, how often it was pasted there. A copy goes beside its original, not on top of it.
     const pasted = cut ? {} : { [activeTab + ":" + page_index]: 1 };
-    Object.assign(clipboard(), { id: uidShort(), item: rest, width, height, pasted });
+    Object.assign(clipboard(), { id: uidShort(), item: rest, items: null, width, height, pasted });
     if (cut) {
       checkpoint("剪下" + objectName(item), "第 " + (page_index + 1) + " 頁");
       ed.drafts = ed.drafts.filter((d) => d !== item);
@@ -3730,17 +3829,22 @@
   const entryAt = (index) => [...ed.pageElements.values()].find((e) => e.pageIndex === index);
 
   async function pasteObject(at = null) {
-    const { item, width, height, pasted } = clipboard();
+    const { item, items, width, height, pasted } = clipboard();
     if (item && !host.allows("annotate")) return host.askUnlock(() => pasteObject(at));
+    if (items) return pasteObjects(at);
     if (!item || (host.settleForDrawing && !await host.settleForDrawing())) return;
     const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
     if (!entry) return;
     const { pageIndex } = entry, page = pageFor(entry.pageInfo.uid, item.turn).pageInfo;
     if (at) Object.assign(at, shownBox({ nx: at.nx, ny: at.ny, nw: 0, nh: 0 }, (360 - (item.turn || 0)) % 360));
     if (ed.mode) setMode(null);  // What was pasted can be put in its place right away
-    // The same size on paper, whatever the size of the other page
-    const sx = width / page.width, sy = height / page.height, b = objectBounds(item);
-    const copy = { ...item, id: uidShort(), page_index: pageIndex, ...(item.type === "textmark" && { free: true }) };
+    // The same size on paper, whatever the size of the other page. Text finds its lines anew on a narrower one, anything
+    // else that is larger than the page gets smaller as a whole.
+    const b = objectBounds(item), whole = { nw: b.nw * width / page.width, nh: b.nh * height / page.height };
+    const share = ["textbox", "note"].includes(item.type) || layout.fits(whole) ? 1 : layout.share(whole, pageRoom(page));
+    if (share < 1 && !await askToShrink(1, pageIndex, share)) return;
+    const sx = width / page.width * share, sy = height / page.height * share;
+    const copy = { ...inSize(item, share), id: uidShort(), page_index: pageIndex, ...(item.type === "textmark" && { free: true }) };
     const resized = ([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy];
     if (item.points) Object.assign(copy, { points: item.points.map(resized), ...(item.bend && { bend: resized(item.bend) }) });
     else Object.assign(copy, { nw: Math.min(1, item.nw * sx), nh: Math.min(1, item.nh * sy) });
@@ -3755,6 +3859,7 @@
     }
     const key = activeTab + ":" + pageIndex, times = pasted[key] || 0, step = 14 * times;
     pasted[key] = times + 1;
+    if (share < 1) Object.assign(copy, shiftedObject(copy, ...layout.within(objectBounds(copy), pageRoom(page))));
     const before = objectBounds(copy);
     Object.assign(copy, shiftedObject(copy, step / page.width, step / page.height));
     const after = objectBounds(copy);
@@ -3764,6 +3869,65 @@
     checkpoint("貼上" + objectName(item), "第 " + (pageIndex + 1) + " 頁");
     ed.drafts.push(copy);
     selectObject(copy.id);
+  }
+
+  // The part of a page that things are made to fit into: printers leave its edge empty.
+  const pageRoom = (page) => [1 - 2 * FOOT / page.width, 1 - 2 * FOOT / page.height];
+
+  const askToShrink = (count, pageIndex, share) => window.foldpdfConfirm(
+    `${count > 1 ? `這 ${count} 個物件` : "這個物件"}比第 ${pageIndex + 1} 頁大，照原本的大小貼上會超出頁面。\n可以等比例縮小為 ${Math.max(1, Math.floor(share * 100))}%，${count > 1 ? "相對位置不變" : "形狀不變"}。`,
+    { title: "這一頁放不下", okText: "縮小並貼上" });
+
+  // Letters and lines get smaller together with the object they belong to, as far as they can be written.
+  const inSize = (item, share) => ({ ...item, ...(share < 1 && {
+    ...(item.font_size && { font_size: Math.max(item.type === "note" ? 8 : 4, item.font_size * share) }),
+    ...(item.stroke_width && { stroke_width: Math.max(0.8, item.stroke_width * share) }) }) });
+
+  // An object with the same size on paper on a page of another size, at the same distance from the corner `from`
+  function onOtherPage(item, from, scale, page) {
+    const b = objectBounds(item), copy = { ...item, ...(item.type === "textmark" && { free: true }) };
+    const [sx, sy] = item.turn % 180 ? [scale[1], scale[0]] : scale;
+    const place = ([x, y]) => [b.nx + (x - b.nx) * sx, b.ny + (y - b.ny) * sy];
+    if (item.points) Object.assign(copy, { points: item.points.map(place), ...(item.bend && { bend: place(item.bend) }) });
+    else Object.assign(copy, { nw: item.nw * sx, nh: item.nh * sy });
+    if (copy.min_nh) copy.min_nh *= sy;
+    const was = shownBox(b, item.turn), now = shownBox(objectBounds(copy), item.turn);
+    return movedOnPage(copy, from.nx + (was.nx - from.nx) * scale[0] - now.nx, from.ny + (was.ny - from.ny) * scale[1] - now.ny, page, false);
+  }
+
+  async function pasteObjects(at) {
+    const { items, width, height, pasted } = clipboard();
+    if (host.settleForDrawing && !await host.settleForDrawing()) return;
+    const entry = at ? entryAt(at.pageIndex) : getActivePageEntry();
+    if (!entry) return;
+    const { pageIndex, pageInfo: page } = entry, from = layout.around(items.map(shownBounds));
+    if (ed.mode) setMode(null);
+    const inShare = (share) => items.map((item) => {
+      const copy = onOtherPage(inSize(item, share), from, [width / page.width * share, height / page.height * share], page);
+      const own = pageFor(entry.pageInfo.uid, copy.turn).pageInfo;
+      if (copy.type === "textbox") copy.nw += 2 * BOX_PAD * (1 - share) / own.width;  // Its edge stays as wide, so the lines break where they did.
+      fitTextbox(copy, own);
+      return { ...copy, id: uidShort(), page_index: pageIndex };
+    });
+    let copies = inShare(1), area = layout.around(copies.map(shownBounds)), share = 1;
+    if (!layout.fits(area)) {
+      // Text does not get smaller by quite the same share.
+      for (let tries = 0; tries < 6 && !(area.nw <= pageRoom(page)[0] + 1e-6 && area.nh <= pageRoom(page)[1] + 1e-6); tries++) {
+        share *= layout.share(area, pageRoom(page));
+        copies = inShare(share);
+        area = layout.around(copies.map(shownBounds));
+      }
+      if (!await askToShrink(items.length, pageIndex, share)) return;
+    }
+    const key = activeTab + ":" + pageIndex, times = pasted[key] || 0;
+    if (!at) pasted[key] = times + 1;
+    let way = at ? [at.nx - area.nx - area.nw / 2, at.ny - area.ny - area.nh / 2] : [14 * times / page.width, 14 * times / page.height];
+    if (share < 1) way = layout.within(area, pageRoom(page), way);
+    const [dx, dy] = layout.onPage(copies.map(shownBounds), ...way);
+    copies = copies.map((copy) => movedOnPage(copy, dx, dy, page));
+    checkpoint(`貼上 ${copies.length} 個物件`, "第 " + (pageIndex + 1) + " 頁");
+    ed.drafts.push(...copies);
+    chooseObjects(copies.map((copy) => copy.id));
   }
 
   // --- Capture of a part of the page ---
@@ -3897,7 +4061,7 @@
     toolStyle = styleShown = null;
     restyling = "";
   }
-  const framedObject = () => ed.drafts.find((d) => d.id === ed.selectedId && (["note", "textmark"].includes(d.type) || DRAWING_MODES.includes(d.type)));
+  const framedObject = () => ed.drafts.find((d) => d.id === ed.selectedId && !d.locked && (["note", "textmark"].includes(d.type) || DRAWING_MODES.includes(d.type)));
   const styledObject = () => (ed.mode ? null : framedObject());
 
   function showObjectStyle(bar, item) {
@@ -3970,9 +4134,14 @@
         takeCapture("copy");
         return true;
       }
-      const item = selectedObject();
-      if (!item || !(window.getSelection()?.isCollapsed ?? true)) return false;
-      copyObject(item, type === "cut");
+      const items = chosenObjects();
+      if (!items.length || !(window.getSelection()?.isCollapsed ?? true)) return false;
+      if (type === "cut" && items.some((item) => item.locked)) {
+        tellLocked();
+        return true;
+      }
+      if (items.length > 1) copyObjects(items, type === "cut");
+      else copyObject(items[0], type === "cut");
       data.setData(OBJECT_TYPE, clipboard().id);
       return true;
     }
@@ -4164,6 +4333,402 @@
     renderOverlayForPage(entry.pageInfo.uid);
   }
 
+  // --- Several objects of one page at once ---
+  const layout = window.objectLayout;
+  const shownBounds = (item) => shownBox(objectBounds(item), item.turn);
+  const chosenObjects = () => (ed.chosen.size ? live(ed.drafts).filter((d) => ed.chosen.has(d.id)) : [selectedObject()].filter(Boolean));
+  const free = (items) => items.filter((item) => !item.locked);
+  const tellLocked = () => host.toast("物件已鎖定。請先按物件上的鎖頭，或按右鍵選「解除鎖定」。", "info");
+  const objectAt = (el) => el?.closest?.(".overlay-draft-item[data-id], .shape-hit[data-id], .shape-frame[data-id]");
+
+  // One of them is an ordinary selection. Those that are gone are left out.
+  function chooseOnly(ids) {
+    const items = live(ed.drafts).filter((d) => ids.includes(d.id) && !d.sourceBlockKey);
+    ed.selectedId = items.length === 1 ? items[0].id : null;
+    if (items.length > 1) ed.chosen = new Set(items.map((d) => d.id));
+  }
+
+  function chooseObjects(ids) {
+    chooseOnly(ids);
+    selectObject(ed.chosen.size ? KEEP : ed.selectedId);
+  }
+
+  // With Shift: one more, or one less. Only on one page, so another page begins anew.
+  function toggleChosen(item) {
+    const before = chosenObjects().filter((d) => d.page_index === item.page_index && !onWords(d)).map((d) => d.id);
+    chooseObjects(before.includes(item.id) ? before.filter((id) => id !== item.id) : [...before, item.id]);
+  }
+
+  // Moved by a share of the page as it is shown, also when the object lies on it another way
+  function movedOnPage(item, dx, dy, page, keep = true) {
+    const [x, y] = along(item.turn || 0, dx * page.width, dy * page.height), [w, h] = item.turn % 180 ? [page.height, page.width] : [page.width, page.height];
+    if (keep) return { ...item, ...shiftedObject(item, x / w, y / h) };
+    const by = ([px, py]) => [px + x / w, py + y / h];
+    return item.points ? { ...item, points: item.points.map(by), ...(item.bend && { bend: by(item.bend) }) } : { ...item, nx: item.nx + x / w, ny: item.ny + y / h };
+  }
+
+  function shift(items, dx, dy, page) {
+    for (const item of items) Object.assign(item, movedOnPage(item, dx, dy, page));
+  }
+
+  function removeObjects(items, how = "刪除") {
+    const gone = free(items);
+    if (!gone.length) return tellLocked();
+    const { page_index } = gone[0];
+    checkpoint(gone.length > 1 ? `${how} ${gone.length} 個物件` : how + objectName(gone[0]), "第 " + (page_index + 1) + " 頁");
+    ed.drafts = ed.drafts.filter((d) => !gone.includes(d));
+    chooseObjects(items.filter((item) => item.locked).map((item) => item.id));
+  }
+
+  function nudgeObjects(items, x, y) {
+    const entry = entryAt(items[0].page_index), moving = free(items), key = moving.map((item) => item.id).join();
+    if (!entry) return;
+    if (!moving.length) return tellLocked();
+    if (nudged.id !== key || Date.now() - nudged.at > 900) checkpoint(`移動 ${moving.length} 個物件`, "第 " + (items[0].page_index + 1) + " 頁");
+    nudged = { id: key, at: Date.now() };
+    const page = entry.pageInfo;
+    shift(moving, ...layout.onPage(moving.map(shownBounds), x / page.width, y / page.height), page);
+    updateFloatingBar();
+    renderOverlayForPage(page.uid);
+  }
+
+  // Pressed on one of several: all of them go along. A click alone selects just this one.
+  function dragChosen(ev, item, uid) {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const entry = ed.pageElements.get(uid), page = entry.pageInfo, moving = free(chosenObjects());
+    const { width, height } = entry.layer.getBoundingClientRect(), boxes = moving.map(shownBounds);
+    const snap = moving.length && snapping(uid, moving, 0);
+    let origins = null, waiting = 0;
+    const onMove = (mv) => {
+      if (!moving.length || (!origins && Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) < 3)) return;
+      if (!origins) {
+        origins = moving.map((d) => ({ ...d }));
+        const copying = ev.ctrlKey || ev.metaKey;
+        checkpoint(`${copying ? "複製" : "移動"} ${moving.length} 個物件`, "第 " + (entry.pageIndex + 1) + " 頁");
+        if (copying) for (const d of moving) ed.drafts.splice(ed.drafts.indexOf(d), 0, { ...d, id: uidShort() });
+        updateFloatingBar();
+      }
+      let way = layout.onPage(boxes, (mv.clientX - ev.clientX) / width, (mv.clientY - ev.clientY) / height);
+      const area = layout.around(boxes), now = { ...area, nx: area.nx + way[0], ny: area.ny + way[1] }, at = { ...now, ...snap.move(now, mv.altKey) };
+      way = layout.onPage(boxes, at.nx - area.nx, at.ny - area.ny);
+      moving.forEach((d, i) => Object.assign(d, movedOnPage(origins[i], ...way, page)));
+      // Many pictures are drawn once for each frame of the screen, not for every report of the mouse.
+      waiting ||= requestAnimationFrame(() => {
+        waiting = 0;
+        renderOverlayForPage(uid);
+        if (origins) snap.show(layout.around(moving.map(shownBounds)), "", mv.altKey);
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      cancelAnimationFrame(waiting);
+      const moved = origins;
+      origins = null;
+      snap?.done?.();
+      if (moved) renderOverlayForPage(uid);
+      else selectObject(item.id);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  // --- A frame around what is to be selected ---
+  // Where words can be selected, dragging goes on selecting words. There it takes Shift, beside the words.
+  function startsArea(ev, pageEl) {
+    if (ed.mode || ev.button !== 0 || ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey || inlineBoxEdit) return false;
+    if (objectAt(ev.target) || ev.target.closest(".reader-text span, .rseg, a, input, select, textarea, button, .shape-grip")) return false;
+    const index = ed.pageElements.get(pageEl.querySelector(".page-overlay-layer")?.dataset.uid)?.pageIndex;
+    if (!live(ed.drafts).some((d) => d.page_index === index && !isText(d) && !onWords(d))) return false;
+    if (!pageEl.querySelector(".reader-text span")) return true;
+    return ev.shiftKey && (window.getSelection()?.isCollapsed ?? true);
+  }
+
+  // locked: what was pressed on, if it lies there like the page. It is selected by a click.
+  function dragArea(ev, uid, locked = null) {
+    ev.preventDefault();
+    if (document.activeElement?.matches?.("input, select, textarea, button")) document.activeElement.blur();
+    const { layer, pageIndex } = ed.pageElements.get(uid), rect = layer.getBoundingClientRect(), adding = ev.shiftKey;
+    const before = adding ? chosenObjects().filter((d) => d.page_index === pageIndex).map((d) => d.id) : [];
+    let frame = null, area = null;
+    const at = (mv) => [onPage((mv.clientX - rect.left) / rect.width), onPage((mv.clientY - rect.top) / rect.height)], from = at(ev);
+    const onMove = (mv) => {
+      if (!frame && Math.hypot(mv.clientX - ev.clientX, mv.clientY - ev.clientY) < 4) return;
+      if (!frame) {
+        frame = document.createElement("div");
+        frame.className = "overlay-live-rubberband";
+        layer.appendChild(frame);
+      }
+      const to = at(mv);
+      area = { nx: Math.min(from[0], to[0]), ny: Math.min(from[1], to[1]), nw: Math.abs(from[0] - to[0]), nh: Math.abs(from[1] - to[1]) };
+      Object.assign(frame.style, { left: area.nx * 100 + "%", top: area.ny * 100 + "%", width: area.nw * 100 + "%", height: area.nh * 100 + "%" });
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      frame?.remove();
+      if (!area) return locked ? selectObject(locked.id) : undefined;
+      const found = selectable(pageIndex).filter((d) => layout.inside(shownBounds(d), area)).map((d) => d.id);
+      chooseObjects([...before, ...found]);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  const selectable = (pageIndex) => live(ed.drafts).filter((d) => d.page_index === pageIndex && !isText(d) && !d.sourceBlockKey && !onWords(d) && !d.locked);
+
+  // --- Lines to snap to ---
+  // Everything near an edge or a middle of something else goes there. As near as so many pixels of the screen, at every zoom.
+  const REACH = 6;
+  function snapping(uid, moving, turn) {
+    const entry = ed.pageElements.get(uid), sheet = pageFor(uid, turn), page = entry.pageInfo;
+    const size = [entry.layer.clientWidth || 1, entry.layer.clientHeight || 1], reach = (turn % 180 ? [size[1], size[0]] : size).map((px) => REACH / px);
+    const others = live(ed.drafts).filter((d) => d.page_index === entry.pageIndex && !isText(d) && !onWords(d) && !moving.includes(d)).map(shownBounds);
+    const margin = page.is_blank ? Math.min(36, page.width * 0.06, page.height * 0.06) : 0, paper = sheet.pageInfo;
+    const targets = layout.lines(others.map((b) => shownBox(b, (360 - turn) % 360)), margin && [margin / paper.width, margin / paper.height]);
+    const off = (alt) => alt || !host.snaps();
+    let shown = [];
+    const done = () => {
+      for (const line of shown) line.remove();
+      shown = [];
+    };
+    const bounds = (item) => (item.points || item.type === "note" ? objectBounds(item) : item);
+    return {
+      done,
+      // Moved objects: answers their new place
+      move(item, alt) {
+        const [dx, dy] = off(alt) ? [0, 0] : layout.snapMove(bounds(item), targets, reach);
+        return dx || dy ? shiftedObject(item, dx, dy) : {};
+      },
+      size(origin, name, x, y, shape, paperSize, alt) {
+        const next = withSize(origin, name, x, y, shape, paperSize);
+        if (!next || off(alt) || next.points) return next;
+        const way = [name.includes("e") ? 1 : name.includes("w") ? -1 : 0, name.includes("s") ? 1 : name.includes("n") ? -1 : 0];
+        const by = [
+          way[0] && layout.toLine([way[0] > 0 ? next.nx + next.nw : next.nx], targets.x, reach[0]),
+          way[1] && layout.toLine([way[1] > 0 ? next.ny + next.nh : next.ny], targets.y, reach[1]),
+        ];
+        if (!by[0] && !by[1]) return next;
+        if (!shape) return withSize(origin, name, x + by[0], y + by[1], false, paperSize);
+        // The shape is kept, so one side decides: the one that is nearer to its line.
+        const nearX = by[0] && (!by[1] || Math.abs(by[0] / reach[0]) <= Math.abs(by[1] / reach[1]));
+        const factor = nearX ? (next.nw + way[0] * by[0]) / origin.nw : (next.nh + way[1] * by[1]) / origin.nh;
+        return withSize(origin, name, way[0] * origin.nw * (factor - 1), way[1] * origin.nh * (factor - 1), true, paperSize);
+      },
+      show(item, name, alt) {
+        done();
+        if (off(alt)) return;
+        const b = bounds(item);
+        const places = !name ? undefined : {
+          x: name.includes("e") ? [b.nx + b.nw] : name.includes("w") ? [b.nx] : [], y: name.includes("s") ? [b.ny + b.nh] : name.includes("n") ? [b.ny] : [] };
+        for (const { axis, at, from, to } of layout.touched(b, targets, places)) {
+          const place = shownBox(axis === "x" ? { nx: at, ny: from, nw: 0, nh: to - from } : { nx: from, ny: at, nw: to - from, nh: 0 }, turn);
+          const line = document.createElement("div");
+          line.className = "snap-line " + (place.nw > place.nh ? "is-flat" : "is-upright");
+          Object.assign(line.style, { left: place.nx * 100 + "%", top: place.ny * 100 + "%", width: place.nw * 100 + "%", height: place.nh * 100 + "%" });
+          ed.pageElements.get(uid).layer.appendChild(line);
+          shown.push(line);
+        }
+      },
+    };
+  }
+
+  // --- What can be done with one object or several ---
+  const ALIGN = [["left", "靠左對齊", "⇤"], ["center", "水平置中", "↔"], ["right", "靠右對齊", "⇥"], ["top", "靠上對齊", "⤒"], ["middle", "垂直置中", "↕"], ["bottom", "靠下對齊", "⤓"]];
+  const LAYERS = [["front", "移到最上層", "Ctrl+Shift+]", "⤒"], ["forward", "上移一層", "Ctrl+]", "↑"], ["backward", "下移一層", "Ctrl+[", "↓"], ["back", "移到最下層", "Ctrl+Shift+[", "⤓"]];
+
+  function alignObjects(how) {
+    const items = free(chosenObjects()), page = entryAt(items[0]?.page_index)?.pageInfo;
+    if (!page) return tellLocked();
+    // Several line up among themselves, also with one that is locked. It stays where it is.
+    const all = chosenObjects(), ways = layout.lineUp(all.map(shownBounds), how), label = ALIGN.find(([id]) => id === how)[1];
+    if (all.every((item, i) => item.locked || Math.hypot(...ways[i]) < 1e-6)) return;
+    checkpoint(label, "第 " + (items[0].page_index + 1) + " 頁");
+    all.forEach((item, i) => { if (!item.locked) shift([item], ...ways[i], page); });
+    updateFloatingBar();
+    renderOverlayForPage(page.uid);
+  }
+
+  // The order on the page is the order in the file. Changed words stay below, and what is to be blacked out on top.
+  function layerObjects(how) {
+    const items = chosenObjects().filter((d) => !isText(d)), ids = new Set(items.map((d) => d.id));
+    if (!items.length) return;
+    if (items.some((d) => d.locked)) return tellLocked();
+    const { page_index } = items[0], here = (d) => d.page_index === page_index && !isText(d);
+    const stack = ed.drafts.filter(here), order = layout.restack(stack.map((d) => ({ id: d.id, box: shownBounds(d) })), ids, how);
+    if (order.every((id, i) => id === stack[i].id)) {
+      return host.toast(["front", "forward"].includes(how) ? "上面沒有其他重疊的物件。" : "下面沒有其他重疊的物件。", "info");
+    }
+    checkpoint(LAYERS.find(([id]) => id === how)[1], "第 " + (page_index + 1) + " 頁");
+    const known = new Map(stack.map((d) => [d.id, d])), sorted = order.map((id) => known.get(id));
+    ed.drafts = ed.drafts.map((d) => (here(d) ? sorted.shift() : d));
+    updateFloatingBar();
+    refreshAllPageOverlays();
+  }
+
+  function lockObjects(on = chosenObjects().some((d) => !d.locked)) {
+    const items = chosenObjects().filter((d) => Boolean(d.locked) !== on);
+    if (!items.length) return;
+    checkpoint(on ? "鎖定物件" : "解除鎖定", "第 " + (items[0].page_index + 1) + " 頁");
+    for (const item of items) item.locked = on;
+    chooseObjects(chosenObjects().map((d) => d.id));
+    host.toast(on ? "已鎖定。按物件上的鎖頭可以解除。" : "已解除鎖定。", "info");
+  }
+
+  // Beside the original and in front of it. The next time the copy is copied, so the copies form a row.
+  function duplicateObjects() {
+    if (!host.allows("annotate")) return host.askUnlock(duplicateObjects);
+    const items = chosenObjects(), page = entryAt(items[0]?.page_index)?.pageInfo;
+    if (!page) return;
+    const boxes = items.map(shownBounds), step = [14 / page.width, 14 / page.height];
+    let way = layout.onPage(boxes, ...step);
+    if (Math.abs(way[0]) < step[0] / 2 && Math.abs(way[1]) < step[1] / 2) way = layout.onPage(boxes, -step[0], -step[1]);  // In the corner there is only the way back.
+    const copies = items.map(({ place, rot, locked, ...item }) => ({ ...movedOnPage(item, ...way, page), id: uidShort(), ...(item.type === "textmark" && { free: true }) }));
+    checkpoint(items.length > 1 ? `快速複製 ${items.length} 個物件` : "快速複製" + objectName(items[0]), "第 " + (items[0].page_index + 1) + " 頁");
+    ed.drafts.push(...copies);
+    chooseObjects(copies.map((copy) => copy.id));
+  }
+
+  // Ctrl with a key. They count only while something is selected and nothing is being typed.
+  function objectShortcut(ev) {
+    const items = chosenObjects(), key = ev.key.toLowerCase();
+    if (!items.length || ed.mode) return null;
+    const once = (action) => () => { if (!ev.repeat) action(); };
+    if (key === "d" && !ev.shiftKey) return () => duplicateObjects();
+    if (key === "a" && !ev.shiftKey) return once(() => chooseObjects(selectable(items[0].page_index).map((d) => d.id)));
+    if (ev.code === "BracketRight") return () => layerObjects(ev.shiftKey ? "front" : "forward");
+    if (ev.code === "BracketLeft") return () => layerObjects(ev.shiftKey ? "back" : "backward");
+    return null;
+  }
+
+  const layerEntries = () => LAYERS.map(([id, label, key, ico]) => ({ ico, label, key, action: () => layerObjects(id) }));
+  const alignEntries = () => ALIGN.map(([id, label, ico]) => ({ ico, label, action: () => alignObjects(id) }));
+
+  // The menu of the object under the pointer: [title, entries], or null on the free page
+  function objectMenu(ev, paste) {
+    if (ed.mode || inlineBoxEdit) return null;
+    const id = objectAt(ev.target)?.dataset.id, item = id && ed.drafts.find((d) => d.id === id && !d.sourceBlockKey);
+    if (!item || onWords(item)) return null;
+    if (!ed.chosen.has(id) && ed.selectedId !== id) selectObject(id);
+    return menuFor(paste);
+  }
+
+  function menuFor(paste = null) {
+    const items = chosenObjects(), several = items.length > 1, locked = items.every((d) => d.locked);
+    const command = (name) => () => document.execCommand(name);
+    return [several ? `已選取 ${items.length} 個物件` : objectName(items[0]), [
+      { ico: "✂", label: "剪下", key: "Ctrl+X", disabled: locked, action: command("cut") },
+      { ico: "⎘", label: "複製", key: "Ctrl+C", action: command("copy") },
+      ...(paste ? [{ ico: "▣", label: "貼上", key: "Ctrl+V", action: paste }] : []),
+      { ico: "⧉", label: "快速複製一份", key: "Ctrl+D", action: duplicateObjects },
+      { sep: true },
+      { ico: "▤", label: "圖層順序", disabled: locked, items: layerEntries() },
+      { ico: "⇤", label: several ? "對齊物件" : "對齊頁面", disabled: locked, items: alignEntries() },
+      { ico: locked ? "🔓" : "🔒", label: locked ? "解除鎖定" : "鎖定", action: () => lockObjects(!locked) },
+      { sep: true },
+      { ico: "✕", label: "刪除", key: "Delete", danger: true, disabled: locked, action: () => removeObjects(chosenObjects()) },
+    ]];
+  }
+
+  // Beside the button to delete: everything else, for those who do not think of the right button of the mouse
+  function moreButton(item) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "draft-more-btn";
+    button.title = "圖層、對齊、鎖定、複製";
+    button.setAttribute("aria-label", button.title);
+    button.textContent = "⋯";
+    button.addEventListener("mousedown", (ev) => ev.stopPropagation());
+    button.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (ed.selectedId !== item.id) selectObject(item.id);
+      openMenuAt(ev.clientX, ev.clientY + 6);
+    });
+    return button;
+  }
+
+  const openMenuAt = (clientX, clientY) => host.showMenu({ clientX, clientY, target: document.body }, ...menuFor());
+
+  function dropGroupFrames() {
+    document.querySelectorAll(".group-frame, .chosen-frame").forEach((node) => node.remove());
+    document.querySelectorAll(".has-group").forEach((node) => node.classList.remove("has-group"));
+    $("object-bar").classList.add("hidden");
+  }
+
+  // Around each of several, and around all of them. A lock can be seen without selecting anything.
+  function showGroup(layer, pageIndex) {
+    const add = (kind, box, id) => {
+      const el = document.createElement("div");
+      el.className = kind;
+      if (id) el.dataset.for = id;
+      Object.assign(el.style, { left: box.nx * 100 + "%", top: box.ny * 100 + "%", width: box.nw * 100 + "%", height: box.nh * 100 + "%" });
+      layer.appendChild(el);
+      return el;
+    };
+    for (const item of live(ed.drafts).filter((d) => d.locked && d.page_index === pageIndex)) {
+      const mark = add("lock-mark" + (ed.selectedId === item.id || ed.chosen.has(item.id) ? " selected" : ""), shownBounds(item), item.id);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.title = "已鎖定，按一下解除鎖定";
+      button.setAttribute("aria-label", button.title);
+      button.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 7V5a3 3 0 016 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3.2" y="7" width="9.6" height="6.6" rx="1.4" fill="currentColor"/></svg>';
+      button.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      button.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (!ed.chosen.has(item.id)) selectObject(item.id);
+        lockObjects(false);
+      });
+      mark.appendChild(button);
+    }
+    const items = ed.chosen.size ? chosenObjects().filter((d) => d.page_index === pageIndex) : [];
+    if (!items.length) return;
+    for (const item of items) add("chosen-frame", shownBounds(item), item.id);
+    add("group-frame", layout.around(items.map(shownBounds)));
+  }
+
+  function showGroupBar() {
+    const bar = $("object-bar"), items = ed.mode ? [] : ed.chosen.size ? chosenObjects() : [];
+    bar.classList.toggle("hidden", !items.length);
+    if (!items.length) return;
+    $("object-count").textContent = `已選取 ${items.length} 個`;
+    const locked = items.every((d) => d.locked);
+    for (const button of bar.querySelectorAll("[data-align], [data-object=layers], [data-object=delete]")) button.disabled = locked;
+    bar.querySelector("[data-object=lock]").textContent = locked ? "解除鎖定" : "鎖定";
+    const layer = entryAt(items[0].page_index)?.layer, view = $("reader-scroll").getBoundingClientRect(), box = layer?.getBoundingClientRect();
+    if (!box) return;
+    const area = layout.around(items.map(shownBounds)), top = box.top + area.ny * box.height;
+    bar.classList.toggle("at-bottom", top < view.top + 64 && top + area.nh * box.height > view.top);
+  }
+
+  function bindGroupBar() {
+    $("object-bar").addEventListener("click", (ev) => {
+      const button = ev.target.closest("button");
+      if (!button) return;
+      const { align, object } = button.dataset, box = button.getBoundingClientRect();
+      if (align) alignObjects(align);
+      else if (object === "layers") {
+        ev.stopPropagation();
+        host.showMenu({ clientX: box.left, clientY: box.bottom + 4, target: document.body }, "圖層順序", layerEntries());
+      } else ({ lock: () => lockObjects(), copy: duplicateObjects, delete: () => removeObjects(chosenObjects()) })[object]();
+      button.blur();
+    });
+  }
+
+  // Two clicks on a free place of an empty sheet: write there. Nothing remains when nothing is written.
+  async function writeHere(ev, uid) {
+    const entry = ed.pageElements.get(uid);
+    if (ed.mode || ev.button || !entry?.pageInfo.is_blank || inlineBoxEdit || objectAt(ev.target) || ev.target.closest(".reader-text span, input, select, textarea, button, a")) return;
+    ev.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    if (!host.allows("annotate")) return host.askUnlock();
+    if (host.settleForDrawing && !await host.settleForDrawing()) return;
+    const rect = entry.layer.getBoundingClientRect(), page = entry.pageInfo;
+    const x = onPage((ev.clientX - rect.left) / rect.width - 4 / page.width);  // The first letter comes to the pointer.
+    newTextbox(uid, x, onPage((ev.clientY - rect.top) / rect.height - 12 / page.height), Math.max(0.28, Math.min(0.6, 0.94 - x)), 0);
+  }
+
   // The keys for the selected object. Null when the key is for something else.
   function objectsReady(el) {
     if (inlineEdit || inlinePara || inlineBoxEdit || !hasDoc() || !$("stage-reader").classList.contains("active")) return false;
@@ -4173,7 +4738,14 @@
 
   // Copying and pasting come as events of the clipboard, see clipboardEvent.
   function objectAction(ev, el = ev.target) {
-    if (ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || !objectsReady(el)) return null;
+    if (ev.isComposing || ev.altKey || !objectsReady(el)) return null;
+    if (ev.ctrlKey || ev.metaKey) return objectShortcut(ev);
+    if (ed.chosen.size) {
+      const items = chosenObjects(), way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+      if (ev.key === "Escape") return () => selectObject(null);
+      if (ev.key === "Delete" && !ev.shiftKey) return () => { if (!ev.repeat) removeObjects(items); };
+      return way && el.type !== "range" ? () => nudgeObjects(items, way[0] * (ev.shiftKey ? 10 : 1), way[1] * (ev.shiftKey ? 10 : 1)) : null;
+    }
     if (ed.mode === "capture") {
       if (ev.key === "Escape") return () => setMode(null);
       if (ev.key === "Enter" && capture && el.tagName !== "BUTTON") return () => { if (!ev.repeat) takeCapture("copy"); };
@@ -4181,7 +4753,7 @@
     const item = selectedObject();
     const once = (action) => () => { if (!ev.repeat) action(); };
     const redaction = ed.redactions.find((d) => d.id === ed.selectedId);
-    if (ev.key === "Delete" && !ev.shiftKey) return item ? once(() => removeDraftById(item.id)) : redaction ? once(() => removeRedactionById(redaction.id)) : null;
+    if (ev.key === "Delete" && !ev.shiftKey) return item ? once(() => (item.locked ? tellLocked() : removeDraftById(item.id))) : redaction ? once(() => removeRedactionById(redaction.id)) : null;
     if (!item && ev.key === "Escape" && [...DRAWING_MODES, "eraser", "textbox", "note", "stamp", "signature", "image"].includes(ed.mode)) {
       return () => setMode(null);
     }
@@ -4196,6 +4768,7 @@
     }
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
     if (!way || el.type === "range" || onWords(item)) return null;
+    if (item.locked) return once(tellLocked);
     const step = ev.shiftKey ? 10 : 1;
     return () => nudgeObject(item, way[0] * step, way[1] * step);
   }
@@ -4257,7 +4830,7 @@
       return Math.hypot(x - ax - t * dx, y - ay - t * dy) <= reach;
     });
     return ed.drafts.filter((d) => {
-      if (d.page_index !== pageIndex || !["highlight", "rect", "ellipse", "ink", "textmark"].includes(d.type)) return false;
+      if (d.locked || d.page_index !== pageIndex || !["highlight", "rect", "ellipse", "ink", "textmark"].includes(d.type)) return false;
       ({ x, y, ...box } = pointOn(uid, d.turn, clientX, clientY));
       if (d.type === "textmark") {
         return markParts(d).some(([mx, my, mw, mh]) => x >= mx * box.width - ERASER && x <= (mx + mw) * box.width + ERASER &&
@@ -4282,7 +4855,7 @@
     const { layer, pageIndex } = ed.pageElements.get(uid) || {};
     if (!layer) return [];
     return ed.drafts.filter((d) => {
-      if (d.page_index !== pageIndex || !["image", "stamp", "signature"].includes(d.type)) return false;
+      if (d.locked || d.page_index !== pageIndex || !["image", "stamp", "signature"].includes(d.type)) return false;
       const at = pointOn(uid, d.turn, clientX, clientY), x = at.x / at.width, y = at.y / at.height;
       return x >= d.nx && x <= d.nx + d.nw && y >= d.ny && y <= d.ny + d.nh;
     }).slice(-1).map((d) => d.id);
@@ -4396,6 +4969,39 @@
         layer.addEventListener(event, finish);
       }
     });
+  }
+
+  // An empty text box that is written in at once. Without a height it is as high as its text.
+  function newTextbox(uid, x, y, nw, nh) {
+    const entry = ed.pageElements.get(uid), height = nh || 0.065;
+    const preSnapshot = snapshot(), font = fontForNewText(uid);
+    const item = {
+      id: uidShort(),
+      type: "textbox",
+      page_index: entry.pageIndex,
+      nx: Math.max(0, Math.min(1 - nw, x)),
+      ny: Math.max(0, Math.min(1 - height, y)),
+      nw,
+      nh: height,
+      text: "",
+      font_size: ed.fmt.font_size ? Number(ed.fmt.font_size) : 13,
+      font_id: font,
+      bold: Boolean(ed.fmt.bold),
+      italic: Boolean(ed.fmt.italic),
+      underline: Boolean(ed.fmt.underline),
+      align: ed.fmt.align || "left",
+      line_spacing: ed.fmt.line_spacing,
+      min_nh: nh,
+      color: ed.fmt.color || "#202124",
+      bg_color: "#FFFFFF",
+      border_color: "transparent",
+      summaryLabel: `文字方塊 (${getFontLabel(font)})`,
+    };
+    ed.drafts.push(item);
+    ed.selectedId = item.id;
+    renderOverlayForPage(uid);
+    openInlineTextBoxEditor(item, uid, { isNew: true, preSnapshot });
+    followPageFont(item, uid);
   }
 
   function bindLayerPointerEvents(layer, uid) {
@@ -4524,6 +5130,7 @@
               border_color: darker(bgColor),
               summaryLabel: "便利貼",
             });
+            fitTextbox(ed.drafts.at(-1), pageInfo);
             syncSelectionStyle();
             updateFloatingBar();
             renderOverlayForPage(uid);
@@ -4576,40 +5183,8 @@
           if (mode === "textbox") {
             const isClick = nw < 0.008 && nh < 0.008;
             if (isClick && wasDeselectClick) return;
-            const boxW = isClick ? 0.28 : Math.max(0.06, nw);
-            const boxH = isClick ? 0.065 : Math.max(0.032, nh);
-            const boxX = isClick ? Math.max(0, Math.min(1 - boxW, startNx)) : Math.max(0, Math.min(1 - boxW, nx));
-            const boxY = isClick ? Math.max(0, Math.min(1 - boxH, startNy)) : Math.max(0, Math.min(1 - boxH, ny));
-            const preSnapshot = snapshot();
-            const fontSize = ed.fmt.font_size ? Number(ed.fmt.font_size) : 13;
-            const font = fontForNewText(uid);
-            const item = {
-              id: uidShort(),
-              type: "textbox",
-              page_index: pageIndex,
-              nx: boxX,
-              ny: boxY,
-              nw: boxW,
-              nh: boxH,
-              text: "",
-              font_size: fontSize,
-              font_id: font,
-              bold: Boolean(ed.fmt.bold),
-              italic: Boolean(ed.fmt.italic),
-              underline: Boolean(ed.fmt.underline),
-              align: ed.fmt.align || "left",
-              line_spacing: ed.fmt.line_spacing,
-              min_nh: isClick ? 0 : boxH,
-              color: ed.fmt.color || "#202124",
-              bg_color: "#FFFFFF",
-              border_color: "transparent",
-              summaryLabel: `文字方塊 (${getFontLabel(font)})`,
-            };
-            ed.drafts.push(item);
-            ed.selectedId = item.id;
-            renderOverlayForPage(uid);
-            openInlineTextBoxEditor(item, uid, { isNew: true, preSnapshot });
-            followPageFont(item, uid);
+            if (isClick) newTextbox(uid, startNx, startNy, 0.28, 0);
+            else newTextbox(uid, nx, ny, Math.max(0.06, nw), Math.max(0.032, nh));
             return;
           }
 
@@ -4729,7 +5304,7 @@
 
   // Save sends edits alongside the document, so cancelling the native dialog
   // leaves the editable objects and their individual undo steps intact.
-  const asPayload = (drafts, order = track.order) => live(drafts).map(({ id, sourceBlockKey, summaryLabel, rot, ...item }) => {
+  const asPayload = (drafts, order = track.order) => live(drafts).map(({ id, sourceBlockKey, summaryLabel, rot, locked, ...item }) => {
     const page = item.type === "textbox" && order?.[item.page_index];
     if (page) item.lines = textboxLines(item, item.turn % 180 ? { width: page.height, height: page.width } : page);
     return item;
@@ -4740,6 +5315,20 @@
     const { drafts } = recoverySnapshot(tab);
     if (tab === activeTab) settle(drafts);
     return asPayload(drafts, tab === activeTab ? track.order : tabDrafts.get(tab)?.track?.order);
+  }
+
+  // The same with marks as they were saved last, on the pages as they are now. Changes to the text of the document are
+  // in both. null when there is nothing to leave out, or no telling what: then all that is seen is what counts.
+  function savedPayload() {
+    finishInline();
+    const { written, savedAt, step } = track;
+    // The document was taken back to before marks that are in the file became part of it.
+    if (track.astray || written.some((one) => one > step && one <= savedAt)) return null;
+    // What has become part of the document since then is there already, or was blacked out for good. It must not come back.
+    const inside = written.some((one) => one > savedAt && one <= step);
+    const now = live(settle(ed.drafts)), marks = now.filter((d) => !isText(d)), before = inside ? [] : live(track.saved).filter((d) => !isText(d));
+    if (marks.length === before.length && marks.every((d, i) => alike(d, before[i]))) return null;
+    return asPayload([...now.filter(isText), ...before]);
   }
 
   // What is on each page, by its number from 0, without ending what is being typed
@@ -4791,6 +5380,7 @@
       ed.selectedId = null;
       ed.selectedBlocks.clear();
       host.applyDocState(res.document);
+      track.written.push(res.document.step);
       updateFloatingBar();
       return true;
     } catch (err) {
@@ -4892,6 +5482,7 @@
       ed.mode = null;
       if (res.document) {
         host.applyDocState(res.document, { switchToReader: true });
+        track.written.push(res.document.step);
       }
       const pagesTxt = (res.summary && res.summary.redacted_pages || []).join(", ");
       host.showPreviewBanner(
@@ -5218,6 +5809,7 @@
   function bindControls() {
     initFontPreview();
     initMoreFormats();
+    bindGroupBar();
     $("btn-format-painter").addEventListener("click", togglePainter);
     document.addEventListener("keydown", ev => {
       if (painter && ev.key === "Escape") {
@@ -5245,13 +5837,16 @@
             setTimeout(() => { suppressNextTextboxDraw = false; }, 0);
           }
         }
-      } else if (!inlineBoxEdit && !ed.mode && selectedObject() && selectedObject().type !== "textbox" &&
+      } else if (ed.chosen.size && !ev.shiftKey && ev.button === 0 && ev.target.closest("#reader-scroll") && !objectAt(ev.target)) {
+        selectObject(null);
+      } else if (!inlineBoxEdit && !ed.mode && selectedObject() && !ev.shiftKey && selectedObject().type !== "textbox" &&
           ev.target.closest("#reader-scroll") && !ev.target.closest(".overlay-draft-item, .shape-frame, .shape-hit")) {
         ed.selectedId = null;
         document.querySelectorAll(".overlay-draft-item.selected").forEach(node => node.classList.remove("selected"));
         document.querySelectorAll(".shape-frame").forEach(node => node.remove());
+        document.querySelectorAll(".lock-mark.selected").forEach(node => node.classList.remove("selected"));
         updateFloatingBar();
-      } else if (!inlineBoxEdit && ed.selectedId && !ev.target.closest(".overlay-draft-item, #word-format-bar, #font-preview-menu")) {
+      } else if (!inlineBoxEdit && ed.selectedId && !ev.shiftKey && !ev.target.closest(".overlay-draft-item, #word-format-bar, #font-preview-menu")) {
         const sel = ed.drafts.find(d => d.id === ed.selectedId);
         if (sel?.type === "textbox" && ev.target.closest(".reader-page-card, .page-overlay-layer, #reader-scroll")) {
           ed.selectedId = null;
@@ -5608,10 +6203,10 @@
       loadFontCatalog(false);
     },
     getCssFontFamily, editedLines, lineEdges, replaceLines, setHistoryLimit,
-    objectAction,
+    objectAction, objectMenu,
     clipboardEvent,
     pasteAt, dropPictures, markText, markAt, editWords, framedLines, removeObject: removeDraftById,
-    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, pictureId, pictureIdsOf, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, asPayload, changesText, clearEdits, pending, takeStep, tooLong, fitsPages, historyState, commitAnnotations,
+    activateTab, follow, unsaved, editComesFirst, nextStep, staysOnPages, drawnOn, drawnByPage, pictureId, pictureIdsOf, savePoint, markSaved, recoverySnapshot, exportTabDraft, importTabDraft, packWork, unpackWork, finishInline, annotationPayload, savedPayload, asPayload, changesText, clearEdits, pending, takeStep, tooLong, fitsPages, historyState, commitAnnotations,
     attachToPageElement,
     onDocumentChanged, updateTextHint,
     onDrawerOpened,

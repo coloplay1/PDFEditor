@@ -930,10 +930,19 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
     homeSearchEl.addEventListener("input", () => renderHomeRecentTable());
   }
 
+  // Answers can come in another order than they were asked for. An older list never covers a newer one.
+  let recentAsked = 0, recentShown = 0;
+  async function askRecent(payload) {
+    const turn = ++recentAsked, result = await send("recent", payload);
+    if (turn > recentShown) {
+      recentShown = turn;
+      recentList(result.recent);
+    }
+    return result;
+  }
   async function recent(action, id) {
     try {
-      const result = await send("recent", action ? { action, id } : {});
-      recentList(result.recent);
+      await askRecent(action ? { action, id } : {});
     } catch (err) { report(err); }
   }
   const docStarBtn = $("btn-doc-star");
@@ -942,8 +951,7 @@ window.createWorkspace = function ({ state, Editor, prefs, apiPost, toast, openR
       const origin = state.doc?.has_document && state.doc?.origin_path ? String(state.doc.origin_path) : "";
       if (!origin) return toast("請先儲存為本機檔案後即可加入星號。", "info");
       try {
-        const result = await send("recent", { action: "pin_path", path: origin });
-        recentList(result.recent);
+        const result = await askRecent({ action: "pin_path", path: origin });
         toast(result.pinned ? "已加入星號，可於首頁「已加星號」快速開啟。" : "已取消此文件的星號釘選。", "success");
       } catch (err) { report(err); }
     });

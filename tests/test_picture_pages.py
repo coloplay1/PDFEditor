@@ -8,6 +8,7 @@ import pypdf
 import pytest
 from PIL import Image, ImageFilter
 
+from foldpdf.server import _with_pictures
 from tests.drawing_steps import PASTE, of_file, same, shot
 from tests.test_drawn_pages import blank, count, document, drag, server, text  # noqa: F401
 from tests.test_speech import App, browser_test
@@ -424,7 +425,7 @@ def test_a_short_manual_from_screenshots(tmp_path):
             window.fetch = (url, options) => { if (String(url).includes("print")) window.asked.push(options?.body); return plain(url, options); }; }""")
         page.click("#btn-top-print")
         sent = until(lambda: page.evaluate("window.asked").copy())
-        edits = json.loads(next(body for body in sent if body and "annotations" in body))["annotations"]
+        edits = _with_pictures(json.loads(next(body for body in sent if body and "annotations" in body)))["annotations"]
         assert [{k: v for k, v in item.items() if k != "id"} for item in edits] == items(page)
         assert same(as_shown(app, edits), of_file(out, 1), 0.001)
         assert not app.errors
@@ -438,3 +439,27 @@ def as_shown(app, edits):
     found = of_file(out, 1)
     out.unlink()
     return found
+
+
+@browser_test
+def test_one_question_after_another_waits_for_its_own_answer(tmp_path):
+    """The window of a question tells later that it was closed. By then the next question was open, and was taken for answered with no."""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf")) as app:
+        page, ask = app.page, app.page.locator("#app-confirm-dialog")
+        page.evaluate("""() => { window.answers = [];
+            (async () => { for (const n of [1, 2, 3]) answers.push(await foldpdfConfirm("Question " + n, { altText: "Other" })); })(); }""")
+        for n, button in enumerate(("#app-confirm-ok", "#app-confirm-alt", None), 1):
+            expect(ask).to_contain_text(f"Question {n}")
+            page.wait_for_timeout(80)
+            expect(ask).to_be_visible()
+            page.click(button) if button else page.keyboard.press("Escape")
+        expect(ask).to_be_hidden()
+        assert until(lambda: page.evaluate("answers.length") == 3) and page.evaluate("answers") == [True, "alt", False]
+        # One that takes the place of another answers that with no.
+        page.evaluate("() => { answers = []; for (const n of [1, 2]) foldpdfConfirm('Again ' + n).then((yes) => answers.push([n, yes])); }")
+        page.wait_for_timeout(80)
+        expect(ask).to_contain_text("Again 2")
+        page.click("#app-confirm-ok")
+        assert until(lambda: page.evaluate("answers.length") == 2) and page.evaluate("answers") == [[1, False], [2, True]]

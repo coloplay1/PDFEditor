@@ -6,6 +6,7 @@ live Playwright element bounding boxes so callout badges always align accurately
 
 from __future__ import annotations
 
+import base64
 import os
 import sys
 import tempfile
@@ -22,8 +23,16 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
+from foldpdf import win_print
 from foldpdf.pdf_engine import protect_pdf
 from foldpdf.server import FoldPDFServer
+
+# A picture from the clipboard, as after Win+Shift+S
+PASTE = """(data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), clip = new DataTransfer();
+    clip.items.add(new File([bytes], "shot.png", { type: "image/png" }));
+    document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clip, bubbles: true, cancelable: true }));
+}"""
 
 ASSETS_OUT = ROOT / "docs" / "assets"
 FONT_TC = ROOT / "foldpdf" / "assets" / "fonts" / "NotoSansTC-Regular.ttf"
@@ -675,6 +684,12 @@ def capture_details() -> list[Path]:
         Image.new("RGB", (900, 600), (196, 214, 208)).save(photo)
         os.environ["XDG_CACHE_HOME"] = str(tmp_dir / "xdg_cache")
         os.environ["LOCALAPPDATA"] = str(tmp_dir / "local_appdata")
+        # The pictures are taken where there is no printer, so one is made up.
+        a4 = {"id": 9, "name": "A4", "width": 210, "height": 297}
+        win_print.available = lambda: True
+        win_print.printers = lambda: {"printers": ["辦公室印表機"], "default": "辦公室印表機"}
+        win_print.about = lambda name, before=None: {
+            "color": True, "duplex": True, "papers": [a4], "now": {"paper": 9, "copies": 1, "gray": False, "duplex": "off"}}
         server = FoldPDFServer()
         app = server.app_state
         url = server.start()
@@ -953,16 +968,40 @@ def capture_details() -> list[Path]:
                 ], clip=part(w["x"] - 60, w["y"] - 24, w["width"] + 120, w["height"] + 48))
                 page.click("#word-cancel")
                 page.click("#file-button")
-                page.click("#file-print-advanced")
-                page.wait_for_timeout(1500)
+                page.click("#file-print")
+                expect(loc("#print-go")).to_be_enabled()
+                page.wait_for_timeout(600)
                 w = box("#print-dialog")
                 shoot("24-print", [
-                    {"num": 1, "box": box("#print-scope"), "pos": "left-center"},
-                    {"num": 2, "box": box("#print-filter"), "pos": "left-center"},
-                    {"num": 3, "box": box("#print-size"), "pos": "left-center"},
-                    {"num": 4, "box": box("#print-marks"), "pos": "left-center"},
+                    {"num": 1, "box": box("#print-printer"), "pos": "left-center"},
+                    {"num": 2, "box": box("#print-scope"), "pos": "left-center"},
+                    {"num": 3, "box": box("#print-layout"), "pos": "left-center"},
+                    {"num": 4, "box": box("#print-more"), "pos": "left-center"},
                 ], clip=part(max(0, w["x"] - 30), max(0, w["y"] - 20), min(1360, w["width"] + 60), min(840 - max(0, w["y"] - 20), w["height"] + 40)))
                 page.click("#print-cancel")
+
+                # Several objects of a page
+                fresh()
+                page.click("#btn-new-tab")
+                expect(loc(".doc-tab[data-tab-id]")).to_have_count(1)
+                page.click("#btn-fit-page")
+                page.wait_for_timeout(900)
+                for color in ((196, 214, 208), (214, 204, 190)):
+                    Image.new("RGB", (420, 170), color).save(photo)
+                    page.evaluate(PASTE, base64.b64encode(photo.read_bytes()).decode())
+                    page.wait_for_timeout(500)
+                page.click('#edit-rail [data-canvas-tool="rect"]')
+                drag((0.2, 0.55), (0.5, 0.63))
+                page.keyboard.press("Escape")
+                page.keyboard.press("Control+a")
+                page.wait_for_timeout(400)
+                b = sheet()
+                shoot("26-several", [
+                    {"num": 1, "box": box(".object-align"), "pos": "top-left"},
+                    {"num": 2, "box": box("[data-object=layers]"), "pos": "top-left"},
+                    {"num": 3, "box": box("[data-object=copy]"), "pos": "top-left"},
+                ], clip=part(b["x"] - 40, b["y"], b["width"] + 80, 840 - b["y"] - 20))
+
                 page.click("#btn-customize-rail")
                 page.wait_for_timeout(400)
                 w = box("#tools-dialog")

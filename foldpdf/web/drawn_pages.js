@@ -41,7 +41,7 @@ window.FoldPDFDrawnPages = function ({ state, Editor, token, tab }) {
         if (made.get(page.uid)?.key !== key) {
           const response = await fetch("/api/doc/page/drawn", { method: "POST",
             headers: { "Content-Type": "application/json", "X-FoldPDF-Token": token, "X-FoldPDF-Tab": tab() || "" },
-            body: JSON.stringify({ uid: page.uid, scale, annotations: items }) });
+            body: window.objectLayout.asBody({ uid: page.uid, scale, annotations: items }) });
           if (!response.ok) continue;
           const url = URL.createObjectURL(await response.blob());
           forget(page.uid);

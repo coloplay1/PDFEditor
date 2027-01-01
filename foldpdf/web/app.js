@@ -16,6 +16,8 @@
     document.body.classList.add("is-split-pane");
   }
 
+  let unanswered = null;  // The question that is open
+
   function _openAppDialog({ title = "確認操作", message = "", okText = "確定", cancelText = "取消", altText = "", danger = false, promptMode = false, defaultValue = "", placeholder = "" }) {
     const dlg = document.getElementById("app-confirm-dialog");
     if (!dlg) return Promise.resolve(promptMode ? null : false);
@@ -54,6 +56,7 @@
       const finish = (val) => {
         if (settled) return;
         settled = true;
+        unanswered = null;
         cleanup();
         if (dlg.open) dlg.close();
         resolve(val);
@@ -67,7 +70,8 @@
           onOk();
         }
       };
-      const onClose = () => finish(promptMode ? null : false);
+      // It comes later. The next question may be open by then, and has not been answered.
+      const onClose = () => { if (!dlg.open) finish(promptMode ? null : false); };
       const cleanup = () => {
         okBtn?.removeEventListener("click", onOk);
         altBtn.removeEventListener("click", onAlt);
@@ -82,7 +86,8 @@
       dlg.addEventListener("cancel", onCancel);
       dlg.addEventListener("close", onClose);
       inputEl?.addEventListener("keydown", onKeyDown);
-      if (dlg.open) dlg.close();
+      unanswered?.();
+      unanswered = onCancel;
       dlg.showModal();
       if (promptMode && inputEl) {
         inputEl.focus();
@@ -519,7 +524,7 @@
     const resp = await fetch(path, {
       method: "POST",
       headers: postHeaders,
-      body: JSON.stringify(payload),
+      body: window.objectLayout.asBody(payload),
     });
     const data = await resp.json();
     if (!resp.ok) {
@@ -921,6 +926,7 @@
   function syncCloseConfirmCheckbox() {
     const chk = $("chk-confirm-close-tab");
     if (chk) chk.checked = !isCloseConfirmDisabled();
+    $("chk-snap-objects").checked = prefs.snapObjects !== false;
   }
 
   function requestCloseDocTab(tabId, { keepSplit = false } = {}) {
@@ -1893,6 +1899,12 @@
     const run = tabJobs.then(job);
     tabJobs = run.catch(() => {});
     return run;
+  }
+
+  // Every tab that was clicked before now has had its turn.
+  async function tabsSettled() {
+    await tabJobs;
+    await tabSwitch;
   }
 
   function switchDocTab(tabId, options) {
@@ -3458,14 +3470,19 @@
     $("pending-cancel").focus();
   }
 
-  async function saveCurrentDocument(saveAs = false) {
+  // wanted: the only tab that may be saved, when something is done with it afterwards, as closing it
+  async function saveCurrentDocument(saveAs = false, wanted = "") {
     if (saving) return false;
     saving = true;
     let shown = false;
     try {
-      await tabSwitch;  // Another tab was clicked just before. It is the one that is meant.
+      await tabsSettled();  // Another tab was clicked just before. It is the one that is meant.
       if (!state.doc.has_document) return false;
       const tabId = state.activeTabId;
+      if (wanted && wanted !== tabId) {
+        toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
+        return false;
+      }
       if (!await settleScan()) return false;
       if (tabId !== state.activeTabId) {
         toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
@@ -3521,14 +3538,15 @@
   }
 
   async function saveTab(tabId) {
-    await tabSwitch;
+    await tabsSettled();
     if (state.splitOpen && tabId === state.splitTabId) {
-      if (!await getSplitChild()?.save?.()) return false;
+      // The right document and its unsaved edits live in the embedded window.
+      if (!await getSplitChild()?.save?.(tabId)) return false;
       pullSplitDraftToParent();  // The exit list looks at the copy that is kept here.
       return true;
     }
     if (state.activeTabId !== tabId) await switchDocTab(tabId, { solo: true });
-    return state.activeTabId === tabId && saveCurrentDocument();
+    return saveCurrentDocument(false, tabId);
   }
 
   // Working through all tabs may leave the split. Returns a function that brings the same view back.
@@ -3564,11 +3582,14 @@
   const settleScan = async () => !scanFix?.unapplied() || Boolean(await scanFix.run());
 
   async function printCurrentDocument() {
+    // A page that is still being turned, or a tab that was clicked just before, is what is meant to be printed.
+    await tabsSettled();
+    for (let left = 300; left && workspace.isBusy() && !$("word-dialog").open; left--) await new Promise((done) => setTimeout(done, 50));
     if (!state.doc.has_document || !await settleScan()) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
     if (!await Editor.fitsPages()) return;
-    await files.printDirect();
+    files.openPrint();
   }
 
   let toolWaiting = "";  // The tool whose panel asked for a document. It stays open once there is one.
@@ -3627,7 +3648,7 @@
     setLoading(true, `正在開啟 ${file.name}…`);
     try {
       const b64 = await fileToBase64(file);
-      await tabSwitch;  // A slow answer to the click on a tab just before would hide the new one.
+      await tabsSettled();  // A slow answer to the click on a tab just before would hide the new one.
       const res = await apiPost("/api/doc/open", { filename: file.name, data_base64: b64, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       tabSources.set(state.activeTabId, { file });
       if (resume) res.document.resume_page = resume;
@@ -3697,7 +3718,7 @@
   async function openPathWithPassword(filePath, password = "", { resume = 0, view = null, addTab = false } = {}) {
     setLoading(true, password ? "正在解鎖並開啟文件…" : "正在開啟文件…");
     try {
-      await tabSwitch;
+      await tabsSettled();
       const res = await apiPost("/api/doc/open", { path: filePath, password, new_tab: true, ...(addTab && { replace_blank: false }) });
       if (resume) res.document.resume_page = resume;
       if (view) res.document.resume_view = view;
@@ -6216,6 +6237,7 @@
   if (!IS_SPLIT_PANE) {
     window.__foldpdfSyncSplitDrafts = pullSplitDraftToParent;
     window.__foldpdfSplitHost = {
+      snaps: () => prefs.snapObjects !== false,
       toolInUse,
       openPagePanel: () => { if (!state.leftOpen) setLeftOpen(true); },
       scanChoices,
@@ -6664,7 +6686,7 @@
         if (!navigator.clipboard?.write || !window.ClipboardItem) throw new Error("此環境無法複製圖片，請改用「存成圖片」。");
         const headers = { "Content-Type": "application/json", "X-FoldPDF-Token": BOOT.token };
         if (IS_SPLIT_PANE && splitPinnedTabId) headers["X-FoldPDF-Tab"] = splitPinnedTabId;
-        const resp = await fetch(path, { method: "POST", headers, body: JSON.stringify(request) });
+        const resp = await fetch(path, { method: "POST", headers, body: window.objectLayout.asBody(request) });
         if (!resp.ok) throw new Error((await resp.json()).error);
         const blob = await resp.blob();
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
@@ -6820,6 +6842,9 @@
     }
 
     const rect = wrap.getBoundingClientRect(), nx = (ev.clientX - rect.left) / rect.width, ny = (ev.clientY - rect.top) / rect.height;
+    // On something that was drawn or pasted the menu is about that.
+    const object = Editor.objectMenu(ev, () => pasteFromMenu({ uid: pageUid, nx, ny }));
+    if (object) return showContextMenu(ev, ...object, targetLabel);
     const mark = Editor.markAt(pageUid, ev.clientX, ev.clientY);
     const unmark = mark ? [{ ico: "✕", label: "移除" + mark.summaryLabel, action: () => Editor.removeObject(mark.id) }] : [];
     const point = { uid: pageUid, expected_tab_id: state.activeTabId, revision: state.doc.revision, nx, ny };
@@ -7945,8 +7970,7 @@
     // Chrome-Style Split View button & popover menu
     $("btn-split-view")?.addEventListener("click", async (ev) => {
       ev.stopPropagation();
-      await tabJobs;
-      await tabSwitch;
+      await tabsSettled();
       if (state.splitOpen) toggleSplitViewMenu();
       else openSplitView();
     });
@@ -9170,6 +9194,8 @@
     });
 
     // Close PDF tab confirmation modal & setting toggle
+    const snap = $("chk-snap-objects");
+    snap.addEventListener("change", () => workspace.savePrefs({ snapObjects: snap.checked }));
     const chkConfirmClose = $("chk-confirm-close-tab");
     if (chkConfirmClose) {
       chkConfirmClose.addEventListener("change", (ev) => {
@@ -9201,11 +9227,6 @@
       applyDontAskPref();
       closeTabConfirmModal();
       if (!targetTabId) return;
-      if (state.splitOpen && targetTabId === state.splitTabId) {
-        // The right document and its unsaved edits live in the embedded window.
-        if (await getSplitChild()?.save?.()) await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
-        return;
-      }
       if (await saveTab(targetTabId)) {
         await inTurn(() => closeDocTab(targetTabId, undefined, { keepSplit }));
       }
@@ -9244,6 +9265,13 @@
           const next = groups[(index + (ev.shiftKey ? -1 : 1) + groups.length) % groups.length];
           return next && (groups.length > 1 || index < 0) ? switchDocTab(next[0].tab_id) : null;
         });
+        return;
+      }
+      // Ctrl with a key is for the selected objects first, as Ctrl+D. Without one it means what it always did.
+      const forObjects = (ev.ctrlKey || ev.metaKey) && !isRightPaneActive() && Editor?.objectAction(ev);
+      if (forObjects) {
+        ev.preventDefault();
+        forObjects();
         return;
       }
       if (reader.handleKey(ev) || speech.handleKey(ev) || files.handleKey(ev)) return;
@@ -9299,6 +9327,8 @@
       draftsChanged: syncEditControls,
       stepDocument: (forward) => stepDocument(forward),
       showPage: (uid) => scrollToPageUid(uid, { smooth: false }),
+      snaps: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.snaps?.() ?? true : prefs.snapObjects !== false),
+      showMenu: (at, label, entries) => showContextMenu(at, label, entries),
       // The new page, or nothing when it could not be added
       async addPageAfter(index) {
         const res = await apiPost("/api/doc/insert_blank", { at_index: index + 1, preset: "match" });
@@ -9402,7 +9432,7 @@
     isBusy: () => saving || rotating || $("word-dialog").open || !$("loading-overlay").classList.contains("hidden"),
   });
   const files = window.createFileMenu({
-    state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, applyDocState, inTurn, openNativeOrBrowserFile,
+    state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, prefs, applyDocState, inTurn, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
     printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
     reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands, showContextMenu,
@@ -9426,7 +9456,7 @@
       // Returns true when the loaded document is still current and can be shown as it is.
       resume(tabId, revision, draft) {
         if (splitPinnedTabId !== tabId || !state.doc.has_document || state.doc.revision !== revision) return false;
-        const edits = (snap) => JSON.stringify([snap?.drafts || [], snap?.redactions || []]);
+        const edits = (snap) => JSON.stringify([snap?.drafts || [], snap?.redactions || []], (key, part) => (key === "image_base64" ? Editor.pictureId(part) : part));
         if (edits(draft) !== edits(Editor.exportTabDraft(tabId))) Editor.importTabDraft(tabId, draft);
         window.parent?.__foldpdfSplitHost?.onChildReady?.(tabId);
         notifySplitParentState();
@@ -9473,7 +9503,7 @@
         Editor?.closeToolMenus?.();
       },
       getMode: () => Editor?.getMode?.() || "",
-      save: () => saveCurrentDocument(),
+      save: (tabId) => saveCurrentDocument(false, tabId),
       quietSpeech: () => speech.quiet(),
       markSelection: (style) => selectionBar.markSelection(style),
       draggedPages: () => pageDrag,

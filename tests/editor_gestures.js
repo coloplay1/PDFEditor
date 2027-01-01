@@ -13,13 +13,13 @@ const documentStub = {
 };
 const host = {toast() {}, getDoc: () => ({has_document: true}), getCurrentUid: () => current};
 let current = "a";
-const api = new Function("document", "hostStub", "return " +
+const api = new Function("document", "hostStub", "window", "return " +
   src.slice(src.indexOf("(function ()"), src.indexOf("  window.FoldPDFEditor =")) + `
   host = hostStub;
   renderOverlayForPage = syncFontFormatUI = updateFloatingBar = updateSelectedBlockButtons = () => {};
   return {ed, bindBrush, selectAllCurrentPageBlocks, applyFormatToSelectedBlocks,
     fetchTextBlocksForUid, upsertTextEditForBlock};
-})();`)(documentStub, host);
+})();`)(documentStub, host, {});
 const {ed} = api;
 const layer = new EventTarget();
 let poly;
