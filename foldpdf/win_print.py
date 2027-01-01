@@ -49,6 +49,19 @@ def lies(page: tuple[float, float], layout: str = "auto") -> bool:
     return layout == "landscape" if layout in ("portrait", "landscape") else page[0] > page[1]
 
 
+def sequence(pages: int, copies: int, both_sides: bool) -> list[Optional[int]]:
+    """The pages to send when the copies are ours to make, by number from 0. None is an empty side.
+
+    On both sides of the sheets, a copy of 3 pages would otherwise be followed by the next one on the back of its last sheet.
+    """
+    order: list[Optional[int]] = []
+    for copy in range(copies):
+        if copy and both_sides and pages % 2:
+            order.append(None)
+        order.extend(range(pages))
+    return order
+
+
 def available() -> bool:
     return sys.platform == "win32"
 
@@ -370,25 +383,30 @@ if sys.platform == "win32":
                     raise OperationCancelled()
                 raise PDFEngineError(f"印表機「{name}」無法開始列印（{code}）。請確認印表機已連線。")
             begun, now, done = True, turned[0], 0
-            for _ in range(1 if mode.dmCopies >= copies else copies):
-                for (size, draw), lying in zip(pages, turned):
-                    if report:
-                        report(done)
-                    if lying != now:
-                        mode.dmOrientation, now = 2 if lying else 1, lying
-                        if not _gdi.ResetDCW(dc, block):
-                            raise PDFEngineError("印表機無法改變紙張方向，已停止列印。")
-                    sheet = _sheet(dc)
-                    place = placement(size, sheet, options.get("fit") == "actual")
-                    image = draw(place[2] / size[0] * min(1.0, MOST_DPI / max(1, sheet.dpi_x)))
-                    if options.get("gray"):
-                        image = image.convert("L")
-                    if _gdi.StartPage(dc) <= 0:
+            both_sides = bool(mode.dmFields & DM_DUPLEX and mode.dmDuplex in (2, 3))
+            for number in sequence(len(pages), 1 if mode.dmCopies >= copies else copies, both_sides):
+                if report:
+                    report(done)
+                if number is None:
+                    if _gdi.StartPage(dc) <= 0 or _gdi.EndPage(dc) <= 0:
                         raise PDFEngineError("印表機停止接收，已停止列印。")
-                    _draw(dc, image, place)
-                    if _gdi.EndPage(dc) <= 0:
-                        raise PDFEngineError("印表機停止接收，已停止列印。")
-                    done += 1
+                    continue
+                (size, draw), lying = pages[number], turned[number]
+                if lying != now:
+                    mode.dmOrientation, now = 2 if lying else 1, lying
+                    if not _gdi.ResetDCW(dc, block):
+                        raise PDFEngineError("印表機無法改變紙張方向，已停止列印。")
+                sheet = _sheet(dc)
+                place = placement(size, sheet, options.get("fit") == "actual")
+                image = draw(place[2] / size[0] * min(1.0, MOST_DPI / max(1, sheet.dpi_x)))
+                if options.get("gray"):
+                    image = image.convert("L")
+                if _gdi.StartPage(dc) <= 0:
+                    raise PDFEngineError("印表機停止接收，已停止列印。")
+                _draw(dc, image, place)
+                if _gdi.EndPage(dc) <= 0:
+                    raise PDFEngineError("印表機停止接收，已停止列印。")
+                done += 1
             if report:
                 report(done)
             if _gdi.EndDoc(dc) <= 0:

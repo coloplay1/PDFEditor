@@ -69,7 +69,10 @@ class PrintQueue:
         return {**win_print.about(name, self.setups.get(name)), "file": win_print.writes_a_file(name)}
 
     def _options(self, printer, body):
-        return {"copies": max(1, min(int(body.get("copies") or 1), 999)), "paper": body.get("paper"), "gray": bool(body.get("gray")),
+        copies = body.get("copies", 1)
+        if type(copies) is not int or not 1 <= copies <= 999:  # Never another number than the one that was meant
+            raise PDFEngineError("份數請輸入 1 到 999 的整數。")
+        return {"copies": copies, "paper": body.get("paper"), "gray": bool(body.get("gray")),
                 "duplex": body.get("duplex"), "driver": self.setups.get(printer)}
 
     def _chosen(self, printer, found):
@@ -136,7 +139,7 @@ def print_html(queue, token, params):
     layout = params.get("layout", "auto")
     if layout not in {"auto", "portrait", "landscape"}:
         raise PDFEngineError("無效的列印方向。")
-    styles, sheets = [], []
+    styles, sheets = ["img {filter:grayscale(1)}"] if params.get("gray") == "1" else [], []
     if paper == "auto":
         # Omit @page size so the OS / WebView2 print dialog controls portrait/landscape
         # orientation and paper size dynamically without locking the preview.

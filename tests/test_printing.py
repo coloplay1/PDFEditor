@@ -11,7 +11,7 @@ import pytest
 
 from foldpdf import win_print
 from foldpdf.pdf_engine import OperationCancelled, PDFEngineError
-from foldpdf.win_print import Sheet, placement
+from foldpdf.win_print import Sheet, placement, sequence
 from tests.drawing_steps import PASTE, of_file, same, shot
 from tests.test_drawn_pages import blank, count, document, drag
 from tests.test_picture_pages import leave
@@ -31,6 +31,13 @@ def test_a_page_lies_where_it_should_on_its_sheet():
     assert width == pytest.approx(3496, abs=2) and left + 100 == pytest.approx((4961 - 3496) / 2, abs=2)
     left, top, width, height = placement((600, 600), sheet)
     assert width == height == pytest.approx(4961, abs=1) and top + 120 == pytest.approx((7016 - 4961) / 2, abs=2)
+
+
+def test_every_copy_begins_on_a_new_sheet():
+    assert sequence(3, 2, True) == [0, 1, 2, None, 0, 1, 2]  # The fourth side stays empty, and nothing follows the last copy.
+    assert sequence(1, 3, True) == [0, None, 0, None, 0]
+    assert sequence(4, 2, True) == [0, 1, 2, 3] * 2 and sequence(3, 2, False) == [0, 1, 2] * 2
+    assert sequence(3, 1, True) == [0, 1, 2]  # Also when the printer makes the copies itself
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="needs the printers of Windows")
@@ -74,6 +81,8 @@ class Printer:
         if self.answer is None:
             return None
         now = {what: options[what] for what in ("paper", "copies", "gray", "landscape", "duplex")}
+        if self.answer.get("printer", name) != name:  # It begins with its own settings there.
+            now = {**self.known[self.answer["printer"]]["now"], "copies": options["copies"], "landscape": False}
         changed = {what: value for what, value in self.answer.items() if what in now}
         return {"printer": self.answer.get("printer", name), "driver": b"once", "now": {**now, **changed}, "changed": ["copies", *changed],
                 "span": self.answer.get("span", span)}
@@ -146,7 +155,7 @@ def test_what_is_chosen_is_printed(tmp_path, monkeypatch):
         loc("#print-sheet").select_option("8")
         loc("#print-fit").select_option("actual")
         loc("#print-range").fill("1, 3")
-        expect(loc("#print-count")).to_have_text("共 2 頁")
+        expect(loc("#print-count")).to_have_text("共 2 頁 × 2 份")
         expect(loc("#print-picture")).to_have_class("is-gray")
         paper, shown = loc("#print-paper").bounding_box(), loc("#print-picture").bounding_box()
         assert shown["width"] / paper["width"] == pytest.approx(210 / 297, rel=0.02)  # A4 in the middle of A3
@@ -271,6 +280,9 @@ def test_only_a_known_printer_and_real_pages(tmp_path, monkeypatch):
         app = server.app_state
         app.open_in_new_tab(document(tmp_path / "a.pdf", 2))
         job = app.prints.prepare(app.session, {"revision": app.session.revision})["id"]
+        for copies in (0, 1000, 1.6, "2", "", None, True):
+            with pytest.raises(PDFEngineError, match="份數"):
+                app.prints.send(job, {"printer": "Label", "pages": [1], "copies": copies})
         for body in ({"printer": "Nobody", "pages": [1]}, {"printer": "Label", "pages": []}, {"printer": "Label", "pages": [3]}):
             with pytest.raises(PDFEngineError):
                 app.prints.send(job, body)
@@ -776,3 +788,160 @@ def test_a_printer_that_does_not_answer_leaves_the_window_of_the_system(tmp_path
         expect(loc("#print-system")).to_be_enabled()  # It is unfolded for that.
         expect(loc("#print-system")).to_be_in_viewport()
         expect(loc("#print-go")).to_be_disabled()
+
+
+@browser_test
+def test_a_wrong_number_of_copies_is_not_printed(tmp_path, monkeypatch):
+    """Nothing, 0, 1.6 and 1000 were turned into 1, 1, 2 and 999, and printed."""
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf", 3)) as app:
+        page, loc, field = app.page, app.page.locator, app.page.locator("#print-copies")
+        page.keyboard.press("Control+p")
+        expect(loc("#print-go")).to_be_enabled()
+        unfold(page)
+        for wrong in ("", "0", "1.6", "1000", "-2"):
+            field.fill(wrong)
+            expect(loc("#print-message")).to_have_text("份數請輸入 1 到 999 的整數。")
+            expect(loc("#print-count")).to_have_text("共 3 頁")
+            expect(field).to_have_attribute("aria-invalid", "true")
+            for button in ("go", "system", "setup"):
+                expect(loc(f"#print-{button}")).to_be_disabled()
+            # Neither Enter nor Ctrl+P gets past it. Both lead back to the field.
+            page.keyboard.press("Enter")
+            loc("#print-layout").focus()
+            page.keyboard.press("Control+p")
+            expect(field).to_be_focused()
+        loc("#print-layout").select_option("landscape")  # Another choice does not make it right,
+        expect(loc("#print-go")).to_be_disabled()
+        loc("#print-printer").select_option("Label")  # nor does another printer.
+        expect(loc("#print-color option")).to_have_text(["黑白"])
+        expect(loc("#print-go")).to_be_disabled()
+        loc("#print-printer").select_option("Microsoft Print to PDF")  # It makes one file, whatever stands there.
+        expect(loc("#print-go")).to_be_enabled()
+        loc("#print-printer").select_option("Office Color")
+        expect(loc("#print-go")).to_be_disabled()
+        assert not office.jobs and not office.windows
+        field.fill("2")
+        expect(loc("#print-message")).to_have_text("")
+        expect(loc("#print-count")).to_have_text("共 3 頁 × 2 份")
+        field.press("Enter")
+        expect(loc("#print-dialog")).to_be_hidden()
+        assert until(lambda: len(office.jobs) == 1) and office.jobs[0]["copies"] == 2 and app.errors == []
+
+
+@browser_test
+def test_after_a_printer_that_does_not_answer_another_way_is_open(tmp_path, monkeypatch):
+    """The window advised the print window of the system, and its button could not be pressed."""
+    import time
+
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    plain = win_print.about
+
+    def about(name, before=None):
+        if name == "Label":
+            time.sleep(0.6)
+            raise PDFEngineError("印表機暫時無法使用。")
+        return plain(name, before)
+    monkeypatch.setattr(win_print, "about", about)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf", 3)) as app:
+        page, loc = app.page, app.page.locator
+        page.keyboard.press("Control+p")
+        expect(loc("#print-go")).to_be_enabled()
+        loc("#print-color").select_option("gray")
+        loc("#print-printer").select_option("Label")
+        expect(loc("#print-message")).to_have_text("正在詢問印表機…")
+        for button in ("go", "system", "setup"):
+            expect(loc(f"#print-{button}")).to_be_disabled()
+        expect(loc("#print-message")).to_contain_text("印表機暫時無法使用。")
+        expect(loc("#print-system")).to_be_enabled()
+        expect(loc("#print-go")).to_be_disabled()
+        expect(loc("#print-setup")).to_be_disabled()
+        # Looking through the pages changes nothing of that. Without pages there is nothing to print in any way.
+        page.click("#print-next")
+        expect(loc("#print-position")).to_contain_text("2 / 3")
+        expect(loc("#print-system")).to_be_enabled()
+        expect(loc("#print-message")).to_contain_text("印表機暫時無法使用。")
+        loc("#print-range").fill("9")
+        expect(loc("#print-system")).to_be_disabled()
+        expect(loc("#print-message")).to_contain_text("沒有符合的頁面")
+        loc("#print-range").fill("2")
+        expect(loc("#print-system")).to_be_enabled()
+        loc("#print-printer").select_option("Office Color")
+        expect(loc("#print-go")).to_be_enabled()
+        expect(loc("#print-message")).to_have_text("")
+        expect(loc("#print-color")).to_have_value("gray")
+        loc("#print-printer").select_option("Label")
+        expect(loc("#print-system")).to_be_enabled()
+        with page.expect_response(lambda r: "/api/doc/print_view" in r.url) as answer:
+            page.click("#print-system")
+        assert "grayscale(1)" in answer.value.text() and not office.jobs and app.errors == []
+
+
+@browser_test
+def test_what_was_chosen_goes_along_to_another_printer(tmp_path, monkeypatch):
+    """It was lost when the printer was changed in FoldPDF, and kept when it was changed in the window of Windows."""
+    from copy import deepcopy
+
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    office.known["Copy Room"] = deepcopy(office.known["Office Color"])
+    office.known["Copy Room"]["now"] = {"paper": 8, "copies": 1, "gray": False, "duplex": "long", "landscape": False}
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf", 3)) as app:
+        page, loc = app.page, app.page.locator
+        values = lambda: [loc(f"#print-{what}").input_value() for what in ("copies", "color", "sheet", "duplex", "layout")]  # noqa: E731
+
+        def begin():
+            page.keyboard.press("Control+p")
+            loc("#print-printer").select_option("Office Color")
+            expect(loc("#print-go")).to_be_enabled()
+            unfold(page)
+            assert values() == ["1", "color", "9", "off", "auto"]  # Every print begins with what the printer says.
+
+        begin()
+        # Nothing was chosen: the other one prints as it is set.
+        loc("#print-printer").select_option("Copy Room")
+        expect(loc("#print-go")).to_be_enabled()
+        assert values() == ["1", "color", "8", "long", "auto"]
+        page.click("#print-close")
+        begin()
+        loc("#print-copies").fill("3")
+        loc("#print-color").select_option("gray")
+        loc("#print-duplex").select_option("short")
+        loc("#print-layout").select_option("landscape")
+        loc("#print-printer").select_option("Copy Room")
+        expect(loc("#print-go")).to_be_enabled()
+        assert values() == ["3", "gray", "8", "short", "landscape"]  # Chosen, except the paper
+        # What a printer cannot do is told, and comes back with one that can.
+        loc("#print-sheet").select_option("8")
+        loc("#print-printer").select_option("Label")
+        expect(loc("#print-message")).to_have_text("「Label」不支援雙面、A3，已改用它的設定。")
+        expect(loc("#print-go")).to_be_enabled()
+        assert loc("#print-copies").input_value() == "3" and loc("#print-sheet").input_value() == "9"
+        loc("#print-printer").select_option("Office Color")
+        expect(loc("#print-go")).to_be_enabled()
+        expect(loc("#print-message")).to_have_text("")
+        assert values() == ["3", "gray", "8", "short", "landscape"]
+        # The same when it is changed in the window of Windows. Something else than what was chosen is not printed unseen.
+        office.answer = {"printer": "Label"}
+        page.click("#print-system")
+        expect(loc("#print-message")).to_have_text("「Label」不支援雙面、A3，已改用它的設定。請確認後再按「列印」。")
+        expect(loc("#print-go")).to_be_enabled()
+        assert not office.jobs
+        page.click("#print-go")
+        expect(loc("#print-dialog")).to_be_hidden()
+        assert until(lambda: len(office.jobs) == 1)
+        job = office.jobs[0]
+        assert (job["printer"], job["copies"], job["duplex"], job["paper"], job["layout"]) == ("Label", 3, "off", 9, "landscape")
+        begin()
+        loc("#print-copies").fill("2")
+        office.answer = {"printer": "Copy Room"}
+        page.click("#print-system")
+        expect(loc("#print-dialog")).to_be_hidden()
+        assert until(lambda: len(office.jobs) == 2)
+        job = office.jobs[1]
+        assert (job["printer"], job["copies"], job["duplex"], job["paper"]) == ("Copy Room", 2, "long", 8) and app.errors == []
