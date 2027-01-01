@@ -126,7 +126,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - **修正舊錯誤（v1.1.19 已存在）**：分頁點選會排隊處理，`saveTab()` 只等目前這一個，後面排隊的切換會插進來，造成存到另一份文件，要關閉的文件沒有儲存就關閉。現在先等 `tabsSettled()`，並由 `saveCurrentDocument(saveAs, wanted)` 核對要存的分頁，不符就停止並提示。重現測試：`tests/test_drawn_pages.py` 的 `test_the_tab_that_closes_is_the_one_that_is_saved`。
   - 測試：`tests/test_several_objects.py`、`tests/test_printing.py`、`tests/object_layout.js`，`tests/drawing_steps.py` 的隨機操作加入多選、群組移動、對齊、圖層與鎖定。
   - 2027-01-01 依使用者實機回饋與 GPT 複測（`FoldPDF-v1.1.20-驗收與重現.zip`）調整列印視窗，並修正漏印與跨尺寸貼上。
-  - 驗證（程式碼 74624f0）：GitHub Test 53071385040、打亂順序並放慢回應的完整測試（Python 3.12）各 759 項通過。Windows 建置 53071376651 成功，以印表機驅動程式核對自動、直向、橫向。隨機操作 36 組（含不印未儲存物件的核對）沒有失敗。驗收報告與 Windows 測試清單：https://claude.ai/artifact/3CMUAigMnmFovjpYmaMFeS 。PR #64。
+  - 驗證（程式碼 3dcea30）：GitHub Test 53098012257、打亂順序並放慢回應的完整測試（Python 3.12）各 760 項通過。Windows 建置 53098005022 成功，以印表機驅動程式核對自動、直向、橫向。隨機操作 36 組（74624f0 以前，之後只改說明文字）（含不印未儲存物件的核對）沒有失敗。驗收報告與 Windows 測試清單：https://claude.ai/artifact/3CMUAigMnmFovjpYmaMFeS 。PR #64。
   - 限制與待驗證：實體印表機的雙面、紙匣與大量頁數，不同廠牌驅動程式的設定視窗，Windows 125%／150% 顯示比例的操作手感。多選不能一起縮放或改色。
 - **[v1.1.17](releases/RELEASE-1.1.17.md)**（分支 `after-1.1.16`，使用者 2026-12-30 21:02 核准發布）：使用者 2026-12-30 觀察到，第一次使用的人會直接把頁面拖到右側的框，結果只選取了文字，看起來沒有反應。
   - `toolDropAt()`、`dropOnTool()` 是合併（`#drawer-merge`）與比對（`#cmp-source-card`）共用的放置判斷。分頁沿用 `bindTabDrag()`，縮圖用 `bindThumbnailPull()`，頁面用 `bindPagePull()`（指標移到框上才視為拖曳，其他時候照常選取文字）。右側分割畫面經由 `__foldpdfSplitHost.toolBoxes` 使用主視窗的框。已選取的文字會由瀏覽器自行拖曳，以 `toolBoxes.textOf` 記住屬於哪份文件。
