@@ -560,7 +560,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   function choices() {
     const first = snapshot?.pages[(pages?.[0] || 1) - 1], sheet = first && sheetFor(first.width, first.height);
     return { printer: printer.value, copies: copies(), gray: $("print-color").value === "gray", duplex: $("print-duplex").value,
-      paper: Number($("print-sheet").value) || 0, layout: $("print-layout").value, wish: Object.keys(wish).filter((what) => what !== "paperName"),
+      paper: Number($("print-sheet").value) || 0, layout: $("print-layout").value, wish: Object.fromEntries(["gray", "paper", "duplex"].filter((what) => what in wish).map((what) => [what, wish[what]])),
       lying: Boolean(first && first.width > first.height), landscape: sheet ? sheet.width > sheet.height : $("print-layout").value === "landscape" };
   }
   // Those windows do not show all of it at once.
@@ -592,9 +592,10 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     go.textContent = direct ? "列印" : "列印…";
   }
   // One in the network may take a moment, or not answer. Another one can be chosen meanwhile.
-  // given: the answer of a window of Windows. What was changed there counts as chosen.
+  // given: the answer of a window of Windows. What was changed there counts as chosen. The print window (whole) shows all of
+  // the settings, and what it showed last is what is printed. The answer is true when something chosen here was lost on the way.
   async function loadAbility(given = null) {
-    const name = printer.value, request = ++asked, here = given && shownFor === name && choices();
+    const name = printer.value, request = ++asked, here = given && choices(), same = shownFor === name;
     ability = null;
     asking = true;
     away = lost = "";
@@ -609,12 +610,14 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       if (given?.changed.includes("landscape")) $("print-layout").value = now.landscape ? "landscape" : "portrait";
       for (const what of ["copies", "gray", "duplex", "paper"]) {
         if (given?.changed.includes(what)) choose(what, now[what], named(now.paper));
+        else if (given?.whole) continue;
         else if (what in wish) now[what] = wish[what];
-        else if (here) now[what] = here[what];
+        else if (here && same) now[what] = here[what];
       }
       const missing = [wish.gray === false && !about.color && "彩色", wish.duplex && wish.duplex !== "off" && !about.duplex && "雙面",
         wish.paper && !named(wish.paper) && wish.paperName].filter(Boolean);
       if (missing.length) lost = `「${name}」不支援${missing.join("、")}，已改用它的設定。`;
+      const gone = given?.whole && ["gray", "duplex", "paper"].some((what) => what in wish && now[what] !== wish[what] && now[what] !== here[what]);
       ability = { ...about, printer: name };
       shownFor = name;
       asking = false;
@@ -626,6 +629,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       // The paper that lies in the printer, and not one that has to be put in first
       options($("print-sheet"), sheets.map((paper) => [paper.id, paper.name]), named(now.paper) ? now.paper : about.now.paper);
       showPage(index);
+      return Boolean(gone);
     } catch (err) {
       if (request !== asked) return;
       asking = false;
@@ -843,6 +847,10 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
   };
   const MANY = 300;  // Pages on paper. So many copies are asked for once more: a wrong number wastes a lot of it.
   async function sendToPrinter() {
+    if (wrongCopies()) {  // Also from the window of Windows
+      say();
+      return press();
+    }
     const all = pages.length * copies();
     if (copies() > 1 && all >= MANY) {
       const at = serial, now = choices();
@@ -921,10 +929,22 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       $("print-filter").value = "all";
       index = 0;
     }
-    await loadAbility(told);
+    const wasCut = cut, gone = await loadAbility(told);
     if (at !== serial || !dialog.open || !ability) return;
-    if (lost) message.textContent = lost + "請確認後再按「列印」。";  // Not what was asked for
-    else sendToPrinter();
+    if (gone) {  // Not what was asked for
+      message.textContent = (lost || "印表機的設定與原本選擇的不同。") + "請確認後再按「列印」。";
+      return;
+    }
+    if (cut && !wasCut) {
+      const answer = await window.foldpdfConfirm("選擇的紙張比頁面小，照實際大小列印時，超出紙張的部分不會印出。",
+        { title: "頁面放不進紙張", okText: "縮小到符合紙張", altText: "照實際大小列印" });
+      if (!answer || at !== serial || !dialog.open || !ability) return;
+      if (answer === true) {
+        $("print-fit").value = "fit";
+        showPage(index);
+      }
+    }
+    sendToPrinter();
   }
   $("print-system").onclick = () => (ability ? inWindows() : throughSystem("auto"));
   window.addEventListener("message", ev => {

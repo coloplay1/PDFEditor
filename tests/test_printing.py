@@ -11,7 +11,7 @@ import pytest
 
 from foldpdf import win_print
 from foldpdf.pdf_engine import OperationCancelled, PDFEngineError
-from foldpdf.win_print import Sheet, placement, sequence
+from foldpdf.win_print import Sheet, carried, placement, sequence
 from tests.drawing_steps import PASTE, of_file, same, shot
 from tests.test_drawn_pages import blank, count, document, drag
 from tests.test_picture_pages import leave
@@ -31,6 +31,16 @@ def test_a_page_lies_where_it_should_on_its_sheet():
     assert width == pytest.approx(3496, abs=2) and left + 100 == pytest.approx((4961 - 3496) / 2, abs=2)
     left, top, width, height = placement((600, 600), sheet)
     assert width == height == pytest.approx(4961, abs=1) and top + 120 == pytest.approx((7016 - 4961) / 2, abs=2)
+
+
+def test_what_was_chosen_comes_back_with_a_printer_that_can_do_it():
+    office = {"gray": [(False, ""), (True, "")], "paper": [(9, ""), (8, "")], "duplex": [("off", ""), ("long", ""), ("short", "")], "layout": [("auto", "")]}
+    label = {"gray": [(True, "")], "paper": [(9, "")], "duplex": [("off", "")], "layout": [("auto", "")]}
+    own = {"gray": False, "paper": 9, "duplex": "off", "layout": "auto", "copies": 1}
+    wanted = {"gray": False, "paper": 8, "duplex": "short"}
+    assert carried(wanted, {**own, "gray": True}, label) == {"gray": True, "paper": 9, "duplex": "off", "layout": "auto"}
+    assert carried(wanted, own, office) == {"gray": False, "paper": 8, "duplex": "short", "layout": "auto"}
+    assert carried({}, {**own, "duplex": "long"}, office)["duplex"] == "long"  # Nothing was chosen: as the printer is set
 
 
 def test_every_copy_begins_on_a_new_sheet():
@@ -81,8 +91,11 @@ class Printer:
         if self.answer is None:
             return None
         now = {what: options[what] for what in ("paper", "copies", "gray", "layout", "duplex")}
-        if self.answer.get("printer", name) != name:  # It begins with its own settings there.
-            now = {**self.known[self.answer["printer"]]["now"], "copies": options["copies"], "layout": options["layout"]}
+        if self.answer.get("printer", name) != name:  # It begins with its own settings there, apart from what was chosen and it can do.
+            told = self.known[self.answer["printer"]]
+            entries = {"gray": [(value, "") for value in ((False, True) if told["color"] else (True,))], "paper": [(one["id"], "") for one in told["papers"]],
+                       "duplex": [(value, "") for value in (("off", "long", "short") if told["duplex"] else ("off",))]}
+            now = {**carried(options["wish"], told["now"], entries), "copies": options["copies"], "layout": options["layout"]}
         changed = {what: value for what, value in self.answer.items() if what in now}
         return {"printer": self.answer.get("printer", name), "driver": b"once", "now": {**now, **changed}, "changed": ["copies", *changed],
                 "span": self.answer.get("span", span)}
@@ -705,7 +718,7 @@ def test_the_print_window_of_windows_begins_with_what_was_chosen_and_tells_it_ba
         assert {what: given[what] for what in ("printer", "layout", "lying", "gray", "copies", "duplex", "paper", "span", "last")} == {
             "printer": "Office Color", "layout": "landscape", "lying": False, "gray": True, "copies": 2, "duplex": "short", "paper": 8, "span": (2, 4), "last": 6}
         expect(loc("#print-go")).to_be_enabled()
-        assert sorted(given["wish"]) == ["copies", "duplex", "gray", "paper"]  # These go along to another printer.
+        assert given["wish"] == {"duplex": "short", "gray": True, "paper": 8}  # These go along to another printer.
         assert not office.jobs and loc("#print-layout").input_value() == "landscape" and loc("#print-range").input_value() == "2-4"
         # Nothing is changed there: it is printed as chosen here.
         office.answer = {}
@@ -729,7 +742,7 @@ def test_the_print_window_of_windows_begins_with_what_was_chosen_and_tells_it_ba
         begin()
         office.answer = {}
         page.click("#print-system")
-        assert printed(4)["layout"] == "auto" and office.windows[-1]["layout"] == "auto" and office.windows[-1]["wish"] == []
+        assert printed(4)["layout"] == "auto" and office.windows[-1]["layout"] == "auto" and office.windows[-1]["wish"] == {}
         # Pages that do not follow each other are not for that window to change.
         begin()
         loc("#print-range").fill("1, 3, 6")
@@ -1073,3 +1086,108 @@ def test_very_many_copies_are_asked_for_once_more(tmp_path, monkeypatch):
         page.keyboard.press("Escape")
         expect(loc("#print-go")).to_be_enabled()
         assert len(office.jobs) == 2 and app.errors == []
+
+
+@browser_test
+def test_what_the_window_of_windows_shows_last_is_what_is_printed(tmp_path, monkeypatch):
+    """After a look at another printer there, its list said A4 on one side without colors, and A3 on both sides in colors was printed."""
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    shown = {}
+
+    def system(name, options, owner, span, last):
+        office.windows.append(options)
+        return {"printer": shown.get("printer", name), "driver": b"once", "changed": ["copies"], "span": span,
+                "now": {"copies": options["copies"], "layout": options["layout"], **{what: shown[what] for what in ("gray", "paper", "duplex")}}}
+    monkeypatch.setattr(win_print, "system", system)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf", 1, (842, 1191))) as app:
+        page, loc, ask = app.page, app.page.locator, app.page.locator("#app-confirm-dialog")
+
+        def begin(printer="Office Color"):
+            page.keyboard.press("Control+p")
+            loc("#print-printer").select_option(printer)
+            expect(loc("#print-go")).to_be_enabled()
+            unfold(page)
+
+        def chosen():
+            begin()
+            loc("#print-sheet").select_option("8")
+            loc("#print-duplex").select_option("short")
+            loc("#print-color").select_option("gray")
+            loc("#print-color").select_option("color")
+        # As chosen: printed at once
+        chosen()
+        shown.update(gray=False, paper=8, duplex="short")
+        page.click("#print-system")
+        expect(loc("#print-dialog")).to_be_hidden()
+        assert until(lambda: len(office.jobs) == 1)
+        # Something else, although nobody changed it: both windows say the same, and it waits for a look.
+        chosen()
+        shown.update(gray=True, paper=9, duplex="off")
+        page.click("#print-system")
+        expect(loc("#print-message")).to_contain_text("請確認後再按「列印」")
+        assert [loc(f"#print-{what}").input_value() for what in ("color", "sheet", "duplex")] == ["gray", "9", "off"] and len(office.jobs) == 1
+        page.click("#print-go")
+        expect(loc("#print-dialog")).to_be_hidden()
+        assert until(lambda: len(office.jobs) == 2)
+        assert [office.jobs[1][what] for what in ("gray", "paper", "duplex")] == [True, 9, "off"]
+        # On a printer that cannot do it, that was told already. Its settings are printed without asking again.
+        chosen()
+        loc("#print-printer").select_option("Label")
+        expect(loc("#print-message")).to_contain_text("不支援彩色、雙面、A3")
+        expect(loc("#print-go")).to_be_enabled()
+        page.click("#print-system")
+        expect(loc("#print-dialog")).to_be_hidden()
+        assert until(lambda: len(office.jobs) == 3) and office.jobs[2]["printer"] == "Label"
+        assert office.windows[-1]["wish"] == {"gray": False, "paper": 8, "duplex": "short"}  # For the way back in there
+        # And from there back to the one that can: as it was chosen first.
+        chosen()
+        loc("#print-printer").select_option("Label")
+        expect(loc("#print-go")).to_be_enabled()
+        shown.update(printer="Office Color", gray=False, paper=8, duplex="short")
+        page.click("#print-system")
+        expect(loc("#print-dialog")).to_be_hidden()
+        assert until(lambda: len(office.jobs) == 4)
+        assert [office.jobs[3][what] for what in ("printer", "gray", "paper", "duplex")] == ["Office Color", False, 8, "short"]
+        assert not ask.is_visible() and app.errors == []
+
+
+@browser_test
+def test_smaller_paper_and_wrong_copies_from_the_window_of_windows_are_noticed(tmp_path, monkeypatch):
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a3.pdf", 1, (842, 1191))) as app:
+        page, loc, ask = app.page, app.page.locator, app.page.locator("#app-confirm-dialog")
+
+        def begin():
+            page.keyboard.press("Control+p")
+            expect(loc("#print-go")).to_be_enabled()
+            unfold(page)
+            loc("#print-sheet").select_option("8")
+            loc("#print-fit").select_option("actual")
+            expect(loc("#print-go")).to_be_enabled()
+        office.answer = {"paper": 9}
+        for n, (button, fit) in enumerate((("#app-confirm-ok", "fit"), ("#app-confirm-alt", "actual")), 1):
+            begin()
+            page.click("#print-system")
+            expect(ask).to_be_visible()
+            expect(ask).to_contain_text("超出紙張的部分不會印出")
+            page.keyboard.press("Escape")  # Back in the print window, with the paper that was chosen there
+            expect(ask).to_be_hidden()
+            expect(loc("#print-dialog")).to_be_visible()
+            assert len(office.jobs) == n - 1 and loc("#print-sheet").input_value() == "9"
+            page.click("#print-close")
+            begin()
+            page.click("#print-system")
+            page.click(button)
+            expect(loc("#print-dialog")).to_be_hidden()
+            assert until(lambda: len(office.jobs) == n)
+            assert (office.jobs[-1]["paper"], office.jobs[-1]["fit"]) == (9, fit)
+        begin()
+        office.answer = {"copies": 1000}
+        page.click("#print-system")
+        expect(loc("#print-message")).to_have_text("份數請輸入 1 到 999 的整數。")
+        expect(loc("#print-copies")).to_be_focused()
+        assert loc("#print-copies").input_value() == "1000" and len(office.jobs) == 2 and app.errors == []

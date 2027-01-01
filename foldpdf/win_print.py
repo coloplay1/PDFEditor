@@ -62,6 +62,14 @@ def sequence(pages: int, copies: int, both_sides: bool) -> list[Optional[int]]:
     return order
 
 
+def carried(wanted: dict[str, Any], own: dict[str, Any], entries: dict[str, list[tuple[Any, str]]]) -> dict[str, Any]:
+    """The settings on a printer: what was chosen where it can do that, and its own for all else. What it cannot do stays
+    wanted, so it is there again on the next printer that can."""
+    able = {what: value for what, value in wanted.items() if value in [one for one, _ in entries.get(what, [])]}
+    now = {what: value for what, value in {**own, **able}.items() if what in entries}
+    return {what: value if value in [one for one, _ in entries[what]] else entries[what][0][0] for what, value in now.items()}
+
+
 def available() -> bool:
     return sys.platform == "win32"
 
@@ -332,7 +340,7 @@ if sys.platform == "win32":
         LISTS = (("gray", "彩色："), ("layout", "方向："), ("paper", "紙張："), ("duplex", "雙面："))
 
         def __init__(self, name: str, options: dict[str, Any]) -> None:
-            self.printer, self.lying, self.wish = name, bool(options.get("lying")), set(options.get("wish") or [])
+            self.printer, self.lying, self.wanted = name, bool(options.get("lying")), dict(options.get("wish") or {})
             self.layout = options.get("layout") or "auto"
             self.block = _ready(name, options, self.landscape())
             set_now = _now(self.block)
@@ -372,7 +380,7 @@ if sys.platform == "win32":
                 what = self.LISTS[place][0]
                 self.now[what] = self.entries[what][_user.SendMessageW(self.lists[what], 0x147, 0, None)][0]
                 self.layout = self.now["layout"]
-                self.changed.add(what)
+                self.chose(what)
             elif number == self.PRINTERS and code == 1:
                 box = _user.GetDlgItem(window, number)
                 name = ctypes.create_unicode_buffer(_user.SendMessageW(box, 0x149, at := _user.SendMessageW(box, 0x147, 0, None), None) + 1)
@@ -383,14 +391,17 @@ if sys.platform == "win32":
                 return 1  # Windows does not open it as well.
             return 0
 
+        def chose(self, what: str) -> None:
+            self.changed.add(what)
+            if what != "layout":  # That is the same for every printer.
+                self.wanted[what] = self.now[what]
+
         def take(self, name: str) -> None:
             """Another printer, with its own settings but for what was chosen"""
-            self.block, before, self.printer = _settings(name), self.now, name
+            self.block, self.printer = _settings(name), name
             self.now = {**_now(self.block), "layout": self.layout}
             self.entries = self.offered()
-            for what in self.wish | self.changed:
-                if what in before and before[what] in [value for value, _ in self.entries.get(what, [])]:
-                    self.now[what] = before[what]
+            self.now = carried(self.wanted, self.now, self.entries)
             self.fill()
 
         def properties(self, window: int) -> None:
@@ -405,10 +416,10 @@ if sys.platform == "win32":
             for what in ("gray", "paper", "duplex"):
                 if now[what] != before[what]:
                     self.now[what] = now[what]
-                    self.changed.add(what)
+                    self.chose(what)
             if now["landscape"] != before["landscape"]:
                 self.now["layout"] = self.layout = "landscape" if now["landscape"] else "portrait"
-                self.changed.add("layout")
+                self.chose("layout")
             if now["copies"] != before["copies"]:
                 _user.SetDlgItemInt(window, self.COPIES, now["copies"], False)
             self.entries = self.offered()

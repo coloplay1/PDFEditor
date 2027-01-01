@@ -161,7 +161,7 @@ with tempfile.TemporaryDirectory() as folder:
 printer = next((name for name in win_print.printers()["printers"] if win_print.writes_a_file(name)), "")
 if printer:
     threading.Thread(target=in_time, daemon=True).start()
-    chosen = {"copies": 2, "gray": True, "duplex": "off", "paper": 8, "landscape": True, "layout": "landscape", "lying": False, "wish": ["gray"]}
+    chosen = {"copies": 2, "gray": True, "duplex": "off", "paper": 8, "landscape": True, "layout": "landscape", "lying": False, "wish": {"gray": True}}
 
     def system(span, **other):
         return win_print.system(printer, {**chosen, **other}, 0, span, 5)
@@ -204,6 +204,35 @@ if printer:
         assert seen(window) == {"gray": "黑白", "layout": "橫向", "paper": "A3", "duplex": "單面"}, seen(window)
     told = opened("system-driver", 1, lambda: system((1, 5)), properties)
     assert told["now"]["layout"] == "landscape" and "layout" in told["changed"], told
+    other = next((name for name in win_print.printers()["printers"] if name != printer), "")
+    if other:
+        print("second printer", other, win_print.about(other), flush=True)
+        before = {"gray": "彩色", "layout": "橫向", "paper": "A3", "duplex": "單面"}
+        wanted = {"gray": False, "wish": {"gray": False, "paper": 8}}
+        on_other = {}
+
+        def change_printer(window, name):
+            choose(window, user.GetDlgItem(window, 0x473), name)
+            time.sleep(1)
+
+        def there(window):
+            assert seen(window) == before, seen(window)
+            change_printer(window, other)
+            on_other.update(seen(window))
+            print("on", other, on_other, {number: chosen_in(user.GetDlgItem(window, number)) for number in LISTS}, flush=True)
+            assert on_other["layout"] == "橫向"
+
+        def there_and_back(window):
+            there(window)
+            change_printer(window, printer)
+            assert seen(window) == before, seen(window)
+        told = opened("printers-there", 1, lambda: system((1, 5), **wanted), there)
+        names = {number: paper for paper, number, *_ in win_print.PAPERS}
+        assert told["printer"] == other and told["changed"] == ["copies"], told
+        # What is told is what the lists said last.
+        assert ({True: "黑白", False: "彩色"}[told["now"]["gray"]], names.get(told["now"]["paper"], "印表機目前的紙張")) == (on_other["gray"], on_other["paper"]), told
+        told = opened("printers-back", 1, lambda: system((1, 5), **wanted), there_and_back)
+        assert told["printer"] == printer and told["now"] == {"gray": False, "layout": "landscape", "paper": 8, "duplex": "off", "copies": 2}, told
     assert opened("system-some", 1, lambda: system(None, layout="auto"))["now"]["layout"] == "auto"
     assert opened("system-cancel", 2, lambda: system(None)) is None
     told = opened("driver", 1, lambda: win_print.setup(printer, chosen, 0))

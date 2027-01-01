@@ -112,8 +112,9 @@ class PrintQueue:
                 raise PDFEngineError("無效的列印頁次。")
         layout = body.get("layout") if body.get("layout") in ("portrait", "landscape") else "auto"
         found = win_print.system(printer, {**self._options(printer, body), "layout": layout, "lying": bool(body.get("lying")),
-                                           "wish": [str(what) for what in body.get("wish") or []]}, owner, span, last)
-        return {**self._chosen(found["printer"] if found else printer, found), "span": found and found["span"]}
+                                           "wish": {what: value for what, value in dict(body.get("wish") or {}).items() if what in ("gray", "paper", "duplex")}},
+                                 owner, span, last)
+        return {**self._chosen(found["printer"] if found else printer, found), "span": found and found["span"], "whole": True}
 
     def send(self, ident, body, save_dialog=None, progress=None):
         """To the printer that was chosen. A printer that writes a file asks where to, unless that is closed."""

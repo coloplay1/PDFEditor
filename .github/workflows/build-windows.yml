@@ -28,7 +28,15 @@ jobs:
         run: python scripts/smoke_windows.py
 
       - name: Print to a real printer driver
-        run: python scripts/smoke_printing.py print-windows
+        shell: pwsh
+        run: |
+          # A second printer that can do less, for changing between both in the print window of Windows
+          try {
+            Add-PrinterDriver -Name "Generic / Text Only" -ErrorAction Stop
+            Add-Printer -Name "Text Only" -DriverName "Generic / Text Only" -PortName "FILE:" -ErrorAction Stop
+          } catch { Write-Host "No second printer: $_" }
+          python scripts/smoke_printing.py print-windows
+          exit $LASTEXITCODE
 
       - name: Pictures of the print windows
         if: always()
