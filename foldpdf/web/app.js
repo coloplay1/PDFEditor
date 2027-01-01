@@ -2335,6 +2335,27 @@
     if (current?.offsetHeight) list.scrollTop = current.offsetTop - list.clientHeight / 2;
   }
 
+  // What a tool says about its work belongs to the document it was done with, and is gone as soon as another one is open
+  // or the step is undone. A file that waits to be saved ("again") is offered once more when its document comes back.
+  const results = new Map();  // Box -> { tab, step, again }
+  const resultTab = () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId);
+  function showResult(id, { tab = resultTab(), step = 0, again = false } = {}) {
+    results.set(id, { tab, step, again });
+    $(id).classList.remove("hidden");
+    syncResults();
+  }
+  function syncResults() {
+    const { has_document: open, history = [], history_index: now } = state.doc;
+    for (const [id, { tab, step, again }] of results) {
+      const here = Boolean(open) && tab === resultTab();
+      const closed = !(state.tabs || []).some((one) => one.tab_id === tab);
+      const undone = here && step && !history.some((entry) => entry.step === step && entry.index <= now);
+      if (closed || undone || !here && !again) results.delete(id);
+      if (closed || undone || !here) $(id).classList.add("hidden");
+      else if (again) $(id).classList.remove("hidden");
+    }
+  }
+
   function applyDocState(docState, { animateOpen = false, switchToReader = false, showTools = false, restored = null } = {}) {
     // Extracted pages and OCR results open as a new tab. Show it in the main window, never inside the source pane.
     if (IS_SPLIT_PANE && docState.tab_id && docState.tab_id !== splitPinnedTabId) {
@@ -2352,6 +2373,7 @@
     reader.sync();
     speech.sync();
     splitTool?.sync();
+    syncResults();
     if (!IS_SPLIT_PANE) syncMergeStatus();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
@@ -8940,7 +8962,7 @@
           ${hintHtml}
           <button class="btn btn-secondary btn-block" id="btn-cmp-toggle-orig" style="margin-top:8px;">切換檢視：對照壓縮前原檔</button>
         `;
-        box.classList.remove("hidden");
+        showResult("cmp-result-box");
         let showingOriginal = false;
         $("btn-cmp-toggle-orig").addEventListener("click", async () => {
           try {
@@ -8998,7 +9020,7 @@
         $("mono-result-box").innerHTML = `<div><strong>目前預覽：${label}</strong>（${size}）</div>` +
           (res.summary.soft_pages ? `<div class="muted" style="margin-top:4px;">${res.summary.soft_pages} 頁的來源解析度較低，已保留平滑邊緣，避免筆畫黏在一起。</div>` : "") +
           '<div class="muted" style="margin-top:4px;">想換另一種效果，請先復原再轉換，結果會比較準確。</div>';
-        $("mono-result-box").classList.remove("hidden");
+        showResult("mono-result-box", { step: res.document.step });
       } catch (err) {
         toastFailure(err);
       } finally {
@@ -9009,6 +9031,7 @@
 
     // PDF to Images drawer (native Save As on Windows)
     $("btn-run-to-images").addEventListener("click", async () => {
+      const tab = resultTab();
       setLoading(true, "正在產生高畫質圖片壓縮包…");
       const progressId = crypto.randomUUID(), stopProgress = followProgress(progressId);
       try {
@@ -9023,7 +9046,7 @@
         if (Anim) Anim.showFeedback("save", `已轉出 ${res.summary.count} 張圖片`);
         const box = $("img-result-box");
         box.innerHTML = `<div>已產生 <strong>${res.summary.count} 張圖片</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-img-zip">另存 ${escapeHtml(res.filename)}</button>`;
-        box.classList.remove("hidden");
+        showResult("img-result-box", { tab, again: true });
         $("btn-save-img-zip").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
       } catch (err) {
         toastFailure(err);
@@ -9035,6 +9058,7 @@
 
     // Security drawer (native Save As on Windows)
     $("btn-run-protect").addEventListener("click", async () => {
+      const tab = resultTab();
       setLoading(true, "正在建立 AES-256 加密 PDF…");
       try {
         const res = await apiPost("/api/tools/protect", {
@@ -9048,7 +9072,7 @@
         if (Anim) Anim.showFeedback("save", "AES-256 加密檔案已備妥");
         const box = $("sec-result-box");
         box.innerHTML = `<div><strong>AES-256 加密完成</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-sec-pdf">另存加密檔 ${escapeHtml(res.filename)}</button>`;
-        box.classList.remove("hidden");
+        showResult("sec-result-box", { tab, again: true });
         $("btn-save-sec-pdf").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
       } catch (err) {
         toast(err.message, "error");
@@ -9442,7 +9466,7 @@
     shownByItself: () => (IS_SPLIT_PANE && window.parent.__foldpdfSplitHost?.showsIcons || showsIcons)() });
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
-      applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
+      applyDocState, showPreviewBanner, showResult, Editor, openBatch: openBatchFor,
       choices: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanChoices || scanChoices : scanChoices,
       start: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanStart || scanStart : scanStart,
       onUnapplied: () => { syncEditControls(); if (!IS_SPLIT_PANE) renderDocTabs(); },

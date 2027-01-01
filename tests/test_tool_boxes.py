@@ -289,6 +289,7 @@ def test_a_picture_dropped_on_the_watermark_panel_is_the_watermark(tmp_path):
         ui.click("#btn-split-view")
         _fill_right(ui)
         right = ui.frame_locator("#split-pane-frame")
+        expect(right.locator(".reader-page-item img").first).to_have_attribute("data-loaded", "1")  # It is open now.
         loc(".split-half-right").click()
         ui.evaluate("""document.querySelector('#tool-rail-list [data-open-drawer="watermark"]').click()""")
         expect(right.locator(zone)).to_be_visible()
@@ -331,3 +332,75 @@ def test_the_watermark_picture_waits_for_the_first_document(tmp_path):
         ui.evaluate(DROP, ["#doc-dropzone", [two]])
         expect(loc(".doc-tab.active")).to_contain_text("two.pdf")
         expect(loc("#wm-image-label")).to_have_text("尚未選擇圖片")  # Every document begins anew, as before.
+
+
+@browser_test
+def test_what_a_tool_says_belongs_to_its_document(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    files = [boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30)) for name in ("one", "two")]
+    three, four = (part(boxes(tmp_path / f"{name}.pdf", (20, 20, 20, 20))) for name in ("three", "four"))
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        active, told = loc(".doc-tab.active"), loc("#mono-result-box")
+        tab = lambda name: loc(".doc-tab", has_text=f"{name}.pdf")
+        open_tool = lambda name: ui.evaluate("(name) => document.querySelector(`#tool-rail-list [data-open-drawer=\"${name}\"]`).click()", name)
+
+        def convert(button="#btn-run-mono", box=told):
+            ui.click(button)
+            expect(box).to_be_visible(timeout=30000)
+
+        open_tool("mono")
+        convert()
+        expect(told).to_contain_text("目前預覽：灰階")
+        # Another document is opened while the tool stays: nothing is said about that one.
+        ui.evaluate(DROP, ["#doc-dropzone", [three]])
+        expect(active).to_contain_text("three.pdf")
+        expect(loc("#drawer-mono")).to_be_visible()
+        expect(told).to_be_hidden()
+        convert()
+        ui.click("#btn-undo")  # Nor after the step is undone.
+        expect(told).to_be_hidden()
+        convert()
+        # Closed, and then the last one
+        tab("three").locator(".tab-close").click()
+        ui.click("#btn-close-tab-confirm")
+        expect(tab("three")).to_have_count(0)
+        expect(told).to_be_hidden()
+
+        # The same for compression and the correction of scans.
+        for tool, button, box in (("compress", "#btn-run-compress", "#cmp-result-box"), ("scan", "#btn-run-scan", "#scan-result-box")):
+            tab("one").click()
+            expect(active).to_contain_text("one.pdf")
+            open_tool(tool)
+            convert(button, loc(box))
+            ui.evaluate(DROP, ["#doc-dropzone", [four]])
+            expect(active).to_contain_text("four.pdf")
+            expect(loc(box)).to_be_hidden()
+            tab("four").locator(".tab-close").click()
+            expect(tab("four")).to_have_count(0)
+
+        # A file that waits to be saved is there again with its document, and never offered for another one.
+        tab("one").click()
+        expect(active).to_contain_text("one.pdf")
+        open_tool("to-images")
+        convert("#btn-run-to-images", loc("#img-result-box"))
+        ui.evaluate(DROP, ["#doc-dropzone", [four]])
+        expect(active).to_contain_text("four.pdf")
+        expect(loc("#drawer-to-images")).to_be_visible()
+        expect(loc("#img-result-box")).to_be_hidden()
+        tab("one").click()
+        expect(active).to_contain_text("one.pdf")
+        open_tool("to-images")
+        expect(loc("#btn-save-img-zip")).to_be_visible()
+
+        # On the right side of a split
+        ui.click("#btn-split-view")
+        _fill_right(ui)
+        right = ui.frame_locator("#split-pane-frame")
+        expect(right.locator(".reader-page-item img").first).to_have_attribute("data-loaded", "1")  # It is open now.
+        loc(".split-half-right").click()
+        open_tool("mono")
+        right.locator("#btn-run-mono").click()
+        expect(right.locator("#mono-result-box")).to_be_visible(timeout=30000)
