@@ -16,6 +16,8 @@
     document.body.classList.add("is-split-pane");
   }
 
+  let unanswered = null;  // The question that is open
+
   function _openAppDialog({ title = "確認操作", message = "", okText = "確定", cancelText = "取消", altText = "", danger = false, promptMode = false, defaultValue = "", placeholder = "" }) {
     const dlg = document.getElementById("app-confirm-dialog");
     if (!dlg) return Promise.resolve(promptMode ? null : false);
@@ -54,6 +56,7 @@
       const finish = (val) => {
         if (settled) return;
         settled = true;
+        unanswered = null;
         cleanup();
         if (dlg.open) dlg.close();
         resolve(val);
@@ -67,7 +70,8 @@
           onOk();
         }
       };
-      const onClose = () => finish(promptMode ? null : false);
+      // It comes later. The next question may be open by then, and has not been answered.
+      const onClose = () => { if (!dlg.open) finish(promptMode ? null : false); };
       const cleanup = () => {
         okBtn?.removeEventListener("click", onOk);
         altBtn.removeEventListener("click", onAlt);
@@ -82,7 +86,8 @@
       dlg.addEventListener("cancel", onCancel);
       dlg.addEventListener("close", onClose);
       inputEl?.addEventListener("keydown", onKeyDown);
-      if (dlg.open) dlg.close();
+      unanswered?.();
+      unanswered = onCancel;
       dlg.showModal();
       if (promptMode && inputEl) {
         inputEl.focus();

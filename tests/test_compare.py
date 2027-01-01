@@ -550,6 +550,43 @@ def test_what_is_on_the_screen_can_be_pulled_onto_the_boxes(tmp_path):
 
 
 @browser_test
+def test_an_old_list_of_recent_files_does_not_cover_a_newer_one(tmp_path, monkeypatch):
+    """The list that was asked for first can come last. Then a file that had just been starred looked as if it was not."""
+    import time
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from foldpdf.server import _FoldPDFRequestHandler as Handler
+
+    plain, slow = Handler._send_json, []
+
+    def late(self, *args, **kw):
+        if slow and self.path.startswith("/api/workspace/recent"):
+            time.sleep(slow.pop())
+        return plain(self, *args, **kw)
+
+    monkeypatch.setattr(Handler, "_send_json", late)
+    files = [rows(tmp_path / f"{name}.pdf", OLD, 1) for name in ("shown", "other")]
+    with sync_playwright() as pw, App(pw, files[0]) as app:
+        ui = app.page
+        app.server.app_state.workspace.remember(str(files[1]))
+        ui.click("#tab-home")
+        star = ui.locator(".home-recent-row", has_text="other.pdf").locator(".home-pin-btn")
+        expect(star).to_contain_text("釘選")
+        ui.wait_for_timeout(300)
+        slow.append(1.2)
+        with ui.expect_response(lambda r: "/api/workspace/recent" in r.url and r.request.post_data == "{}") as old:
+            ui.click("#tab-tools") if ui.locator("#tab-tools").count() else ui.locator(".doc-tab[data-tab-id]").first.click()
+            ui.click("#tab-home")
+            ui.wait_for_timeout(200)
+            star.click()
+            expect(star).to_contain_text("已釘選")
+        old.value.body()
+        ui.wait_for_timeout(200)
+        expect(star).to_contain_text("已釘選")
+
+
+@browser_test
 def test_files_listed_on_the_home_page_can_be_pulled_onto_the_boxes(tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
