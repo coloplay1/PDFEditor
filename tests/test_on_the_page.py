@@ -337,8 +337,10 @@ def test_pasting_quickly_keeps_the_order_and_the_places(tmp_path):
         page.locator(".page-overlay-layer").first.evaluate("e => e.scrollIntoView({ block: 'start' })")
         page.locator("#input-page-jump").fill("2")
         page.keyboard.press("Enter")
-        page.wait_for_timeout(700)
+        at_rest(page.locator(".page-overlay-layer").nth(1))  # A busy computer takes its time to get there.
+        page.wait_for_timeout(300)
         page.evaluate(PASTE, shot(*WIDE, "#b080ff"))
+        expect(ask).to_be_visible()
         expect(page.locator("#app-confirm-ok")).to_have_text("貼上到下一頁")
         page.click("#app-confirm-ok")
         assert until(lambda: count(page) == 6)
