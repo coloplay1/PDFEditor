@@ -68,12 +68,35 @@ class PrintQueue:
     def about(self, name):
         return {**win_print.about(name, self.setups.get(name)), "file": win_print.writes_a_file(name)}
 
-    def setup(self, name, owner):
-        """The window of the driver. True when something was chosen there"""
-        chosen = win_print.setup(name, self.setups.get(name), owner)
-        if chosen:
-            self.setups[name] = chosen
-        return bool(chosen)
+    def _options(self, printer, body):
+        return {"copies": max(1, min(int(body.get("copies") or 1), 999)), "paper": body.get("paper"), "gray": bool(body.get("gray")),
+                "duplex": body.get("duplex"), "driver": self.setups.get(printer)}
+
+    def _chosen(self, printer, found):
+        """What the person chose in a window of Windows, for the print window of FoldPDF"""
+        if not found:
+            return {"chosen": False}
+        self.setups[printer] = found["driver"]
+        told = self.about(printer)
+        now = dict(found["now"])
+        if now["paper"] not in [paper["id"] for paper in told["papers"]]:
+            now["paper"] = told["now"]["paper"]
+        return {**told, "chosen": True, "printer": printer, "changed": found["changed"], "now": now}
+
+    def setup(self, body, owner):
+        """The window of the driver"""
+        printer = str(body.get("printer") or "")
+        return self._chosen(printer, win_print.setup(printer, {**self._options(printer, body), "landscape": bool(body.get("landscape"))}, owner))
+
+    def system(self, body, owner):
+        """The print window of Windows. What is chosen there is printed by FoldPDF, in the same way as from its own."""
+        printer, last, span = str(body.get("printer") or ""), max(1, int(body.get("last") or 1)), body.get("span")
+        if span is not None:
+            span = int(span[0]), int(span[1])
+            if not 1 <= span[0] <= span[1] <= last:
+                raise PDFEngineError("無效的列印頁次。")
+        found = win_print.system(printer, {**self._options(printer, body), "landscape": bool(body.get("landscape"))}, owner, span, last)
+        return {**self._chosen(found["printer"] if found else printer, found), "span": found and found["span"]}
 
     def send(self, ident, body, save_dialog=None, progress=None):
         """To the printer that was chosen. A printer that writes a file asks where to, unless that is closed."""
@@ -94,10 +117,9 @@ class PrintQueue:
             size = pages[number - 1]["width"], pages[number - 1]["height"]
             return size, lambda scale: render_page_image(path, number - 1, scale=scale, forms=True)
 
-        copies = max(1, min(int(body.get("copies") or 1), 999))
-        options = {"copies": copies, "paper": body.get("paper"), "gray": bool(body.get("gray")), "duplex": body.get("duplex"),
-                   "fit": "actual" if body.get("fit") == "actual" else "fit",
-                   "layout": body.get("layout") if body.get("layout") in ("portrait", "landscape") else "auto", "driver": self.setups.get(printer)}
+        options = {**self._options(printer, body), "fit": "actual" if body.get("fit") == "actual" else "fit",
+                   "layout": body.get("layout") if body.get("layout") in ("portrait", "landscape") else "auto"}
+        copies = options["copies"]
         total = len(numbers) * copies
         win_print.send(printer, name, [page(number) for number in numbers], options, output,
                        progress and (lambda done: progress(min(1.0, done / total), total)))

@@ -2,7 +2,8 @@
 
 FoldPDF has a print window of its own. Pages go to the printer as pictures in its resolution, through the same functions
 of Windows that every other program uses, so nothing has to be installed. What only the maker of a printer knows (trays,
-staples) is set in the window of its driver, which `setup` opens.
+staples) is set in the window of its driver, which `setup` opens. `system` opens the print window of Windows. Both begin with
+what was chosen in FoldPDF, and tell what was changed.
 """
 from __future__ import annotations
 
@@ -58,6 +59,7 @@ if sys.platform == "win32":
     _spool = ctypes.WinDLL("winspool.drv", use_last_error=True)
     _gdi = ctypes.WinDLL("gdi32", use_last_error=True)
     _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _dialogs = ctypes.WinDLL("comdlg32", use_last_error=True)
 
     class _DevMode(ctypes.Structure):
         _fields_ = [
@@ -88,7 +90,24 @@ if sys.platform == "win32":
     class _PrinterName(ctypes.Structure):  # PRINTER_INFO_4W: quick, since no printer in the network is asked
         _fields_ = [("pPrinterName", wintypes.LPWSTR), ("pServerName", wintypes.LPWSTR), ("Attributes", wintypes.DWORD)]
 
+    class _PrintDlg(ctypes.Structure):
+        if ctypes.sizeof(ctypes.c_void_p) == 4:
+            _pack_ = 1
+        _fields_ = [("lStructSize", wintypes.DWORD), ("hwndOwner", wintypes.HWND), ("hDevMode", wintypes.HGLOBAL), ("hDevNames", wintypes.HGLOBAL),
+                    ("hDC", wintypes.HDC), ("Flags", wintypes.DWORD), ("nFromPage", wintypes.WORD), ("nToPage", wintypes.WORD),
+                    ("nMinPage", wintypes.WORD), ("nMaxPage", wintypes.WORD), ("nCopies", wintypes.WORD), ("hInstance", wintypes.HINSTANCE),
+                    ("lCustData", wintypes.LPARAM), ("lpfnPrintHook", ctypes.c_void_p), ("lpfnSetupHook", ctypes.c_void_p),
+                    ("lpPrintTemplateName", wintypes.LPCWSTR), ("lpSetupTemplateName", wintypes.LPCWSTR), ("hPrintTemplate", wintypes.HGLOBAL),
+                    ("hSetupTemplate", wintypes.HGLOBAL)]
+
     for _library, _name, _answer, *_takes in (
+        (_kernel, "GlobalAlloc", wintypes.HGLOBAL, wintypes.UINT, ctypes.c_size_t),
+        (_kernel, "GlobalLock", ctypes.c_void_p, wintypes.HGLOBAL),
+        (_kernel, "GlobalUnlock", wintypes.BOOL, wintypes.HGLOBAL),
+        (_kernel, "GlobalSize", ctypes.c_size_t, wintypes.HGLOBAL),
+        (_kernel, "GlobalFree", wintypes.HGLOBAL, wintypes.HGLOBAL),
+        (_dialogs, "PrintDlgW", wintypes.BOOL, ctypes.POINTER(_PrintDlg)),
+        (_dialogs, "CommDlgExtendedError", wintypes.DWORD),
         (_spool, "EnumPrintersW", wintypes.BOOL, wintypes.DWORD, wintypes.LPWSTR, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
          ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)),
         (_spool, "GetDefaultPrinterW", wintypes.BOOL, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)),
@@ -156,6 +175,49 @@ if sys.platform == "win32":
     def _mode(block: ctypes.Array) -> _DevMode:
         return ctypes.cast(block, ctypes.POINTER(_DevMode)).contents
 
+    def _now(block: ctypes.Array) -> dict[str, Any]:
+        """The settings that FoldPDF shows as well. The paper by its number in Windows"""
+        mode = _mode(block)
+        return {"paper": mode.dmPaperSize if mode.dmFields & DM_PAPERSIZE else 0, "copies": max(1, mode.dmCopies) if mode.dmFields & DM_COPIES else 1,
+                "gray": bool(mode.dmFields & DM_COLOR and mode.dmColor == 1),
+                "landscape": bool(mode.dmFields & DM_ORIENTATION and mode.dmOrientation == 2),
+                "duplex": {2: "long", 3: "short"}.get(mode.dmDuplex, "off") if mode.dmFields & DM_DUPLEX else "off"}
+
+    def _ready(name: str, options: dict[str, Any], landscape: bool) -> ctypes.Array:
+        """The settings of a printer with what was chosen in FoldPDF"""
+        block = _settings(name, options.get("driver"))
+        mode, copies = _mode(block), max(1, min(int(options.get("copies") or 1), 999))
+        most = _spool.DeviceCapabilitiesW(name, None, 18, None, None)
+        mode.dmFields |= DM_ORIENTATION | DM_COPIES
+        mode.dmOrientation = 2 if landscape else 1
+        mode.dmCopies = copies if most >= copies else 1
+        if most >= copies and copies > 1:
+            mode.dmFields |= DM_COLLATE
+            mode.dmCollate = 1
+        if options.get("paper"):
+            mode.dmFields |= DM_PAPERSIZE
+            mode.dmPaperSize = int(options["paper"])
+        if "gray" in options:
+            mode.dmFields |= DM_COLOR
+            mode.dmColor = 1 if options["gray"] else 2
+        if options.get("duplex") in DUPLEX and _spool.DeviceCapabilitiesW(name, None, 7, None, None) == 1:
+            mode.dmFields |= DM_DUPLEX
+            mode.dmDuplex = DUPLEX[options["duplex"]]
+        return _settings(name, bytes(block))  # The driver puts right what does not go together.
+
+    def _for_later(name: str, options: dict[str, Any], block: bytes, keep: Iterable[str]) -> bytes:
+        """What a window of Windows told, as the next print begins: with trays and staples, but without what was chosen for this one only"""
+        later = ctypes.create_string_buffer(block, len(block))
+        mode, old = _mode(later), _mode(_settings(name, options.get("driver")))
+        for what, flags, fields in (("copies", DM_COPIES, ("dmCopies",)), ("gray", DM_COLOR, ("dmColor",)), ("duplex", DM_DUPLEX, ("dmDuplex",)),
+                                    ("landscape", DM_ORIENTATION, ("dmOrientation",)),
+                                    ("paper", DM_PAPERSIZE | 0x4 | 0x8 | 0x10000, ("dmPaperSize", "dmPaperLength", "dmPaperWidth", "dmFormName"))):
+            if what not in keep:
+                mode.dmFields = mode.dmFields & ~flags | old.dmFields & flags
+                for field in fields:
+                    setattr(mode, field, getattr(old, field))
+        return bytes(later)
+
     def _numbers(name: str, what: int) -> list[int]:
         count = _spool.DeviceCapabilitiesW(name, None, what, None, None)
         if count <= 0:
@@ -165,9 +227,10 @@ if sys.platform == "win32":
 
     def about(name: str, before: Optional[bytes] = None) -> dict[str, Any]:
         """What this printer can do and how it is set now. One in the network may take a moment to answer."""
-        mode, known = _mode(_settings(name, before)), set(_numbers(name, 2))
+        block, known = _settings(name, before), set(_numbers(name, 2))
+        set_now = _now(block)
         papers = [{"id": number, "name": paper, "width": width, "height": height} for paper, number, width, height in PAPERS if number in known]
-        now = next((paper["id"] for paper in papers if paper["id"] == mode.dmPaperSize), 0)
+        now = next((paper["id"] for paper in papers if paper["id"] == set_now["paper"]), 0)
         if not now:
             sheet = _sheet_of(name, before)
             papers.insert(0, {"id": 0, "name": "印表機目前的紙張", "width": round(sheet.width / sheet.dpi_x * 25.4, 1),
@@ -175,10 +238,7 @@ if sys.platform == "win32":
         return {
             "color": _spool.DeviceCapabilitiesW(name, None, 32, None, None) == 1, "duplex": _spool.DeviceCapabilitiesW(name, None, 7, None, None) == 1,
             "papers": papers,
-            "now": {"paper": now, "copies": max(1, mode.dmCopies) if mode.dmFields & DM_COPIES else 1,
-                    "gray": bool(mode.dmFields & DM_COLOR and mode.dmColor == 1),
-                    "landscape": bool(mode.dmFields & DM_ORIENTATION and mode.dmOrientation == 2),
-                    "duplex": {2: "long", 3: "short"}.get(mode.dmDuplex, "off") if mode.dmFields & DM_DUPLEX else "off"},
+            "now": {**set_now, "paper": now},
         }
 
     def _sheet(dc: int) -> Sheet:
@@ -193,16 +253,91 @@ if sys.platform == "win32":
         finally:
             _gdi.DeleteDC(dc)
 
-    def setup(name: str, before: Optional[bytes], owner: int) -> Optional[bytes]:
-        """The window of the driver. Its settings as data for the next call, or None when nothing was chosen"""
+    def _with_windows(show: Callable[[], Any]) -> Any:
+        """Some drivers show parts of Explorer in their windows."""
         ole = ctypes.windll.ole32
-        started = ole.CoInitializeEx(None, 2) in (0, 1)  # Some drivers show parts of Explorer in there.
+        started = ole.CoInitializeEx(None, 2) in (0, 1)
         try:
-            block = _settings(name, before, owner, ask=True)
-            return bytes(block) if block is not None else None
+            return show()
         finally:
             if started:
                 ole.CoUninitialize()
+
+    def setup(name: str, options: dict[str, Any], owner: int) -> Optional[dict[str, Any]]:
+        """The window of the driver, which begins with what was chosen in FoldPDF. None when it was closed without OK.
+
+        driver: the settings as data for the next call. changed: what is different now, by the names of `about`
+        """
+        given = _ready(name, options, bool(options.get("landscape")))
+        block = _with_windows(lambda: _settings(name, bytes(given), owner, ask=True))
+        if block is None:
+            return None
+        before, now = _now(given), _now(block)
+        changed = [what for what in now if now[what] != before[what]]
+        return {"driver": _for_later(name, options, bytes(block), {*changed} - {"copies"}), "now": now, "changed": changed}
+
+    def _memory(data: bytes) -> int:
+        handle = _kernel.GlobalAlloc(0x42, len(data))  # It can be moved, and is empty at first.
+        if not handle:
+            raise PDFEngineError("記憶體不足，無法開啟列印視窗。")
+        ctypes.memmove(_kernel.GlobalLock(handle), data, len(data))
+        _kernel.GlobalUnlock(handle)
+        return handle
+
+    def _taken(handle: Optional[int]) -> bytes:
+        if not handle:
+            return b""
+        try:
+            return ctypes.string_at(_kernel.GlobalLock(handle), _kernel.GlobalSize(handle))
+        finally:
+            _kernel.GlobalUnlock(handle)
+
+    def system(name: str, options: dict[str, Any], owner: int, span: Optional[tuple[int, int]], last: int) -> Optional[dict[str, Any]]:
+        """The print window of Windows, which begins with what was chosen in FoldPDF. None when it was closed without printing.
+
+        span: the first and the last page, or None for pages that do not follow each other. They cannot be changed there.
+        The answer is that of `setup`, with the printer and the pages that were chosen.
+        """
+        given = _ready(name, options, bool(options.get("landscape")))
+        mode = _mode(given)
+        mode.dmFields |= DM_COPIES
+        mode.dmCopies = copies = max(1, min(int(options.get("copies") or 1), 999))  # Also when the driver leaves the copies to us
+        names, places = "", []
+        for part in ("winspool", name, ""):
+            places.append(4 + len(names))
+            names += part + "\0"
+        last = max(1, min(last, 0xFFFF))
+        flags = 0x4 | 0x80000 | 0x100000  # No choice of objects, and no printing into a file of the printer
+        if span is None:
+            flags |= 0x8
+        elif span != (1, last):
+            flags |= 0x2
+        asked = _PrintDlg(lStructSize=ctypes.sizeof(_PrintDlg), hwndOwner=owner or None, Flags=flags, nMinPage=1, nMaxPage=last, nCopies=copies)
+        asked.nFromPage, asked.nToPage = span or (1, last)
+        try:
+            asked.hDevMode = _memory(bytes(given))
+            asked.hDevNames = _memory(b"".join(place.to_bytes(2, "little") for place in [*places, 0]) + names.encode("utf-16-le"))
+            if not _with_windows(lambda: _dialogs.PrintDlgW(ctypes.byref(asked))):
+                code = _dialogs.CommDlgExtendedError()
+                if code:
+                    raise PDFEngineError(f"無法開啟系統列印視窗（{code:#x}）。")
+                return None
+            driver, told = _taken(asked.hDevMode), _taken(asked.hDevNames)
+        finally:
+            for handle in (asked.hDevMode, asked.hDevNames):
+                if handle:
+                    _kernel.GlobalFree(handle)
+        place = int.from_bytes(told[2:4], "little") * 2
+        printer = told[place:].decode("utf-16-le", "ignore").split("\0", 1)[0] or name
+        block = ctypes.create_string_buffer(driver, len(driver))
+        # Another printer begins with its own settings there. Only what was set in the window counts then, not that.
+        before, now = _now(given if printer == name else _settings(printer)), _now(block)
+        now["copies"] = max(asked.nCopies, now["copies"])
+        changed = ["copies", *(what for what in now if what != "copies" and now[what] != before[what])]
+        rare = "paper" in changed and now["paper"] not in [number for _, number, *_ in PAPERS]  # FoldPDF has no name for it.
+        return {"printer": printer, "now": now, "changed": changed,
+                "driver": _for_later(printer, options if printer == name else {}, driver, ["paper"] if rare else []),
+                "span": None if span is None else (asked.nFromPage, asked.nToPage) if asked.Flags & 0x2 else (1, last)}
 
     def _draw(dc: int, image: Image.Image, place: tuple[int, int, int, int]) -> None:
         wide = (image.width * 3 + 3) & ~3
@@ -219,27 +354,9 @@ if sys.platform == "win32":
 
         A page that lies turns its sheet, unless one way is chosen for all. Ending between two pages takes back the whole job.
         """
-        block = _settings(name, options.get("driver"))
-        mode, copies = _mode(block), max(1, min(int(options.get("copies") or 1), 999))
-        most = _spool.DeviceCapabilitiesW(name, None, 18, None, None)
-        mode.dmFields |= DM_ORIENTATION | DM_COPIES
-        mode.dmCopies = copies if most >= copies else 1
-        if most >= copies and copies > 1:
-            mode.dmFields |= DM_COLLATE
-            mode.dmCollate = 1
-        if options.get("paper"):
-            mode.dmFields |= DM_PAPERSIZE
-            mode.dmPaperSize = int(options["paper"])
-        if "gray" in options:
-            mode.dmFields |= DM_COLOR
-            mode.dmColor = 1 if options["gray"] else 2
-        if options.get("duplex") in DUPLEX and _spool.DeviceCapabilitiesW(name, None, 7, None, None) == 1:
-            mode.dmFields |= DM_DUPLEX
-            mode.dmDuplex = DUPLEX[options["duplex"]]
-        pages = list(pages)
+        copies, pages = max(1, min(int(options.get("copies") or 1), 999)), list(pages)
         turned = [lies(size, options.get("layout") or "auto") for size, _ in pages]
-        mode.dmOrientation = 2 if turned[0] else 1
-        block = _settings(name, bytes(block))  # The driver puts right what does not go together.
+        block = _ready(name, options, turned[0])
         mode = _mode(block)
         dc = _gdi.CreateDCW("WINSPOOL", name, None, block)
         if not dc:
@@ -289,7 +406,10 @@ else:
     def about(name: str, before: Optional[bytes] = None) -> dict[str, Any]:
         raise PDFEngineError("這台電腦無法直接列印。")
 
-    def setup(name: str, before: Optional[bytes], owner: int) -> Optional[bytes]:
+    def setup(name: str, options: dict[str, Any], owner: int) -> Optional[dict[str, Any]]:
+        raise PDFEngineError("這台電腦無法直接列印。")
+
+    def system(name: str, options: dict[str, Any], owner: int, span: Optional[tuple[int, int]], last: int) -> Optional[dict[str, Any]]:
         raise PDFEngineError("這台電腦無法直接列印。")
 
     def send(name: str, title: str, pages: Iterable[Any], options: dict[str, Any], output: str = "",

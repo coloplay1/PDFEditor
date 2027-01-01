@@ -28,7 +28,16 @@ jobs:
         run: python scripts/smoke_windows.py
 
       - name: Print to a real printer driver
-        run: python scripts/smoke_printing.py
+        run: python scripts/smoke_printing.py print-windows
+
+      - name: Pictures of the print windows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: print-windows
+          path: print-windows
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Download open-source Traditional Chinese fonts (4 SIL OFL)
         run: python scripts/download_fonts.py --strict

@@ -2146,9 +2146,12 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             return self.app_state.prints.about(str(body.get("printer") or ""))
 
         if path == "/api/print/setup":
-            printer, handle = str(body.get("printer") or ""), self.app_state.window_handle
-            chosen = self.app_state.prints.setup(printer, handle() if handle else 0)
-            return {"chosen": chosen, **(self.app_state.prints.about(printer) if chosen else {})}
+            handle = self.app_state.window_handle
+            return self.app_state.prints.setup(body, handle() if handle else 0)
+
+        if path == "/api/print/system":
+            handle = self.app_state.window_handle
+            return self.app_state.prints.system(body, handle() if handle else 0)
 
         if path == "/api/print/send":
             app = self.app_state

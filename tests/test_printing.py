@@ -53,14 +53,30 @@ class Printer:
         monkeypatch.setattr(win_print, "about", self.about)
         monkeypatch.setattr(win_print, "setup", self.setup)
         monkeypatch.setattr(win_print, "send", self.send)
+        monkeypatch.setattr(win_print, "system", self.system)
+        self.windows, self.answer, self.open = [], None, None
 
     def about(self, name, before=None):
         told = self.known[name]
-        return {**told, "now": {**told["now"], "duplex": "long"}} if before else told
+        return told
 
-    def setup(self, name, before, owner):
-        self.setups.append((name, before))
-        return b"tray 2"
+    def setup(self, name, options, owner):
+        """The person chooses the second tray, both sides and a sheet that stands."""
+        self.setups.append((name, options))
+        now = {what: options[what] for what in ("paper", "copies", "gray", "landscape")}
+        return {"driver": b"tray 2", "now": {**now, "duplex": "long", "landscape": False}, "changed": ["duplex", *(["landscape"] if options["landscape"] else [])]}
+
+    def system(self, name, options, owner, span, last):
+        """The print window of Windows. answer: what is changed there before it is closed with OK, None for closing it"""
+        self.windows.append({"printer": name, "span": span, "last": last, **options})
+        if self.open:
+            self.open.wait(8)
+        if self.answer is None:
+            return None
+        now = {what: options[what] for what in ("paper", "copies", "gray", "landscape", "duplex")}
+        changed = {what: value for what, value in self.answer.items() if what in now}
+        return {"printer": self.answer.get("printer", name), "driver": b"once", "now": {**now, **changed}, "changed": ["copies", *changed],
+                "span": self.answer.get("span", span)}
 
     def send(self, name, title, pages, options, output="", report=None):
         if self.fails:
@@ -161,6 +177,18 @@ def test_what_is_chosen_is_printed(tmp_path, monkeypatch):
         expect(loc("#print-go")).to_be_enabled()
         page.click("#print-setup")
         expect(loc("#print-duplex")).to_have_value("long")
+        assert office.setups[-1][1]["driver"] is None and office.setups[-1][1]["landscape"] is False
+        # It opens with what was chosen here, and what is not changed there stays.
+        loc("#print-layout").select_option("landscape")
+        loc("#print-color").select_option("gray")
+        loc("#print-copies").fill("3")
+        loc("#print-sheet").select_option("8")
+        page.click("#print-setup")
+        expect(loc("#print-layout")).to_have_value("portrait")  # That was changed there.
+        expect(loc("#print-go")).to_be_enabled()
+        given = office.setups[-1][1]
+        assert (given["landscape"], given["gray"], given["copies"], given["paper"], given["driver"]) == (True, True, 3, 8, b"tray 2")
+        assert [loc(f"#print-{what}").input_value() for what in ("color", "copies", "sheet", "duplex")] == ["gray", "3", "8", "long"]
         page.click("#print-go")
         expect(dialog).to_be_hidden()
         assert office.jobs[2]["driver"] == b"tray 2"
@@ -226,11 +254,13 @@ def test_what_is_drawn_is_printed_and_printing_can_be_stopped(tmp_path, monkeypa
         assert asked == ["未命名文件_列印.pdf"] * 2 and office.jobs[-1]["output"] == str(tmp_path / "p.pdf")
         # The window of the system is still there for those who want it.
         page.keyboard.press("Control+p")
+        loc("#print-printer").select_option("Office Color")
         expect(loc("#print-go")).to_be_enabled()
         unfold(page)
         page.click("#print-system")
-        expect(page.frame_locator("#print-frame").locator("img")).to_have_count(2)
-        assert not app.errors
+        assert until(lambda: len(office.windows) == 1)
+        expect(loc("#print-go")).to_be_enabled()  # Closed there: nothing is printed, and this window stays.
+        assert dialog.is_visible() and not app.errors
 
 
 def test_only_a_known_printer_and_real_pages(tmp_path, monkeypatch):
@@ -627,14 +657,92 @@ def test_all_sheets_can_lie_the_same_way(tmp_path, monkeypatch):
             expect(loc("#print-dialog")).to_be_hidden()
             assert until(lambda: office.jobs and office.jobs[-1]["layout"] == layout)
             assert [win_print.lies(size, layout) for size, _image in office.jobs[-1]["pages"]] == [sheet > 1 for sheet in sheets]
-        # The window of the system gets it as well.
+
+
+@browser_test
+def test_the_print_window_of_windows_begins_with_what_was_chosen_and_tells_it_back(tmp_path, monkeypatch):
+    """It was the preview of the browser, which knew nothing of colors, copies, paper and printer."""
+    from playwright.sync_api import expect, sync_playwright
+
+    office = Printer(monkeypatch)
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf", 6)) as app:
+        page, dialog, loc = app.page, app.page.locator("#print-dialog"), app.page.locator
+
+        def begin():
+            page.keyboard.press("Control+p")
+            expect(loc("#print-go")).to_be_enabled()
+            unfold(page)
+            assert [loc(f"#print-{what}").input_value() for what in ("color", "copies", "layout")] == ["color", "1", "auto"]  # As always
+
+        def printed(jobs):
+            expect(dialog).to_be_hidden()
+            assert until(lambda: len(office.jobs) == jobs)
+            return office.jobs[-1]
+
+        begin()
+        loc("#print-layout").select_option("landscape")
+        loc("#print-color").select_option("gray")
+        loc("#print-copies").fill("2")
+        loc("#print-duplex").select_option("short")
+        loc("#print-sheet").select_option("8")
+        loc("#print-range").fill("2-4")
+        # Closed without printing, everything stays as it was.
+        page.click("#print-system")
+        assert until(lambda: len(office.windows) == 1)
+        given = office.windows[0]
+        assert {what: given[what] for what in ("printer", "landscape", "gray", "copies", "duplex", "paper", "span", "last")} == {
+            "printer": "Office Color", "landscape": True, "gray": True, "copies": 2, "duplex": "short", "paper": 8, "span": (2, 4), "last": 6}
+        expect(loc("#print-go")).to_be_enabled()
+        assert not office.jobs and loc("#print-layout").input_value() == "landscape" and loc("#print-range").input_value() == "2-4"
+        # Nothing is changed there: it is printed as chosen here.
+        office.answer = {}
+        page.click("#print-system")
+        job = printed(1)
+        assert (job["layout"], job["gray"], job["copies"], job["duplex"], job["paper"], len(job["pages"])) == ("landscape", True, 2, "short", 8, 6)
+        # What is changed there is printed, and the rest as chosen here.
+        begin()
+        loc("#print-layout").select_option("landscape")
+        office.answer = {"gray": True, "copies": 3, "span": (5, 5)}
+        page.click("#print-system")
+        job = printed(2)
+        assert (job["layout"], job["gray"], job["copies"], job["paper"], len(job["pages"])) == ("landscape", True, 3, 9, 3)
+        begin()
+        loc("#print-range").fill("2-4")
+        office.answer = {"landscape": True, "span": (1, 6)}
+        page.click("#print-system")
+        job = printed(3)
+        assert (job["layout"], job["gray"], len(job["pages"])) == ("landscape", False, 6)
+        # Pages that lie as they do stay so when nothing else is said.
+        begin()
+        office.answer = {}
+        page.click("#print-system")
+        assert printed(4)["layout"] == "auto" and office.windows[-1]["landscape"] is False
+        # Pages that do not follow each other are not for that window to change.
+        begin()
+        loc("#print-range").fill("1, 3, 6")
+        page.click("#print-system")
+        job = printed(5)
+        assert office.windows[-1]["span"] is None and len(job["pages"]) == 3
+        # Another printer: what it cannot do is left out, what was chosen here goes along.
+        begin()
+        loc("#print-layout").select_option("landscape")
+        office.answer = {"printer": "Label"}
+        page.click("#print-system")
+        job = printed(6)
+        assert (job["printer"], job["layout"], job["gray"], job["duplex"], job["paper"]) == ("Label", "landscape", True, "off", 9)
+        # While it is open, the window of FoldPDF waits. Closing that one drops what comes back.
         page.keyboard.press("Control+p")
         expect(loc("#print-go")).to_be_enabled()
-        loc("#print-layout").select_option("landscape")
         unfold(page)
-        with page.expect_response(lambda r: "/api/doc/print_view" in r.url) as answer:
-            page.click("#print-system")
-        assert "@page {size:landscape; margin:0;}" in answer.value.text()
+        office.open = threading.Event()
+        page.click("#print-system")
+        expect(loc("#print-message")).to_have_text("系統列印視窗已開啟。")
+        expect(loc("#print-go")).to_be_disabled()
+        page.click("#print-close")
+        expect(dialog).to_be_hidden()
+        office.open.set()
+        page.wait_for_timeout(400)
+        assert len(office.jobs) == 6 and app.errors == []
 
 
 def test_the_system_window_gets_the_same_sheets(tmp_path):

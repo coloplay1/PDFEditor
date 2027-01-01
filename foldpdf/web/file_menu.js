@@ -527,6 +527,13 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     }
   }
   // A sheet as large as the page itself lies as the page does.
+  const copies = () => (ability?.file ? 1 : Math.max(1, Math.min(999, Math.round(Number($("print-copies").value)) || 1)));
+  // What the windows of Windows begin with. They know no sheets that lie as their page does: the first one counts.
+  function choices() {
+    const first = snapshot?.pages[(pages?.[0] || 1) - 1], sheet = first && sheetFor(first.width, first.height);
+    return { printer: printer.value, copies: copies(), gray: $("print-color").value === "gray", duplex: $("print-duplex").value,
+      paper: Number($("print-sheet").value) || 0, landscape: sheet ? sheet.width > sheet.height : $("print-layout").value === "landscape" };
+  }
   const layoutCounts = () => { $("print-layout").disabled = !direct && $("print-size").value === "actual"; };
   // Folded, the other settings are still seen in short.
   const more = $("print-more");
@@ -550,8 +557,10 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     go.textContent = direct ? "列印" : "列印…";
   }
   // One in the network may take a moment, or not answer. Another one can be chosen meanwhile.
+  // given: the answer of a window of Windows. Only what was changed there counts. The rest stays as it was chosen here.
   async function loadAbility(given = null) {
     const name = printer.value, request = ++asked, kept = ability && ability.printer === name ? $("print-copies").value : null;
+    const here = given && choices();
     ability = null;
     ready(false);
     if (!given) message.textContent = "正在詢問印表機…";
@@ -559,14 +568,18 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       const about = given || await apiPost("/api/print/about", { printer: name });
       if (request !== asked || !dialog.open) return;
       ability = { ...about, printer: name };
-      if (given && about.now.landscape) $("print-layout").value = "landscape";  // Chosen in the window of the printer just now
-      $("print-copies").value = kept ?? about.now.copies;
-      options($("print-color"), about.color ? [["color", "彩色"], ["gray", "黑白"]] : [["gray", "黑白"]], about.now.gray ? "gray" : "color");
+      const now = { ...about.now };
+      if (given) {
+        for (const what of Object.keys(now)) if (!given.changed.includes(what)) now[what] = here[what];
+        if (given.changed.includes("landscape")) $("print-layout").value = now.landscape ? "landscape" : "portrait";
+      }
+      $("print-copies").value = given ? now.copies : kept ?? now.copies;
+      options($("print-color"), about.color ? [["color", "彩色"], ["gray", "黑白"]] : [["gray", "黑白"]], now.gray ? "gray" : "color");
       $("print-duplex-row").hidden = !about.duplex;
       $("print-copies-row").hidden = Boolean(about.file);
-      $("print-duplex").value = about.duplex ? about.now.duplex : "off";
+      $("print-duplex").value = about.duplex ? now.duplex : "off";
       // The paper that lies in the printer, and not one that has to be put in first
-      options($("print-sheet"), about.papers.map((paper) => [paper.id, paper.name]), about.now.paper);
+      options($("print-sheet"), about.papers.map((paper) => [paper.id, paper.name]), about.papers.some((paper) => paper.id === now.paper) ? now.paper : about.now.paper);
       showPage(index);
     } catch (err) {
       if (request !== asked) return;
@@ -682,7 +695,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     $("print-setup").disabled = true;
     message.textContent = "印表機的設定視窗已開啟。";
     try {
-      const told = await apiPost("/api/print/setup", { printer: name });
+      const told = await apiPost("/api/print/setup", choices());
       if (dialog.open && name === printer.value && told.chosen) await loadAbility(told);
       else message.textContent = "";
     } catch (err) { message.textContent = err.message; }
@@ -730,7 +743,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     else shut();
   };
   async function sendToPrinter() {
-    const id = sending = crypto.randomUUID(), copies = ability.file ? 1 : Math.max(1, Math.min(999, Math.round(Number($("print-copies").value)) || 1));
+    const id = sending = crypto.randomUUID(), chosen = choices();
     let timer = 0;
     setPrinting(true);
     message.textContent = "正在送出到印表機…";
@@ -743,8 +756,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     };
     timer = setTimeout(ask, 300);
     try {
-      const res = await apiPost("/api/print/send", { job: snapshot.id, progress_id: id, printer: printer.value, pages, copies,
-        gray: $("print-color").value === "gray", duplex: $("print-duplex").value, paper: Number($("print-sheet").value) || 0, fit: $("print-fit").value, layout: $("print-layout").value });
+      const res = await apiPost("/api/print/send", { job: snapshot.id, progress_id: id, ...chosen, pages, fit: $("print-fit").value, layout: $("print-layout").value });
       sending = "";
       if (res.cancelled) {
         message.textContent = "";
@@ -753,7 +765,7 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
       }
       shut();
       if (res.saved_path) showSaved(res.saved_path, "已列印成 PDF");
-      else toast(`已送出 ${pages.length * copies} 頁到「${res.printer}」。`, "success");
+      else toast(`已送出 ${pages.length * chosen.copies} 頁到「${res.printer}」。`, "success");
     } catch (err) {
       sending = "";
       setPrinting(false);
@@ -775,7 +787,39 @@ window.createFileMenu = function ({ state, BOOT, Editor, apiGet, apiPost, toast,
     if (direct) sendToPrinter();
     else throughSystem($("print-size").value);
   };
-  $("print-system").onclick = () => throughSystem("auto");
+  // The print window of Windows begins with what was chosen here. What is changed there comes back, and is printed.
+  async function inWindows() {
+    if (!snapshot || !pages.length || printing) return;
+    const at = serial, last = source.page_count, span = pages.every((n, i) => n === pages[0] + i) ? [pages[0], pages[pages.length - 1]] : null;
+    setPrinting(true);
+    message.textContent = "系統列印視窗已開啟。";
+    let told = null, failed = "";
+    try {
+      told = await apiPost("/api/print/system", { ...choices(), span, last });
+    } catch (err) { failed = err.message; }
+    if (at !== serial || !dialog.open) return;
+    setPrinting(false);
+    if (!told?.chosen) {
+      ready(true);
+      message.textContent = failed;
+      return;
+    }
+    if (told.printer !== printer.value) {
+      if (![...printer.options].some((one) => one.value === told.printer)) printer.add(new Option(told.printer, told.printer));
+      printer.value = told.printer;
+      workspace.savePrefs({ printer: told.printer });
+    }
+    if (told.span && String(told.span) !== String(span)) {
+      const [from, to] = told.span, all = from === 1 && to === last;
+      chooseScope(all ? "all" : "custom");
+      if (!all) range.value = from === to ? String(from) : from + "-" + to;
+      $("print-filter").value = "all";
+      index = 0;
+    }
+    await loadAbility(told);
+    if (at === serial && dialog.open && ability) sendToPrinter();
+  }
+  $("print-system").onclick = () => (ability ? inWindows() : throughSystem("auto"));
   window.addEventListener("message", ev => {
     if (ev.source !== frame.contentWindow || ev.origin !== location.origin) return;
     if (!snapshot || ev.data?.job !== snapshot.id) return;
