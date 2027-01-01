@@ -64,7 +64,8 @@ class App:
         self.page.on("pageerror", lambda err: self.errors.append(str(err)))
         self.page.goto(self.server.start())
         expect(self.page.locator("#splash-overlay")).to_be_hidden()
-        expect(self.page.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
+        if paths:
+            expect(self.page.locator(".reader-page-item").first.locator("img")).to_have_attribute("data-loaded", "1")
 
     def __enter__(self):
         return self

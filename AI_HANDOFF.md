@@ -111,6 +111,10 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - **使用者 19:04 轉交 GPT 對 7deb68a 的驗收**：兩項修正均確認有效（60 行完整可見、列印圖片相同、三張截圖不重疊、新頁與圖片一起復原）。另記錄 `test_on_the_page.py` 偶爾在結束時報 PDFium 鎖錯誤。原因在測試的 `pages_of()` 沒有關閉頁面：Python 3.12 加 pypdfium2 5.13 會把頁面留到之後才回收，可能由另一個執行緒在鎖外關閉。已改用 `pdfium_guard.picture()`。以關閉自動回收的方式跑完整套測試，產品程式沒有留下未關閉的物件。原有鎖檢查保留，`tests/pdfium_guard.py` 另加 `left_open`，任何沒有明確關閉的 PDFium 物件每次都會讓測試失敗並指出建立位置。只改測試，安裝檔不變。
     - 便利貼的文字超過一頁時尚未提醒（先前版本亦同），未在本次處理。
   - 限制與待驗證：Windows 的截圖工具、檔案總管拖曳、`Shift` 拖曳、注音輸入、125%／150% 縮放與實體列印。
+- **[v1.1.21](releases/RELEASE-1.1.21.md)**（分支 `after-1.1.20`，準備中，尚未核准發布）：使用者 2027-01-01 23:28 回報裁切框在旋轉頁面後跑掉，23:32 回報圖片拖到浮水印面板會開成新分頁。這一版目前只含這兩項修正，物件旋轉與手冊教學是否一起發布或順延，待使用者決定。
+  - **裁切跟著旋轉**：`crop.js` 的每一列（`rowOf()`）記住頁面的 `place` 與 `turned`，`follow()` 依旋轉差換邊（`turnedBy()`）。四格數字原本對所有頁相同時，`basis` 記住當時各頁的方向，全部一起轉就換數字，只轉部分頁時改成各頁自己的邊距（`parted`，轉回來後恢復相同）。偵測結果 `seen.rows` 也會跟著轉，「每頁相同」改在前端計算，伺服器不再回傳 `nearest`。按「套用裁切」與偵測前會先等排隊中的旋轉完成。
+  - **浮水印拖入圖片**：`ontoWatermark()` 判斷圖片放在浮水印面板（含分割右側自己的視窗），`dropWatermarkImage()` 切到「圖片」後使用。PDF 與分頁維持原本行為。尚未開啟文件時先保留圖片，開啟第一份文件後直接可用。
+  - 測試：`test_the_frame_turns_with_the_page`、`test_a_picture_dropped_on_the_watermark_panel_is_the_watermark`、`test_the_watermark_picture_waits_for_the_first_document`，在修正前都會失敗。從檔案總管實際拖曳待 Windows 實機確認。
 - **[v1.1.20](releases/RELEASE-1.1.20.md)**（分支 `after-1.1.19`，使用者 2027-01-01 22:18 核准發布）：
   - **選取**：`editor_tools.js` 的 `ed.selectedId` 是單一物件，`ed.chosen` 是同一頁的多個物件。設定 `selectedId` 一律會清空 `chosen`，所以原有只認得單一物件的程式不受影響。`chosenObjects()` 回傳目前選取的全部。選取不建立紀錄，也不影響未儲存狀態（鎖定不寫進檔案，`alike()` 略過 `locked`）。
   - **框選**：`startsArea()` 決定拖曳是框選還是選字。頁面沒有文字層時直接拖曳，有文字時要按 `Shift` 並從文字旁邊開始。只選完全框住的物件，鎖定的物件不會被框到。

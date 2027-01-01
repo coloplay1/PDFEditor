@@ -103,7 +103,7 @@ def test_every_tool_for_one_document_has_the_box(tmp_path):
                 assert name in ("merge", "compare", "batch")
                 expect(box).to_be_hidden()
                 continue
-            expect(box).to_have_text(f"拖曳檔案、分頁或{'縮圖' if name == 'redact' else '頁面'}到此{words[name]}")
+            expect(box).to_have_text("拖曳圖片到此當作浮水印，或拖曳文件到此套用" if name == "watermark" else f"拖曳檔案、分頁或{'縮圖' if name == 'redact' else '頁面'}到此{words[name]}")
             other = "one" if "two.pdf" in active.inner_text() else "two"
             pull_tab(ui, other, "#doc-dropzone")
             expect(active).to_contain_text(f"{other}.pdf")
@@ -213,3 +213,121 @@ def test_the_document_that_is_meant_is_saved_while_the_tabs_change(tmp_path):
         with ui.expect_download() as saved:
             ui.keyboard.press("Control+s")
         assert saved.value.suggested_filename == "one.pdf"
+
+
+DROP = """([zone, files, kinds]) => {
+    const data = new DataTransfer(), to = document.querySelector(zone), at = to.getBoundingClientRect();
+    for (const [name, type, text] of files) data.items.add(new File([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))], name, {type}));
+    for (const kind of kinds || ["dragover", "drop"]) to.dispatchEvent(new DragEvent(kind, {dataTransfer: data, bubbles: true, cancelable: true,
+        clientX: at.left + at.width / 2, clientY: at.top + at.height / 2}));
+}"""
+
+
+def part(path, kind="application/pdf"):
+    return [path.name, kind, base64.b64encode(path.read_bytes()).decode()]
+
+
+@browser_test
+def test_a_picture_dropped_on_the_watermark_panel_is_the_watermark(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    for name in ("logo.png", "other.jpg"):
+        Image.new("RGB", (300, 200), (200, 40, 40)).save(tmp_path / name)
+    logo, other = part(tmp_path / "logo.png", "image/png"), part(tmp_path / "other.jpg", "image/jpeg")
+    files = [boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30)) for name in ("one", "two")]
+    zone, mark = "#doc-dropzone", "#reader-scroll .wm-live-item img"
+    with sync_playwright() as pw, App(pw, *files) as app:
+        ui, loc = app.page, app.page.locator
+        tabs = app.server.app_state.tabs
+        label = loc("#wm-image-label")
+        ui.click('#tool-rail-list [data-open-drawer="watermark"]')
+        loc("#wm-text").fill("DRAFT")
+        # Before it is let go, the box says that it is meant, and the page does not.
+        ui.evaluate(DROP, [zone, [logo], ["dragover"]])
+        expect(loc(zone)).to_have_class(re.compile("is-over"))
+        expect(loc("#center-stage")).not_to_have_class(re.compile("drag-active"))
+        ui.evaluate(DROP, [zone, [logo], ["drop"]])
+        expect(label).to_have_text("logo.png")
+        expect(loc('input[name="wm-type"][value="image"]')).to_be_checked()
+        expect(loc("#wm-image-fields")).to_be_visible()
+        expect(loc(mark).first).to_be_visible()
+        expect(loc(".is-over")).to_have_count(0)
+        # Anywhere on the panel, in place of the one before. Not several, and not every kind.
+        ui.evaluate(DROP, ["#btn-pick-wm-image", [other]])
+        expect(label).to_have_text("other.jpg")
+        ui.evaluate(DROP, [zone, [logo, other]])
+        expect(loc(".toast", has_text="一次只能使用一張圖片")).to_be_visible()
+        ui.evaluate(DROP, [zone, [["moving.gif", "image/gif", logo[2]]]])
+        expect(loc(".toast", has_text="只支援 PNG、JPG 與 WebP")).to_be_visible()
+        expect(label).to_have_text("other.jpg")
+        assert len(tabs) == 2 and not any(session.dirty for session in tabs.values())
+        ui.click("#btn-run-watermark")
+        assert until(lambda: [session.dirty for session in tabs.values()] == [False, True])
+
+        # With words on the page already, both stay.
+        ui.click("#btn-wm-cancel")
+        ui.click('#tool-rail-list [data-open-drawer="watermark"]')
+        loc("#wm-text").fill("DRAFT")
+        ui.click("#btn-run-watermark")
+        expect(loc("#btn-wm-undo")).to_be_enabled()
+        ui.evaluate(DROP, [zone, [logo]])
+        expect(loc("#wm-combine")).to_be_checked()
+        expect(loc(mark).first).to_be_visible()
+
+        # A document is still what the tool works on, and another tool still opens a picture.
+        three = part(boxes(tmp_path / "three.pdf", (20, 20, 20, 20)))
+        ui.evaluate(DROP, [zone, [three]])
+        expect(loc(".doc-tab.active")).to_contain_text("three.pdf")
+        expect(loc("#drawer-watermark")).to_be_visible()
+        ui.click("#btn-drawer-back")
+        ui.click('#tool-rail-list [data-open-drawer="scan"]')
+        ui.evaluate(DROP, [zone, [other]])
+        expect(loc(".doc-tab.active")).to_contain_text("other.pdf")
+
+        # The panel of the document on the right
+        ui.click("#btn-split-view")
+        _fill_right(ui)
+        right = ui.frame_locator("#split-pane-frame")
+        loc(".split-half-right").click()
+        ui.evaluate("""document.querySelector('#tool-rail-list [data-open-drawer="watermark"]').click()""")
+        expect(right.locator(zone)).to_be_visible()
+        count = len(tabs)
+        frame = loc("#split-pane-frame").bounding_box()
+        box = at_rest(right.locator(zone))
+        at = [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2]
+        assert frame["x"] < at[0] < frame["x"] + frame["width"]
+        ui.evaluate("""([[name, type, text], x, y]) => {
+            const data = new DataTransfer();
+            data.items.add(new File([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))], name, {type}));
+            const send = (to, kind, at) => to.dispatchEvent(new DragEvent(kind, {dataTransfer: data, bubbles: true, cancelable: true, clientX: at[0], clientY: at[1]}));
+            send(document.querySelector("#reader-scroll"), "dragover", [200, 300]);  // Both halves are ready to take a file.
+            if (!document.body.classList.contains("is-split-dragging")) throw new Error("not ready");
+            const cover = document.querySelector("#split-drop-right");
+            send(cover, "dragover", [x, y]);
+            if (document.body.classList.contains("is-split-dragging")) throw new Error("the panel is covered");
+            send(cover, "drop", [x, y]);
+        }""", [logo, *at])
+        expect(right.locator("#wm-image-label")).to_have_text("logo.png")
+        expect(right.locator(".wm-live-item img").first).to_be_visible()
+        assert len(tabs) == count
+
+
+@browser_test
+def test_the_watermark_picture_waits_for_the_first_document(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    Image.new("RGB", (300, 200), (200, 40, 40)).save(tmp_path / "logo.png")
+    one, two = (part(boxes(tmp_path / f"{name}.pdf", (57, 80, 40, 30))) for name in ("one", "two"))
+    with sync_playwright() as pw, App(pw) as app:
+        ui, loc = app.page, app.page.locator
+        ui.click('#tool-rail-list [data-open-drawer="watermark"]')
+        ui.evaluate(DROP, ["#doc-dropzone", [part(tmp_path / "logo.png", "image/png")]])
+        expect(loc("#wm-image-label")).to_have_text("logo.png")
+        ui.evaluate(DROP, ["#doc-dropzone", [one]])
+        expect(loc(".doc-tab.active")).to_contain_text("one.pdf")
+        expect(loc("#wm-image-label")).to_have_text("logo.png")
+        expect(loc("#reader-scroll .wm-live-item img").first).to_be_visible()
+        ui.evaluate(DROP, ["#doc-dropzone", [two]])
+        expect(loc(".doc-tab.active")).to_contain_text("two.pdf")
+        expect(loc("#wm-image-label")).to_have_text("尚未選擇圖片")  # Every document begins anew, as before.

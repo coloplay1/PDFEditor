@@ -80,7 +80,7 @@ def find_margins(path: str | Path, page_indices: Optional[Sequence[int]] = None,
     "each" has the margins of every single page that has content, for pages that are cropped one by one.
     """
     keep = min(50.0, max(0.0, float(keep_mm)))
-    found: dict[str, tuple[float, int]] = {}
+    found: dict[str, float] = {}
     looked = blank = 0
     bars = False
     each: list[dict[str, float]] = []
@@ -122,10 +122,8 @@ def find_margins(path: str | Path, page_indices: Optional[Sequence[int]] = None,
                 own[second] = max(0.0, own[second] - (over - less))
         for side in SIDES:
             own[side] = math.floor(own[side] / STEP) * STEP
-            if side not in found or own[side] < found[side][0]:
-                found[side] = (own[side], index + 1)
+            found[side] = min(own[side], found.get(side, own[side]))
         each.append({"page": index + 1, **own})
     if not found:
         raise PDFEngineError("這些頁面是空白的，沒有內容可以判斷邊界。")
-    return {**{side: found[side][0] for side in SIDES}, "each": each, "pages": looked, "blank": blank, "bars": bars,
-            "nearest": {side: found[side][1] for side in SIDES}}
+    return {**found, "each": each, "pages": looked, "blank": blank, "bars": bars}

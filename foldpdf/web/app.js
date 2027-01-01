@@ -365,7 +365,7 @@
           closeSplitView({ preservePair: true, stayInReader: true, skipRender: true });
         }
         state.activeTabId = data.active_tab_id;
-        if (state.activeDrawer === "watermark") resetWatermarkForm();
+        if (state.activeDrawer === "watermark" && state.doc.has_document) resetWatermarkForm();  // What was set before a document is open is for the first one.
       } else if (!IS_SPLIT_PANE && state.splitOpen && !state.splitMutatingLeft && !state.doc.has_document &&
           data.tabs.some((tab) => tab.tab_id === state.activeTabId)) {
         // A document opened while the left side was empty. Only what is put into the split belongs there.
@@ -896,7 +896,8 @@
     box.hidden = !(state.activeDrawer in DOCUMENT_BOXES);
     // While areas are marked, dragging on the page draws one.
     const from = state.activeDrawer === "redact" ? "檔案、分頁或縮圖" : "檔案、分頁或頁面";
-    box.textContent = box.hidden ? "" : `拖曳${from}到此${DOCUMENT_BOXES[state.activeDrawer]}`;
+    box.textContent = box.hidden ? "" : state.activeDrawer === "watermark" ? "拖曳圖片到此當作浮水印，或拖曳文件到此套用"
+      : `拖曳${from}到此${DOCUMENT_BOXES[state.activeDrawer]}`;
     if (!offScreen) return;
     const docs = (state.tabs || []).filter((tab) => tab.page_count > 0);
     const chosen = docs.find((tab) => tab.tab_id === state.activeTabId);
@@ -3617,7 +3618,7 @@
     droppedOn = null;
     if (!tool || Date.now() - at > 60000) return;
     if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.openToolWhenShown(tool);  // The document opens beside the split.
-    else openRightDrawer(tool);
+    else if (tool !== "watermark" || state.activeDrawer !== tool || !state.rightOpen) openRightDrawer(tool);  // Opening it anew would clear it.
   }
 
   function showOpened(doc, initial) {
@@ -7172,9 +7173,31 @@
     }
   }
 
+  let wmReading = null;
+  async function useWatermarkImage(file) {
+    wmReading = file;
+    const encoded = await fileToBase64(file);
+    if (wmReading !== file) return;  // The draft was cleared or replaced while reading.
+    state.wmImageBase64 = encoded;
+    state.wmImageDataUrl = `data:${file.type || "image/png"};base64,${encoded}`;
+    $("wm-image-label").textContent = file.name;
+    onWatermarkInputChanged();
+  }
+
+  // A picture that is dropped on the panel is meant as the watermark, whatever kind was chosen before.
+  function dropWatermarkImage(files) {
+    if (files.length > 1) return toast("浮水印一次只能使用一張圖片，請只拖曳一張。", "error");
+    if (!/^image\/(png|jpeg|webp)$/.test(files[0].type)) return toast("浮水印圖片只支援 PNG、JPG 與 WebP。", "error");
+    const image = document.querySelector('input[name="wm-type"][value="image"]');
+    if (!image.checked) image.click();
+    if (!state.doc.has_document) toolWaiting = "watermark";
+    return useWatermarkImage(files[0]);
+  }
+
   // Reset only the controls and live overlay. Leaving a drawer must never
   // undo an applied PDF operation or let a later Cancel undo that operation.
   function resetWatermarkForm() {
+    wmReading = null;
     state.wmImageBase64 = "";
     state.wmImageDataUrl = "";
     state.wmLayers = {};
@@ -8260,8 +8283,8 @@
       const inside = ev && isInsideCompare(ev.target), own = inside && ev.target.closest(".cmp-side")?.dataset.side;
       const both = inside && ev.dataTransfer.items.length > 1, side = own || (compareSideChosen("old") ? "new" : "old");
       for (const el of document.querySelectorAll(".cmp-side")) el.classList.toggle("is-over", Boolean(inside && (both || el.dataset.side === side)));
-      const box = ev?.target?.closest?.(".doc-dropzone");
-      for (const el of document.querySelectorAll(".doc-dropzone")) el.classList.toggle("is-over", el === box);
+      const box = ev && (ontoWatermark(ev, ev.dataTransfer.items)?.box || ev.target?.closest?.(".doc-dropzone"));
+      for (const page of [document, $("split-pane-frame")?.contentDocument]) page?.querySelectorAll(".doc-dropzone").forEach((el) => el.classList.toggle("is-over", el === box));
     };
     // Pictures that are let go on a page become part of it. With Shift they are opened as a document of their own.
     const picturesOnly = (list) => list?.length > 0 && [...list].every((one) => (one.kind || "file") === "file" && /^image\/(png|jpe?g|webp|gif|bmp)$/.test(one.type));
@@ -8271,7 +8294,17 @@
       const from = pane ? $("split-pane-frame").getBoundingClientRect() : { left: 0, top: 0 };
       return (files) => (pane ? child : Editor).dropPictures(files, ev.clientX - from.left, ev.clientY - from.top);
     };
-    const dropHint = (ev) => (picturesOnly(ev.dataTransfer?.items) && overPage(ev)
+    // The panel of the watermark takes a picture as the watermark. In a split the one on the right has its own window.
+    const ontoWatermark = (ev, list) => {
+      if (!picturesOnly(list)) return null;
+      const pane = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target), child = pane && getSplitChild();
+      if (pane && !child) return null;
+      const from = pane && $("split-pane-frame").getBoundingClientRect(), page = pane ? $("split-pane-frame").contentDocument : document;
+      const body = (pane ? page.elementFromPoint(ev.clientX - from.left, ev.clientY - from.top) : ev.target)?.closest?.(".drawer-body");
+      if (!body || !page.getElementById("drawer-watermark").classList.contains("active")) return null;
+      return { box: page.getElementById("doc-dropzone"), take: (files) => (pane ? child : { dropWatermarkImage }).dropWatermarkImage(files) };
+    };
+    const dropHint = (ev) => (ontoWatermark(ev, ev.dataTransfer?.items) ? "放開以當作浮水印圖片" : picturesOnly(ev.dataTransfer?.items) && overPage(ev)
       ? ev.shiftKey ? "放開以開成新分頁" : "放開以插入圖片，按住 Shift 可開成新分頁" : "");
     const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right, #split-empty-state"));
     for (const shield of [$("split-drop-left"), $("split-drop-right")]) {
@@ -8281,6 +8314,10 @@
         ev.preventDefault();
         ev.stopPropagation();
         ev.dataTransfer.dropEffect = "copy";
+        if (ontoWatermark(ev, ev.dataTransfer.items)) {  // The panel lies below. It takes over from here.
+          clearSplitDropState();
+          return markCompareDrop(ev);
+        }
         shield.classList.add("is-over");
         shield.dataset.plain ||= shield.textContent;
         shield.firstElementChild.textContent = dropHint(ev) || shield.dataset.plain;
@@ -8293,15 +8330,16 @@
       if (!isExternalFileDrag(ev)) return;
       ev.preventDefault();
       if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
-      if (!IS_SPLIT_PANE && state.splitOpen && !isInsidePanel(ev.target)) {
+      const inPanel = isInsidePanel(ev.target) || Boolean(ontoWatermark(ev, ev.dataTransfer?.items));
+      if (!IS_SPLIT_PANE && state.splitOpen && !inPanel) {
         document.body.classList.add("is-split-dragging");
         stage.classList.remove("drag-active");
       } else {
-        stage.classList.toggle("drag-active", !isInsidePanel(ev.target));
+        stage.classList.toggle("drag-active", !inPanel);
         const hint = dropHint(ev);
         if (hint) stage.dataset.hint = hint;
         else delete stage.dataset.hint;
-        if (isInsidePanel(ev.target)) clearSplitDropState();
+        if (inPanel) clearSplitDropState();
       }
       markCompareDrop(ev);
     });
@@ -8330,11 +8368,13 @@
       const droppedInRight = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target);
       const droppedInLeft = !IS_SPLIT_PANE && state.splitOpen && Boolean(ev.target?.closest?.("#reader-main-col"));
       const droppedInBlankSplit = (droppedInLeft || droppedInRight) && !state.doc.has_document && !state.splitTabId;
+      const mark = !droppedFolder(ev) && ontoWatermark(ev, ev.dataTransfer?.files);
       const inCompare = isInsideCompare(ev.target), compareSide = ev.target.closest?.(".cmp-side")?.dataset.side;
       clearSplitDropState();
       markCompareDrop(null);
       if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
+      if (mark) return mark.take([...ev.dataTransfer.files]);
       const box = onBox(ev);
       if (box) droppedOn = { tool: state.activeDrawer, at: Date.now() };
       if (!box && !inCompare && !droppedFolder(ev) && picturesOnly(ev.dataTransfer.files)) {
@@ -8593,7 +8633,7 @@
       try {
         const res = await apiPost("/api/tools/crop_resize", {
           mode: "crop",
-          ...cropTool.margins(),
+          ...await cropTool.margins(),
           ranges,
           preview_only: true,
         });
@@ -8688,13 +8728,7 @@
     $("input-wm-image").addEventListener("change", async (ev) => {
       const f = ev.target.files[0];
       if (!f) return;
-      const encoded = await fileToBase64(f);
-      if (ev.target.files[0] !== f) return; // The draft was cleared or replaced while reading.
-      state.wmImageBase64 = encoded;
-      const mime = f.type || "image/png";
-      state.wmImageDataUrl = `data:${mime};base64,${state.wmImageBase64}`;
-      $("wm-image-label").textContent = f.name;
-      onWatermarkInputChanged();
+      await useWatermarkImage(f);
     });
     ["wm-text", "wm-font-id", "wm-color", "wm-fontsize", "wm-angle", "wm-img-scale", "wm-img-angle", "wm-opacity", "wm-ranges", "wm-tiled"].forEach((id) => {
       const el = $(id);
@@ -9417,7 +9451,7 @@
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
   const cropTool = window.createCropTool({ state, apiPost, toast, setLoading, followProgress, Editor, ranges: () => resolveCropResizeRanges("cr-crop-scope", "cr-crop-ranges"),
-    tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId), choice: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.cropChoice || cropChoice : cropChoice });
+    tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId), choice: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.cropChoice || cropChoice : cropChoice, settled: () => rotationQueue });
   const mergePage = window.createMergePage({ state, BOOT, apiPost, toast, formatBytes, applyMergeQueue, showContextMenu, closeContextMenu: closePageContextMenu });
   const splitTool = window.createSplitTool({ state, BOOT, apiPost, toast, showSaved, setLoading, formatBytes, triggerDownload, saveExportById,
     saveExtractedPages, showBookmarks, showFeedback: (text) => Anim?.showFeedback("split", text) });
@@ -9513,6 +9547,7 @@
       shownTab: () => splitPinnedTabId,
       applyLinkedDocument: (doc) => applyDocState(doc),
       dropPictures: (files, x, y) => Editor.dropPictures(files, x, y),
+      dropWatermarkImage,
       copyDraggedPages: (id) => copyPagesToTab(id, pageDrag),
       showPagePanel(open, tab) {
         const opened = open && !state.leftOpen;
