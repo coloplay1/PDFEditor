@@ -957,7 +957,7 @@
     state.pendingCloseTabId = tabId;
     state.pendingCloseKeepSplit = keepSplit;
     $("close-tab-title").textContent = "確定要關閉這份 PDF 嗎？";
-    $("close-tab-message").textContent = `即將關閉「${tab.doc_name}」（共 ${tab.page_count} 頁）。`;
+    $("close-tab-message").textContent = `即將關閉「${tab.doc_name}」（共\u00a0${tab.page_count}\u00a0頁）。`;  // The number of pages stays together at the end of a line.
     const dirtyWarn = $("close-tab-dirty-warn");
     const saveCloseBtn = $("btn-close-tab-save-and-close");
     if (dirtyWarn) {

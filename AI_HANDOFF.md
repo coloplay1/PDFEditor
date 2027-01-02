@@ -141,6 +141,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
         - 測試：`tests/test_scan_to_word.py`（合成公文四個方向與先做過 OCR 的頁面、排滿一頁、側躺表格）。真實公文影本未取得，仍待 GPT 或使用者複測。
       - 報告提到平行測試時偶爾找不到暫存的來源 PDF，改用獨立暫存目錄後正常。啟動時的清理只刪除所屬程序已結束的暫存資料夾（`temp_cleanup.py`）。GPT 已在不同 Linux PID 命名空間共用目錄時重現誤判條件。Windows 沒有這種情況，使用者決定維持現行機制。
     - **分割檢視的提示列**（使用者 17:13 截圖）：`#preview-banner` 原本在主視窗最上方，左側會橫跨兩份文件，右側會蓋住頁碼列。`placePreviewBanner()` 在分割時把它放進該側的頁面上方。測試：`test_the_message_of_a_tool_stays_in_its_half_of_a_split`。
+    - **關閉分頁的提醒視窗**（使用者 19:25 截圖）：去掉紅色背景框、留下紅字，標題、說明、提醒與按鈕的間距改由 CSS 統一設定。原本隱藏「僅在有未儲存的變更時提醒我」後，提醒與按鈕之間沒有間距。
     - **左右對照**（使用者 14:45 截圖）：寬視窗時工具列與「壓縮後」標題重疊，已改為排在標題與「結束對照」之間。窄視窗時兩側頁面高度不一致也一併修正。測試：`test_tools_do_not_cover_the_headings_of_the_pages_before_and_after`。
     - 測試：`tests/test_rotation_matrix.py`、`tests/test_rotation_flows.py`，頁面由 `tests/turning.py` 產生。
     - 使用者 12:07 要求的 BASELINE.md、REGRESSION.md 尚未建立，等改善步驟確定並由使用者驗收基準版本後再寫，避免記錄尚未驗收的內容。智慧對照預覽的擴充暫停。
