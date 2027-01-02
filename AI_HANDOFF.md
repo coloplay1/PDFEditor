@@ -145,7 +145,10 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - **關閉分頁的提醒視窗**（使用者 19:25 截圖）：去掉紅色背景框、留下紅字，標題、說明、提醒與按鈕的間距改由 CSS 統一設定。原本隱藏「僅在有未儲存的變更時提醒我」後，提醒與按鈕之間沒有間距。
     - **左右對照**（使用者 14:45 截圖）：寬視窗時工具列與「壓縮後」標題重疊，已改為排在標題與「結束對照」之間。窄視窗時兩側頁面高度不一致也一併修正。測試：`test_tools_do_not_cover_the_headings_of_the_pages_before_and_after`。
     - 測試：`tests/test_rotation_matrix.py`、`tests/test_rotation_flows.py`，頁面由 `tests/turning.py` 產生。
-    - 使用者 12:07 要求的 BASELINE.md、REGRESSION.md 尚未建立，等改善步驟確定並由使用者驗收基準版本後再寫，避免記錄尚未驗收的內容。智慧對照預覽的擴充暫停。
+    - **穩定基準**（使用者 2027-01-02 20:21 指示）：v1.1.21 的 `3cda93f` 登記為正式穩定基準，見 [BASELINE.md](BASELINE.md)。歷史問題與測試選擇見 [REGRESSION.md](REGRESSION.md)。兩份文件由 GPT 起草，已依實際結果更新。往後新增功能前先讀 ARCHITECTURE.md、BASELINE.md、REGRESSION.md，每次修復都加入能重現的案例，未經確認不得降低驗收標準。
+      - WORD-02（GPT 複測 76be98d）：正文夾有小字註記且正副本清單很長時，主旨與說明仍變粗體。原因是選出正文範圍後，比較字級仍用整頁的文字量。採用 GPT 的修補，測試為 `tests/test_letter_body_mixed.py`。
+      - 驗證：GitHub Test 53296931839 共 999 項通過，Windows 建置 53296925739 共 643 項通過，Microsoft Word 開啟 4 份皆正確。實體印表機與 Windows 大型文件尚未驗收，列在 BASELINE.md 的已知限制。
+      - 智慧對照預覽的擴充仍暫停。
   - **待使用者決定**：用「組織頁面」或拖曳把頁面複製到另一份文件時，帶過去的是修改後的頁面，在目標文件復原只會移除頁面，無法變回修改前（2027-01-02 實測）。已建議在來源有未儲存的灰階、黑白或壓縮時先詢問要複製哪一種，並在分割畫面的選擇按鈕標示未儲存，使用者尚未回覆。整份文件放進分割畫面可以正常復原。
   - 測試：`test_the_frame_turns_with_the_page`、`test_a_picture_dropped_on_the_watermark_panel_is_the_watermark`、`test_the_watermark_picture_waits_for_the_first_document`，在修正前都會失敗。從檔案總管實際拖曳待 Windows 實機確認。
 - **[v1.1.20](releases/RELEASE-1.1.20.md)**（分支 `after-1.1.19`，使用者 2027-01-01 22:18 核准發布）：
