@@ -22,7 +22,7 @@
 
 - **座標**：一律用「看到的頁面」的 0～1 比例座標，不含縮放。要畫到頁面上的內容走 `_merge_overlay_onto_pdf()`，不自行處理 `/Rotate` 或 CropBox。需要換算旋轉時用 `page_turn.py` 的函式。編輯器內用 `pageFor()` 與 `shownBox()`。
 - **套用**：畫面用 `apiPost("/api/tools/…")`，它會先寫入未存的編輯並處理頁面編號。伺服器用 `session.replace_with_pdf()`，物件才會跟著頁面，也才能復原。
-- **辨識文字**：需要由左到右的文字時用 `upright_text_blocks()`，只呼叫一次 OCR，並把圖片與編輯位置一起轉正。不要自行由外框推算字級或排序。
+- **辨識文字**：需要由左到右的文字時用 `upright_text_blocks()`，不要自己再呼叫 OCR，並把圖片與編輯位置一起轉正。不要自行由外框推算字級或排序。
 - **旋轉**：自己收集頁面或物件時，先 `await turnsSettled()`，回傳 `false` 就停止。走 `apiPost("/api/tools/…")` 的工具已經包含。不要用固定延遲。
 - **預覽**：只改變畫面。不得呼叫復原、重做或寫入文件來做預覽，可參考 `before_view.js`。
 - **結果訊息**：用 `showResult()`，待另存的檔案用 `addWaitingFile()`，換文件與關閉時會自動收起。
