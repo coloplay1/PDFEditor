@@ -39,11 +39,13 @@ class Window:
         return self.app.server.app_state.session
 
     def rotate(self, way="right", wait=True):
-        before = self.session.pages[0]["rotation"]
+        wrap = self.loc("#reader-scroll .preview-canvas-wrap").first
+        lying = "(e) => e.offsetWidth > e.offsetHeight"
+        before = wait and wrap.evaluate(lying)
         self.page.click(f"#btn-rotate-{way}")
         self.turn = (self.turn + (90 if way == "right" else 270)) % 360
         if wait:
-            assert until(lambda: self.session.pages[0]["rotation"] != before)
+            assert until(lambda: wrap.evaluate(lying) != before)  # On the screen, which is later than on the server
             self.settled()
 
     def settled(self):
@@ -483,12 +485,15 @@ def test_turns_are_not_lost_when_the_document_is_left_or_a_step_is_taken_back(tm
         _press(ui, TURN, TURN, TURN, tab(ids["b.pdf"]))
         assert until(lambda: window.session is not first)
         assert first.pages[0]["rotation"] == 270 and window.session.pages[0]["rotation"] == 0
+        expect(ui.locator("#status-save")).not_to_contain_text("尚未儲存")
         ui.click(tab(ids["a.pdf"]))
+        expect(ui.locator("#status-save")).to_contain_text("尚未儲存")  # Only this document has been changed.
         window.turn = 270
         window.check(window.seen())
         # The turn is the last step, also before its answer is there. The picture stays.
         _press(ui, TURN, "#btn-undo")
         assert until(lambda: len(first.get_state()["history"]) == 5 and first.get_state()["history_index"] == 3)
+        expect(ui.locator(".thumb-item").first).to_contain_text("270°")
         window.check(window.seen())
         # Closing right after a turn asks for the document that has just been changed.
         ui.click(tab(ids["b.pdf"]))
