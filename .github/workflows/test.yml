@@ -36,6 +36,7 @@ jobs:
           node tests/workspace_controls.js
           node --check foldpdf/web/editor_tools.js
           node --check foldpdf/web/crop.js
+          node --check foldpdf/web/before_view.js
 
       - name: Prepare Chinese fonts for the editor and screenshot checks
         run: |
@@ -48,7 +49,7 @@ jobs:
         env:
           FOLDPDF_BROWSER_TEST: "1"
           FOLDPDF_UI_SHOTS: "1"
-        run: pytest -v
+        run: pytest -v -n 3 --dist worksteal  # One of the four cores is left for the browsers.
 
       - name: Capture editor layout with synthetic PDF
         if: always()

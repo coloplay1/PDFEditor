@@ -1203,9 +1203,9 @@ def test_capture_takes_the_area_that_is_shown(tmp_path: Path, monkeypatch, rotat
             assert error.value.code == 400
 
         # Side by side stays on one line, columns are kept apart, and the order is from top to bottom.
-        monkeypatch.setattr(editor_ops, "ocr_text_blocks", lambda image, height: [
+        monkeypatch.setattr(editor_ops, "upright_text_blocks", lambda image, width, height: (0, [
             {"nx": .6, "ny": .5, "nw": .1, "nh": .1, "text": "12"}, {"nx": .1, "ny": .51, "nw": .1, "nh": .1, "text": "item"},
-            {"nx": .25, "ny": .1, "nw": .1, "nh": .1, "text": "world"}, {"nx": .1, "ny": .1, "nw": .12, "nh": .1, "text": "hello"}])
+            {"nx": .25, "ny": .1, "nw": .1, "nh": .1, "text": "world"}, {"nx": .1, "ny": .1, "nw": .12, "nh": .1, "text": "hello"}]))
         assert editor_ops.image_text(Image.new("RGB", (400, 400))) == "hello world\nitem\t12"
     finally:
         server.stop()

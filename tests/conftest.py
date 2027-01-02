@@ -1,4 +1,11 @@
 """Keep test documents, signatures, and preferences out of the real profile."""
+import os
+
+if "PYTEST_XDIST_WORKER" in os.environ:
+    # Tests side by side share the cores. Each of them taking all for its own pictures only makes every one slower.
+    for name in ("OPENCV_FOR_THREADS_NUM", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+        os.environ.setdefault(name, "1")
+
 import pytest
 
 from tests import pdfium_guard

@@ -328,3 +328,169 @@ def test_each_page_close_to_its_own_content(tmp_path):
         ui.click("#btn-cr-for-all")
         expect(loc("#cr-own")).to_be_hidden()
         assert values() == pytest.approx([57, 80, 40, 30], abs=0.8)
+
+
+@browser_test
+def test_the_frame_turns_with_the_page(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    one = boxes(tmp_path / "one.pdf", (57, 80, 40, 30))
+    many = boxes(tmp_path / "many.pdf", (57, 80, 40, 30), (70, 20, 90, 60), None)
+    right = lambda sides: [sides[3], *sides[:3]]
+    with sync_playwright() as pw, App(pw, many, one) as app:
+        ui, loc = app.page, app.page.locator
+        values = lambda: [float(ui.input_value(f"#cr-{side}-mm")) for side in SIDES]
+        sheet = lambda number=0: loc("#reader-scroll .preview-canvas-wrap").nth(number)
+
+        def framed(number, size):
+            """The margins the frame has on the screen"""
+            box, frame = at_rest(sheet(number)), sheet(number).locator(".crop-frame").bounding_box()
+            x, y = size[0] / box["width"], size[1] / box["height"]
+            return [(frame["y"] - box["y"]) * y, (box["x"] + box["width"] - frame["x"] - frame["width"]) * x,
+                    (box["y"] + box["height"] - frame["y"] - frame["height"]) * y, (frame["x"] - box["x"]) * x]
+
+        def turn(button="#btn-rotate-right"):
+            with ui.expect_response("**/api/doc/rotate") as answer:
+                ui.click(button)
+            assert answer.value.ok
+
+        def type_in(sides):
+            for side, value in zip(SIDES, sides):
+                loc(f"#cr-{side}-mm").fill(str(value))
+
+        ui.click('#tool-rail-list [data-open-drawer="crop-resize"]')
+        ui.click('label:has(input[name="cr-mode"][value="crop"])')
+        ui.click("#btn-fit-page")
+        # As it was reported: pulled around a picture, then the page is turned.
+        sides = [61.5, 42, 72, 41]
+        type_in(sides)
+        assert framed(0, (210, 297)) == pytest.approx(sides, abs=0.8)
+        for size in ((297, 210), (210, 297), (297, 210)):
+            turn()
+            sides = right(sides)
+            assert until(values, lambda now: now == sides) == sides
+            assert framed(0, size) == pytest.approx(sides, abs=0.8)
+        expect(loc("#cr-crop-note")).to_have_text("裁切範圍已跟著頁面一起旋轉。")
+        expect(loc("#cr-own")).to_be_hidden()
+        turn("#btn-rotate-left")
+        sides = [*sides[1:], sides[0]]
+        assert until(values, lambda now: now == sides) == sides
+        ui.click("#btn-undo")
+        sides = right(sides)
+        assert until(values, lambda now: now == sides) == sides
+
+        # What was found turns as well, and what is cut off is what the frame showed, also right after the click.
+        ui.click("#btn-cr-detect")
+        expect(loc("#cr-crop-note")).to_contain_text("已檢查 1 頁")
+        found = values()
+        assert found == pytest.approx([80, 40, 30, 57], abs=0.8)
+        ui.evaluate("() => { document.querySelector('#btn-rotate-right').click(); document.querySelector('#btn-run-crop').click(); }")
+        expect(loc("#status-size")).to_have_text(re.compile(r"(99|100|101) × (199|200|201) mm"))
+
+        # One of several pages: the others stay as they are.
+        loc(".doc-tab", has_text="many.pdf").click()
+        expect(loc("#reader-scroll .preview-canvas-wrap")).to_have_count(3)
+        ui.click('#cr-fit label:has([value="same"])')
+        ui.click("#btn-cr-detect")
+        expect(loc("#cr-crop-note")).to_contain_text("已檢查 3 頁")
+        same = values()
+        assert same == pytest.approx([57, 20, 40, 30], abs=0.8)
+        turn()
+        assert until(values, lambda now: now == right(same)) == right(same)
+        expect(loc("#cr-whose")).to_have_text("第 1 頁的邊距")
+        assert framed(0, (297, 210)) == pytest.approx(right(same), abs=0.8)
+        assert framed(1, (210, 297)) == pytest.approx(same, abs=0.8)
+        # Another document in between, and the way back
+        loc(".doc-tab", has_text="one.pdf").click()
+        assert until(values, lambda now: now == [0, 0, 0, 0]) == [0, 0, 0, 0]
+        loc(".doc-tab", has_text="many.pdf").click()
+        assert until(values, lambda now: now == right(same)) == right(same)
+        ui.click("#btn-undo")
+        assert until(values, lambda now: now == same) == same
+        expect(loc("#cr-own")).to_be_hidden()
+
+        # Each close to its own content, from what was found before the page was turned
+        turn()
+        expect(loc("#cr-own")).to_be_visible()
+        ui.click('#cr-fit label:has([value="each"])')
+        assert values() == pytest.approx([30, 57, 80, 40], abs=0.8)
+        assert framed(0, (297, 210)) == pytest.approx([30, 57, 80, 40], abs=1)
+        assert framed(1, (210, 297)) == pytest.approx([70, 20, 90, 60], abs=1)
+        ui.click('#cr-fit label:has([value="same"])')
+        assert values() == pytest.approx([30, 20, 80, 40], abs=0.8)
+        expect(loc("#cr-crop-note")).to_contain_text("上、下、左以第 1 頁，右以第 2 頁的內容為準")
+
+
+def drawn(path, size=(736, 736), ground=253, line=None, sides="right bottom", thick=1, pale=False, turn=0, quality=92):
+    """A drawing on a nearly white ground, as pictures from the web are, opened as a PDF"""
+    from foldpdf.pdf_engine import image_to_pdf_bytes
+
+    w, h = size
+    image = Image.new("RGB", size, (ground,) * 3)
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((w * 0.15, h * 0.1, w * 0.8, h * 0.85), fill=(210, 155, 85), outline="black", width=12)
+    if pale:
+        draw.rectangle((w * 0.85, h * 0.4, w * 0.95, h * 0.6), fill=(ground - 16,) * 3)
+    for side, box in {"left": (0, 0, thick - 1, h), "top": (0, 0, w, thick - 1), "right": (w - thick, 0, w, h), "bottom": (0, h - thick, w, h)}.items():
+        if line is not None and side in sides:
+            draw.rectangle(box, fill=(line,) * 3)
+    image.save(path.with_suffix(".jpg"), quality=quality)
+    path.write_bytes(image_to_pdf_bytes(path.with_suffix(".jpg")))
+    if turn:
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            pdf.pages[0].Rotate = turn
+            pdf.save(path)
+    return path
+
+
+@pytest.mark.parametrize("size", [(736, 736), (300, 300), (700, 1000)])
+@pytest.mark.parametrize("look", [dict(line=235), dict(line=0), dict(line=0, thick=2), dict(ground=244), dict(ground=235), dict(line=0, sides="left top bottom")])
+def test_the_edge_and_the_ground_of_a_picture_are_no_content(tmp_path, size, look):
+    """The frame stayed 8 and 51.5 mm from the page, at the edge of the picture, since its last line was a little darker."""
+    plain = margins(drawn(tmp_path / "a.pdf", size), keep_mm=0)
+    assert margins(drawn(tmp_path / "b.pdf", size, **look), keep_mm=0) == pytest.approx(plain, abs=1)
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_the_edge_of_a_picture_on_a_turned_page(tmp_path, turn):
+    top, right, bottom, left = margins(drawn(tmp_path / "a.pdf"), keep_mm=0)
+    seen = {90: [left, top, right, bottom], 180: [bottom, left, top, right], 270: [right, bottom, left, top]}[turn]
+    assert margins(drawn(tmp_path / "b.pdf", line=0, turn=turn), keep_mm=0) == pytest.approx(seen, abs=1)
+
+
+def test_what_belongs_to_a_picture_is_kept(tmp_path):
+    edge = [51.5, 8, 51.5, 8]
+    assert margins(drawn(tmp_path / "a.pdf", line=0, sides="left top right bottom", thick=3), keep_mm=0) == pytest.approx(edge, abs=1)  # A border
+    assert margins(drawn(tmp_path / "b.pdf", ground=200), keep_mm=0) == pytest.approx(edge, abs=1)  # A gray card
+    assert margins(drawn(tmp_path / "c.pdf", line=0, thick=20), keep_mm=0)[1:3] == pytest.approx([8, 51.5], abs=1)  # A bar
+    assert margins(drawn(tmp_path / "d.pdf", pale=True, line=0), keep_mm=0)[1] == pytest.approx(17.5, abs=1)  # A pale part
+    # Pale pictures on a dark cover
+    cover = Canvas(str(tmp_path / "e.pdf"), pagesize=(210 * MM, 297 * MM))
+    cover.setFillColorRGB(0.1, 0.27, 0.32)
+    cover.rect(0, 0, 210 * MM, 297 * MM, stroke=0, fill=1)
+    cover.drawImage(str(tmp_path / "d.jpg"), 30 * MM, 100 * MM, 150 * MM, 150 * MM)
+    cover.save()
+    assert margins(tmp_path / "e.pdf", keep_mm=0) == pytest.approx([47, 30, 100, 30], abs=1)
+
+
+def dotted(path, *dots, size=0.25):
+    """A page with an outline 60 mm from every side, and dots: millimetres from the left and from the top, and how light"""
+    c = Canvas(str(path), pagesize=(210 * MM, 297 * MM))
+    c.setLineWidth(0.3)
+    c.rect(60 * MM, 60 * MM, 90 * MM, 177 * MM)
+    for x, y, light in dots:
+        c.setFillGray(light)
+        c.rect(x * MM, (297 - y) * MM, size * MM, size * MM, stroke=0, fill=1)
+    c.save()
+    return path
+
+
+def test_a_single_pale_dot_does_not_hold_the_frame(tmp_path):
+    """In the picture of the user one dot in the corner was 11 steps darker than the paper, with a limit of 10."""
+    alone = [(202, 245, 0.94), (20, 30, 0.9), (190, 280, 0.88)]
+    assert margins(dotted(tmp_path / "a.pdf", *alone), keep_mm=0) == pytest.approx([60] * 4, abs=0.8)
+    # A dark one may be a point that matters, and pale ones in a row are a line.
+    assert margins(dotted(tmp_path / "b.pdf", (202, 150, 0)), keep_mm=0) == pytest.approx([60, 7.5, 60, 60], abs=1)
+    row = [(190, 100 + n, 0.88) for n in range(20)]
+    assert margins(dotted(tmp_path / "c.pdf", *row), keep_mm=0) == pytest.approx([60, 19.5, 60, 60], abs=1)
+    assert margins(dotted(tmp_path / "d.pdf", (185, 100, 0.94), size=5), keep_mm=0) == pytest.approx([60, 20, 60, 60], abs=1)

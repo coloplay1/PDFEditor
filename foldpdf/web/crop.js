@@ -1,5 +1,5 @@
 /* The margins to cut off, seen on the page: a frame that can be pulled, a grid in millimetres and the place of the pointer. */
-window.createCropTool = function ({ state, apiPost, toast, setLoading, followProgress, Editor, tabId, ranges, choice }) {
+window.createCropTool = function ({ state, apiPost, toast, setLoading, followProgress, Editor, tabId, ranges, choice, settled }) {
   const $ = (id) => document.getElementById(id);
   const SIDES = ["top", "right", "bottom", "left"];
   const NAMES = { top: "上", right: "右", bottom: "下", left: "左" };
@@ -14,12 +14,40 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
   let of = null, watch = null;
   const none = () => ({ top: 0, right: 0, bottom: 0, left: 0 });
 
-  // Either all pages have the margins in the boxes, or each its own: [{ uid, width, height, margins }] in their order.
-  // The boxes then show those of the page in use.
-  let own = null, seen = null, inHand = "";
+  // Either all pages have the margins in the boxes, or each its own, as rows in their order. The boxes then show those
+  // of the page in use. A row knows how its page was turned, as the margins belong to what is on the page.
+  // "seen" has the rows that were found. "basis" is how the pages lay when the margins in the boxes were right for all.
+  // "parted" says that all had the same until some of them were turned.
+  let own = null, seen = null, basis = [], parted = false, inHand = "";
+  const rowOf = ({ uid, place, turned, width, height }, margins) => ({ uid, place: place || uid, turned: turned || 0, width, height, margins });
+  const alike = (a, b) => SIDES.every((side) => a[side] === b[side]);
+  const turnBetween = (row, page) => ((page.turned || 0) - row.turned + 360) % 360;
+
+  // Turned to the right, what was on the left comes to the top.
+  function turnedBy(margins, angle) {
+    const steps = angle / 90;
+    return Object.fromEntries(SIDES.map((side, i) => [side, margins[SIDES[(i - steps + 4) % 4]]]));
+  }
+
+  // The rows for the pages as they are now. Null when these are other pages, or pages of another size.
+  function follow(rows, pages) {
+    const known = new Map(rows.map((row) => [row.place, row]));
+    let any = false;
+    const now = [];
+    for (const page of pages) {
+      const row = known.get(page.place || page.uid);
+      if (!row) continue;
+      const angle = turnBetween(row, page), [width, height] = angle % 180 ? [row.height, row.width] : [row.width, row.height];
+      if (Math.abs(width - page.width) >= 1 || Math.abs(height - page.height) >= 1) return null;
+      any = true;
+      now.push(rowOf(page, turnedBy(row.margins, angle)));
+    }
+    return any ? now : null;
+  }
 
   const pageInUse = () => state.doc.pages.find((p) => p.uid === (inHand || state.currentUid)) || state.doc.pages[0];
   const marginsOf = (page) => (own ? own.find((row) => row.uid === page.uid)?.margins || none() : read());
+  const remember = () => { basis = state.doc.pages.map((page) => rowOf(page)); };
 
   function fill(margins) {
     for (const side of SIDES) input(side).value = tidy(margins[side]);
@@ -28,33 +56,66 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
   // The same for all pages
   function setAll(margins) {
     own = null;
+    parted = false;
+    remember();
     fill(margins);
     place();
   }
 
   const reset = () => { seen = null; $("cr-crop-note").textContent = ""; setAll(none()); };
 
-  // Pages that were moved, put in or taken out keep their own margins. Writing into the PDF gives all pages new names.
+  // Pages that were moved, put in, taken out or turned keep their own margins. Writing into the PDF gives all pages new
+  // names, but not new places.
   function followPages() {
-    if (!own) return;
-    const pages = state.doc.pages, known = new Map(own.map((row) => [row.uid, row.margins]));
-    const like = (row, page) => row && Math.abs(row.width - page.width) < 1 && Math.abs(row.height - page.height) < 1;
-    const renamed = pages.length === own.length && !pages.some((page) => known.has(page.uid)) && pages.every((page, i) => like(own[i], page));
-    if (!renamed && !pages.some((page) => known.has(page.uid))) return reset();
-    own = pages.map((page, i) => ({ uid: page.uid, width: page.width, height: page.height, margins: (renamed ? own[i].margins : known.get(page.uid)) || none() }));
+    const pages = state.doc.pages, before = new Map((own || basis).map((row) => [row.place, row]));
+    const angles = pages.map((page) => (before.has(page.place || page.uid) ? turnBetween(before.get(page.place || page.uid), page) : 0));
+    const turned = angles.some(Boolean);
+    if (seen) {
+      const rows = follow(seen.rows, pages);
+      seen = rows && { ...seen, rows };
+    }
+    if (own) {
+      const rows = follow(own, pages);
+      if (!rows) return reset();
+      const known = new Map(rows.map((row) => [row.uid, row]));
+      own = pages.map((page) => known.get(page.uid) || rowOf(page, none()));
+    } else {
+      const same = read(), each = angles.map((angle) => turnedBy(same, angle));
+      remember();
+      if (!turned) return;
+      if (each.every((margins) => alike(margins, each[0]))) fill(each[0]);
+      else {
+        own = pages.map((page, i) => rowOf(page, each[i]));
+        parted = true;
+      }
+    }
+    if (!turned) return;
+    if (own && parted && own.every((row) => alike(row.margins, own[0].margins))) {  // Turned back, or all the others as well
+      const { margins } = own[0];
+      own = null;
+      parted = false;
+      remember();
+      fill(margins);
+    }
+    if (own) fill(marginsOf(pageInUse()));
+    if ((own || [{ margins: read() }]).some((row) => !alike(row.margins, none()))) {
+      $("cr-crop-note").textContent = `裁切範圍已跟著頁面一起旋轉。${own ? "各頁的邊距不同，拉動框線只會調整那一頁。" : ""}`;
+    }
   }
 
   // The panel belongs to one document at a time.
   function followDocument() {
     const id = tabId() || "";
     if (id === of) return followPages();
-    if (of !== null) kept.set(of, { margins: read(), own, seen, note: $("cr-crop-note").textContent });
+    if (of !== null) kept.set(of, { margins: read(), own, seen, basis, parted, note: $("cr-crop-note").textContent });
     for (const other of kept.keys()) if (other && !state.tabs.some((tab) => tab.tab_id === other)) kept.delete(other);
     const changed = of !== null, before = kept.get(id);
     of = id;
     fill(before?.margins || none());
     own = before?.own || null;
     seen = before?.seen || null;
+    basis = before?.basis || [];
+    parted = Boolean(before?.parted);
     $("cr-crop-note").textContent = before?.note || "";
     if (changed) $("cr-result-box").classList.add("hidden");
     followPages();
@@ -217,23 +278,28 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
 
   // What was found, for each page or for all of them together
   function show() {
-    const found = seen, apart = $("cr-fit").value === "each" && found.each.length > 1;
+    const found = seen, apart = $("cr-fit").value === "each" && found.rows.length > 1;
+    const same = Object.fromEntries(SIDES.map((side) => [side, Math.min(...found.rows.map((row) => row.margins[side]))]));
     if (apart) {
-      const by = new Map(found.each.map((row) => [row.page, row]));
-      own = state.doc.pages.map((page) => ({ uid: page.uid, width: page.width, height: page.height,
-        margins: Object.fromEntries(SIDES.map((side) => [side, by.get(page.page_number)?.[side] || 0])) }));
+      const by = new Map(found.rows.map((row) => [row.uid, row]));
+      own = state.doc.pages.map((page) => rowOf(page, { ...(by.get(page.uid)?.margins || none()) }));
+      parted = false;
       place();
-    } else setAll(found);
-    const nothing = (apart ? found.each : [found]).every((row) => SIDES.every((side) => !row[side]));
+    } else setAll(same);
+    const nothing = (apart ? found.rows.map((row) => row.margins) : [same]).every((margins) => alike(margins, none()));
     $("cr-crop-note").textContent = nothing ? "內容已經貼近頁面邊緣，沒有可以裁掉的空白。"
-      : `已檢查 ${found.pages} 頁${found.blank ? `（${found.blank} 頁空白，不裁切）` : ""}${found.bars ? "，掃描黑邊會一併裁掉" : ""}。${apart ? "裁切後各頁大小可能不同，拉動框線只會調整那一頁。" : `${nearest(found)}可以拉動頁面上的框線調整。`}`;
+      : `已檢查 ${found.pages} 頁${found.blank ? `（${found.blank} 頁空白，不裁切）` : ""}${found.bars ? "，掃描黑邊會一併裁掉" : ""}。${apart ? "裁切後各頁大小可能不同，拉動框線只會調整那一頁。" : `${nearest(found, same)}可以拉動頁面上的框線調整。`}`;
   }
 
   // All pages get the same margins, so one page can leave paper on the others. This says which.
-  function nearest(found) {
+  function nearest(found, same) {
     if (found.pages - found.blank < 2) return "";
     const by = new Map();
-    for (const side of SIDES) by.set(found.nearest[side], [...(by.get(found.nearest[side]) || []), NAMES[side]]);
+    for (const side of SIDES) {
+      const { uid } = found.rows.find((row) => row.margins[side] === same[side]);
+      const number = state.doc.pages.find((page) => page.uid === uid).page_number;
+      by.set(number, [...(by.get(number) || []), NAMES[side]]);
+    }
     return `每頁裁切相同，${[...by].map(([number, sides]) => `${sides.join("、")}以第 ${number} 頁`).join("，")}的內容為準。`;
   }
 
@@ -241,17 +307,20 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
     if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。", "error");
     let wanted;
     try {
+      await settled();
       wanted = ranges();
     } catch (err) {
       return toast(err.message, "error");
     }
-    const tab = tabId(), id = crypto.randomUUID();
+    const tab = tabId(), id = crypto.randomUUID(), pages = state.doc.pages;
     setLoading(true, "正在偵測頁面的空白邊距…");
     const stop = followProgress(id, (done, pages) => `正在檢查第 ${Math.min(pages, Math.floor(done * pages) + 1)} / ${pages} 頁`, "取消偵測");
     try {
       const found = await apiPost("/api/doc/crop_margins", { ranges: wanted, keep_mm: Number($("cr-keep-mm").value) || 0, annotations: Editor.annotationPayload(), progress_id: id });
       if (tab !== tabId()) return;
-      seen = found;
+      const rows = follow(found.each.map((row) => rowOf(pages[row.page - 1], Object.fromEntries(SIDES.map((side) => [side, row[side]])))), state.doc.pages);
+      if (!rows) return toast("頁面已變更，請重新偵測。", "info");
+      seen = { pages: found.pages, blank: found.blank, bars: found.bars, rows };
       show();
     } catch (err) {
       if (err.code === "CANCELLED") toast("已取消偵測。", "info");
@@ -293,7 +362,9 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
   $("reader-scroll").addEventListener("pointerleave", () => point(null));
 
   // What to cut off, for the server
-  function margins() {
+  async function margins() {
+    await settled();  // A page that is still being turned
+    followDocument();
     if (!own) return Object.fromEntries(SIDES.map((side) => [`${side}_mm`, read()[side]]));
     return { each: state.doc.pages.map((page) => ({ page: page.page_number, ...marginsOf(page) })).filter((row) => SIDES.some((side) => row[side])) };
   }

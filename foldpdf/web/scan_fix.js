@@ -32,7 +32,7 @@ for (const group of document.querySelectorAll(".segmented")) {
 window.scanAngleText = (value) => (value ? `${value > 0 ? "順時針" : "逆時針"} ${Math.abs(value).toFixed(1)}°` : "0.0°");
 
 window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
-  applyDocState, showPreviewBanner, Editor, openBatch, toolInUse, toolsAreMoving, tabId, choices, start, onUnapplied }) {
+  applyDocState, showPreviewBanner, showResult, Editor, openBatch, toolInUse, toolsAreMoving, tabId, choices, start, onUnapplied }) {
   const $ = (id) => document.getElementById(id);
   const section = $("drawer-scan");
   const scroller = $("reader-scroll");
@@ -237,7 +237,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
       if (s.whitened) parts.push(`變白 ${s.whitened} 頁`);
       if (s.specks) parts.push(`清除 ${s.specks} 個黑點`);
       const box = $("scan-result-box");
-      box.classList.remove("hidden");
+      showResult("scan-result-box");
       if (!parts.length) {
         box.textContent = `檢查了 ${s.pages} 頁，沒有需要修正的地方，文件沒有變更。`;
         toast("沒有需要修正的地方。");
@@ -251,6 +251,7 @@ window.createScanFix = function ({ state, IS_SPLIT_PANE, apiGet, apiPost, toast,
       choices.set(tabId(), { form: readForm(), changes: false });
       clear();
       applyDocState(res.document, { switchToReader: state.centerView !== "organize" });
+      showResult("scan-result-box", { step: res.document.step });
       showPreviewBanner(`已${parts.join("、")}，可按 Ctrl+Z 復原。`, "save", "掃描檔已修正");
       return true;
     } catch (err) {

@@ -1,8 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2027-01-01（台灣）。最新版為 **[v1.1.19](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.19)**（2026-12-31 發布，[PR #63](https://github.com/coloplay1/PDFEditor/pull/63)，合併 07ce5a9，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/52971820428)）。三份下載檔案已回下載核對 SHA-256。**Microsoft Store 不上 1.1.19**，使用者決定等 v1.1.20 一起提交。Store 的 1.1.18.0 套件先前已提供，上架狀態尚待使用者回報。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2027-01-02（台灣）。最新版為 **[v1.1.20](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.20)**（2027-01-01 發布，[PR #64](https://github.com/coloplay1/PDFEditor/pull/64)，合併 86a0d26，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/53154967610)）。三份下載檔案已回下載核對 SHA-256。**Store 套件 1.1.20.0** 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/53155025443) 建置並提供給使用者，由使用者自行送審，結果尚待回報（1.1.19 沒有上 Store，1.1.18.0 的上架狀態也尚待回報）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
-**v1.1.20（圖文編輯第二階段與列印視窗）使用者 2027-01-01 22:18 核准上架**（GitHub 發布並產生 Microsoft Store 套件，由使用者自行送審）。換印表機的實機測試由使用者上班後進行，結果尚待回報。使用者 2026-12-31 21:53 要求依路線圖開發並列出 12 項注意事項，完成後提供驗收報告與 Windows 測試清單，核准後同步提交 Microsoft Store。之後 v1.1.21 為物件旋轉與手冊教學，再之後是「掃描檔處理」。
+**下一步**：使用者上班後以實體印表機測試 v1.1.20 的雙面、換印表機與系統列印視窗，有問題先修。v1.1.21 也由使用者 2027-01-02 23:06 核准發布。之後依規劃進行 v1.1.22（物件旋轉與手冊教學），再之後是「掃描檔處理」。新增功能目前依使用者指示暫停。v1.1.20 由使用者 2027-01-01 22:18 核准上架。
 
 **列印介面需求**（使用者 2026-12-31 20:49）：很多使用者習慣按右上角的 X 關閉列印。希望列印介面縮小、不要蓋滿視窗，列印項目由左側移到右側。目前的畫面是 WebView2 內建的列印預覽（`printing.py` 呼叫 `window.print()`），版面無法由程式調整，也沒有自己的 X。方向是改用 FoldPDF 自己的列印視窗：左側預覽、右側印表機、份數、範圍、色彩、雙面與紙張，右上角有 X，並保留「使用系統列印視窗」。現有的「進階列印選項」已是左預覽、右選項，可作為基礎。待評估：列舉 Windows 印表機與直接送印的方式（WebView2 `Print` 只印最上層文件，或以 PDFium 輸出到印表機）。
 
@@ -111,6 +111,48 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - **使用者 19:04 轉交 GPT 對 7deb68a 的驗收**：兩項修正均確認有效（60 行完整可見、列印圖片相同、三張截圖不重疊、新頁與圖片一起復原）。另記錄 `test_on_the_page.py` 偶爾在結束時報 PDFium 鎖錯誤。原因在測試的 `pages_of()` 沒有關閉頁面：Python 3.12 加 pypdfium2 5.13 會把頁面留到之後才回收，可能由另一個執行緒在鎖外關閉。已改用 `pdfium_guard.picture()`。以關閉自動回收的方式跑完整套測試，產品程式沒有留下未關閉的物件。原有鎖檢查保留，`tests/pdfium_guard.py` 另加 `left_open`，任何沒有明確關閉的 PDFium 物件每次都會讓測試失敗並指出建立位置。只改測試，安裝檔不變。
     - 便利貼的文字超過一頁時尚未提醒（先前版本亦同），未在本次處理。
   - 限制與待驗證：Windows 的截圖工具、檔案總管拖曳、`Shift` 拖曳、注音輸入、125%／150% 縮放與實體列印。
+- **[v1.1.21](releases/RELEASE-1.1.21.md)**（分支 `after-1.1.20`，使用者 2027-01-02 23:06 實機確認自動偵測後核准發布）：使用者 2027-01-01 23:28 回報裁切框在旋轉頁面後跑掉，23:32 回報圖片拖到浮水印面板會開成新分頁，23:44 回報轉灰階／黑白的「目前預覽」在關閉或換文件後還在。這一版目前只含這三項修正，物件旋轉與手冊教學是否一起發布或順延，待使用者決定。
+  - **裁切跟著旋轉**：`crop.js` 的每一列（`rowOf()`）記住頁面的 `place` 與 `turned`，`follow()` 依旋轉差換邊（`turnedBy()`）。四格數字原本對所有頁相同時，`basis` 記住當時各頁的方向，全部一起轉就換數字，只轉部分頁時改成各頁自己的邊距（`parted`，轉回來後恢復相同）。偵測結果 `seen.rows` 也會跟著轉，「每頁相同」改在前端計算，伺服器不再回傳 `nearest`。按「套用裁切」與偵測前會先等排隊中的旋轉完成。
+  - **浮水印拖入圖片**：`ontoWatermark()` 判斷圖片放在浮水印面板（含分割右側自己的視窗），`dropWatermarkImage()` 切到「圖片」後使用。PDF 與分頁維持原本行為。尚未開啟文件時先保留圖片，開啟第一份文件後直接可用。
+  - **工具的結果訊息**：`showResult(id, { step })` 記住訊息屬於哪個分頁與歷史步驟，`applyDocState()` 內的 `syncResults()` 在換文件、關閉或復原該步驟後隱藏。統一尺寸與裁切、拆分、OCR 原本就各自處理。測試：`test_what_a_tool_says_belongs_to_its_document`。
+  - **GPT 回歸測試（8f646f6，2027-01-02 08:57）找到兩項，皆已重現並修正**：
+    - 壓縮對照原本借用 `/api/doc/undo`，會撤銷後續旋轉並影響存檔。改由 `before_view.js` 蓋上壓縮前的頁面圖（`render?before=<步驟>`，`render_page(before=)` 依 `place` 找前一步的頁面），不改歷史、存檔與列印。只有壓縮是最後一步時可用，文件、面板或分頁改變就結束。同類問題一併修正：`#btn-cr-undo`、`#btn-wm-undo` 與取消浮水印只在自己的步驟是最後一步時才復原。
+    - 待另存的檔案原本每個工具只留一份。`waitingFiles` 改以分頁與工具為索引，分割兩側共用，不含密碼。分頁關閉或暫存失效（`save_as` 回傳 `gone`）時移除。
+    - 報告另提 `test_crop.py`、`test_tool_boxes.py` 各有 1 項首次等待逾時、重跑通過。在 2 核心環境加 6 個忙碌程序與延遲回應重跑 4 輪未能重現，原因未確認。
+    - 測試：`test_looking_at_the_pages_before_compression_changes_nothing`、`test_every_document_keeps_its_own_file_to_save`、`test_a_file_that_is_gone_is_not_offered_again`、`test_taking_back_a_crop_or_watermark_leaves_later_work_alone`。
+  - 驗證（程式碼 38cb6cf）：本機打亂順序並放慢回應的完整測試 775 項通過，Windows 建置 53161339521 成功。GitHub Test 53161345740 有 1 項失敗（`test_pasting_quickly_keeps_the_order_and_the_places`），原因是測試在畫面到達第 2 頁前就貼圖，已改為先確認頁碼，程式沒有更動。
+  - **左右對照變更前後**（使用者 2027-01-02 10:40 提出）：`before_view.js` 有兩種看法，`cover` 蓋在原位、`beside` 在 `#reader-main-col` 左邊放 `#before-pane`。左欄依右欄的頁面尺寸重畫，只載入看得到的頁面，兩邊捲動互相跟隨。壓縮與灰階／黑白共用 `LOOKS`、`looksHtml()`、`bindLooks()`。文件、分頁或檢視改變就結束，分割檢視時停用。關閉工具面板仍保留左右對照。測試：`test_the_pages_before_and_after_are_beside_each_other`。
+  - **架構盤點**（使用者 2027-01-02 11:50、12:07、12:15、12:20 要求先分析，不做大規模修改或發布）：結果、量測數據與最小改善方案在 [ARCHITECTURE.md](ARCHITECTURE.md)，新工具的共用介面與修改前的檢查寫進 AGENTS.md。
+    - ROT-01～ROT-04 與 PERF-01 全部修正（使用者 14:45 同意，每項獨立提交，未合併、未發布）。原因、修正方式與前後數據在 ARCHITECTURE.md 第 2、3 節。`xfail` 已全部移除。
+      - ROT-04：`turnsSettled()` 是唯一等待點，含旋轉失敗、連續旋轉、切換與關閉分頁、旋轉後立刻復原。`rotate` 與 `scan_fix` 不等待，避免等待自己。
+      - ROT-02／03：新增 `page_turn.py`。轉 Word 改為先把側躺頁面轉正（`_read_page()` 回傳 `turn`，編輯的位置一起轉）。
+      - 限制：側躺的掃描頁 OCR 後再比對，標示會分成較多處，與一般側躺文字相同。比對演算法依使用者要求暫停調整。同一頁混合多種文字方向時，選字以佔多數的方向為準。
+    - **測試分級**：`scripts/check.py quick／related／full`。GitHub Test 改為 3 個同時執行。第一次用 4 個時 `test_batch_step_works_like_the_tool_for_one_document` 逾時：該步驟連續要求三次全頁分析，每次約 1.5 秒，4 個測試各自使用全部核心時超過 5 秒。改為每個測試程序的影像運算只用一個執行緒，並留一個核心給瀏覽器，沒有放寬等待時間。
+    - 驗證（程式碼 c01e2d0）：GitHub Test 53267073935 共 949 項通過（17 分 29 秒），Windows 建置 53267068575 成功（597 項通過）。本機放慢每個回應 0.15 秒並平行執行相關測試 243 項通過。
+    - 平行執行的穩定性：3 個同時執行共 5 次，4 次全部通過。1 次有 1 項失敗（`test_text_is_selected_and_marked_where_it_is_seen`），原因是測試只等伺服器旋轉完成，沒有等畫面更新，已改為等頁面方向改變。之後連續兩次 949 項全部通過（53272548817）。安裝檔（建置 53267068575）之後只改過測試與文件。
+    - **GPT 複測（90c8cd4，2027-01-02 17:14）**：旋轉後立即操作、選字、螢光筆、左右對照與縮圖通過。找到純掃描頁直接轉 Word 的方向問題，已修正：整頁 OCR、轉 Word 與截圖辨識共用 `recognized_lines()`，每頁只辨識一次，圖片、表格偵測與編輯位置一起轉正。GPT 的案例與延伸案例在 `test_rotation_matrix.py`（`test_scanned_pages_are_upright_in_word`、`test_edits_and_side_notes_on_scanned_pages_in_word`、`test_captured_text_is_read_from_its_own_top`），修正前會失敗。
+      - Windows 建置 53277564996 發現 90° 的前兩段在 Windows 上被併成一段：辨識框的寬度每台電腦略有不同，第一行剛好落在「這一行已寫滿」的門檻（頁寬 57.4%）。門檻改為 59%，文字型 PDF 也適用，只影響寬度介於兩者之間的行。
+      - 驗證（安裝檔 53279349725）：GitHub Test 53279355276 共 976 項通過，Windows 建置 620 項通過。
+      - **Microsoft Word 實測與後續修正**（使用者 2027-01-02 18:28 同意，GPT 複測 c2d9e94 提出相同項目）：
+        - 側躺頁面轉正後再辨識一次，找回表格裡單獨的「1」。
+        - 粗體改以整頁正文為基準，字級改由行寬推算並統一。懸掛縮排、首行縮排與續行接成同一段。行距沿用原稿，超出一頁時只縮小段落間空白。
+        - 這些只用於辨識出來的文字。本機 97 份合成 PDF 中，原生文字型文件轉出的段落、字級、粗體與縮排和修改前完全相同。
+        - 驗證（安裝檔 53287309594）：GitHub Test 53287315070 共 993 項通過，Windows 建置 637 項通過。使用者筆電的 Microsoft Word 開啟 4 份（公文 90 度、排滿一頁的公文 270 度、中文申請單 90 度、英文 90 度），皆為 1 頁，段落、懸掛縮排、字級與粗體正確。
+        - 測試：`tests/test_scan_to_word.py`（合成公文四個方向與先做過 OCR 的頁面、排滿一頁、側躺表格）。真實公文影本未取得，仍待 GPT 或使用者複測。
+      - 報告提到平行測試時偶爾找不到暫存的來源 PDF，改用獨立暫存目錄後正常。啟動時的清理只刪除所屬程序已結束的暫存資料夾（`temp_cleanup.py`）。GPT 已在不同 Linux PID 命名空間共用目錄時重現誤判條件。Windows 沒有這種情況，使用者決定維持現行機制。
+    - **分割檢視的提示列**（使用者 17:13 截圖）：`#preview-banner` 原本在主視窗最上方，左側會橫跨兩份文件，右側會蓋住頁碼列。`placePreviewBanner()` 在分割時把它放進該側的頁面上方。測試：`test_the_message_of_a_tool_stays_in_its_half_of_a_split`。
+    - **GPT 複測 35bf17b**（2027-01-02 19:44）：關閉視窗、縮圖效能、英文四個方向與真實公文四個角度（皆 1 頁、五段完整、203 字全對）通過。找到一項：正副本清單很長時，小字占整頁多數而被當成正文，真正的正文變成粗體。已修正：有「主旨／說明／公告事項／擬辦」時，正文以該處到「正本／副本」之前為準（`_letter_body()`）。沒有時，占整頁兩成以上文字的字級也不加粗。測試：`test_a_long_list_of_copies_does_not_make_the_letter_bold`、`test_what_a_good_part_of_a_page_is_set_in_is_not_bold`。
+    - **自動偵測空白邊距**（使用者 20:54 截圖，右 8、下 51.5 mm 停在圖片邊緣）：第一次以合成圖推測是圖片邊緣的細線（`_without_rims()`、`_grounds()`），使用者 21:26 回報沒有改善並提供原圖。實際原因是右下角有 1 個點與紙色差 11，超過門檻 10。`_without_dust()` 不計孤立且差異 40 以下的小點，5 點以內相連的視為一體，成線或成片的淡色內容保留。原圖結果為上 71、右 41、下 71、左 36 mm。前一次的兩項處理同樣保留。原圖未提交，測試用合成頁面。本機 714 份 PDF 的第 1 頁比對，`_without_dust()` 沒有改變任何一份。這項修改在穩定基準 3cda93f 之後，基準未變更。
+    - **測試 `test_each_side_of_a_split_has_its_own_limits` 偶發失敗**（GitHub Test 53303900262 第一次執行，重跑通過）：在延遲回應下重現並記錄。點選文字前 Playwright 有時會自行捲動頁面，之後測試按固定位置框選，滑鼠落在上方工具列。紀錄中沒有程式本身的捲動呼叫，屬測試問題。框選前先把頁面捲回起點，未增加等待時間，也未放寬判斷。強制捲動 154 px 時，舊測試失敗、新測試通過。
+    - **關閉分頁的提醒視窗**（使用者 19:25 截圖）：去掉紅色背景框、留下紅字，標題、說明、提醒與按鈕的間距改由 CSS 統一設定。原本隱藏「僅在有未儲存的變更時提醒我」後，提醒與按鈕之間沒有間距。
+    - **左右對照**（使用者 14:45 截圖）：寬視窗時工具列與「壓縮後」標題重疊，已改為排在標題與「結束對照」之間。窄視窗時兩側頁面高度不一致也一併修正。測試：`test_tools_do_not_cover_the_headings_of_the_pages_before_and_after`。
+    - 測試：`tests/test_rotation_matrix.py`、`tests/test_rotation_flows.py`，頁面由 `tests/turning.py` 產生。
+    - **穩定基準**（使用者 2027-01-02 20:21 指示）：v1.1.21 的 `3cda93f` 登記為正式穩定基準，見 [BASELINE.md](BASELINE.md)。歷史問題與測試選擇見 [REGRESSION.md](REGRESSION.md)。兩份文件由 GPT 起草，已依實際結果更新。往後新增功能前先讀 ARCHITECTURE.md、BASELINE.md、REGRESSION.md，每次修復都加入能重現的案例，未經確認不得降低驗收標準。
+      - WORD-02（GPT 複測 76be98d）：正文夾有小字註記且正副本清單很長時，主旨與說明仍變粗體。原因是選出正文範圍後，比較字級仍用整頁的文字量。採用 GPT 的修補，測試為 `tests/test_letter_body_mixed.py`。
+      - 驗證：GitHub Test 53296931839 共 999 項通過，Windows 建置 53296925739 共 643 項通過，Microsoft Word 開啟 4 份皆正確。實體印表機與 Windows 大型文件尚未驗收，列在 BASELINE.md 的已知限制。
+      - 智慧對照預覽的擴充仍暫停。
+  - **待使用者決定**：用「組織頁面」或拖曳把頁面複製到另一份文件時，帶過去的是修改後的頁面，在目標文件復原只會移除頁面，無法變回修改前（2027-01-02 實測）。已建議在來源有未儲存的灰階、黑白或壓縮時先詢問要複製哪一種，並在分割畫面的選擇按鈕標示未儲存，使用者尚未回覆。整份文件放進分割畫面可以正常復原。
+  - 測試：`test_the_frame_turns_with_the_page`、`test_a_picture_dropped_on_the_watermark_panel_is_the_watermark`、`test_the_watermark_picture_waits_for_the_first_document`，在修正前都會失敗。從檔案總管實際拖曳待 Windows 實機確認。
 - **[v1.1.20](releases/RELEASE-1.1.20.md)**（分支 `after-1.1.19`，使用者 2027-01-01 22:18 核准發布）：
   - **選取**：`editor_tools.js` 的 `ed.selectedId` 是單一物件，`ed.chosen` 是同一頁的多個物件。設定 `selectedId` 一律會清空 `chosen`，所以原有只認得單一物件的程式不受影響。`chosenObjects()` 回傳目前選取的全部。選取不建立紀錄，也不影響未儲存狀態（鎖定不寫進檔案，`alike()` 略過 `locked`）。
   - **框選**：`startsArea()` 決定拖曳是框選還是選字。頁面沒有文字層時直接拖曳，有文字時要按 `Shift` 並從文字旁邊開始。只選完全框住的物件，鎖定的物件不會被框到。

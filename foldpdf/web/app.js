@@ -365,7 +365,7 @@
           closeSplitView({ preservePair: true, stayInReader: true, skipRender: true });
         }
         state.activeTabId = data.active_tab_id;
-        if (state.activeDrawer === "watermark") resetWatermarkForm();
+        if (state.activeDrawer === "watermark" && state.doc.has_document) resetWatermarkForm();  // What was set before a document is open is for the first one.
       } else if (!IS_SPLIT_PANE && state.splitOpen && !state.splitMutatingLeft && !state.doc.has_document &&
           data.tabs.some((tab) => tab.tab_id === state.activeTabId)) {
         // A document opened while the left side was empty. Only what is put into the split belongs there.
@@ -480,16 +480,24 @@
     if (needsDocument && state.activeTabId) {
       payload = { expected_tab_id: state.activeTabId, ...payload };
     }
+    // Ids of pages that were given before the pages got new ones
+    const withNewIds = (before) => {
+      const ids = new Map(before.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
+      payload = { ...payload };
+      if (payload.uid) payload.uid = ids.get(payload.uid) ?? payload.uid;
+      for (const key of ["uids", "ordered_uids"]) if (payload[key]) payload[key] = payload[key].map((uid) => ids.get(uid) ?? uid);
+    };
+    // A turn itself may need the scan correction first, so that does not wait here.
+    if (rotating && needsDocument && !["/api/doc/rotate", "/api/tools/scan_fix"].includes(path)) {
+      const shown = state.doc.pages, tab = state.activeTabId;
+      if (!await turnsSettled() || state.activeTabId !== tab) throw new Error(TURN_FAILED);
+      withNewIds(shown);
+    }
     // The same goes for a scan correction that is on screen and not in the document yet.
     if (needsDocument && path !== "/api/tools/scan_fix" && scanFix?.unapplied()) {
       const shown = state.doc.pages, tab = state.activeTabId;
       if (!await scanFix.run() || state.activeTabId !== tab) throw new Error("掃描檔修正尚未套用，已停止操作。");
-      const ids = new Map(shown.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
-      payload = { ...payload };
-      if (payload.uid) payload.uid = ids.get(payload.uid);
-      for (const key of ["uids", "ordered_uids"]) {
-        if (payload[key]) payload[key] = payload[key].map((uid) => ids.get(uid));
-      }
+      withNewIds(shown);
     }
     if (path === "/api/tools/ocr") {
       if (!await Editor.fitsPages()) throw new Error(NOT_ON_THE_PAGE);
@@ -510,12 +518,8 @@
       const message = $("loading-message").textContent;
       if (!await Editor.commitAnnotations({ settle: path !== "/api/tools/scan_fix" }) || state.activeTabId !== tab) throw new Error("編輯尚未寫入，已停止操作。");
       if (loading) setLoading(true, message);
-      const ids = new Map(pages.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
-      payload = { ...payload, expected_tab_id: tab };
-      if (payload.uid) payload.uid = ids.get(payload.uid);
-      for (const key of ["uids", "ordered_uids"]) {
-        if (payload[key]) payload[key] = payload[key].map(uid => ids.get(uid));
-      }
+      withNewIds(pages);
+      payload.expected_tab_id = tab;
     }
     const opensHere = payload.new_tab || (path !== "/api/tools/split_extract" && payload.open_in_new_tab);
     if (opensHere && !payload.keep_active && !IS_SPLIT_PANE && !state.splitOpen && !("replace_blank" in payload) && untouchedBlank()) payload = { ...payload, replace_blank: true };
@@ -837,6 +841,7 @@
     if (movingTools) return;
     scanFix?.sync();
     cropTool?.sync();
+    syncComparison();
     if (!IS_SPLIT_PANE) getSplitChild()?.syncScanPreview?.();
   }
 
@@ -896,7 +901,8 @@
     box.hidden = !(state.activeDrawer in DOCUMENT_BOXES);
     // While areas are marked, dragging on the page draws one.
     const from = state.activeDrawer === "redact" ? "檔案、分頁或縮圖" : "檔案、分頁或頁面";
-    box.textContent = box.hidden ? "" : `拖曳${from}到此${DOCUMENT_BOXES[state.activeDrawer]}`;
+    box.textContent = box.hidden ? "" : state.activeDrawer === "watermark" ? "拖曳圖片到此當作浮水印，或拖曳文件到此套用"
+      : `拖曳${from}到此${DOCUMENT_BOXES[state.activeDrawer]}`;
     if (!offScreen) return;
     const docs = (state.tabs || []).filter((tab) => tab.page_count > 0);
     const chosen = docs.find((tab) => tab.tab_id === state.activeTabId);
@@ -929,7 +935,13 @@
     $("chk-snap-objects").checked = prefs.snapObjects !== false;
   }
 
-  function requestCloseDocTab(tabId, { keepSplit = false } = {}) {
+  function requestCloseDocTab(tabId, options = {}) {
+    // A page that is still being turned is an unsaved change as well.
+    if (rotating && tabId === state.activeTabId) turnsSettled().then(() => askToClose(tabId, options));
+    else askToClose(tabId, options);
+  }
+
+  function askToClose(tabId, { keepSplit = false } = {}) {
     const tab = (state.tabs || []).find((t) => t.tab_id === tabId);
     if (!tab) return;
     if (tabId === state.activeTabId) Editor?.finishInline();
@@ -945,7 +957,7 @@
     state.pendingCloseTabId = tabId;
     state.pendingCloseKeepSplit = keepSplit;
     $("close-tab-title").textContent = "確定要關閉這份 PDF 嗎？";
-    $("close-tab-message").textContent = `即將關閉「${tab.doc_name}」（共 ${tab.page_count} 頁）。`;
+    $("close-tab-message").textContent = `即將關閉「${tab.doc_name}」（共\u00a0${tab.page_count}\u00a0頁）。`;  // The number of pages stays together at the end of a line.
     const dirtyWarn = $("close-tab-dirty-warn");
     const saveCloseBtn = $("btn-close-tab-save-and-close");
     if (dirtyWarn) {
@@ -1930,6 +1942,7 @@
       // Clicking a normal tab outside the split pair preserves the paired pill in the tab bar (Chrome Split View style)
       closeSplitView({ preservePair: true, stayInReader: true });
     }
+    await turnsSettled();  // Turns still to come belong to the document that is left now.
     const mutateLeft = Boolean(fromSwap || fromSplitDrop);
     if (mutateLeft) state.splitMutatingLeft = true;
     try {
@@ -1937,8 +1950,6 @@
       state.selectedUids.clear();
       state.currentUid = null;
       hidePreviewBanner();
-      const cmpBox = $("cmp-result-box");
-      if (cmpBox) cmpBox.classList.add("hidden");
       applyDocState(res.document, { animateOpen: false, switchToReader: true });
     } catch (err) {
       toast(err.message, "error");
@@ -1995,8 +2006,6 @@
       state.selectedUids.clear();
       state.currentUid = null;
       hidePreviewBanner();
-      const cmpBox = $("cmp-result-box");
-      if (cmpBox) cmpBox.classList.add("hidden");
       if (!res.document.has_document) {
         state.docFromMerge = false;
       }
@@ -2028,6 +2037,7 @@
     if (state.centerView === "batch" && viewName !== "batch") batchCenter?.onClosed();
     const compared = state.centerView === "compare";
     state.centerView = viewName;
+    if (viewName !== "reader") beforeView?.end({ redraw: false });
     ["home", "tools", "reader", "organize", "compare", "batch"].forEach((v) => {
       $(`stage-${v}`)?.classList.toggle("active", v === viewName);
     });
@@ -2073,6 +2083,12 @@
   // Saving and printing are in the toolbar right above. The banner has only what belongs to its message.
   function setBannerButtons(about = "") {
     $("banner-btn-undo").classList.toggle("hidden", about !== "");
+  }
+
+  // In a split it speaks of one of two documents, so it goes above the pages of that one, below its row of tools.
+  function placePreviewBanner() {
+    if (IS_SPLIT_PANE || state.splitOpen) $("reader-scroll").before($("preview-banner"));
+    else $("center-stage").prepend($("preview-banner"));
   }
 
   function hidePreviewBanner() {
@@ -2255,9 +2271,11 @@
     $("btn-redo").disabled = !history?.canRedo;
     $("banner-btn-undo").disabled = $("btn-undo").disabled;
     const crUndoBtn = $("btn-cr-undo");
-    if (crUndoBtn) crUndoBtn.disabled = !state.doc.can_undo;
+    // Each of the two takes back its own work, and nothing that was done after it.
+    const last = Editor?.nextStep() === "document" && (state.doc.history || []).find((entry) => entry.current)?.label;
+    if (crUndoBtn) crUndoBtn.disabled = !/^(裁切頁面邊距|統一頁面為 )/.test(last || "");
     const wmUndoBtn = $("btn-wm-undo");
-    if (wmUndoBtn) wmUndoBtn.disabled = !state.doc.can_undo || !currentWatermarkApplied();
+    if (wmUndoBtn) wmUndoBtn.disabled = last !== "套用浮水印" || !currentWatermarkApplied();
     $("btn-history").disabled = !state.doc.has_document;
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
@@ -2275,13 +2293,12 @@
 
   async function jumpDocHistory(entry) {
     if (!entry || entry.current || state.busy) return;
+    if (!await turnsSettled()) return;
     Editor?.finishInline();
     if (Editor?.pending().redactions) return warnRedactions(Editor.pending().redactions);
     try {
       const res = await apiPost("/api/doc/history/jump", { index: entry.index });
       hidePreviewBanner();
-      const cmpBox = $("cmp-result-box");
-      if (cmpBox) cmpBox.classList.add("hidden");
       applyDocState(res.document);
       pageFeedback(`已回復至「${entry.label}」`);
     } catch (err) {
@@ -2334,6 +2351,98 @@
     if (current?.offsetHeight) list.scrollTop = current.offsetTop - list.clientHeight / 2;
   }
 
+  // What a tool says about its work belongs to the document it was done with, and is gone as soon as another one is open
+  // or the step is undone. A file that waits to be saved ("again") is offered once more when its document comes back.
+  const results = new Map();  // Box -> { tab, step }
+  const resultTab = () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId);
+  function showResult(id, { step = 0 } = {}) {
+    results.set(id, { tab: resultTab(), step });
+    $(id).classList.remove("hidden");
+    syncResults();
+  }
+  function syncResults() {
+    const { has_document: open, history = [], history_index: now } = state.doc;
+    for (const [id, { tab, step }] of results) {
+      const closed = !open || tab !== resultTab() || !(state.tabs || []).some((one) => one.tab_id === tab);
+      if (!closed && !(step && !history.some((entry) => entry.step === step && entry.index <= now))) continue;
+      results.delete(id);
+      $(id).classList.add("hidden");
+    }
+    syncWaitingFiles();
+    syncComparison();
+  }
+
+  // A file that waits to be saved: one for each document and tool. Both windows of a split know all of them.
+  const waitingFiles = (IS_SPLIT_PANE && window.parent.__foldpdfSplitHost?.waitingFiles) || new Map();  // "tab box" -> file
+  const WAITING_BOXES = { "img-result-box": "btn-save-img-zip", "sec-result-box": "btn-save-sec-pdf" };
+  function addWaitingFile(id, tab, file) {
+    waitingFiles.set(`${tab} ${id}`, { ...file, tab });
+    syncWaitingFiles();
+  }
+  function syncWaitingFiles() {
+    if (!IS_SPLIT_PANE) {  // Here all tabs are known.
+      for (const [key, { tab }] of waitingFiles) if (!(state.tabs || []).some((one) => one.tab_id === tab)) waitingFiles.delete(key);
+    }
+    for (const [id, button] of Object.entries(WAITING_BOXES)) {
+      const key = `${resultTab()} ${id}`, file = state.doc.has_document ? waitingFiles.get(key) : null, box = $(id);
+      box.classList.toggle("hidden", !file);
+      if (box.dataset.file === (file?.id || "")) continue;
+      box.dataset.file = file?.id || "";
+      box.innerHTML = file ? `<div>${file.about}</div><button class="btn btn-primary btn-block" id="${button}">${escapeHtml(file.label)}</button>` : "";
+      if (!file) continue;
+      $(button).addEventListener("click", async () => {
+        if (await saveExportById(file.id, file.url, file.name) !== "gone") return;
+        if (waitingFiles.get(key) === file) waitingFiles.delete(key);
+        syncWaitingFiles();
+      });
+    }
+  }
+
+  // The pages before a conversion can be looked at as long as it is the last step: beside the document, or in its place.
+  const LOOKS = {
+    "cmp-result-box": { id: "cmp", before: "壓縮前", after: "壓縮後" },
+    "mono-result-box": { id: "mono", before: "轉換前", after: "轉換後" },
+  };
+  const looksHtml = ({ id }) => `<div class="compare-looks">
+      <button type="button" class="btn btn-secondary btn-block" id="btn-${id}-beside"></button>
+      <button type="button" class="btn btn-secondary btn-block" id="btn-${id}-toggle-orig"></button>
+      <div class="muted hidden" id="${id}-toggle-note"></div></div>`;
+  function bindLooks({ id, before, after }, step, size) {
+    const use = (look) => {
+      if (beforeView.look() === look) beforeView.end();
+      else if (beforeView.start(step, look, { before, after, size })) {
+        if (look === "beside") {
+          hidePreviewBanner();
+          renderMainPreview(false, { scrollToCurrent: true });
+        } else {
+          showPreviewBanner(`目前顯示${before}的樣子，只供對照。儲存與列印仍使用${after}的內容。`);
+          setBannerButtons("compare");
+        }
+      }
+      syncComparison();
+      syncPaneTools();
+    };
+    $(`btn-${id}-beside`).addEventListener("click", () => use("beside"));
+    $(`btn-${id}-toggle-orig`).addEventListener("click", () => use("cover"));
+    syncComparison();
+  }
+  function syncComparison() {
+    beforeView?.sync();
+    for (const [box, { id, before, after }] of Object.entries(LOOKS)) {
+      const step = results.get(box)?.step, beside = $(`btn-${id}-beside`), toggle = $(`btn-${id}-toggle-orig`);
+      if (!beside || !step) continue;
+      const possible = beforeView.possible(step), split = IS_SPLIT_PANE || state.splitOpen;
+      const look = beforeView.step() === step ? beforeView.look() : "";
+      toggle.disabled = !possible;
+      beside.disabled = !possible || split;
+      beside.textContent = look === "beside" ? "結束左右對照" : `左右對照${before}與${after}`;
+      toggle.textContent = look === "cover" ? `切換檢視：回到${after}畫面` : `切換檢視：對照${before}原檔`;
+      $(`${id}-toggle-note`).textContent = !possible ? `${after}又做了其他變更，無法再對照。復原那些變更後就能使用。`
+        : split ? "分割檢視中已有兩份文件，解除分割後才能左右對照。" : "";
+      $(`${id}-toggle-note`).classList.toggle("hidden", possible && !split);
+    }
+  }
+
   function applyDocState(docState, { animateOpen = false, switchToReader = false, showTools = false, restored = null } = {}) {
     // Extracted pages and OCR results open as a new tab. Show it in the main window, never inside the source pane.
     if (IS_SPLIT_PANE && docState.tab_id && docState.tab_id !== splitPinnedTabId) {
@@ -2351,6 +2460,7 @@
     reader.sync();
     speech.sync();
     splitTool?.sync();
+    syncResults();
     if (!IS_SPLIT_PANE) syncMergeStatus();
     if (docState.origin_path) tabSources.set(state.activeTabId, { path: docState.origin_path });
     Editor?.activateTab(docState.has_document ? state.activeTabId : null, state.tabs || [], restored);
@@ -3448,6 +3558,7 @@
     }
     renderWatermarkLivePreview();
     scanFix?.sync();
+    syncComparison();
   }
 
   function getTargetUids() {
@@ -3483,7 +3594,7 @@
         toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
         return false;
       }
-      if (!await settleScan()) return false;
+      if (!await settlePages()) return false;
       if (tabId !== state.activeTabId) {
         toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
         return false;
@@ -3580,12 +3691,17 @@
 
   // What is on screen is what gets saved, printed and exported.
   const settleScan = async () => !scanFix?.unapplied() || Boolean(await scanFix.run());
+  async function settlePages() {
+    if (await turnsSettled()) return settleScan();
+    toast(TURN_FAILED, "error");
+    return false;
+  }
 
   async function printCurrentDocument() {
     // A page that is still being turned, or a tab that was clicked just before, is what is meant to be printed.
     await tabsSettled();
     for (let left = 300; left && workspace.isBusy() && !$("word-dialog").open; left--) await new Promise((done) => setTimeout(done, 50));
-    if (!state.doc.has_document || !await settleScan()) return;
+    if (!state.doc.has_document || !await settlePages()) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
     if (!await Editor.fitsPages()) return;
@@ -3617,7 +3733,7 @@
     droppedOn = null;
     if (!tool || Date.now() - at > 60000) return;
     if (IS_SPLIT_PANE) window.parent?.__foldpdfSplitHost?.openToolWhenShown(tool);  // The document opens beside the split.
-    else openRightDrawer(tool);
+    else if (tool !== "watermark" || state.activeDrawer !== tool || !state.rightOpen) openRightDrawer(tool);  // Opening it anew would clear it.
   }
 
   function showOpened(doc, initial) {
@@ -3740,6 +3856,10 @@
     if (BOOT.hasNativeDialogs && downloadId) {
       try {
         const res = await apiPost("/api/download/save_as", { download_id: downloadId, use_dialog: true });
+        if (res.gone) {
+          toast("這個檔案已不在暫存中，請重新產生。", "error");
+          return "gone";
+        }
         if (res.cancelled) {
           toast("已取消儲存。");
           return;
@@ -5718,7 +5838,7 @@
   function syncPaneTools() {
     const width = $("reader-main-col")?.clientWidth || 0;
     if (!width) return;
-    const inSplit = IS_SPLIT_PANE || state.splitOpen;
+    const inSplit = IS_SPLIT_PANE || state.splitOpen || beforeView?.look() === "beside";
     Editor?.setPaneTools?.(inSplit && width >= 560, width >= 720);
   }
 
@@ -6014,6 +6134,7 @@
   function openSplitView(preferredTabId = "", focusSide = "", pair = null) {
     if (IS_SPLIT_PANE) return;
     closeSplitViewMenu();
+    beforeView?.end({ redraw: false });  // Two documents take its room.
     if (!state.splitOpen) state.splitPair = pair;
     state.splitOpen = true;
     if (state.centerView !== "reader") setCenterView("reader");
@@ -6023,6 +6144,7 @@
     const btn = $("btn-split-view");
     applySplitRatio(state.splitRatio, false);
     body?.classList.add("is-split");
+    placePreviewBanner();
     divider?.classList.remove("hidden");
     host?.classList.remove("hidden", "is-parked");
     host.style.width = host.style.height = "";
@@ -6068,6 +6190,7 @@
     const host = $("split-pane-host");
     const btn = $("btn-split-view");
     body?.classList.remove("is-split");
+    placePreviewBanner();
     $("reader-main-col")?.classList.remove("is-split-focused");
     host?.classList.remove("is-split-focused");
     $("stage-organize").classList.remove("is-split-focused");
@@ -6241,6 +6364,7 @@
       toolInUse,
       openPagePanel: () => { if (!state.leftOpen) setLeftOpen(true); },
       scanChoices,
+      waitingFiles,
       scanStart,
       cropChoice,
       toolsAreMoving: () => movingTools,
@@ -6432,7 +6556,17 @@
   }
 
   let rotationQueue = Promise.resolve();
-  let rotating = 0;
+  let rotating = 0, failedTurns = 0;
+  const TURN_FAILED = "頁面旋轉沒有完成，已停止操作。請確認頁面方向後再試一次。";
+
+  // Whatever takes up the pages, or what is drawn on them, waits here until every turn asked for before is on screen.
+  // False when a turn failed meanwhile. The turns themselves must not wait for it, nor what they do first.
+  async function turnsSettled() {
+    const failed = failedTurns;
+    while (rotating) await rotationQueue;
+    return failed === failedTurns;
+  }
+
   function runRotate(delta, explicitUids = null) {
     if (!explicitUids && state.centerView === "organize" && !state.selectedUids.size) return;
     const uids = explicitUids?.length ? explicitUids : getTargetUids();
@@ -6445,7 +6579,9 @@
     rotating++;
     rotationQueue = rotationQueue.then(async () => {
       if (tab !== state.activeTabId) return;
-      const res = await apiPost("/api/doc/rotate", { uids, delta, expected_tab_id: tab });
+      // The turn before this one may have put changed text into the PDF, which gives the pages new ids.
+      const now = uids.every((uid) => state.doc.pages.some((page) => page.uid === uid)) ? uids : indices.map((i) => state.doc.pages[i]?.uid);
+      const res = await apiPost("/api/doc/rotate", { uids: now, delta, expected_tab_id: tab });
       if (tab !== state.activeTabId) return;
       if (state.centerView === "organize" && !state.selectedUids.size &&
           indices.some(i => !selected.has(res.document.pages[i]?.uid))) {
@@ -6454,7 +6590,13 @@
       }
       applyDocState(res.document);
       if (rotating === 1) showPreviewBanner("已旋轉 " + uids.length + " 頁，可按 Ctrl+Z 復原。");
-    }).catch(err => toast(err.message, "error")).finally(() => { rotating--; });
+    }).catch(async (err) => {
+      failedTurns++;
+      toast(err.message, "error");
+      // The page may have been turned all the same. Show it as it is.
+      const { document: doc } = await apiGet(`/api/state?tab=${encodeURIComponent(tab)}`);
+      if (tab === state.activeTabId && doc?.revision !== state.doc.revision) applyDocState(doc);
+    }).catch(() => {}).finally(() => { rotating--; });
     return rotationQueue;
   }
 
@@ -6600,8 +6742,6 @@
       state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
-      const cmpBox = $("cmp-result-box");
-      if (cmpBox) cmpBox.classList.add("hidden");
       if (res.document) applyDocState(res.document, { animateOpen: true, switchToReader: true });
       showPreviewBanner(`已於新分頁開啟第 ${spec} 頁（原檔案分頁保留不變，可繼續編輯、列印或另存）。`, "split", `已開啟新分頁（第 ${spec} 頁）`);
     } catch (err) {
@@ -7172,9 +7312,31 @@
     }
   }
 
+  let wmReading = null;
+  async function useWatermarkImage(file) {
+    wmReading = file;
+    const encoded = await fileToBase64(file);
+    if (wmReading !== file) return;  // The draft was cleared or replaced while reading.
+    state.wmImageBase64 = encoded;
+    state.wmImageDataUrl = `data:${file.type || "image/png"};base64,${encoded}`;
+    $("wm-image-label").textContent = file.name;
+    onWatermarkInputChanged();
+  }
+
+  // A picture that is dropped on the panel is meant as the watermark, whatever kind was chosen before.
+  function dropWatermarkImage(files) {
+    if (files.length > 1) return toast("浮水印一次只能使用一張圖片，請只拖曳一張。", "error");
+    if (!/^image\/(png|jpeg|webp)$/.test(files[0].type)) return toast("浮水印圖片只支援 PNG、JPG 與 WebP。", "error");
+    const image = document.querySelector('input[name="wm-type"][value="image"]');
+    if (!image.checked) image.click();
+    if (!state.doc.has_document) toolWaiting = "watermark";
+    return useWatermarkImage(files[0]);
+  }
+
   // Reset only the controls and live overlay. Leaving a drawer must never
   // undo an applied PDF operation or let a later Cancel undo that operation.
   function resetWatermarkForm() {
+    wmReading = null;
     state.wmImageBase64 = "";
     state.wmImageDataUrl = "";
     state.wmLayers = {};
@@ -7747,6 +7909,7 @@
       printCurrentDocument();
     });
     $("banner-btn-close").addEventListener("click", hidePreviewBanner);
+    placePreviewBanner();
 
     // These buttons keep their own handlers; when the right pane is in use its window handles the click.
     for (const id of ["btn-two-page", "btn-cover-page", "btn-doc-star", "btn-ann-insert-img", "quick-sign"]) {
@@ -7775,8 +7938,6 @@
       try {
         const res = await apiPost(forward ? "/api/doc/redo" : "/api/doc/undo", { linked_tabs: tabsWithoutEdits(forward) });
         hidePreviewBanner();
-        const cmpBox = $("cmp-result-box");
-        if (cmpBox) cmpBox.classList.add("hidden");
         const crBox = $("cr-result-box");
         if (crBox) crBox.classList.add("hidden");
         applyDocState(res.document);
@@ -7802,6 +7963,7 @@
       waitingSteps.running = true;
       try {
         for (let next = [forward, state.activeTabId]; next; next = waitingSteps.shift()) {
+          if (rotating) await turnsSettled();  // The turn is the last step, also when its answer is still to come.
           const taken = next[1] === state.activeTabId && Editor?.takeStep(next[0]);
           if (taken?.then) await taken;
         }
@@ -8260,8 +8422,8 @@
       const inside = ev && isInsideCompare(ev.target), own = inside && ev.target.closest(".cmp-side")?.dataset.side;
       const both = inside && ev.dataTransfer.items.length > 1, side = own || (compareSideChosen("old") ? "new" : "old");
       for (const el of document.querySelectorAll(".cmp-side")) el.classList.toggle("is-over", Boolean(inside && (both || el.dataset.side === side)));
-      const box = ev?.target?.closest?.(".doc-dropzone");
-      for (const el of document.querySelectorAll(".doc-dropzone")) el.classList.toggle("is-over", el === box);
+      const box = ev && (ontoWatermark(ev, ev.dataTransfer.items)?.box || ev.target?.closest?.(".doc-dropzone"));
+      for (const page of [document, $("split-pane-frame")?.contentDocument]) page?.querySelectorAll(".doc-dropzone").forEach((el) => el.classList.toggle("is-over", el === box));
     };
     // Pictures that are let go on a page become part of it. With Shift they are opened as a document of their own.
     const picturesOnly = (list) => list?.length > 0 && [...list].every((one) => (one.kind || "file") === "file" && /^image\/(png|jpe?g|webp|gif|bmp)$/.test(one.type));
@@ -8271,7 +8433,17 @@
       const from = pane ? $("split-pane-frame").getBoundingClientRect() : { left: 0, top: 0 };
       return (files) => (pane ? child : Editor).dropPictures(files, ev.clientX - from.left, ev.clientY - from.top);
     };
-    const dropHint = (ev) => (picturesOnly(ev.dataTransfer?.items) && overPage(ev)
+    // The panel of the watermark takes a picture as the watermark. In a split the one on the right has its own window.
+    const ontoWatermark = (ev, list) => {
+      if (!picturesOnly(list)) return null;
+      const pane = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target), child = pane && getSplitChild();
+      if (pane && !child) return null;
+      const from = pane && $("split-pane-frame").getBoundingClientRect(), page = pane ? $("split-pane-frame").contentDocument : document;
+      const body = (pane ? page.elementFromPoint(ev.clientX - from.left, ev.clientY - from.top) : ev.target)?.closest?.(".drawer-body");
+      if (!body || !page.getElementById("drawer-watermark").classList.contains("active")) return null;
+      return { box: page.getElementById("doc-dropzone"), take: (files) => (pane ? child : { dropWatermarkImage }).dropWatermarkImage(files) };
+    };
+    const dropHint = (ev) => (ontoWatermark(ev, ev.dataTransfer?.items) ? "放開以當作浮水印圖片" : picturesOnly(ev.dataTransfer?.items) && overPage(ev)
       ? ev.shiftKey ? "放開以開成新分頁" : "放開以插入圖片，按住 Shift 可開成新分頁" : "");
     const isInsideRightSplit = (target) => Boolean(target?.closest?.("#split-pane-host, #split-drop-right, #split-empty-state"));
     for (const shield of [$("split-drop-left"), $("split-drop-right")]) {
@@ -8281,6 +8453,10 @@
         ev.preventDefault();
         ev.stopPropagation();
         ev.dataTransfer.dropEffect = "copy";
+        if (ontoWatermark(ev, ev.dataTransfer.items)) {  // The panel lies below. It takes over from here.
+          clearSplitDropState();
+          return markCompareDrop(ev);
+        }
         shield.classList.add("is-over");
         shield.dataset.plain ||= shield.textContent;
         shield.firstElementChild.textContent = dropHint(ev) || shield.dataset.plain;
@@ -8293,15 +8469,16 @@
       if (!isExternalFileDrag(ev)) return;
       ev.preventDefault();
       if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
-      if (!IS_SPLIT_PANE && state.splitOpen && !isInsidePanel(ev.target)) {
+      const inPanel = isInsidePanel(ev.target) || Boolean(ontoWatermark(ev, ev.dataTransfer?.items));
+      if (!IS_SPLIT_PANE && state.splitOpen && !inPanel) {
         document.body.classList.add("is-split-dragging");
         stage.classList.remove("drag-active");
       } else {
-        stage.classList.toggle("drag-active", !isInsidePanel(ev.target));
+        stage.classList.toggle("drag-active", !inPanel);
         const hint = dropHint(ev);
         if (hint) stage.dataset.hint = hint;
         else delete stage.dataset.hint;
-        if (isInsidePanel(ev.target)) clearSplitDropState();
+        if (inPanel) clearSplitDropState();
       }
       markCompareDrop(ev);
     });
@@ -8330,11 +8507,13 @@
       const droppedInRight = !IS_SPLIT_PANE && state.splitOpen && isInsideRightSplit(ev.target);
       const droppedInLeft = !IS_SPLIT_PANE && state.splitOpen && Boolean(ev.target?.closest?.("#reader-main-col"));
       const droppedInBlankSplit = (droppedInLeft || droppedInRight) && !state.doc.has_document && !state.splitTabId;
+      const mark = !droppedFolder(ev) && ontoWatermark(ev, ev.dataTransfer?.files);
       const inCompare = isInsideCompare(ev.target), compareSide = ev.target.closest?.(".cmp-side")?.dataset.side;
       clearSplitDropState();
       markCompareDrop(null);
       if (!ev.dataTransfer?.files?.length) return;
       ev.preventDefault();
+      if (mark) return mark.take([...ev.dataTransfer.files]);
       const box = onBox(ev);
       if (box) droppedOn = { tool: state.activeDrawer, at: Date.now() };
       if (!box && !inCompare && !droppedFolder(ev) && picturesOnly(ev.dataTransfer.files)) {
@@ -8499,8 +8678,6 @@
         state.docFromMerge = false;
         state.selectedUids.clear();
         state.currentUid = null;
-        const cmpBox = $("cmp-result-box");
-        if (cmpBox) cmpBox.classList.add("hidden");
         if (res.document) applyDocState(res.document, { animateOpen: true, switchToReader: true });
         showPreviewBanner(`已於新分頁開啟抽取的 ${res.summary.page_count} 頁（原檔案分頁保留不變，可繼續編輯、列印或儲存）。`, "split", `已開啟新分頁（${res.summary.page_count} 頁）`);
       } catch (err) {
@@ -8593,7 +8770,7 @@
       try {
         const res = await apiPost("/api/tools/crop_resize", {
           mode: "crop",
-          ...cropTool.margins(),
+          ...await cropTool.margins(),
           ranges,
           preview_only: true,
         });
@@ -8688,13 +8865,7 @@
     $("input-wm-image").addEventListener("change", async (ev) => {
       const f = ev.target.files[0];
       if (!f) return;
-      const encoded = await fileToBase64(f);
-      if (ev.target.files[0] !== f) return; // The draft was cleared or replaced while reading.
-      state.wmImageBase64 = encoded;
-      const mime = f.type || "image/png";
-      state.wmImageDataUrl = `data:${mime};base64,${state.wmImageBase64}`;
-      $("wm-image-label").textContent = f.name;
-      onWatermarkInputChanged();
+      await useWatermarkImage(f);
     });
     ["wm-text", "wm-font-id", "wm-color", "wm-fontsize", "wm-angle", "wm-img-scale", "wm-img-angle", "wm-opacity", "wm-ranges", "wm-tiled"].forEach((id) => {
       const el = $(id);
@@ -8778,6 +8949,7 @@
       const hadBaked = currentWatermarkApplied();
       openRightDrawer(null);
       if (hadBaked && state.doc.can_undo) {
+        if (Editor?.nextStep() !== "document") return toast("已清空浮水印設定。套用後又做了其他編輯，頁面上的浮水印沒有變更。", "info");
         await doUndo();
       }
       toast("已取消並清空浮水印設定。", "info");
@@ -8900,33 +9072,15 @@
         showPreviewBanner(msg, "save", s.saved_bytes > 0 ? `節省 ${s.saved_percent}%` : "最佳化完成");
         const box = $("cmp-result-box");
         box.innerHTML = `
-          <div><strong>目前預覽：壓縮後</strong>（${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}）</div>
+          <div><strong>壓縮結果</strong>（${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}）</div>
           <div>${escapeHtml(savedText)}</div>
           <div class="muted" style="margin-top:4px;">模式：${escapeHtml(modeLabel)}${grayTag} • 處理影像：${s.images_recompressed} 張</div>
           ${hintHtml}
-          <button class="btn btn-secondary btn-block" id="btn-cmp-toggle-orig" style="margin-top:8px;">切換檢視：對照壓縮前原檔</button>
+          ${looksHtml(LOOKS["cmp-result-box"])}
         `;
-        box.classList.remove("hidden");
-        let showingOriginal = false;
-        $("btn-cmp-toggle-orig").addEventListener("click", async () => {
-          try {
-            if (!showingOriginal) {
-              const u = await apiPost("/api/doc/undo");
-              applyDocState(u.document, { switchToReader: true });
-              showingOriginal = true;
-              $("btn-cmp-toggle-orig").textContent = "切換檢視：回到壓縮後畫面";
-              showPreviewBanner("目前正在檢視「壓縮前原檔」，可再次點右側按鈕切回壓縮後畫面。");
-            } else {
-              const r = await apiPost("/api/doc/redo");
-              applyDocState(r.document, { switchToReader: true });
-              showingOriginal = false;
-              $("btn-cmp-toggle-orig").textContent = "切換檢視：對照壓縮前原檔";
-              showPreviewBanner(msg);
-            }
-          } catch (e) {
-            toast(e.message, "error");
-          }
-        });
+        const { step } = res.document;
+        showResult("cmp-result-box", { step });
+        bindLooks(LOOKS["cmp-result-box"], step, formatBytes(s.original_bytes));
       } catch (err) {
         toastFailure(err);
       } finally {
@@ -8963,8 +9117,9 @@
         showPreviewBanner(`已轉為${label}（${size}），可按 Ctrl+Z 復原。`, "save", `已轉為${label}`);
         $("mono-result-box").innerHTML = `<div><strong>目前預覽：${label}</strong>（${size}）</div>` +
           (res.summary.soft_pages ? `<div class="muted" style="margin-top:4px;">${res.summary.soft_pages} 頁的來源解析度較低，已保留平滑邊緣，避免筆畫黏在一起。</div>` : "") +
-          '<div class="muted" style="margin-top:4px;">想換另一種效果，請先復原再轉換，結果會比較準確。</div>';
-        $("mono-result-box").classList.remove("hidden");
+          '<div class="muted" style="margin-top:4px;">想換另一種效果，請先復原再轉換，結果會比較準確。</div>' + looksHtml(LOOKS["mono-result-box"]);
+        showResult("mono-result-box", { step: res.document.step });
+        bindLooks(LOOKS["mono-result-box"], res.document.step, formatBytes(res.summary.original_bytes));
       } catch (err) {
         toastFailure(err);
       } finally {
@@ -8975,6 +9130,7 @@
 
     // PDF to Images drawer (native Save As on Windows)
     $("btn-run-to-images").addEventListener("click", async () => {
+      const tab = resultTab();
       setLoading(true, "正在產生高畫質圖片壓縮包…");
       const progressId = crypto.randomUUID(), stopProgress = followProgress(progressId);
       try {
@@ -8987,10 +9143,8 @@
         });
         stopProgress();
         if (Anim) Anim.showFeedback("save", `已轉出 ${res.summary.count} 張圖片`);
-        const box = $("img-result-box");
-        box.innerHTML = `<div>已產生 <strong>${res.summary.count} 張圖片</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-img-zip">另存 ${escapeHtml(res.filename)}</button>`;
-        box.classList.remove("hidden");
-        $("btn-save-img-zip").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
+        addWaitingFile("img-result-box", tab, { id: res.download_id, url: res.download_url, name: res.filename, label: `另存 ${res.filename}`,
+          about: `已產生 <strong>${res.summary.count} 張圖片</strong>（${formatBytes(res.size_bytes)}）` });
       } catch (err) {
         toastFailure(err);
       } finally {
@@ -9001,6 +9155,7 @@
 
     // Security drawer (native Save As on Windows)
     $("btn-run-protect").addEventListener("click", async () => {
+      const tab = resultTab();
       setLoading(true, "正在建立 AES-256 加密 PDF…");
       try {
         const res = await apiPost("/api/tools/protect", {
@@ -9012,10 +9167,8 @@
           preview_only: true,
         });
         if (Anim) Anim.showFeedback("save", "AES-256 加密檔案已備妥");
-        const box = $("sec-result-box");
-        box.innerHTML = `<div><strong>AES-256 加密完成</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-sec-pdf">另存加密檔 ${escapeHtml(res.filename)}</button>`;
-        box.classList.remove("hidden");
-        $("btn-save-sec-pdf").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
+        addWaitingFile("sec-result-box", tab, { id: res.download_id, url: res.download_url, name: res.filename, label: `另存加密檔 ${res.filename}`,
+          about: `<strong>AES-256 加密完成</strong>（${formatBytes(res.size_bytes)}）` });
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -9408,7 +9561,7 @@
     shownByItself: () => (IS_SPLIT_PANE && window.parent.__foldpdfSplitHost?.showsIcons || showsIcons)() });
   const scanFix = window.createScanFix
     ? window.createScanFix({ state, IS_SPLIT_PANE, apiGet, apiPost, toast, toastFailure, setLoading, followProgress,
-      applyDocState, showPreviewBanner, Editor, openBatch: openBatchFor,
+      applyDocState, showPreviewBanner, showResult, Editor, openBatch: openBatchFor,
       choices: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanChoices || scanChoices : scanChoices,
       start: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.scanStart || scanStart : scanStart,
       onUnapplied: () => { syncEditControls(); if (!IS_SPLIT_PANE) renderDocTabs(); },
@@ -9416,8 +9569,15 @@
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
+  const beforeView = window.createBeforeView({ state, inSplit: () => IS_SPLIT_PANE || state.splitOpen, tabId: resultTab, pageUrl: pageRenderUrl, toast, setZoom,
+    onEnd: (redraw) => {
+      if (/^目前顯示.+前的樣子/.test($("preview-banner-text").textContent)) hidePreviewBanner();
+      syncComparison();
+      syncPaneTools();
+      if (redraw) renderMainPreview(false, { scrollToCurrent: true });
+    } });
   const cropTool = window.createCropTool({ state, apiPost, toast, setLoading, followProgress, Editor, ranges: () => resolveCropResizeRanges("cr-crop-scope", "cr-crop-ranges"),
-    tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId), choice: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.cropChoice || cropChoice : cropChoice });
+    tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId), choice: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.cropChoice || cropChoice : cropChoice, settled: async () => { if (!await turnsSettled()) throw new Error(TURN_FAILED); } });
   const mergePage = window.createMergePage({ state, BOOT, apiPost, toast, formatBytes, applyMergeQueue, showContextMenu, closeContextMenu: closePageContextMenu });
   const splitTool = window.createSplitTool({ state, BOOT, apiPost, toast, showSaved, setLoading, formatBytes, triggerDownload, saveExportById,
     saveExtractedPages, showBookmarks, showFeedback: (text) => Anim?.showFeedback("split", text) });
@@ -9434,7 +9594,7 @@
   const files = window.createFileMenu({
     state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, prefs, applyDocState, inTurn, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
-    printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
+    printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan: settlePages,
     reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands, showContextMenu,
   });
   applyRightPaneWidth();
@@ -9481,7 +9641,7 @@
       setMode(mode, placement) {
         Editor?.mirrorMode?.(mode || "", placement);
       },
-      syncScanPreview: () => { scanFix?.sync(); cropTool?.sync(); },
+      syncScanPreview: () => { scanFix?.sync(); cropTool?.sync(); syncComparison(); },
       clipboardEvent: (type, data) => Boolean(Editor?.clipboardEvent(type, data, document.body)),
       wantsObjectKey: (key) => Boolean(Editor?.objectAction({ ...key, target: document.body })),
       showTools(name, width, render) {
@@ -9513,6 +9673,7 @@
       shownTab: () => splitPinnedTabId,
       applyLinkedDocument: (doc) => applyDocState(doc),
       dropPictures: (files, x, y) => Editor.dropPictures(files, x, y),
+      dropWatermarkImage,
       copyDraggedPages: (id) => copyPagesToTab(id, pageDrag),
       showPagePanel(open, tab) {
         const opened = open && !state.leftOpen;

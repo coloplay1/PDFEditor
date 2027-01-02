@@ -640,8 +640,12 @@ html, body {
   box-shadow: var(--shadow-sm);
 }
 
+.reader-main-col > .preview-banner { flex-wrap: nowrap; padding: 6px 12px; }
+.preview-banner .btn-row { flex-shrink: 0; flex-wrap: nowrap; }
+.preview-banner-dot { flex-shrink: 0; }
 .preview-banner-msg {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   font-weight: 600;
@@ -2571,17 +2575,16 @@ body:not(.is-comparing) #btn-cover-page[aria-pressed="true"] {
   touch-action: none;
 }
 
+/* Every part keeps its distance from the next one, whichever of them are shown. */
+#close-tab-confirm-modal .modal-card { padding: 24px; width: 400px; }
+#close-tab-confirm-modal h3 { margin: 0 0 12px; font-size: 17px; line-height: 1.4; }
+#close-tab-confirm-modal .modal-card > :is(p, div, label):not(.modal-actions) { margin: 0; font-size: 13.5px; line-height: 1.65; }
 #close-tab-message { overflow-wrap: anywhere; }
-#chk-close-dont-ask { width: 14px; height: 14px; margin: 2px 0 0; }
-.close-tab-dirty-warn {
-  background: rgba(220, 38, 38, 0.1);
-  border: 1px solid rgba(220, 38, 38, 0.35);
-  color: var(--danger);
-  border-radius: var(--radius-sm);
-  padding: 8px 10px;
-  font-size: 12px;
-  font-weight: 600;
-}
+#close-tab-confirm-modal .modal-card > div.close-tab-dirty-warn:not(.modal-actions) { margin-top: 10px; color: var(--danger); font-weight: 600; }
+#close-tab-confirm-modal .modal-card > label.check-row:not(.modal-actions) { margin-top: 14px; }
+#close-tab-confirm-modal .modal-actions { margin-top: 24px; }
+#close-tab-confirm-modal .btn-row { align-items: stretch; }
+#chk-close-dont-ask { width: 14px; height: 14px; margin: 4px 0 0; }
 
 /* ============ v0.6.0: Word-Style Typography Toolbar & Multi-Select Paragraphs ============ */
 .word-format-bar {
@@ -5661,6 +5664,55 @@ body.is-split-pane.lower-tools dialog.modal-card { max-height: calc(100vh - var(
   pointer-events: none;
 }
 
+/* The pages before a change beside the document: two halves as in a split, and both scroll together. */
+.before-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+:is(.before-pane, .beside-bar)[hidden] { display: none; }
+.reader-split-body.is-beside { gap: 8px; padding: 6px; box-sizing: border-box; background: var(--surface-subtle); }
+.reader-split-body.is-beside > :is(.before-pane, .reader-main-col) {
+  flex: 1 1 0;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.reader-split-body.is-beside > .reader-main-col { border-color: var(--brand-primary); }
+.beside-bar {
+  display: flex;
+  flex: 0 0 35px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.beside-bar strong { font-size: 13px; }
+.beside-bar .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.beside-bar .btn { flex-shrink: 0; margin-left: auto; }
+/* The tools of a wide half sit in the row of the heading, between its name and the button. */
+.is-beside > .pane-tools > :is(#editor-floating-bar, #word-format-bar) { left: 64px; right: 88px; }
+.is-beside > .pane-tools:has(> :is(#editor-floating-bar, #word-format-bar):not(.hidden)) > .beside-bar .muted { display: none; }
+.before-scroll { flex: 1; overflow: auto; padding: 20px 24px 40px; }
+.before-item { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.two-page.cover-alone > .before-item:first-child { grid-column: 1 / -1; justify-self: center; }
+.before-sheet { background: #fff; border-radius: 3px; box-shadow: var(--shadow-sheet); overflow: hidden; }
+.before-sheet img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.before-sheet img:not([src]) { visibility: hidden; }
+.before-status {
+  display: flex;
+  flex: 0 0 27px;
+  align-items: center;
+  box-sizing: border-box;
+  padding: 0 14px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.compare-looks { display: grid; gap: 6px; margin-top: 8px; }
+
 .split-divider {
   flex: 0 0 8px;
   background: transparent;
@@ -5832,3 +5884,4 @@ body.is-split-pane #edit-status {
   padding: 3px 10px;
   font-size: 11px;
 }
+.compare-looks > .btn { margin: 0; }
