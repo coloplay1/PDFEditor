@@ -184,7 +184,8 @@ def _even_sizes(blocks, width):
             weight[block["even"]] += long[id(block)]
         return weight
     weight = weigh(blocks)
-    body = max(weigh(_letter_body(blocks)) or weight, key=lambda size: weight[size], default=0)
+    body_weight = weigh(_letter_body(blocks)) or weight
+    body = max(body_weight, key=body_weight.get, default=0)
     total = sum(weight.values())
     for block in blocks:
         size = block.pop("even")
