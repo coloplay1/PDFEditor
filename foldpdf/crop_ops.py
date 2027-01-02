@@ -81,6 +81,21 @@ def _without_rims(ink: np.ndarray, away: np.ndarray, placed: Sequence[Placed]) -
                 traces[alone] = 0
 
 
+def _without_dust(ink: np.ndarray, away: np.ndarray) -> np.ndarray:
+    """Without pale dots that stand alone. A single one that JPEG left in a corner would keep the whole side.
+
+    What is dark stays however small it is, and so do pale dots that make up a line or an area.
+    """
+    import cv2
+
+    near = 5  # Dots. Closer ones belong together.
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(
+        cv2.dilate(ink.astype(np.uint8), np.ones((2 * near + 1,) * 2, np.uint8)), connectivity=8)
+    small = stats[:, [cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT]].max(axis=1) - 2 * near < 1.2 * MM
+    small[np.unique(labels[away > 40])] = False
+    return ink & ~small[labels]
+
+
 def _grounds(picture: np.ndarray, paper: np.ndarray, placed: Sequence[Placed]) -> np.ndarray:
     """How far every dot is from what it lies on: the paper, or the plain and nearly white ground of a picture"""
     away = np.abs(picture.astype(np.int16) - paper).max(axis=2)
@@ -136,6 +151,7 @@ def _blank(picture: np.ndarray, scanned: bool, placed: Sequence[Placed] = ()) ->
     else:
         ink = away > 10  # A thin or pale line of a drawing is content too.
         _without_rims(ink, away, placed)
+        ink = _without_dust(ink, away)
     rows, columns = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
     if not rows.size:
         return None

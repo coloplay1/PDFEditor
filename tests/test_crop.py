@@ -471,3 +471,26 @@ def test_what_belongs_to_a_picture_is_kept(tmp_path):
     cover.drawImage(str(tmp_path / "d.jpg"), 30 * MM, 100 * MM, 150 * MM, 150 * MM)
     cover.save()
     assert margins(tmp_path / "e.pdf", keep_mm=0) == pytest.approx([47, 30, 100, 30], abs=1)
+
+
+def dotted(path, *dots, size=0.25):
+    """A page with an outline 60 mm from every side, and dots: millimetres from the left and from the top, and how light"""
+    c = Canvas(str(path), pagesize=(210 * MM, 297 * MM))
+    c.setLineWidth(0.3)
+    c.rect(60 * MM, 60 * MM, 90 * MM, 177 * MM)
+    for x, y, light in dots:
+        c.setFillGray(light)
+        c.rect(x * MM, (297 - y) * MM, size * MM, size * MM, stroke=0, fill=1)
+    c.save()
+    return path
+
+
+def test_a_single_pale_dot_does_not_hold_the_frame(tmp_path):
+    """In the picture of the user one dot in the corner was 11 steps darker than the paper, with a limit of 10."""
+    alone = [(202, 245, 0.94), (20, 30, 0.9), (190, 280, 0.88)]
+    assert margins(dotted(tmp_path / "a.pdf", *alone), keep_mm=0) == pytest.approx([60] * 4, abs=0.8)
+    # A dark one may be a point that matters, and pale ones in a row are a line.
+    assert margins(dotted(tmp_path / "b.pdf", (202, 150, 0)), keep_mm=0) == pytest.approx([60, 7.5, 60, 60], abs=1)
+    row = [(190, 100 + n, 0.88) for n in range(20)]
+    assert margins(dotted(tmp_path / "c.pdf", *row), keep_mm=0) == pytest.approx([60, 19.5, 60, 60], abs=1)
+    assert margins(dotted(tmp_path / "d.pdf", (185, 100, 0.94), size=5), keep_mm=0) == pytest.approx([60, 20, 60, 60], abs=1)
