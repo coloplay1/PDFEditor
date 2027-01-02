@@ -14,6 +14,8 @@ import pytest
 from PIL import Image
 
 from foldpdf.editor_ops import _line_turns, extract_page_text_blocks, ocr_pdf_to_searchable, reader_text, search_pdf_text, text_turn, turn_pages
+from foldpdf.page_turn import turned_box
+from foldpdf.pdf_engine import render_page_png
 from tests.test_protection import open_it, server  # noqa: F401
 from tests.test_windows import post
 from tests.turning import CORNERS, MM, QUARTERS, TURNS, check_corners, check_quarters, differs, found, picture, quarters, sheet, turned
@@ -265,6 +267,75 @@ def test_one_line_against_all_others_is_not_upside_down():
         return [("x", 1.0, [[x - 1, y - 1], [x + 1, y - 1], [x + 1, y + 1], [x - 1, y + 1]]) for x, y in centers]
     assert _line_turns(["abcdef", "12", "x", "side"], [line((0, 0), (50, 1)), line((20, 30), (10, 30)), (), line((90, 80), (91, 20))]) == [0, 0, 0, 270]
     assert _line_turns(["abcdef", "x"], [line((5, 0), (4, 50)), None]) == [90, 90]
+
+
+def _to_word(path, out, edits=(), ocr=True):
+    """The paragraphs of the page in Word, its width and height, and the largest letters in points"""
+    import docx
+    from foldpdf.word_export import export_docx
+
+    progress = type("Progress", (), {"update": lambda self, done: None})()
+    stats = export_docx(path, out, [0], mode="editable", ocr=ocr, annotations=list(edits), progress=progress)
+    made = docx.Document(out)
+    sizes = [run.font.size.pt for p in made.paragraphs for run in p.runs if run.font.size and run.text.strip()]
+    page = made.sections[0]
+    return stats, [p.text for p in made.paragraphs if p.text.strip()], (page.page_width, page.page_height), max(sizes)
+
+
+BODY = ["Contract number TEST-2027-001", "Delivery within thirty days", "Total amount 12,345 dollars"]
+
+
+@pytest.mark.parametrize("recognized_before", [False, True])
+@pytest.mark.parametrize("rotate,look", [(0, 0), (0, 90), (0, 180), (0, 270), (90, 0), (270, 180)])
+def test_scanned_pages_are_upright_in_word(tmp_path, monkeypatch, rotate, look, recognized_before):
+    """Found by GPT on 90c8cd4: turned scans came out as one line in letters of 72 points, or from bottom to top."""
+    from foldpdf import editor_ops
+
+    path = sheet(tmp_path / "a.pdf", look=look, rotate=rotate, scan=True)
+    if recognized_before:
+        ocr_pdf_to_searchable(path, path := tmp_path / "b.pdf")
+    read, once = [], editor_ops._ocr_lines
+    monkeypatch.setattr(editor_ops, "_ocr_lines", lambda image: read.append(image.size) or once(image))
+    stats, said, (width, height), largest = _to_word(path, tmp_path / "a.docx")
+    assert stats["ocr_pages"] == ([] if recognized_before else [1]) and not stats["image_pages"] and not stats["ocr_failed"]
+    assert len(read) == (not recognized_before)
+    assert [line for line in said if line in BODY] == BODY, said
+    assert width < height and largest < 26
+    assert not any(tmp_path.glob("*.boxes.pdf"))
+
+
+@pytest.mark.parametrize("look", [0, 90, 180, 270])
+def test_edits_and_side_notes_on_scanned_pages_in_word(tmp_path, monkeypatch, look):
+    from foldpdf import editor_ops
+
+    def seen(*box):
+        return dict(zip(("nx", "ny", "nw", "nh"), ((b := turned_box(box, look))[0], b[1], b[2] - b[0], b[3] - b[1])))
+
+    edit = dict(seen(0.15, 0.32, 0.6, 0.37), type="text_edit", page_index=0, text="Delivery changed", font_size=16)
+    _, said, size, largest = _to_word(sheet(tmp_path / "a.pdf", look=look, scan=True), tmp_path / "a.docx", [edit])
+    assert [line for line in said if line in (BODY[0], "Delivery changed", BODY[2])] == [BODY[0], "Delivery changed", BODY[2]], said
+    assert not any("thirty" in line for line in said) and size[0] < size[1] and largest < 26
+
+    # A note that runs down the edge neither turns the page nor gets letters as tall as its words are long.
+    once = editor_ops._ocr_lines
+
+    def with_note(image):
+        box = turned_box((0.93, 0.5, 0.96, 0.75), look)
+        corners = [[x * image.width, y * image.height] for x, y in ((box[0], box[1]), (box[2], box[1]), (box[2], box[3]), (box[0], box[3]))]
+        return [(corners, "Side note", 0.9, (look + 90) % 360), *once(image)]
+    monkeypatch.setattr(editor_ops, "_ocr_lines", with_note)
+    _, said, size, largest = _to_word(sheet(tmp_path / "a.pdf", look=look, scan=True), tmp_path / "b.docx")
+    assert [line for line in said if line in BODY] == BODY and any("Side note" in line for line in said), said
+    assert size[0] < size[1] and largest < 26
+
+
+@pytest.mark.parametrize("look", [0, 90, 180, 270])
+def test_captured_text_is_read_from_its_own_top(tmp_path, look):
+    from foldpdf.editor_ops import image_text
+
+    image = Image.open(io.BytesIO(render_page_png(sheet(tmp_path / "a.pdf", look=look), 0, scale=2.5))).convert("RGB")
+    wanted = ["TL-corner\tTR-corner", *BODY, "BL-corner\tBR-corner"]  # The shapes are sometimes taken for letters.
+    assert [line for line in image_text(image).split("\n") if line in wanted] == wanted
 
 
 @pytest.mark.parametrize("rotate,look", [(0, 0), (90, 0), (0, 90), (180, 270), (0, 180)])

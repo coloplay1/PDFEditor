@@ -145,6 +145,49 @@ def _line_turns(texts: Sequence[str], letters: Sequence[Sequence[Any]]) -> list[
     return [most if turn is None or (turn - most) % 360 == 180 else turn for turn in ways]
 
 
+def recognized_lines(image: Image.Image) -> tuple[int, list[tuple[list[float], str, int]]]:
+    """Read a picture of a page once: how far its text is turned, and the lines in the order they are read.
+
+    Of every line: left, top, right and bottom as shares of the picture, the text, and its own turn. A few lines that
+    run another way, as beside a table, do not turn the page.
+    """
+    lines: list[tuple[list[float], str, int]] = []
+    for points, text, *more in _ocr_lines(image):
+        text = str(text or "").strip()
+        if not text:
+            continue
+        xs, ys = ([float(p[axis]) / size for p in points] for axis, size in ((0, image.width), (1, image.height)))
+        lines.append(([min(xs), min(ys), max(xs), max(ys)], text, more[1] if len(more) > 1 else 0))
+    turns = [turn for _, text, turn in lines for _ in text]
+    turn = max(sorted(set(turns)), key=turns.count, default=0)
+    if turn:
+        # The engine lists them from the top of the picture. They are read from the top of the text.
+        upright = [turned_box(box, -turn) for box, _, _ in lines]
+        row = statistics.median(box[3] - box[1] for box in upright) or 1
+        order = sorted(range(len(lines)), key=lambda i: (round((upright[i][1] + upright[i][3]) / 2 / row), upright[i][0]))
+        lines = [lines[i] for i in order]
+    return turn, lines
+
+
+def upright_text_blocks(image: Image.Image, width: float, height: float) -> tuple[int, list[dict[str, Any]]]:
+    """Recognized lines for everything that needs text from left to right, such as Word.
+
+    width and height are those of the page, in points, as the picture shows it. The places belong to the page after it
+    has been turned back by the first value, and so does the font size.
+    """
+    turn, lines = recognized_lines(image)
+    wide, tall = (height, width) if turn % 180 else (width, height)
+    blocks = []
+    for box, text, own in lines:
+        left, top, right, bottom = (min(1.0, max(0.0, v)) for v in turned_box(box, -turn))
+        if right <= left or bottom <= top:
+            continue
+        # A line on its side is as tall as its letters, and not as its words are long.
+        nh = (right - left) * wide / tall if (own - turn) % 180 else bottom - top
+        blocks.append(dict(nx=left, ny=top, nw=right - left, nh=nh, font_size=nh * tall * .85, text=text))
+    return turn, blocks
+
+
 def _safe_hex_color(value: Optional[str], fallback: str = "#202124") -> HexColor:
     raw = (value or "").strip()
     if raw.startswith("#") and len(raw) in (4, 7):
@@ -635,7 +678,7 @@ def recognize_line(pdf_path: str | Path, page_index: int, region: str) -> str:
 
 
 def ocr_text_blocks(image, height):
-    """Read-only OCR for the line editor and Word export. Return page-relative boxes."""
+    """Read-only OCR for the line editor, which shows every line where it is seen. Return page-relative boxes."""
     blocks = []
     for points, text, *_ in _ocr_lines(image):
         if not text.strip():
@@ -685,8 +728,8 @@ def image_text(image) -> str:
     """Read the text in a picture. What stands side by side stays on one line."""
     # Text at the very edge is found less well.
     with ImageOps.expand(image, 24, fill=image.getpixel((0, 0))) as padded:
-        shape = padded.width / padded.height
-        blocks = ocr_text_blocks(padded, padded.height)
+        turn, blocks = upright_text_blocks(padded, padded.width, padded.height)
+        shape = padded.width / padded.height if not turn % 180 else padded.height / padded.width
     rows: list[list[dict]] = []
     for block in sorted(blocks, key=lambda b: b["ny"] + b["nh"] / 2):
         middle = block["ny"] + block["nh"] / 2
@@ -2275,26 +2318,7 @@ def ocr_pdf_to_searchable(
         png_bytes = render_page_png(input_path, p_idx, scale=scale, password=password)
         with Image.open(io.BytesIO(png_bytes)) as im:
             with im.convert("RGB") as rgb:
-                iw, ih = rgb.size
-                result = _ocr_lines(rgb)
-
-        lines: list[tuple[list[float], str, int]] = []
-        if result:
-            for item in result:
-                if not item or len(item) < 2:
-                    continue
-                box, text = item[0], str(item[1] or "").strip()
-                if not text:
-                    continue
-                xs, ys = ([float(pt[axis]) / size for pt in box] for axis, size in ((0, iw), (1, ih)))
-                lines.append(([min(xs), min(ys), max(xs), max(ys)], text, item[3] if len(item) > 3 else 0))
-        turns = [turn for _, text, turn in lines for _ in text]
-        if turn := max(set(turns), key=turns.count, default=0):
-            # The engine lists them from the top of the picture. They are read from the top of the text.
-            upright = [turned_box(box, -turn) for box, _, _ in lines]
-            row = statistics.median(box[3] - box[1] for box in upright) or 1
-            order = sorted(range(len(lines)), key=lambda i: (round((upright[i][1] + upright[i][3]) / 2 / row), upright[i][0]))
-            lines = [lines[i] for i in order]
+                _, lines = recognized_lines(rgb)
         txt_chunks = [text for _, text, _ in lines]
 
         ocr_by_page[p_idx] = lines

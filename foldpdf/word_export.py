@@ -19,7 +19,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
-from .editor_ops import _text_turn, _visual_lines, apply_annotations, ocr_text_blocks
+from .editor_ops import _text_turn, _visual_lines, apply_annotations, upright_text_blocks
 from .page_turn import turned_box
 from .pdf_engine import _PDFIUM_LOCK, PDFEngineError
 
@@ -546,8 +546,13 @@ def export_docx(source: Path, target: Path, indices, *, mode, ocr, annotations, 
             is_blank = editable and not blocks and image.convert("L").getextrema()[0] == 255
             if editable and not blocks and ocr and not is_blank:
                 try:
-                    blocks = ocr_text_blocks(image, h)
+                    seen, blocks = upright_text_blocks(image, w, h)
                     if blocks:
+                        if seen:  # The picture, the tables found in it and the edits are turned back with the text.
+                            turn = -seen % 360
+                            image = image.rotate(seen, expand=True)
+                            if turn % 180:
+                                w, h = h, w
                         stats["ocr_pages"].append(idx+1)
                         images = []
                 except Exception:
