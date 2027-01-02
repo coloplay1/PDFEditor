@@ -267,7 +267,8 @@ def _wraps(a, b, line_width):
         return False
     if abs(a.get("font_size", 11)-b.get("font_size", 11)) > .1 * a.get("font_size", 11):
         return False
-    if a["nw"] < line_width * .7 or any(x.get("type") == "textbox" for x in (a, b)):
+    # Recognized lines come out up to 1% of the page wider or narrower than they are, and not alike on every computer.
+    if a["nw"] < line_width * .72 or any(x.get("type") == "textbox" for x in (a, b)):
         return False
     if a.get("align", "left") != "left" or b.get("align", "left") != "left":
         return False

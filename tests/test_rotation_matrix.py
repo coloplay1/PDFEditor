@@ -304,6 +304,18 @@ def test_scanned_pages_are_upright_in_word(tmp_path, monkeypatch, rotate, look, 
     assert not any(tmp_path.glob("*.boxes.pdf"))
 
 
+@pytest.mark.parametrize("wider", [-0.006, 0.0, 0.006])
+def test_separate_lines_stay_separate_whatever_the_size_of_recognized_boxes(wider):
+    """On Windows the first line was found a little wider and with letters of the same size, and took in the second one."""
+    from foldpdf.word_export import _paragraphs
+
+    rows = [[dict(nx=0.154, ny=top, nw=width + wider, nh=0.035, font_size=17.7, text=text)]
+            for top, width, text in zip((0.276, 0.326, 0.377), (0.573, 0.448, 0.485), BODY)]
+    assert [len(group) for group in _paragraphs(rows, 0.82)] == [1, 1, 1]
+    full = [[dict(rows[0][0], nw=0.7)], [dict(rows[1][0], text="and the rest of the sentence")]]
+    assert [len(group) for group in _paragraphs(full, 0.82)] == [2]
+
+
 @pytest.mark.parametrize("look", [0, 90, 180, 270])
 def test_edits_and_side_notes_on_scanned_pages_in_word(tmp_path, monkeypatch, look):
     from foldpdf import editor_ops
