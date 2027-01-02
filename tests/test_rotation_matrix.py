@@ -298,7 +298,8 @@ def test_scanned_pages_are_upright_in_word(tmp_path, monkeypatch, rotate, look, 
     monkeypatch.setattr(editor_ops, "_ocr_lines", lambda image: read.append(image.size) or once(image))
     stats, said, (width, height), largest = _to_word(path, tmp_path / "a.docx")
     assert stats["ocr_pages"] == ([] if recognized_before else [1]) and not stats["image_pages"] and not stats["ocr_failed"]
-    assert len(read) == (not recognized_before)
+    # Only pages on their side are read once more, upright: single figures are not found otherwise.
+    assert len(read) == (0 if recognized_before else 2 if look % 180 else 1)
     assert [line for line in said if line in BODY] == BODY, said
     assert width < height and largest < 26
     assert not any(tmp_path.glob("*.boxes.pdf"))

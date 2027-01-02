@@ -149,8 +149,19 @@ def recognized_lines(image: Image.Image) -> tuple[int, list[tuple[list[float], s
     """Read a picture of a page once: how far its text is turned, and the lines in the order they are read.
 
     Of every line: left, top, right and bottom as shares of the picture, the text, and its own turn. A few lines that
-    run another way, as beside a table, do not turn the page.
+    run another way, as beside a table, do not turn the page. A page on its side is read once more upright, since
+    single figures, as in a table, are only found that way.
     """
+    turn, lines = _read_lines(image)
+    if turn % 180:
+        with image.rotate(turn, expand=True) as upright:
+            left, again = _read_lines(upright)
+        if again and not left:
+            return turn, [(turned_box(box, turn), text, (own + turn) % 360) for box, text, own in again]
+    return turn, lines
+
+
+def _read_lines(image: Image.Image) -> tuple[int, list[tuple[list[float], str, int]]]:
     lines: list[tuple[list[float], str, int]] = []
     for points, text, *more in _ocr_lines(image):
         text = str(text or "").strip()
