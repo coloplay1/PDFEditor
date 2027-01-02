@@ -7,6 +7,7 @@ import base64
 import io
 import math
 import re
+import time
 
 import numpy as np
 import pypdf
@@ -386,11 +387,60 @@ def test_quick_turns_and_tools_in_between(tmp_path, rotate):
         assert not app.errors
 
 
+@pytest.fixture
+def slow_turns(monkeypatch):
+    """The page is turned at once. The window only hears of it later."""
+    from foldpdf.server import _FoldPDFRequestHandler as Handler
+    send = Handler._send_json
+
+    def late(self, *args, **kw):
+        if self.path.startswith("/api/doc/rotate"):
+            time.sleep(0.6)
+        return send(self, *args, **kw)
+    monkeypatch.setattr(Handler, "_send_json", late)
+
+
+def _press(ui, *buttons):
+    """One after the other, faster than any answer"""
+    ui.evaluate("(ids) => ids.forEach((id) => document.querySelector(id).click())", list(buttons))
+
+
+TURN = "#btn-rotate-right"
+
+
 @browser_test
-@pytest.mark.parametrize("button", [pytest.param(button, marks=pytest.mark.xfail(
-    strict=True, reason="ROT-04: what is drawn goes into the document as it lay before the turn")) for button in ("#btn-primary-cta", "#btn-run-watermark")])
-def test_a_button_right_after_a_turn_waits_for_it(tmp_path, button):
-    from playwright.sync_api import sync_playwright
+@pytest.mark.parametrize("drawer,button,turns", [
+    ("", "#btn-primary-cta", 1), ("", "#btn-primary-cta", 3), ("watermark", "#btn-run-watermark", 1), ("watermark", "#btn-run-watermark", 3),
+    ("header-footer", "#btn-run-hf", 1), ("compress", "#btn-run-compress", 1), ("crop-resize", "#btn-run-resize", 1)])
+def test_a_button_right_after_a_turn_waits_for_it(tmp_path, slow_turns, drawer, button, turns):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, sheet(tmp_path / "a.pdf")) as app:
+        window, ui = Window(app), app.page
+        fit(ui)
+        window.paste()
+        if drawer:
+            ui.click(f'#tool-rail-list [data-open-drawer="{drawer}"]')
+            if drawer == "watermark":
+                ui.fill("#wm-text", "X")
+            _press(ui, *[TURN] * turns, button)
+            expect(ui.locator("#loading-overlay")).to_be_hidden(timeout=30000)
+            assert len(window.session.get_state()["history"]) > 1 + turns
+            window.save(tmp_path / "out.pdf")
+        else:
+            with ui.expect_download() as download:
+                _press(ui, *[TURN] * turns, button)
+            download.value.save_as(tmp_path / "out.pdf")
+        window.turn = 90 * turns
+        window.check(picture(tmp_path / "out.pdf"))
+        assert not app.errors
+
+
+@browser_test
+@pytest.mark.parametrize("arrived", [False, True])
+def test_nothing_is_saved_or_done_after_a_turn_that_failed(tmp_path, arrived):
+    """The server may have turned the page although the window was told otherwise. Then the page is shown as it is."""
+    from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as pw, App(pw, sheet(tmp_path / "a.pdf")) as app:
         window, ui = Window(app), app.page
@@ -398,14 +448,71 @@ def test_a_button_right_after_a_turn_waits_for_it(tmp_path, button):
         window.paste()
         ui.click('#tool-rail-list [data-open-drawer="watermark"]')
         ui.fill("#wm-text", "X")
-        both = "(button) => { document.querySelector('#btn-rotate-right').click(); document.querySelector(button).click(); }"
-        if button == "#btn-primary-cta":
-            with ui.expect_download() as download:
-                ui.evaluate(both, button)
-            download.value.save_as(tmp_path / "out.pdf")
-        else:
-            ui.evaluate(both, button)
-            assert until(lambda: len(window.session.get_state()["history"]) == 4)
-            window.save(tmp_path / "out.pdf")
-        window.turn = 90
+        asked = []
+        ui.on("request", lambda r: asked.append(r.url) if r.url.endswith(("/save", "/watermark")) else None)
+
+        def refuse(route):
+            if arrived:
+                route.fetch()
+            route.fulfill(status=500, json={"error": "頁面無法旋轉"})
+        for button in ("#btn-primary-cta", "#btn-run-watermark"):
+            ui.route("**/api/doc/rotate", refuse, times=1)
+            _press(ui, TURN, button)
+            expect(ui.locator(".toast", has_text="頁面旋轉沒有完成").last).to_be_visible()
+            expect(ui.locator("#loading-overlay")).to_be_hidden()
+            assert not asked
+            window.turn += 90 * arrived
+            ui.evaluate("document.querySelectorAll('.toast').forEach((e) => e.remove())")
+            window.check(window.seen())
+        window.check(picture(window.save(tmp_path / "out.pdf")))
+        assert len(asked) == 1
+
+
+@browser_test
+def test_turns_are_not_lost_when_the_document_is_left_or_a_step_is_taken_back(tmp_path, slow_turns):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, sheet(tmp_path / "b.pdf"), sheet(tmp_path / "a.pdf")) as app:
+        window, ui = Window(app), app.page
+        first = window.session
+        tab = '.doc-tab[data-tab-id="{}"] .doc-tab-title'.format
+        ids = {session.doc_name: key for key, session in app.server.app_state.tabs.items()}
+        fit(ui)
+        window.paste()
+        # Three turns, then another document at once
+        _press(ui, TURN, TURN, TURN, tab(ids["b.pdf"]))
+        assert until(lambda: window.session is not first)
+        assert first.pages[0]["rotation"] == 270 and window.session.pages[0]["rotation"] == 0
+        ui.click(tab(ids["a.pdf"]))
+        window.turn = 270
+        window.check(window.seen())
+        # The turn is the last step, also before its answer is there. The picture stays.
+        _press(ui, TURN, "#btn-undo")
+        assert until(lambda: len(first.get_state()["history"]) == 5 and first.get_state()["history_index"] == 3)
+        window.check(window.seen())
+        # Closing right after a turn asks for the document that has just been changed.
+        ui.click(tab(ids["b.pdf"]))
+        expect(ui.locator("#status-save")).not_to_contain_text("尚未儲存")
+        _press(ui, TURN, f'.doc-tab[data-tab-id="{ids["b.pdf"]}"] .tab-close')
+        expect(ui.locator("#close-tab-dirty-warn")).to_be_visible()
+        assert window.session.pages[0]["rotation"] == 90
+        assert not app.errors
+
+
+@browser_test
+def test_turns_after_text_was_changed_reach_the_new_pages(tmp_path, slow_turns):
+    """The first turn writes the changed line into the PDF, which gives the pages new ids."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw, App(pw, sheet(tmp_path / "a.pdf")) as app:
+        window, ui = Window(app), app.page
+        fit(ui)
+        window.change_line()
+        window.paste()
+        with ui.expect_download() as download:
+            _press(ui, TURN, TURN, "#btn-primary-cta")
+        download.value.save_as(tmp_path / "out.pdf")
+        window.turn = 180
         window.check(picture(tmp_path / "out.pdf"))
+        assert NEW in text_of(tmp_path / "out.pdf")
+        assert not app.errors

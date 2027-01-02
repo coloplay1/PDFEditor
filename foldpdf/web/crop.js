@@ -305,9 +305,9 @@ window.createCropTool = function ({ state, apiPost, toast, setLoading, followPro
 
   async function detect() {
     if (!state.doc.has_document) return toast("請先開啟一份 PDF 文件。", "error");
-    await settled();
     let wanted;
     try {
+      await settled();
       wanted = ranges();
     } catch (err) {
       return toast(err.message, "error");

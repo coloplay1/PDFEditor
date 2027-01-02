@@ -480,16 +480,24 @@
     if (needsDocument && state.activeTabId) {
       payload = { expected_tab_id: state.activeTabId, ...payload };
     }
+    // Ids of pages that were given before the pages got new ones
+    const withNewIds = (before) => {
+      const ids = new Map(before.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
+      payload = { ...payload };
+      if (payload.uid) payload.uid = ids.get(payload.uid) ?? payload.uid;
+      for (const key of ["uids", "ordered_uids"]) if (payload[key]) payload[key] = payload[key].map((uid) => ids.get(uid) ?? uid);
+    };
+    // A turn itself may need the scan correction first, so that does not wait here.
+    if (rotating && needsDocument && !["/api/doc/rotate", "/api/tools/scan_fix"].includes(path)) {
+      const shown = state.doc.pages, tab = state.activeTabId;
+      if (!await turnsSettled() || state.activeTabId !== tab) throw new Error(TURN_FAILED);
+      withNewIds(shown);
+    }
     // The same goes for a scan correction that is on screen and not in the document yet.
     if (needsDocument && path !== "/api/tools/scan_fix" && scanFix?.unapplied()) {
       const shown = state.doc.pages, tab = state.activeTabId;
       if (!await scanFix.run() || state.activeTabId !== tab) throw new Error("掃描檔修正尚未套用，已停止操作。");
-      const ids = new Map(shown.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
-      payload = { ...payload };
-      if (payload.uid) payload.uid = ids.get(payload.uid);
-      for (const key of ["uids", "ordered_uids"]) {
-        if (payload[key]) payload[key] = payload[key].map((uid) => ids.get(uid));
-      }
+      withNewIds(shown);
     }
     if (path === "/api/tools/ocr") {
       if (!await Editor.fitsPages()) throw new Error(NOT_ON_THE_PAGE);
@@ -510,12 +518,8 @@
       const message = $("loading-message").textContent;
       if (!await Editor.commitAnnotations({ settle: path !== "/api/tools/scan_fix" }) || state.activeTabId !== tab) throw new Error("編輯尚未寫入，已停止操作。");
       if (loading) setLoading(true, message);
-      const ids = new Map(pages.map((page, i) => [page.uid, state.doc.pages[i]?.uid]));
-      payload = { ...payload, expected_tab_id: tab };
-      if (payload.uid) payload.uid = ids.get(payload.uid);
-      for (const key of ["uids", "ordered_uids"]) {
-        if (payload[key]) payload[key] = payload[key].map(uid => ids.get(uid));
-      }
+      withNewIds(pages);
+      payload.expected_tab_id = tab;
     }
     const opensHere = payload.new_tab || (path !== "/api/tools/split_extract" && payload.open_in_new_tab);
     if (opensHere && !payload.keep_active && !IS_SPLIT_PANE && !state.splitOpen && !("replace_blank" in payload) && untouchedBlank()) payload = { ...payload, replace_blank: true };
@@ -931,7 +935,13 @@
     $("chk-snap-objects").checked = prefs.snapObjects !== false;
   }
 
-  function requestCloseDocTab(tabId, { keepSplit = false } = {}) {
+  function requestCloseDocTab(tabId, options = {}) {
+    // A page that is still being turned is an unsaved change as well.
+    if (rotating && tabId === state.activeTabId) turnsSettled().then(() => askToClose(tabId, options));
+    else askToClose(tabId, options);
+  }
+
+  function askToClose(tabId, { keepSplit = false } = {}) {
     const tab = (state.tabs || []).find((t) => t.tab_id === tabId);
     if (!tab) return;
     if (tabId === state.activeTabId) Editor?.finishInline();
@@ -1932,6 +1942,7 @@
       // Clicking a normal tab outside the split pair preserves the paired pill in the tab bar (Chrome Split View style)
       closeSplitView({ preservePair: true, stayInReader: true });
     }
+    await turnsSettled();  // Turns still to come belong to the document that is left now.
     const mutateLeft = Boolean(fromSwap || fromSplitDrop);
     if (mutateLeft) state.splitMutatingLeft = true;
     try {
@@ -2276,6 +2287,7 @@
 
   async function jumpDocHistory(entry) {
     if (!entry || entry.current || state.busy) return;
+    if (!await turnsSettled()) return;
     Editor?.finishInline();
     if (Editor?.pending().redactions) return warnRedactions(Editor.pending().redactions);
     try {
@@ -3576,7 +3588,7 @@
         toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
         return false;
       }
-      if (!await settleScan()) return false;
+      if (!await settlePages()) return false;
       if (tabId !== state.activeTabId) {
         toast("已切換到其他文件，剛才的文件尚未儲存。", "error");
         return false;
@@ -3673,12 +3685,17 @@
 
   // What is on screen is what gets saved, printed and exported.
   const settleScan = async () => !scanFix?.unapplied() || Boolean(await scanFix.run());
+  async function settlePages() {
+    if (await turnsSettled()) return settleScan();
+    toast(TURN_FAILED, "error");
+    return false;
+  }
 
   async function printCurrentDocument() {
     // A page that is still being turned, or a tab that was clicked just before, is what is meant to be printed.
     await tabsSettled();
     for (let left = 300; left && workspace.isBusy() && !$("word-dialog").open; left--) await new Promise((done) => setTimeout(done, 50));
-    if (!state.doc.has_document || !await settleScan()) return;
+    if (!state.doc.has_document || !await settlePages()) return;
     Editor.finishInline();
     if (Editor.pending().redactions) return warnRedactions(Editor.pending().redactions);
     if (!await Editor.fitsPages()) return;
@@ -6531,7 +6548,17 @@
   }
 
   let rotationQueue = Promise.resolve();
-  let rotating = 0;
+  let rotating = 0, failedTurns = 0;
+  const TURN_FAILED = "頁面旋轉沒有完成，已停止操作。請確認頁面方向後再試一次。";
+
+  // Whatever takes up the pages, or what is drawn on them, waits here until every turn asked for before is on screen.
+  // False when a turn failed meanwhile. The turns themselves must not wait for it, nor what they do first.
+  async function turnsSettled() {
+    const failed = failedTurns;
+    while (rotating) await rotationQueue;
+    return failed === failedTurns;
+  }
+
   function runRotate(delta, explicitUids = null) {
     if (!explicitUids && state.centerView === "organize" && !state.selectedUids.size) return;
     const uids = explicitUids?.length ? explicitUids : getTargetUids();
@@ -6544,7 +6571,9 @@
     rotating++;
     rotationQueue = rotationQueue.then(async () => {
       if (tab !== state.activeTabId) return;
-      const res = await apiPost("/api/doc/rotate", { uids, delta, expected_tab_id: tab });
+      // The turn before this one may have put changed text into the PDF, which gives the pages new ids.
+      const now = uids.every((uid) => state.doc.pages.some((page) => page.uid === uid)) ? uids : indices.map((i) => state.doc.pages[i]?.uid);
+      const res = await apiPost("/api/doc/rotate", { uids: now, delta, expected_tab_id: tab });
       if (tab !== state.activeTabId) return;
       if (state.centerView === "organize" && !state.selectedUids.size &&
           indices.some(i => !selected.has(res.document.pages[i]?.uid))) {
@@ -6553,7 +6582,13 @@
       }
       applyDocState(res.document);
       if (rotating === 1) showPreviewBanner("已旋轉 " + uids.length + " 頁，可按 Ctrl+Z 復原。");
-    }).catch(err => toast(err.message, "error")).finally(() => { rotating--; });
+    }).catch(async (err) => {
+      failedTurns++;
+      toast(err.message, "error");
+      // The page may have been turned all the same. Show it as it is.
+      const { document: doc } = await apiGet(`/api/state?tab=${encodeURIComponent(tab)}`);
+      if (tab === state.activeTabId && doc?.revision !== state.doc.revision) applyDocState(doc);
+    }).catch(() => {}).finally(() => { rotating--; });
     return rotationQueue;
   }
 
@@ -7919,6 +7954,7 @@
       waitingSteps.running = true;
       try {
         for (let next = [forward, state.activeTabId]; next; next = waitingSteps.shift()) {
+          if (rotating) await turnsSettled();  // The turn is the last step, also when its answer is still to come.
           const taken = next[1] === state.activeTabId && Editor?.takeStep(next[0]);
           if (taken?.then) await taken;
         }
@@ -9532,7 +9568,7 @@
       if (redraw) renderMainPreview(false, { scrollToCurrent: true });
     } });
   const cropTool = window.createCropTool({ state, apiPost, toast, setLoading, followProgress, Editor, ranges: () => resolveCropResizeRanges("cr-crop-scope", "cr-crop-ranges"),
-    tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId), choice: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.cropChoice || cropChoice : cropChoice, settled: () => rotationQueue });
+    tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId), choice: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.cropChoice || cropChoice : cropChoice, settled: async () => { if (!await turnsSettled()) throw new Error(TURN_FAILED); } });
   const mergePage = window.createMergePage({ state, BOOT, apiPost, toast, formatBytes, applyMergeQueue, showContextMenu, closeContextMenu: closePageContextMenu });
   const splitTool = window.createSplitTool({ state, BOOT, apiPost, toast, showSaved, setLoading, formatBytes, triggerDownload, saveExportById,
     saveExtractedPages, showBookmarks, showFeedback: (text) => Anim?.showFeedback("split", text) });
@@ -9549,7 +9585,7 @@
   const files = window.createFileMenu({
     state, BOOT, Editor, apiGet, apiPost, toast, showSaved, workspace, prefs, applyDocState, inTurn, openNativeOrBrowserFile,
     openRecent, openRightDrawer, openAdvancedDialog, requestCloseDocTab, saveCurrentDocument,
-    printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan,
+    printCurrentDocument, formatBytes, hidePreviewBanner, triggerDownload, warnRedactions, settleScan: settlePages,
     reopenTab, canReopen: () => closedTabs.length > 0, rightPaneCommands, showContextMenu,
   });
   applyRightPaneWidth();
