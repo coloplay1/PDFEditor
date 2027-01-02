@@ -91,6 +91,37 @@ def test_a_scanned_letter(tmp_path, turn):
     assert filled(made) < 1
 
 
+def _styles_of_the_body(tmp_path):
+    made = convert(letter(tmp_path / "a.pdf"), tmp_path / "a.docx")
+    body = [p for p in made.paragraphs if p.text in {label + LONG for label, _ in ITEMS}]
+    assert len(body) == len(ITEMS)
+    title = next(p for p in made.paragraphs if p.text.startswith("資訊服務處"))
+    assert all(bold for _, bold in look(title))
+    return {style for p in body for style in look(p)}
+
+
+def test_a_long_list_of_copies_does_not_make_the_letter_bold(tmp_path, monkeypatch):
+    """Found by GPT on 35bf17b: most of the page was small print then, which was taken for the body."""
+    short = _styles_of_the_body(tmp_path)
+    groups = ["研發中心", "資訊中心", "服務中心", "管理中心", "訓練中心"]
+    copies = [("　　　" if n else "正本：") + "、".join(f"第{number}區{group}" for group in groups) for n, number in enumerate("一二三四五六七八")]
+    monkeypatch.setitem(globals(), "COPIES", [*copies, "副本：設備管理組"])
+    assert _styles_of_the_body(tmp_path) == short and not any(bold for _, bold in short)
+
+
+def test_what_a_good_part_of_a_page_is_set_in_is_not_bold():
+    def line(n, text, size):
+        return dict(nx=0.1, ny=0.03 * n, nh=0.02, nw=(_ems(text) * size + 0.35 * size) / 595, font_size=size, text=text)
+    small = [line(n, "第一區研發中心、第二區資訊中心、第三區服務中心、第四區管理中心", 10) for n in range(10, 24)]
+    blocks = [line(0, "設備清查通知單", 24), *(line(n, LONG[:30], 16) for n in range(1, 7)), *small]
+    _even_sizes(blocks, 595)
+    assert [b["bold"] for b in blocks[:7]] == [True] + [False] * 6 and not any(b["bold"] for b in blocks[7:])
+    # With a clear subject it does not matter how much small print there is.
+    blocks = [line(0, "設備清查通知單", 24), line(1, "主旨：" + LONG[:27], 16), line(2, LONG[27:50], 16), line(9, "正本：第一區研發中心", 10), *small]
+    _even_sizes(blocks, 595)
+    assert [b["bold"] for b in blocks[:4]] == [True, False, False, False]
+
+
 def test_text_below_a_picture_keeps_the_sizes_it_was_set_in(tmp_path):
     """A page that was turned into black and white has its own text below the picture. That was never recognized."""
     from reportlab.pdfgen.canvas import Canvas

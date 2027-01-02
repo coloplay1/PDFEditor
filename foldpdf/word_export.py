@@ -133,6 +133,15 @@ def _ems(text):
     return sum(1 if unicodedata.east_asian_width(ch) in "WFA" else stringWidth(ch, "Helvetica", 1) for ch in text)
 
 
+def _letter_body(blocks):
+    """The part of an official letter that says what it is about, without the address above and the copies below"""
+    top = min((b["ny"] for b in blocks if re.match(r"(?:主旨|說明|公告事項|擬辦)\s*[：:]", b["text"])), default=None)
+    if top is None:
+        return []
+    end = min((b["ny"] for b in blocks if b["ny"] > top and re.match(r"(?:正本|副本|抄本)\s*[：:]", b["text"])), default=2)
+    return [b for b in blocks if top - .005 <= b["ny"] < end - .005]
+
+
 _MARKS = tuple("，。、；：？！）」』】》（「『【《")
 
 
@@ -169,14 +178,19 @@ def _even_sizes(blocks, width):
                 if abs(best - block["font_size"]) <= .16 * best:
                     block["even"] = best
             rest = [b for b in rest if "even" not in b]
-    weight = defaultdict(float)
-    for block in blocks:
-        weight[block["even"]] += long[id(block)]
-    body = max(weight, key=weight.get, default=0)
+    def weigh(some):
+        weight = defaultdict(float)
+        for block in some:
+            weight[block["even"]] += long[id(block)]
+        return weight
+    weight = weigh(blocks)
+    body = max(weigh(_letter_body(blocks)) or weight, key=lambda size: weight[size], default=0)
+    total = sum(weight.values())
     for block in blocks:
         size = block.pop("even")
-        # Anything larger still is a signature or a stamp, which is large and not bold.
-        block.update(font_size=size, bold=1.25 * body <= size < 3 * body, recognized=True)
+        # Anything larger still is a signature or a stamp, which is large and not bold. What a good part of the page is
+        # set in is no heading either, even where small print takes up more.
+        block.update(font_size=size, bold=1.25 * body <= size < 3 * body and weight[size] < .2 * total, recognized=True)
 
 
 def _center(block):
