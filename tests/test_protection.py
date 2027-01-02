@@ -418,6 +418,8 @@ def test_each_side_of_a_split_has_its_own_limits(tmp_path):
         tool = loc('#edit-rail [data-canvas-tool="highlight"]')
 
         def draw(on):
+            # A click of Playwright may have scrolled the page before, when something lay over its place at that moment.
+            on.evaluate("el => el.scrollIntoView({ block: 'start' })")
             at = at_rest(on)
             ui.mouse.move(at["x"] + 60, at["y"] + 90)
             ui.mouse.down()
