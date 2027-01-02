@@ -541,7 +541,7 @@ def text_turn(pdf_path: str | Path, page_index: int, *, password: Optional[str] 
             if pdfium.raw.FPDFText_GetUnicode(textpage, i) <= 32:
                 continue
             angle = math.degrees(pdfium.raw.FPDFText_GetCharAngle(textpage, i))
-            shown = (page.get_rotation() - angle) % 360
+            shown = (page.get_rotation() + angle) % 360
             nearest = round(shown / 90) * 90
             if abs(shown - nearest) < 8:
                 counted[nearest % 360] += 1

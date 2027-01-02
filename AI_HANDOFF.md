@@ -1,6 +1,6 @@
 # FoldPDF 開發交接
 
-更新日期為 2027-01-01（台灣）。最新版為 **[v1.1.20](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.20)**（2027-01-01 發布，[PR #64](https://github.com/coloplay1/PDFEditor/pull/64)，合併 86a0d26，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/53154967610)）。三份下載檔案已回下載核對 SHA-256。**Store 套件 1.1.20.0** 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/53155025443) 建置並提供給使用者，由使用者自行送審，結果尚待回報（1.1.19 沒有上 Store，1.1.18.0 的上架狀態也尚待回報）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2027-01-02（台灣）。最新版為 **[v1.1.20](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.20)**（2027-01-01 發布，[PR #64](https://github.com/coloplay1/PDFEditor/pull/64)，合併 86a0d26，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/53154967610)）。三份下載檔案已回下載核對 SHA-256。**Store 套件 1.1.20.0** 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/53155025443) 建置並提供給使用者，由使用者自行送審，結果尚待回報（1.1.19 沒有上 Store，1.1.18.0 的上架狀態也尚待回報）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
 
 **下一步**：使用者上班後以實體印表機測試 v1.1.20 的雙面、換印表機與系統列印視窗，有問題先修。之後依規劃進行 v1.1.21（物件旋轉與手冊教學），再之後是「掃描檔處理」。v1.1.20 由使用者 2027-01-01 22:18 核准上架。
 
@@ -122,6 +122,11 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - 測試：`test_looking_at_the_pages_before_compression_changes_nothing`、`test_every_document_keeps_its_own_file_to_save`、`test_a_file_that_is_gone_is_not_offered_again`、`test_taking_back_a_crop_or_watermark_leaves_later_work_alone`。
   - 驗證（程式碼 38cb6cf）：本機打亂順序並放慢回應的完整測試 775 項通過，Windows 建置 53161339521 成功。GitHub Test 53161345740 有 1 項失敗（`test_pasting_quickly_keeps_the_order_and_the_places`），原因是測試在畫面到達第 2 頁前就貼圖，已改為先確認頁碼，程式沒有更動。
   - **左右對照變更前後**（使用者 2027-01-02 10:40 提出）：`before_view.js` 有兩種看法，`cover` 蓋在原位、`beside` 在 `#reader-main-col` 左邊放 `#before-pane`。左欄依右欄的頁面尺寸重畫，只載入看得到的頁面，兩邊捲動互相跟隨。壓縮與灰階／黑白共用 `LOOKS`、`looksHtml()`、`bindLooks()`。文件、分頁或檢視改變就結束，分割檢視時停用。關閉工具面板仍保留左右對照。測試：`test_the_pages_before_and_after_are_beside_each_other`。
+  - **架構盤點**（使用者 2027-01-02 11:50、12:07、12:15、12:20 要求先分析，不做大規模修改或發布）：結果、量測數據與最小改善方案在 [ARCHITECTURE.md](ARCHITECTURE.md)，新工具的共用介面與修改前的檢查寫進 AGENTS.md。
+    - 已修正 ROT-01：`text_turn()` 的角度正負號，v1.1.18（5b4e140）起存在。
+    - 尚未修正，等使用者同意：ROT-02（選字）、ROT-03（側躺頁面的 OCR）、ROT-04（旋轉後立刻儲存或套用工具）、PERF-01（大型文件按一下就停頓）。前三項有 `xfail(strict)` 測試，修好後要移除標記。ROT-04 的 `apiPost()` 等待與 PERF-01 的一次查詢都實驗過有效，實驗已還原。
+    - 測試：`tests/test_rotation_matrix.py`、`tests/test_rotation_flows.py`，頁面由 `tests/turning.py` 產生。
+    - 使用者 12:07 要求的 BASELINE.md、REGRESSION.md 尚未建立，等改善步驟確定並由使用者驗收基準版本後再寫，避免記錄尚未驗收的內容。智慧對照預覽的擴充暫停。
   - **待使用者決定**：用「組織頁面」或拖曳把頁面複製到另一份文件時，帶過去的是修改後的頁面，在目標文件復原只會移除頁面，無法變回修改前（2027-01-02 實測）。已建議在來源有未儲存的灰階、黑白或壓縮時先詢問要複製哪一種，並在分割畫面的選擇按鈕標示未儲存，使用者尚未回覆。整份文件放進分割畫面可以正常復原。
   - 測試：`test_the_frame_turns_with_the_page`、`test_a_picture_dropped_on_the_watermark_panel_is_the_watermark`、`test_the_watermark_picture_waits_for_the_first_document`，在修正前都會失敗。從檔案總管實際拖曳待 Windows 實機確認。
 - **[v1.1.20](releases/RELEASE-1.1.20.md)**（分支 `after-1.1.19`，使用者 2027-01-01 22:18 核准發布）：
