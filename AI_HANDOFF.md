@@ -128,6 +128,7 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
       - ROT-02／03：新增 `page_turn.py`。轉 Word 改為先把側躺頁面轉正（`_read_page()` 回傳 `turn`，編輯的位置一起轉）。
       - 限制：側躺的掃描頁 OCR 後再比對，標示會分成較多處，與一般側躺文字相同。比對演算法依使用者要求暫停調整。同一頁混合多種文字方向時，選字以佔多數的方向為準。
     - **測試分級**：`scripts/check.py quick／related／full`。GitHub Test 改為 3 個同時執行。第一次用 4 個時 `test_batch_step_works_like_the_tool_for_one_document` 逾時：該步驟連續要求三次全頁分析，每次約 1.5 秒，4 個測試各自使用全部核心時超過 5 秒。改為每個測試程序的影像運算只用一個執行緒，並留一個核心給瀏覽器，沒有放寬等待時間。
+    - 驗證（程式碼 c01e2d0）：GitHub Test 53267073935 共 949 項通過（17 分 29 秒），Windows 建置 53267068575 成功（597 項通過）。本機放慢每個回應 0.15 秒並平行執行相關測試 243 項通過。
     - **左右對照**（使用者 14:45 截圖）：寬視窗時工具列與「壓縮後」標題重疊，已改為排在標題與「結束對照」之間。窄視窗時兩側頁面高度不一致也一併修正。測試：`test_tools_do_not_cover_the_headings_of_the_pages_before_and_after`。
     - 測試：`tests/test_rotation_matrix.py`、`tests/test_rotation_flows.py`，頁面由 `tests/turning.py` 產生。
     - 使用者 12:07 要求的 BASELINE.md、REGRESSION.md 尚未建立，等改善步驟確定並由使用者驗收基準版本後再寫，避免記錄尚未驗收的內容。智慧對照預覽的擴充暫停。
