@@ -2085,6 +2085,12 @@
     $("banner-btn-undo").classList.toggle("hidden", about !== "");
   }
 
+  // In a split it speaks of one of two documents, so it goes above the pages of that one, below its row of tools.
+  function placePreviewBanner() {
+    if (IS_SPLIT_PANE || state.splitOpen) $("reader-scroll").before($("preview-banner"));
+    else $("center-stage").prepend($("preview-banner"));
+  }
+
   function hidePreviewBanner() {
     $("preview-banner").classList.add("hidden");
   }
@@ -6138,6 +6144,7 @@
     const btn = $("btn-split-view");
     applySplitRatio(state.splitRatio, false);
     body?.classList.add("is-split");
+    placePreviewBanner();
     divider?.classList.remove("hidden");
     host?.classList.remove("hidden", "is-parked");
     host.style.width = host.style.height = "";
@@ -6183,6 +6190,7 @@
     const host = $("split-pane-host");
     const btn = $("btn-split-view");
     body?.classList.remove("is-split");
+    placePreviewBanner();
     $("reader-main-col")?.classList.remove("is-split-focused");
     host?.classList.remove("is-split-focused");
     $("stage-organize").classList.remove("is-split-focused");
@@ -7901,6 +7909,7 @@
       printCurrentDocument();
     });
     $("banner-btn-close").addEventListener("click", hidePreviewBanner);
+    placePreviewBanner();
 
     // These buttons keep their own handlers; when the right pane is in use its window handles the click.
     for (const id of ["btn-two-page", "btn-cover-page", "btn-doc-star", "btn-ann-insert-img", "quick-sign"]) {

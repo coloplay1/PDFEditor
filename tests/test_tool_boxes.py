@@ -669,6 +669,57 @@ def test_tools_do_not_cover_the_headings_of_the_pages_before_and_after(tmp_path,
 
 
 @browser_test
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("width", [1100, 2000])
+def test_the_message_of_a_tool_stays_in_its_half_of_a_split(tmp_path, side, width):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    with sync_playwright() as pw, App(pw, boxes(tmp_path / "right.pdf", (20, 20, 20, 20)), boxes(tmp_path / "left.pdf", (20, 35, 50, 65))) as app:
+        ui = app.page
+        ui.set_viewport_size({"width": width, "height": 820})
+        ui.click("#btn-split-view")
+        _fill_right(ui)
+        frame = ui.frame_locator("#split-pane-frame")
+        expect(frame.locator(".reader-page-item img").first).to_have_attribute("data-loaded", "1")
+        # The tools, the page number and the button that closes this half, and the row of the other half
+        rows = {"left": ui.locator("#split-left-bar"), "right": ui.locator("#split-right-bar")}
+        home = {"left": ui.locator("#reader-main-col"), "right": ui.locator("#split-pane-host")}
+        part = {"left": ui, "right": frame}[side]
+        over = lambda a, b: min(a["x"] + a["width"], b["x"] + b["width"]) - max(a["x"], b["x"]) > 1 and \
+            min(a["y"] + a["height"], b["y"] + b["height"]) - max(a["y"], b["y"]) > 1
+        ui.click(f".split-half-{side} .doc-tab-title")
+        ui.evaluate("document.querySelector('#tool-rail-list [data-open-drawer=\"mono\"]').click()")
+        expect(part.locator("#btn-run-mono")).to_be_visible()
+        before = {name: at_rest(row) for name, row in rows.items()}
+        for button in ("#btn-run-mono", "#btn-mono-toggle-orig"):
+            part.locator(button).click(timeout=30000)
+            banner = part.locator("#preview-banner")
+            expect(banner).to_be_visible(timeout=30000)
+            at, half = at_rest(banner), home[side].bounding_box()
+            assert half["x"] - 1 <= at["x"] and at["x"] + at["width"] <= half["x"] + half["width"] + 1, (at, half)
+            assert {name: row.bounding_box() for name, row in rows.items()} == before
+            assert not any(over(at, row.bounding_box()) for row in rows.values())
+            assert not over(at, part.locator("#reader-scroll").bounding_box())
+            # Also with a tool whose settings are in the row, or below it in a narrow half
+            part.locator("body").evaluate("document.querySelector('[data-canvas-tool=\"highlight\"]').click()")
+            bar = part.locator("#editor-floating-bar")
+            expect(bar).to_be_visible()
+            assert not over(at_rest(banner), bar.bounding_box())
+            ui.keyboard.press("Escape")
+        part.locator("#banner-btn-close").click()
+        expect(banner).to_be_hidden()
+        # Without the split it is above the document again.
+        if side == "left":
+            ui.evaluate("document.querySelector('#btn-split-close').click()")
+            expect(ui.locator("#split-pane-host")).to_be_hidden()
+            ui.click("#btn-rotate-right")
+            expect(banner).to_be_visible()
+            assert ui.locator("#center-stage > #preview-banner").count() == 1
+        assert not app.errors
+
+
+@browser_test
 @pytest.mark.parametrize("tool,box,run", [("mono", "mono", "#btn-run-mono"), ("compress", "cmp", "#btn-run-compress")])
 def test_the_pages_before_and_after_are_beside_each_other(tmp_path, tool, box, run):
     from playwright.sync_api import expect, sync_playwright
