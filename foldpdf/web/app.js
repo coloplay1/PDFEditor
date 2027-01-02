@@ -2026,6 +2026,7 @@
     if (state.centerView === "batch" && viewName !== "batch") batchCenter?.onClosed();
     const compared = state.centerView === "compare";
     state.centerView = viewName;
+    if (viewName !== "reader") beforeView?.end({ redraw: false });
     ["home", "tools", "reader", "organize", "compare", "batch"].forEach((v) => {
       $(`stage-${v}`)?.classList.toggle("active", v === viewName);
     });
@@ -2379,14 +2380,49 @@
     }
   }
 
-  // The pages before the compression can be looked at as long as it is the last step.
+  // The pages before a conversion can be looked at as long as it is the last step: beside the document, or in its place.
+  const LOOKS = {
+    "cmp-result-box": { id: "cmp", before: "壓縮前", after: "壓縮後" },
+    "mono-result-box": { id: "mono", before: "轉換前", after: "轉換後" },
+  };
+  const looksHtml = ({ id }) => `<div class="compare-looks">
+      <button type="button" class="btn btn-secondary btn-block" id="btn-${id}-beside"></button>
+      <button type="button" class="btn btn-secondary btn-block" id="btn-${id}-toggle-orig"></button>
+      <div class="muted hidden" id="${id}-toggle-note"></div></div>`;
+  function bindLooks({ id, before, after }, step, size) {
+    const use = (look) => {
+      if (beforeView.look() === look) beforeView.end();
+      else if (beforeView.start(step, look, { before, after, size })) {
+        if (look === "beside") {
+          hidePreviewBanner();
+          renderMainPreview(false, { scrollToCurrent: true });
+        } else {
+          showPreviewBanner(`目前顯示${before}的樣子，只供對照。儲存與列印仍使用${after}的內容。`);
+          setBannerButtons("compare");
+        }
+      }
+      syncComparison();
+      syncPaneTools();
+    };
+    $(`btn-${id}-beside`).addEventListener("click", () => use("beside"));
+    $(`btn-${id}-toggle-orig`).addEventListener("click", () => use("cover"));
+    syncComparison();
+  }
   function syncComparison() {
-    const button = $("btn-cmp-toggle-orig"), step = results.get("cmp-result-box")?.step;
     beforeView?.sync();
-    if (!button || !step) return;
-    button.disabled = !beforeView.possible(step);
-    button.textContent = beforeView.shown() ? "切換檢視：回到壓縮後畫面" : "切換檢視：對照壓縮前原檔";
-    $("cmp-toggle-note").classList.toggle("hidden", !button.disabled);
+    for (const [box, { id, before, after }] of Object.entries(LOOKS)) {
+      const step = results.get(box)?.step, beside = $(`btn-${id}-beside`), toggle = $(`btn-${id}-toggle-orig`);
+      if (!beside || !step) continue;
+      const possible = beforeView.possible(step), split = IS_SPLIT_PANE || state.splitOpen;
+      const look = beforeView.step() === step ? beforeView.look() : "";
+      toggle.disabled = !possible;
+      beside.disabled = !possible || split;
+      beside.textContent = look === "beside" ? "結束左右對照" : `左右對照${before}與${after}`;
+      toggle.textContent = look === "cover" ? `切換檢視：回到${after}畫面` : `切換檢視：對照${before}原檔`;
+      $(`${id}-toggle-note`).textContent = !possible ? `${after}又做了其他變更，無法再對照。復原那些變更後就能使用。`
+        : split ? "分割檢視中已有兩份文件，解除分割後才能左右對照。" : "";
+      $(`${id}-toggle-note`).classList.toggle("hidden", possible && !split);
+    }
   }
 
   function applyDocState(docState, { animateOpen = false, switchToReader = false, showTools = false, restored = null } = {}) {
@@ -3504,7 +3540,7 @@
     }
     renderWatermarkLivePreview();
     scanFix?.sync();
-    beforeView?.sync();
+    syncComparison();
   }
 
   function getTargetUids() {
@@ -5779,7 +5815,7 @@
   function syncPaneTools() {
     const width = $("reader-main-col")?.clientWidth || 0;
     if (!width) return;
-    const inSplit = IS_SPLIT_PANE || state.splitOpen;
+    const inSplit = IS_SPLIT_PANE || state.splitOpen || beforeView?.look() === "beside";
     Editor?.setPaneTools?.(inSplit && width >= 560, width >= 720);
   }
 
@@ -6075,6 +6111,7 @@
   function openSplitView(preferredTabId = "", focusSide = "", pair = null) {
     if (IS_SPLIT_PANE) return;
     closeSplitViewMenu();
+    beforeView?.end({ redraw: false });  // Two documents take its room.
     if (!state.splitOpen) state.splitPair = pair;
     state.splitOpen = true;
     if (state.centerView !== "reader") setCenterView("reader");
@@ -8994,19 +9031,11 @@
           <div>${escapeHtml(savedText)}</div>
           <div class="muted" style="margin-top:4px;">模式：${escapeHtml(modeLabel)}${grayTag} • 處理影像：${s.images_recompressed} 張</div>
           ${hintHtml}
-          <button class="btn btn-secondary btn-block" id="btn-cmp-toggle-orig" style="margin-top:8px;">切換檢視：對照壓縮前原檔</button>
-          <div class="muted hidden" id="cmp-toggle-note" style="margin-top:4px;">壓縮後又做了其他變更，無法再對照。復原那些變更後就能使用。</div>
+          ${looksHtml(LOOKS["cmp-result-box"])}
         `;
         const { step } = res.document;
         showResult("cmp-result-box", { step });
-        $("btn-cmp-toggle-orig").addEventListener("click", () => {
-          if (beforeView.shown()) beforeView.end();
-          else if (beforeView.start(step, "壓縮前")) {
-            showPreviewBanner("目前顯示壓縮前的樣子，只供對照。儲存與列印仍使用壓縮後的內容。");
-            setBannerButtons("compare");
-          }
-          syncComparison();
-        });
+        bindLooks(LOOKS["cmp-result-box"], step, formatBytes(s.original_bytes));
       } catch (err) {
         toastFailure(err);
       } finally {
@@ -9043,8 +9072,9 @@
         showPreviewBanner(`已轉為${label}（${size}），可按 Ctrl+Z 復原。`, "save", `已轉為${label}`);
         $("mono-result-box").innerHTML = `<div><strong>目前預覽：${label}</strong>（${size}）</div>` +
           (res.summary.soft_pages ? `<div class="muted" style="margin-top:4px;">${res.summary.soft_pages} 頁的來源解析度較低，已保留平滑邊緣，避免筆畫黏在一起。</div>` : "") +
-          '<div class="muted" style="margin-top:4px;">想換另一種效果，請先復原再轉換，結果會比較準確。</div>';
+          '<div class="muted" style="margin-top:4px;">想換另一種效果，請先復原再轉換，結果會比較準確。</div>' + looksHtml(LOOKS["mono-result-box"]);
         showResult("mono-result-box", { step: res.document.step });
+        bindLooks(LOOKS["mono-result-box"], res.document.step, formatBytes(res.summary.original_bytes));
       } catch (err) {
         toastFailure(err);
       } finally {
@@ -9494,10 +9524,12 @@
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
-  const beforeView = window.createBeforeView({ state, tabId: resultTab, pageUrl: pageRenderUrl, toast,
-    onEnd: () => {
-      if ($("preview-banner-text").textContent.startsWith("目前顯示壓縮前的樣子")) hidePreviewBanner();
+  const beforeView = window.createBeforeView({ state, inSplit: () => IS_SPLIT_PANE || state.splitOpen, tabId: resultTab, pageUrl: pageRenderUrl, toast, setZoom,
+    onEnd: (redraw) => {
+      if (/^目前顯示.+前的樣子/.test($("preview-banner-text").textContent)) hidePreviewBanner();
       syncComparison();
+      syncPaneTools();
+      if (redraw) renderMainPreview(false, { scrollToCurrent: true });
     } });
   const cropTool = window.createCropTool({ state, apiPost, toast, setLoading, followProgress, Editor, ranges: () => resolveCropResizeRanges("cr-crop-scope", "cr-crop-ranges"),
     tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId), choice: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.cropChoice || cropChoice : cropChoice, settled: () => rotationQueue });

@@ -626,3 +626,116 @@ def test_taking_back_a_crop_or_watermark_leaves_later_work_alone(tmp_path):
         expect(loc(".toast", has_text="沒有變更")).to_be_visible()
         assert until(lambda: count(ui) == 1)
         assert steps(app)[1][steps(app)[0]] == "套用浮水印"
+
+
+@browser_test
+@pytest.mark.parametrize("tool,box,run", [("mono", "mono", "#btn-run-mono"), ("compress", "cmp", "#btn-run-compress")])
+def test_the_pages_before_and_after_are_beside_each_other(tmp_path, tool, box, run):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_on_the_page import count
+
+    sheets = [(20 + n, 35, 50, 65) for n in range(6)]
+    other = boxes(tmp_path / "other.pdf", (20, 20, 20, 20))
+    with sync_playwright() as pw, App(pw, other, boxes(tmp_path / "scan.pdf", *sheets)) as app:
+        ui, loc = app.page, app.page.locator
+        beside, cover, pane, old = loc(f"#btn-{box}-beside"), loc(f"#btn-{box}-toggle-orig"), loc("#before-pane"), loc(".before-sheet")
+        open_tool = lambda name: ui.evaluate("(name) => document.querySelector(`#tool-rail-list [data-open-drawer=\"${name}\"]`).click()", name)
+        places = lambda: ui.evaluate("() => ['before-scroll', 'reader-scroll'].map((id) => { const e = document.getElementById(id); return [Math.round(e.scrollTop), Math.round(e.scrollLeft)]; })")
+        # The two sheets of a page have the same size, at the same height.
+        pairs = lambda: ui.evaluate("""() => {
+            const all = (q) => [...document.querySelectorAll(q)].map((e) => { const b = e.getBoundingClientRect(); return [b.y, b.width, b.height].map(Math.round).join(); });
+            return [all(".before-sheet"), all("#reader-scroll .preview-canvas-wrap")]; }""")
+        same = lambda: (lambda found: len(found[0]) == 6 and found[0] == found[1])(pairs())
+
+        open_tool(tool)
+        ui.click(run)
+        expect(beside).to_be_visible(timeout=30000)
+        asked = []
+        ui.on("request", lambda r: asked.append(r.url) if r.method == "POST" and "/api/doc/" in r.url else None)
+        before = steps(app)
+        beside.click()
+        expect(pane).to_be_visible()
+        expect(beside).to_contain_text("結束左右對照")
+        assert until(same), pairs()
+        assert until(lambda: old.first.locator("img").evaluate("e => e.complete && e.naturalWidth > 0"))
+        assert "before=" in old.first.locator("img").get_attribute("src")
+        # Both follow: from the document, a jump to a page, and the other list under the mouse
+        loc("#reader-scroll").evaluate("e => { e.scrollTop = 500; }")
+        assert until(lambda: places()[0] == places()[1] == [500, 0]), places()
+        loc("#input-page-jump").fill("4")
+        ui.keyboard.press("Enter")
+        at_rest(loc("#reader-scroll .preview-canvas-wrap").nth(3))
+        assert until(same), pairs()
+        box_at = pane.bounding_box()
+        ui.mouse.move(box_at["x"] + 200, box_at["y"] + 300)
+        top = places()[0][0]
+        ui.mouse.wheel(0, -400)
+        assert until(lambda: places()[0][0] < top - 200 and places()[0] == places()[1]), places()
+        # Large enough to go to the side as well
+        at_rest(loc("#reader-scroll .preview-canvas-wrap").nth(2))
+        ui.wait_for_timeout(500)
+        loc("#zoom-select").select_option("200")
+        loc("#reader-scroll").evaluate("e => { e.scrollTop = 2000; e.scrollLeft = 300; }")
+        assert until(lambda: places()[0] == places()[1] == [2000, 300]), places()
+        assert until(same), pairs()
+        loc("#zoom-select").select_option("fit-width")
+        ui.click("#btn-two-page")
+        assert until(same), pairs()
+        ui.click("#btn-two-page")
+        assert steps(app) == before and not asked
+
+        # More room without the panel, and drawing goes on. The view ends with its own button.
+        ui.click("#btn-drawer-back")
+        expect(pane).to_be_visible()
+        ui.click('#edit-rail [data-canvas-tool="rect"]')
+        sheet = at_rest(loc("#reader-scroll .page-overlay-layer").first)
+        ui.evaluate("document.querySelector('#reader-scroll').scrollTop = 0")
+        sheet = at_rest(loc("#reader-scroll .page-overlay-layer").first)
+        ui.mouse.move(sheet["x"] + 60, sheet["y"] + 60)
+        ui.mouse.down()
+        ui.mouse.move(sheet["x"] + 160, sheet["y"] + 160, steps=4)
+        ui.mouse.up()
+        assert until(lambda: count(ui) == 1)
+        expect(pane).to_be_visible()
+        ui.click("#btn-undo")
+        assert until(lambda: count(ui) == 0)
+        width = loc("#reader-scroll .preview-canvas-wrap").first.bounding_box()["width"]
+        ui.click("#btn-beside-end")
+        expect(pane).to_be_hidden()
+        expect(old).to_have_count(0)
+        assert until(lambda: loc("#reader-scroll .preview-canvas-wrap").first.bounding_box()["width"] > width * 1.5)
+
+        # Every change of the document or the view ends it.
+        open_tool(tool)
+        for change, back in (("#btn-rotate-right", "#btn-undo"), ("#btn-toggle-organize", "#btn-toggle-organize")):
+            beside.click()
+            expect(pane).to_be_visible()
+            ui.click(change)
+            expect(pane).to_be_hidden()
+            if back == "#btn-undo":
+                expect(beside).to_be_disabled()
+            ui.click(back)
+            expect(beside).to_be_enabled()
+        # In place of each other, then beside each other
+        cover.click()
+        expect(loc(".before-view")).to_have_count(6)
+        beside.click()
+        expect(loc(".before-view")).to_have_count(0)
+        expect(pane).to_be_visible()
+        expect(loc("#preview-banner")).to_be_hidden()
+        loc(".doc-tab[data-tab-id]").nth(0).click()
+        expect(pane).to_be_hidden()
+        loc(".doc-tab[data-tab-id]").nth(1).click()
+        expect(loc(".doc-tab[data-tab-id]").nth(1)).to_have_class(re.compile("active"))
+        expect(pane).to_be_hidden()
+        assert steps(app)[0] == before[0]
+
+        # In a split there is no room for it.
+        ui.click(run)
+        expect(loc("#loading-overlay")).to_be_hidden(timeout=30000)
+        expect(beside).to_be_enabled(timeout=30000)
+        beside.click()
+        expect(pane).to_be_visible()
+        ui.click("#btn-split-view")
+        expect(pane).to_be_hidden()
+        assert not app.errors

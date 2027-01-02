@@ -121,6 +121,8 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - 報告另提 `test_crop.py`、`test_tool_boxes.py` 各有 1 項首次等待逾時、重跑通過。在 2 核心環境加 6 個忙碌程序與延遲回應重跑 4 輪未能重現，原因未確認。
     - 測試：`test_looking_at_the_pages_before_compression_changes_nothing`、`test_every_document_keeps_its_own_file_to_save`、`test_a_file_that_is_gone_is_not_offered_again`、`test_taking_back_a_crop_or_watermark_leaves_later_work_alone`。
   - 驗證（程式碼 38cb6cf）：本機打亂順序並放慢回應的完整測試 775 項通過，Windows 建置 53161339521 成功。GitHub Test 53161345740 有 1 項失敗（`test_pasting_quickly_keeps_the_order_and_the_places`），原因是測試在畫面到達第 2 頁前就貼圖，已改為先確認頁碼，程式沒有更動。
+  - **左右對照變更前後**（使用者 2027-01-02 10:40 提出）：`before_view.js` 有兩種看法，`cover` 蓋在原位、`beside` 在 `#reader-main-col` 左邊放 `#before-pane`。左欄依右欄的頁面尺寸重畫，只載入看得到的頁面，兩邊捲動互相跟隨。壓縮與灰階／黑白共用 `LOOKS`、`looksHtml()`、`bindLooks()`。文件、分頁或檢視改變就結束，分割檢視時停用。關閉工具面板仍保留左右對照。測試：`test_the_pages_before_and_after_are_beside_each_other`。
+  - **待使用者決定**：用「組織頁面」或拖曳把頁面複製到另一份文件時，帶過去的是修改後的頁面，在目標文件復原只會移除頁面，無法變回修改前（2027-01-02 實測）。已建議在來源有未儲存的灰階、黑白或壓縮時先詢問要複製哪一種，並在分割畫面的選擇按鈕標示未儲存，使用者尚未回覆。整份文件放進分割畫面可以正常復原。
   - 測試：`test_the_frame_turns_with_the_page`、`test_a_picture_dropped_on_the_watermark_panel_is_the_watermark`、`test_the_watermark_picture_waits_for_the_first_document`，在修正前都會失敗。從檔案總管實際拖曳待 Windows 實機確認。
 - **[v1.1.20](releases/RELEASE-1.1.20.md)**（分支 `after-1.1.19`，使用者 2027-01-01 22:18 核准發布）：
   - **選取**：`editor_tools.js` 的 `ed.selectedId` 是單一物件，`ed.chosen` 是同一頁的多個物件。設定 `selectedId` 一律會清空 `chosen`，所以原有只認得單一物件的程式不受影響。`chosenObjects()` 回傳目前選取的全部。選取不建立紀錄，也不影響未儲存狀態（鎖定不寫進檔案，`alike()` 略過 `locked`）。
