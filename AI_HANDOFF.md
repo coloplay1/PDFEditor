@@ -1,6 +1,8 @@
 # FoldPDF 開發交接
 
-更新日期為 2027-01-02（台灣）。最新版為 **[v1.1.20](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.20)**（2027-01-01 發布，[PR #64](https://github.com/coloplay1/PDFEditor/pull/64)，合併 86a0d26，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/53154967610)）。三份下載檔案已回下載核對 SHA-256。**Store 套件 1.1.20.0** 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/53155025443) 建置並提供給使用者，由使用者自行送審，結果尚待回報（1.1.19 沒有上 Store，1.1.18.0 的上架狀態也尚待回報）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+更新日期為 2027-01-03（台灣）。最新版為 **[v1.1.21](https://github.com/coloplay1/PDFEditor/releases/tag/v1.1.21)**（使用者 2027-01-02 23:06 核准，台灣時間 2027-01-03 00:03 發布，[PR #65](https://github.com/coloplay1/PDFEditor/pull/65)，合併 7588318，[Windows 建置](https://github.com/coloplay1/PDFEditor/actions/runs/53319952249)）。三份下載檔案已回下載核對 SHA-256。**Store 套件 1.1.21.0** 已由 [build-store](https://github.com/coloplay1/PDFEditor/actions/runs/53321852092) 建置並通過安裝測試，由使用者自行送審，結果尚待回報（1.1.20.0 與 1.1.18.0 的上架狀態也尚待回報）。實際發布狀態請用下列連結核對，避免只憑文件日期推斷。
+
+**`after-1.1.21` 分支（未發布、未合併）**：批次處理輸入頁碼時，若前一頁的預覽剛好載入完成，輸入到一半的數字會被改回目前頁碼。v1.1.20 就有這個問題，發布 v1.1.21 前的 GitHub Test 53316037844 第一次執行時偶然發現，因已核准的內容不再改動程式，所以留到這個分支修正（`batch_preview.js` 的 `typing`）。重現測試為 `test_a_page_number_being_typed_stays_when_a_preview_arrives`，修正前失敗、修正後通過。版本號尚未更新。
 
 **下一步**：使用者上班後以實體印表機測試 v1.1.20 的雙面、換印表機與系統列印視窗，有問題先修。v1.1.21 也由使用者 2027-01-02 23:06 核准發布。之後依規劃進行 v1.1.22（物件旋轉與手冊教學），再之後是「掃描檔處理」。新增功能目前依使用者指示暫停。v1.1.20 由使用者 2027-01-01 22:18 核准上架。
 

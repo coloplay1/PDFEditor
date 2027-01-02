@@ -64,9 +64,10 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
   }, { passive: true });
   viewport.addEventListener("scroll", syncBar, { passive: true });
 
+  let typing = false;  // A page that arrives meanwhile leaves the number being typed alone.
   function controls() {
     syncBar();
-    $("batch-page").value = page;
+    if (!typing) $("batch-page").value = page;
     $("batch-total").textContent = "/ " + (item?.page_count || "—");
     $("batch-prev").disabled = page <= 1;
     $("batch-next").disabled = page >= (item?.page_count || 0);
@@ -312,6 +313,7 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
   function go(n, fromBelow = false, wait = 0) {
     if (!item?.page_count) return;
     n = Math.max(1, Math.min(item.page_count, Math.trunc(n) || page));
+    typing = false;
     $("batch-page").value = n;
     if (n === page) return;
     page = n;
@@ -383,6 +385,8 @@ window.createBatchPreview = function ({ BOOT, state, bState, collectOperationOpt
   });
   $("batch-prev").onclick = () => go(page - 1);
   $("batch-next").onclick = () => go(page + 1);
+  $("batch-page").oninput = () => { typing = true; };
+  $("batch-page").onblur = () => { typing = false; $("batch-page").value = page; };
   $("batch-page").onchange = ev => go(Number(ev.target.value));
   $("batch-page").onkeydown = ev => { if (ev.key === "Enter") ev.target.blur(); };
   $("batch-plus").onclick = () => magnify(1.25);

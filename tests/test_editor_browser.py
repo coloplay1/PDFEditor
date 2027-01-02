@@ -7209,6 +7209,47 @@ def test_wheel_turns_pages_in_the_batch_preview(tmp_path):
 
 
 @pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
+def test_a_page_number_being_typed_stays_when_a_preview_arrives(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    c = Canvas(str(tmp_path / "long.pdf"))
+    for i in range(40):
+        c.drawString(60, 700, f"page {i + 1}")
+        c.showPage()
+    c.save()
+    server = FoldPDFServer()
+    server.app_state.batch_manager.add_paths([tmp_path / "long.pdf"])
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            held = []
+            page.route("**/api/batch/preview?*page=2", lambda route: held.append(route))
+            page.goto(server.start())
+            loc = page.locator
+            expect(loc("#splash-overlay")).to_be_hidden()
+            page.click('#tool-rail-list [data-open-drawer="batch"]')
+            number, sheet = loc("#batch-page"), loc("#batch-sheet")
+            expect(sheet).to_be_visible()
+            page.click("#batch-next")
+            expect(number).to_have_value("2")
+            expect(sheet).to_be_hidden()
+            number.fill("40")
+            held[0].continue_()
+            expect(sheet).to_be_visible()  # Page 2 arrives while the number is being typed.
+            expect(number).to_have_value("40")
+            number.press("Enter")
+            expect(loc("#batch-next")).to_be_disabled()
+            expect(number).to_have_value("40")
+            # Buttons show their page again.
+            page.click("#batch-prev")
+            expect(number).to_have_value("39")
+            browser.close()
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(os.environ.get("FOLDPDF_BROWSER_TEST") != "1", reason="Requires Chrome + Playwright")
 def test_batch_preview_has_a_scroll_bar_for_all_pages(tmp_path):
     from playwright.sync_api import expect, sync_playwright
 
