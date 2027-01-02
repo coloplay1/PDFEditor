@@ -629,6 +629,46 @@ def test_taking_back_a_crop_or_watermark_leaves_later_work_alone(tmp_path):
 
 
 @browser_test
+@pytest.mark.parametrize("width", [1280, 1500, 2100])
+def test_tools_do_not_cover_the_headings_of_the_pages_before_and_after(tmp_path, width):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, boxes(tmp_path / "scan.pdf", *[(20, 35, 50, 65)] * 2)) as app:
+        ui, loc = app.page, app.page.locator
+        ui.set_viewport_size({"width": width, "height": 820})
+        ui.evaluate("document.querySelector('#tool-rail-list [data-open-drawer=\"compress\"]').click()")
+        ui.click("#btn-run-compress")
+        loc("#btn-cmp-beside").click(timeout=30000)
+        # Everything with words or to press in the rows above the page, as far as it can be seen
+        look = """() => {
+            const found = [], rows = document.querySelectorAll("#beside-bar, #editor-floating-bar, #word-format-bar");
+            for (const row of rows) for (const e of row.querySelectorAll("strong, span, button, input, select, label")) {
+                if (!e.offsetParent || e.querySelector("button, input, select, label") || e.parentElement.closest("button, label")) continue;
+                const b = e.getBoundingClientRect(), r = row.getBoundingClientRect();
+                const box = [Math.max(b.x, r.x), b.y, Math.min(b.right, r.right), b.bottom];
+                if (box[2] - box[0] > 1 && box[3] - box[1] > 1) found.push({ name: e.id || e.textContent.trim(), box });
+            }
+            const top = (q) => document.querySelector(q).getBoundingClientRect().y;
+            return { found, tops: [top(".before-sheet"), top("#reader-scroll .preview-canvas-wrap")] };
+        }"""
+        for tool in ("note", "text_edit", "highlight", "line", "textbox", "text_cover", ""):
+            ui.evaluate("(tool) => document.querySelector(`[data-canvas-tool=\"${tool}\"]`).click()", tool)
+            ui.wait_for_timeout(250)
+            seen = ui.evaluate(look)
+            names = [e["name"] for e in seen["found"]]
+            assert "beside-name" in names and "btn-beside-end" in names, (tool, names)
+            for n, one in enumerate(seen["found"]):
+                for two in seen["found"][n + 1:]:
+                    a, b = one["box"], two["box"]
+                    assert min(a[2], b[2]) - max(a[0], b[0]) <= 1 or min(a[3], b[3]) - max(a[1], b[1]) <= 1, (tool, one, two)
+            assert abs(seen["tops"][0] - seen["tops"][1]) <= 1, (tool, seen["tops"])
+        expect(loc("#beside-bar .muted")).to_be_visible()
+        loc("#btn-beside-end").click()
+        expect(loc("#beside-bar")).to_be_hidden()
+        assert not app.errors
+
+
+@browser_test
 @pytest.mark.parametrize("tool,box,run", [("mono", "mono", "#btn-run-mono"), ("compress", "cmp", "#btn-run-compress")])
 def test_the_pages_before_and_after_are_beside_each_other(tmp_path, tool, box, run):
     from playwright.sync_api import expect, sync_playwright

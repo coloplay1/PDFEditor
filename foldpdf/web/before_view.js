@@ -35,6 +35,7 @@ window.createBeforeView = function createBeforeView({ state, inSplit, tabId, pag
     if (look === "beside") {
       body.classList.add("is-beside");
       pane.hidden = $("beside-bar").hidden = false;
+      list.style.marginTop = "";
       $("before-name").textContent = before;
       $("before-size").textContent = size && `檔案大小 ${size}`;
       $("beside-name").textContent = after;
@@ -119,6 +120,13 @@ window.createBeforeView = function createBeforeView({ state, inSplit, tabId, pag
     }
     follow(reader, list);
   }
+
+  // Rows that come and go above the pages, such as the tools of a narrow half, leave the same room here.
+  new ResizeObserver(() => {
+    if (shown?.look !== "beside") return;
+    list.style.marginTop = `${Math.max(0, reader.offsetTop - $("beside-bar").offsetHeight)}px`;
+    follow(reader, list);
+  }).observe(reader);
 
   // Each of the two follows the other. What is there already does not move again, so they do not chase each other.
   function follow(from, to) {

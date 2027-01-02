@@ -5688,6 +5688,9 @@ body.is-split-pane.lower-tools dialog.modal-card { max-height: calc(100vh - var(
 .beside-bar strong { font-size: 13px; }
 .beside-bar .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .beside-bar .btn { flex-shrink: 0; margin-left: auto; }
+/* The tools of a wide half sit in the row of the heading, between its name and the button. */
+.is-beside > .pane-tools > :is(#editor-floating-bar, #word-format-bar) { left: 64px; right: 88px; }
+.is-beside > .pane-tools:has(> :is(#editor-floating-bar, #word-format-bar):not(.hidden)) > .beside-bar .muted { display: none; }
 .before-scroll { flex: 1; overflow: auto; padding: 20px 24px 40px; }
 .before-item { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .two-page.cover-alone > .before-item:first-child { grid-column: 1 / -1; justify-self: center; }
