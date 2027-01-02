@@ -131,6 +131,8 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
     - 驗證（程式碼 c01e2d0）：GitHub Test 53267073935 共 949 項通過（17 分 29 秒），Windows 建置 53267068575 成功（597 項通過）。本機放慢每個回應 0.15 秒並平行執行相關測試 243 項通過。
     - 平行執行的穩定性：3 個同時執行共 5 次，4 次全部通過。1 次有 1 項失敗（`test_text_is_selected_and_marked_where_it_is_seen`），原因是測試只等伺服器旋轉完成，沒有等畫面更新，已改為等頁面方向改變。之後連續兩次 949 項全部通過（53272548817）。安裝檔（建置 53267068575）之後只改過測試與文件。
     - **GPT 複測（90c8cd4，2027-01-02 17:14）**：旋轉後立即操作、選字、螢光筆、左右對照與縮圖通過。找到純掃描頁直接轉 Word 的方向問題，已修正：整頁 OCR、轉 Word 與截圖辨識共用 `recognized_lines()`，每頁只辨識一次，圖片、表格偵測與編輯位置一起轉正。GPT 的案例與延伸案例在 `test_rotation_matrix.py`（`test_scanned_pages_are_upright_in_word`、`test_edits_and_side_notes_on_scanned_pages_in_word`、`test_captured_text_is_read_from_its_own_top`），修正前會失敗。
+      - Windows 建置 53277564996 發現 90° 的前兩段在 Windows 上被併成一段：辨識框的寬度每台電腦略有不同，第一行剛好落在「這一行已寫滿」的門檻（頁寬 57.4%）。門檻改為 59%，文字型 PDF 也適用，只影響寬度介於兩者之間的行。
+      - 驗證（安裝檔 53279349725）：GitHub Test 53279355276 共 976 項通過，Windows 建置 620 項通過。
       - 報告提到平行測試時偶爾找不到暫存的來源 PDF，改用獨立暫存目錄後正常。啟動時的清理只刪除所屬程序已結束的暫存資料夾（`temp_cleanup.py`）。多個彼此看不到程序的環境共用同一個暫存目錄時可能誤判，這是推測，未重現。
     - **分割檢視的提示列**（使用者 17:13 截圖）：`#preview-banner` 原本在主視窗最上方，左側會橫跨兩份文件，右側會蓋住頁碼列。`placePreviewBanner()` 在分割時把它放進該側的頁面上方。測試：`test_the_message_of_a_tool_stays_in_its_half_of_a_split`。
     - **左右對照**（使用者 14:45 截圖）：寬視窗時工具列與「壓縮後」標題重疊，已改為排在標題與「結束對照」之間。窄視窗時兩側頁面高度不一致也一併修正。測試：`test_tools_do_not_cover_the_headings_of_the_pages_before_and_after`。
