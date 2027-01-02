@@ -516,3 +516,44 @@ def test_turns_after_text_was_changed_reach_the_new_pages(tmp_path, slow_turns):
         window.check(picture(tmp_path / "out.pdf"))
         assert NEW in text_of(tmp_path / "out.pdf")
         assert not app.errors
+
+
+@browser_test
+@pytest.mark.parametrize("rotate,look,scan", [(90, 0, False), (180, 0, False), (0, 270, False), (180, 90, False), (0, 90, True)])
+def test_text_is_selected_and_marked_where_it_is_seen(tmp_path, rotate, look, scan):
+    from playwright.sync_api import expect, sync_playwright
+    from foldpdf.editor_ops import ocr_pdf_to_searchable
+
+    path = sheet(tmp_path / "a.pdf", rotate=rotate, look=look, scan=scan)
+    if scan:
+        ocr_pdf_to_searchable(path, path := tmp_path / "b.pdf")
+    with sync_playwright() as pw, App(pw, path) as app:
+        window, ui = Window(app, look), app.page
+        fit(ui)
+        for turn in (0, 90):
+            if turn:
+                window.rotate()
+            line = ui.locator(".reader-text .reader-line", has_text=LINE)
+            expect(line).to_have_count(1)
+            box, sheet_at = at_rest(line), window.settled()
+            at = [(box[a] + box[b] / 2 - sheet_at[a]) / sheet_at[b] for a, b in (("x", "width"), ("y", "height"))]
+            assert math.dist(at, turned(0.3695, 0.345, look + turn)) < 0.02, at
+            # From the first letter to the last one, in the direction of the text
+            long, across = ("height", "width") if (look + turn) % 180 else ("width", "height")
+            assert box[long] > 6 * box[across]
+            x0, y0, x1, y1 = box["x"] + 2, box["y"] + 2, box["x"] + box["width"] - 2, box["y"] + box["height"] - 2
+            ends = {0: ((x0, (y0 + y1) / 2), (x1, (y0 + y1) / 2)), 90: (((x0 + x1) / 2, y0), ((x0 + x1) / 2, y1)),
+                    180: ((x1, (y0 + y1) / 2), (x0, (y0 + y1) / 2)), 270: (((x0 + x1) / 2, y1), ((x0 + x1) / 2, y0))}[(look + turn) % 360]
+            ui.mouse.move(*ends[0])
+            ui.mouse.down()
+            ui.mouse.move(*ends[1], steps=8)
+            ui.mouse.up()
+            assert until(lambda: ui.evaluate("getSelection().toString()").strip() == LINE), ui.evaluate("getSelection().toString()")
+        ui.click("#selection-bar [data-mark=highlight]")
+        expect(ui.locator("#selection-bar")).to_be_hidden()
+        ui.keyboard.press("Escape")
+        plain, marked = picture(path), picture(window.save(tmp_path / "out.pdf"))
+        y, x = np.nonzero((np.rot90(plain, -1).min(axis=2) > 250) & (marked.min(axis=2) < 190) & (marked.max(axis=2) > 220))
+        at = (x.min() + x.max()) / 2 / marked.shape[1], (y.min() + y.max()) / 2 / marked.shape[0]
+        assert len(x) > 200 and math.dist(at, turned(0.3695, 0.345, look + 90)) < 0.025, at
+        assert not app.errors

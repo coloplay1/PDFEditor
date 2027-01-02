@@ -19,7 +19,8 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
-from .editor_ops import _visual_lines, apply_annotations, ocr_text_blocks
+from .editor_ops import _text_turn, _visual_lines, apply_annotations, ocr_text_blocks
+from .page_turn import turned_box
 from .pdf_engine import _PDFIUM_LOCK, PDFEngineError
 
 MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -67,7 +68,14 @@ class ExportProgress:
 
 
 def _read_page(pdf, index, editable):
+    """The last value is how far the page was turned so that its text is upright. Word has no lines on their side."""
     with _PDFIUM_LOCK, closing(pdf[index]) as page:
+        turn = 0
+        if editable:
+            with closing(page.get_textpage()) as text:
+                turn = -_text_turn(text, page) % 360
+            if turn:
+                page.set_rotation((page.get_rotation() + turn) % 360)
         w, h = page.get_size()
         if min(w, h) <= 0:
             raise PDFEngineError(f"第 {index+1} 頁的尺寸無效。")
@@ -89,17 +97,20 @@ def _read_page(pdf, index, editable):
         scale = min(2.5 if not blocks else 1.7, 3000 / max(w, h))
         with closing(page.render(scale=scale)) as bitmap:
             image = bitmap.to_pil().convert("RGB")
-    return w, h, blocks, images, image
+    return w, h, blocks, images, image, turn
 
 
 def _center(block):
     return block["nx"] + block["nw"]/2, block["ny"] + block["nh"]/2
 
 
-def _apply_text(blocks, edits):
+def _apply_text(blocks, edits, turn=0):
     # Replace even an empty edit. Re-extracting text from a painted overlay
     # could otherwise resurrect the covered original in Word.
     for edit in edits:
+        if way := (turn + int(edit.get("turn") or 0)) % 360:  # An edit may lie turned on the page itself.
+            a, b, c, d = turned_box((edit["nx"], edit["ny"], edit["nx"] + edit["nw"], edit["ny"] + edit["nh"]), way)
+            edit = {**edit, "nx": a, "ny": b, "nw": c - a, "nh": d - b}
         if edit["type"] == "text_edit":
             x, y = edit["nx"], edit["ny"]
             blocks[:] = [b for b in blocks if not (
@@ -531,7 +542,7 @@ def export_docx(source: Path, target: Path, indices, *, mode, ocr, annotations, 
         for n, idx in enumerate(indices):
             progress.update(n)
             editable = mode == "editable" and idx not in raster
-            w, h, blocks, images, image = _read_page(pdf, idx, editable)
+            w, h, blocks, images, image, turn = _read_page(pdf, idx, editable)
             is_blank = editable and not blocks and image.convert("L").getextrema()[0] == 255
             if editable and not blocks and ocr and not is_blank:
                 try:
@@ -543,7 +554,7 @@ def export_docx(source: Path, target: Path, indices, *, mode, ocr, annotations, 
                     logging.warning("Word OCR failed on page %d", idx+1)
                     stats["ocr_failed"].append(idx+1)
             if editable and (blocks or (is_blank and edits[idx])):
-                _apply_text(blocks, edits[idx])
+                _apply_text(blocks, edits[idx], turn)
                 width, height = _section(doc, w, h, n == 0, False)
                 _editable(doc, blocks, images, image, width, height, width/w, stats)
                 if not blocks:
@@ -554,7 +565,7 @@ def export_docx(source: Path, target: Path, indices, *, mode, ocr, annotations, 
                     overlay = source.with_suffix(".boxes.pdf")
                     apply_annotations(source, overlay, edits[idx])
                     with _PDFIUM_LOCK, closing(pdfium.PdfDocument(str(overlay))) as temp:
-                        _, _, _, _, image = _read_page(temp, idx, False)
+                        image = _read_page(temp, idx, False)[4]
                 width, height = _section(doc, w, h, n == 0, True)
                 _picture(doc, image, width, height-8)
                 stats["image_pages"].append(idx+1)

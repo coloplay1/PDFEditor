@@ -41,6 +41,7 @@ from reportlab.pdfgen import canvas as rl_canvas
 from .fonts import document_font_name, draw_font_runs, font_runs, get_cjk_font_name, has_font, match_font, resolve_font_name, text_width
 from .form_fields import field_of, full_name, inherited, repair
 from .line_edit import Fonts, Ink, PageText, Unsupported, can_change, change_line, lend, new_letters
+from .page_turn import seen_from, sheet_matrix, turned_box
 from .pdf_engine import (
     _PDFIUM_LOCK,
     PDFEngineError,
@@ -112,13 +113,36 @@ def unload_ocr_engine() -> bool:
 
 
 def _ocr_lines(image: Image.Image):
+    """The corners, the text, the score and the turn of every line"""
     engine = _get_ocr_engine()
-    # RapidOCR retains use_det and use_cls between calls, including line retries.
+    # RapidOCR retains these choices between calls, including line retries.
     with _OCR_LOCK:
-        result = engine(image, use_det=True, use_cls=True)
+        result = engine(image, use_det=True, use_cls=True, return_word_box=True, return_single_char_box=True)
     if not getattr(result, "txts", None) or result.boxes is None:
         return []
-    return list(zip(result.boxes.tolist(), result.txts, result.scores))
+    letters = getattr(result, "word_results", None) or ()
+    return list(zip(result.boxes.tolist(), result.txts, result.scores,
+                    _line_turns(result.txts, list(letters) if len(letters) == len(result.txts) else [()] * len(result.txts))))
+
+
+def _line_turns(texts: Sequence[str], letters: Sequence[Sequence[Any]]) -> list[int]:
+    """How far each line is turned clockwise. The engine reads lines in any direction. Where their letters are tells which."""
+    def way(line) -> Optional[int]:
+        boxes = [part[2] for part in line or () if part and len(part) > 2 and part[2] is not None]
+        if len(boxes) < 2:
+            return None
+        (x0, y0), (x1, y1) = ([sum(float(p[axis]) for p in box) / len(box) for axis in (0, 1)] for box in (boxes[0], boxes[-1]))
+        if abs(x1 - x0) >= abs(y1 - y0):
+            return 0 if x1 >= x0 else 180
+        return 90 if y1 > y0 else 270
+
+    ways, counted = [way(line) for line in letters], dict.fromkeys((0, 90, 180, 270), 0)
+    for text, turn in zip(texts, ways):
+        if turn is not None:
+            counted[turn] += len(text)
+    most = max(counted, key=counted.get)
+    # Short lines are sometimes taken for upside down. One line against all others is such a mistake.
+    return [most if turn is None or (turn - most) % 360 == 180 else turn for turn in ways]
 
 
 def _safe_hex_color(value: Optional[str], fallback: str = "#202124") -> HexColor:
@@ -245,26 +269,16 @@ def _leading_letter(textpage, glyphs: Sequence[_Glyph]) -> int:
     return some[1] if names[1] == names[2] else some[0]
 
 
-def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False, leave=()) -> list[dict[str, Any]]:
+def _visual_lines(textpage, page, *, reader=False, edges=False, spots=False, leave=(), turn=None) -> list[dict[str, Any]]:
     """Join adjacent horizontal glyphs even when each has its own PDF text object.
 
     With spots, every line also lists where its letters stand on the unrotated page. Letters whose numbers are in
-    leave are not read.
+    leave are not read. The page is read as it is shown, or as it would be seen with another turn.
     """
-    pw, ph = page.get_size()
     left, bottom, right, top = page.get_bbox()
-    rotation = page.get_rotation()
-    if reader:
-        rotation, pw, ph = 0, right - left, top - bottom
-
-    def screen(x, y):
-        if rotation == 90:
-            return y - bottom, x - left
-        if rotation == 180:
-            return right - x, y - bottom
-        if rotation == 270:
-            return top - y, right - x
-        return x - left, top - y
+    rotation = page.get_rotation() if turn is None else turn
+    pw, ph = (top - bottom, right - left) if rotation % 180 else (right - left, top - bottom)
+    screen = seen_from((left, bottom, right, top), rotation)
 
     lines = []
     run: list[_Glyph] = []
@@ -535,18 +549,23 @@ def text_turn(pdf_path: str | Path, page_index: int, *, password: Optional[str] 
     """How far the text of a page is turned clockwise as the page is shown: 0, 90, 180 or 270"""
     with _PDFIUM_LOCK, closing(pdfium.PdfDocument(str(pdf_path), password=password or None)) as doc, \
             closing(doc[page_index]) as page, closing(page.get_textpage()) as textpage:
-        total = textpage.count_chars()
-        counted = {0: 0, 90: 0, 180: 0, 270: 0}
-        for i in range(0, total, max(1, total // 1500)):
-            if pdfium.raw.FPDFText_GetUnicode(textpage, i) <= 32:
-                continue
-            angle = math.degrees(pdfium.raw.FPDFText_GetCharAngle(textpage, i))
-            shown = (page.get_rotation() + angle) % 360
-            nearest = round(shown / 90) * 90
-            if abs(shown - nearest) < 8:
-                counted[nearest % 360] += 1
-        most = max(counted, key=counted.get)
-        return most if counted[most] > 0.5 * sum(counted.values()) else 0
+        return _text_turn(textpage, page)
+
+
+def _text_turn(textpage: Any, page: Any) -> int:
+    """The caller holds the lock."""
+    total = textpage.count_chars()
+    counted = {0: 0, 90: 0, 180: 0, 270: 0}
+    for i in range(0, total, max(1, total // 1500)):
+        if pdfium.raw.FPDFText_GetUnicode(textpage, i) <= 32:
+            continue
+        angle = math.degrees(pdfium.raw.FPDFText_GetCharAngle(textpage, i))
+        shown = (page.get_rotation() + angle) % 360
+        nearest = round(shown / 90) * 90
+        if abs(shown - nearest) < 8:
+            counted[nearest % 360] += 1
+    most = max(counted, key=counted.get)
+    return most if counted[most] > 0.5 * sum(counted.values()) else 0
 
 
 def _lies_on_its_side(textpage: Any) -> bool:
@@ -618,7 +637,7 @@ def recognize_line(pdf_path: str | Path, page_index: int, region: str) -> str:
 def ocr_text_blocks(image, height):
     """Read-only OCR for the line editor and Word export. Return page-relative boxes."""
     blocks = []
-    for points, text, _ in _ocr_lines(image):
+    for points, text, *_ in _ocr_lines(image):
         if not text.strip():
             continue
         xs, ys = zip(*points)
@@ -824,7 +843,7 @@ def _frames(page) -> list[list[float]]:
 
 
 def reader_text(path, index, password, rotation):
-    """Return lines in source orientation. The viewer rotates the entire selection layer."""
+    """Lines, frames and pictures of a page turned so that its text is upright. The viewer turns the whole layer back."""
     with _PDFIUM_LOCK:
         doc = pdfium.PdfDocument(str(path), password=password or None)
         try:
@@ -833,11 +852,16 @@ def reader_text(path, index, password, rotation):
                 textpage = page.get_textpage()
                 try:
                     left, bottom, right, top = page.get_bbox()
-                    return {"blocks": _visual_lines(textpage, page, reader=True), "boxes": _frames(page),
-                            "pictures": _pictures(page),
-                            "rotation": (page.get_rotation() + rotation) % 360,
-                            "page_width": max(1.0, float(right - left)),
-                            "page_height": max(1.0, float(top - bottom))}
+                    width, height = max(1.0, float(right - left)), max(1.0, float(top - bottom))
+                    text = _text_turn(textpage, page)
+                    upright = (page.get_rotation() - text) % 360
+                    if upright % 180:
+                        width, height = height, width
+                    pictures = _pictures(page)
+                    return {"blocks": _visual_lines(textpage, page, reader=True, turn=upright),
+                            "boxes": [turned_box(box, upright) for box in _frames(page)],
+                            "pictures": pictures and [turned_box(box, upright) for box in pictures],
+                            "rotation": (text + rotation) % 360, "page_width": width, "page_height": height}
                 finally:
                     textpage.close()
             finally:
@@ -1584,14 +1608,6 @@ def _is_page_text(ann: dict[str, Any]) -> bool:
     return ann.get("type") == "text_edit" or bool(ann.get("below"))
 
 
-# How a sheet that lies turned on the page is put there: the width and the height of the page as it is shown
-_SHEETS = {
-    90: lambda w, h: (0, -1, 1, 0, 0, h),
-    180: lambda w, h: (-1, 0, 0, -1, w, h),
-    270: lambda w, h: (0, 1, -1, 0, w, 0),
-}
-
-
 def _apply_turned(input_path, output_path, annotations, turned, password) -> dict[str, Any]:
     """Changes to lines that run another way are made while their pages are upright."""
     folder = Path(output_path).parent
@@ -1660,7 +1676,7 @@ def apply_annotations(
                 _draw_single_annotation(c, ann, w, h, font_name)
                 continue
             c.saveState()  # Drawn before the page was turned, and turned with it
-            c.transform(*_SHEETS[turn](w, h))
+            c.transform(*sheet_matrix(turn, w, h))
             _draw_single_annotation(c, ann, *((h, w) if turn % 180 else (w, h)), font_name)
             c.restoreState()
         c.showPage()
@@ -2232,8 +2248,7 @@ def ocr_pdf_to_searchable(
         raise PDFEngineError("文件沒有任何頁面可執行 OCR。")
 
     targets = set(page_indices) if page_indices is not None else set(range(total_pages))
-    ocr_by_page: dict[int, list[tuple[list[list[float]], str, float]]] = {}
-    img_dims_by_page: dict[int, tuple[int, int]] = {}
+    ocr_by_page: dict[int, list[tuple[list[float], str, int]]] = {}  # The box as shares of the page, the text and its turn
     page_texts: list[dict[str, Any]] = []
     skipped_pages: list[int] = []
     total_lines = 0
@@ -2263,21 +2278,26 @@ def ocr_pdf_to_searchable(
                 iw, ih = rgb.size
                 result = _ocr_lines(rgb)
 
-        lines: list[tuple[list[list[float]], str, float]] = []
-        txt_chunks: list[str] = []
+        lines: list[tuple[list[float], str, int]] = []
         if result:
             for item in result:
                 if not item or len(item) < 2:
                     continue
                 box, text = item[0], str(item[1] or "").strip()
-                score = float(item[2]) if len(item) > 2 else 0.9
                 if not text:
                     continue
-                lines.append((box, text, score))
-                txt_chunks.append(text)
+                xs, ys = ([float(pt[axis]) / size for pt in box] for axis, size in ((0, iw), (1, ih)))
+                lines.append(([min(xs), min(ys), max(xs), max(ys)], text, item[3] if len(item) > 3 else 0))
+        turns = [turn for _, text, turn in lines for _ in text]
+        if turn := max(set(turns), key=turns.count, default=0):
+            # The engine lists them from the top of the picture. They are read from the top of the text.
+            upright = [turned_box(box, -turn) for box, _, _ in lines]
+            row = statistics.median(box[3] - box[1] for box in upright) or 1
+            order = sorted(range(len(lines)), key=lambda i: (round((upright[i][1] + upright[i][3]) / 2 / row), upright[i][0]))
+            lines = [lines[i] for i in order]
+        txt_chunks = [text for _, text, _ in lines]
 
         ocr_by_page[p_idx] = lines
-        img_dims_by_page[p_idx] = (iw, ih)
         total_lines += len(lines)
         page_texts.append(
             {
@@ -2295,21 +2315,15 @@ def ocr_pdf_to_searchable(
         lines = ocr_by_page.get(idx)
         if not lines:
             return None
-        iw, ih = img_dims_by_page[idx]
-        if iw <= 0 or ih <= 0:
-            return None
-
         buf = io.BytesIO()
         c = rl_canvas.Canvas(buf, pagesize=(w, h))
-        for box, text, _score in lines:
-            xs = [float(pt[0]) for pt in box]
-            ys = [float(pt[1]) for pt in box]
-            bx0 = (min(xs) / iw) * w
-            bx1 = (max(xs) / iw) * w
-            by_top = h - (min(ys) / ih) * h
-            by_bot = h - (max(ys) / ih) * h
-            bw = max(4.0, bx1 - bx0)
-            bh = max(4.0, by_top - by_bot)
+        for box, text, turn in lines:
+            # Each line is written upright on a sheet that lies on the page as the line does.
+            wide, tall = (h, w) if turn % 180 else (w, h)
+            x0, y0, x1, y1 = turned_box(box, -turn)
+            bx0, by_bot = x0 * wide, (1 - y1) * tall
+            bw = max(4.0, (x1 - x0) * wide)
+            bh = max(4.0, (y1 - y0) * tall)
 
             font_size = max(5.0, min(72.0, bh * 0.85))
             tw = text_width(text, font_name, font_size)
@@ -2324,7 +2338,10 @@ def ocr_pdf_to_searchable(
             for face, part in font_runs(text, font_name):
                 tobj.setFont(face, font_size)
                 tobj.textOut(part)
+            c.saveState()
+            c.transform(*sheet_matrix(turn, w, h))
             c.drawText(tobj)
+            c.restoreState()
 
         c.showPage()
         c.save()

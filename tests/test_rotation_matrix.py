@@ -13,7 +13,7 @@ import pypdf
 import pytest
 from PIL import Image
 
-from foldpdf.editor_ops import extract_page_text_blocks, ocr_pdf_to_searchable, reader_text, search_pdf_text, text_turn, turn_pages
+from foldpdf.editor_ops import _line_turns, extract_page_text_blocks, ocr_pdf_to_searchable, reader_text, search_pdf_text, text_turn, turn_pages
 from tests.test_protection import open_it, server  # noqa: F401
 from tests.test_windows import post
 from tests.turning import CORNERS, MM, QUARTERS, TURNS, check_corners, check_quarters, differs, found, picture, quarters, sheet, turned
@@ -242,18 +242,42 @@ def test_lines_are_read_whole_whichever_way_the_page_is_stored(tmp_path, rotate,
     assert sorted(block["text"] for block in extract_page_text_blocks(upright, 0)["blocks"]) == WORDS
 
 
-@pytest.mark.parametrize("rotate,look", [pytest.param(r, t, marks=() if r == t else pytest.mark.xfail(
-    strict=True, reason="ROT-02: the text layer goes by the stored direction and not by that of the text")) for r, t in ALL])
+@pytest.mark.parametrize("rotate,look", ALL)
 def test_text_is_selected_in_whole_lines(tmp_path, rotate, look):
     path = sheet(tmp_path / "a.pdf", look=look, rotate=rotate)
     found = reader_text(path, 0, None, 0)
     assert sorted(block["text"] for block in found["blocks"]) == WORDS and found["rotation"] == look
 
 
-@pytest.mark.parametrize("rotate,look", [(0, 0), (90, 0), (270, 0), *[pytest.param(0, look, marks=pytest.mark.xfail(
-    strict=True, reason="ROT-03: words that were recognized on a page lying on its side are not put where they are")) for look in (90, 270)]])
+@pytest.mark.parametrize("rotate,look", [(0, 0), (90, 0), (270, 0), (0, 90), (0, 180), (0, 270), (90, 270)])
 def test_recognized_words_lie_where_they_are_seen(tmp_path, rotate, look):
-    ocr_pdf_to_searchable(sheet(tmp_path / "a.pdf", look=look, rotate=rotate, scan=True), tmp_path / "b.pdf")
+    read = ocr_pdf_to_searchable(sheet(tmp_path / "a.pdf", look=look, rotate=rotate, scan=True), tmp_path / "b.pdf")
     [place] = [m for m in search_pdf_text(tmp_path / "b.pdf", "thirty", reader_pages=[(0, 0, 0)])]
     at = place["nx"] + place["nw"] / 2, place["ny"] + place["nh"] / 2
     assert np.allclose(at, turned(0.47, 0.345, look), atol=0.04), at
+    found = reader_text(tmp_path / "b.pdf", 0, None, 0)
+    assert found["rotation"] == look and sorted(block["text"] for block in found["blocks"]) == WORDS
+    assert read["full_text"].index("Contract") < read["full_text"].index("Delivery") < read["full_text"].index("Total")
+
+
+def test_one_line_against_all_others_is_not_upside_down():
+    def line(*centers):
+        return [("x", 1.0, [[x - 1, y - 1], [x + 1, y - 1], [x + 1, y + 1], [x - 1, y + 1]]) for x, y in centers]
+    assert _line_turns(["abcdef", "12", "x", "side"], [line((0, 0), (50, 1)), line((20, 30), (10, 30)), (), line((90, 80), (91, 20))]) == [0, 0, 0, 270]
+    assert _line_turns(["abcdef", "x"], [line((5, 0), (4, 50)), None]) == [90, 90]
+
+
+@pytest.mark.parametrize("rotate,look", [(0, 0), (90, 0), (0, 90), (180, 270), (0, 180)])
+def test_lines_on_their_side_are_upright_in_word(tmp_path, rotate, look):
+    import docx
+    from foldpdf.word_export import export_docx
+
+    path = sheet(tmp_path / "a.pdf", look=look, rotate=rotate)
+    upright = turn_pages(path, tmp_path / "b.pdf", [0], -look) if look else path
+    [line] = [block for block in extract_page_text_blocks(upright, 0)["blocks"] if block["text"].startswith("Delivery")]
+    edit = dict(line, type="text_edit", page_index=0, text="Delivery changed", turn=look)
+    progress = type("Progress", (), {"update": lambda self, done: None})()
+    export_docx(path, tmp_path / "a.docx", [0], mode="editable", ocr=False, annotations=[edit], progress=progress)
+    said = "\n".join(p.text for p in docx.Document(tmp_path / "a.docx").paragraphs)
+    assert said.index("Contract number TEST-2027-001") < said.index("Delivery changed") < said.index("Total amount 12,345 dollars")
+    assert "thirty" not in said
