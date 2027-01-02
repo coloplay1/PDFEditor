@@ -10,13 +10,14 @@
 
 ## 修改程式前先確認
 
-1. 目前的正式版本，以及本次修改涉及哪些模組（見 [ARCHITECTURE.md](ARCHITECTURE.md) 第 5 節）。
+0. 先讀 [ARCHITECTURE.md](ARCHITECTURE.md)（共用介面）、[BASELINE.md](BASELINE.md)（不可改變的行為）與 [REGRESSION.md](REGRESSION.md)（歷史問題與該測什麼）。
+1. 目前的正式版本與穩定基準，以及本次修改涉及哪些模組（見 ARCHITECTURE.md 第 5 節）。
 2. 有沒有現成的共用函式可用。相同的座標轉換、歷史或存檔邏輯不再另寫一份。
 3. 是否碰到 ARCHITECTURE.md 第 2 節或交接檔列出的已修正問題。
 4. 先跑 `python scripts/check.py related`（受影響的測試），合併與發布前才跑 `full`。`quick` 不開瀏覽器。
 5. 只做需求內的最小變更。大型功能拆成可以獨立測試與還原的小型提交。
 
-確認是 BUG 時，先寫出會失敗的測試再修正。不為了讓測試通過而放寬標準或增加等待時間。
+確認是 BUG 時，先寫出會失敗的測試再修正，並在 REGRESSION.md 補上案例。不為了讓測試通過而放寬標準或增加等待時間。未經使用者確認，不得降低既有驗收標準，也不得更改 BASELINE.md 登記的正式基準。
 
 ## 新增工具時使用的共用介面
 
