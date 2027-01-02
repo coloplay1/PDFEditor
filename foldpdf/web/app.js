@@ -837,6 +837,7 @@
     if (movingTools) return;
     scanFix?.sync();
     cropTool?.sync();
+    syncComparison();
     if (!IS_SPLIT_PANE) getSplitChild()?.syncScanPreview?.();
   }
 
@@ -1938,8 +1939,6 @@
       state.selectedUids.clear();
       state.currentUid = null;
       hidePreviewBanner();
-      const cmpBox = $("cmp-result-box");
-      if (cmpBox) cmpBox.classList.add("hidden");
       applyDocState(res.document, { animateOpen: false, switchToReader: true });
     } catch (err) {
       toast(err.message, "error");
@@ -1996,8 +1995,6 @@
       state.selectedUids.clear();
       state.currentUid = null;
       hidePreviewBanner();
-      const cmpBox = $("cmp-result-box");
-      if (cmpBox) cmpBox.classList.add("hidden");
       if (!res.document.has_document) {
         state.docFromMerge = false;
       }
@@ -2256,9 +2253,11 @@
     $("btn-redo").disabled = !history?.canRedo;
     $("banner-btn-undo").disabled = $("btn-undo").disabled;
     const crUndoBtn = $("btn-cr-undo");
-    if (crUndoBtn) crUndoBtn.disabled = !state.doc.can_undo;
+    // Each of the two takes back its own work, and nothing that was done after it.
+    const last = Editor?.nextStep() === "document" && (state.doc.history || []).find((entry) => entry.current)?.label;
+    if (crUndoBtn) crUndoBtn.disabled = !/^(裁切頁面邊距|統一頁面為 )/.test(last || "");
     const wmUndoBtn = $("btn-wm-undo");
-    if (wmUndoBtn) wmUndoBtn.disabled = !state.doc.can_undo || !currentWatermarkApplied();
+    if (wmUndoBtn) wmUndoBtn.disabled = last !== "套用浮水印" || !currentWatermarkApplied();
     $("btn-history").disabled = !state.doc.has_document;
     const redactions = Editor?.pending().redactions || 0;
     $("status-save").textContent = redactions ? "待塗黑 " + redactions + " 處" :
@@ -2281,8 +2280,6 @@
     try {
       const res = await apiPost("/api/doc/history/jump", { index: entry.index });
       hidePreviewBanner();
-      const cmpBox = $("cmp-result-box");
-      if (cmpBox) cmpBox.classList.add("hidden");
       applyDocState(res.document);
       pageFeedback(`已回復至「${entry.label}」`);
     } catch (err) {
@@ -2337,23 +2334,59 @@
 
   // What a tool says about its work belongs to the document it was done with, and is gone as soon as another one is open
   // or the step is undone. A file that waits to be saved ("again") is offered once more when its document comes back.
-  const results = new Map();  // Box -> { tab, step, again }
+  const results = new Map();  // Box -> { tab, step }
   const resultTab = () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId);
-  function showResult(id, { tab = resultTab(), step = 0, again = false } = {}) {
-    results.set(id, { tab, step, again });
+  function showResult(id, { step = 0 } = {}) {
+    results.set(id, { tab: resultTab(), step });
     $(id).classList.remove("hidden");
     syncResults();
   }
   function syncResults() {
     const { has_document: open, history = [], history_index: now } = state.doc;
-    for (const [id, { tab, step, again }] of results) {
-      const here = Boolean(open) && tab === resultTab();
-      const closed = !(state.tabs || []).some((one) => one.tab_id === tab);
-      const undone = here && step && !history.some((entry) => entry.step === step && entry.index <= now);
-      if (closed || undone || !here && !again) results.delete(id);
-      if (closed || undone || !here) $(id).classList.add("hidden");
-      else if (again) $(id).classList.remove("hidden");
+    for (const [id, { tab, step }] of results) {
+      const closed = !open || tab !== resultTab() || !(state.tabs || []).some((one) => one.tab_id === tab);
+      if (!closed && !(step && !history.some((entry) => entry.step === step && entry.index <= now))) continue;
+      results.delete(id);
+      $(id).classList.add("hidden");
     }
+    syncWaitingFiles();
+    syncComparison();
+  }
+
+  // A file that waits to be saved: one for each document and tool. Both windows of a split know all of them.
+  const waitingFiles = (IS_SPLIT_PANE && window.parent.__foldpdfSplitHost?.waitingFiles) || new Map();  // "tab box" -> file
+  const WAITING_BOXES = { "img-result-box": "btn-save-img-zip", "sec-result-box": "btn-save-sec-pdf" };
+  function addWaitingFile(id, tab, file) {
+    waitingFiles.set(`${tab} ${id}`, { ...file, tab });
+    syncWaitingFiles();
+  }
+  function syncWaitingFiles() {
+    if (!IS_SPLIT_PANE) {  // Here all tabs are known.
+      for (const [key, { tab }] of waitingFiles) if (!(state.tabs || []).some((one) => one.tab_id === tab)) waitingFiles.delete(key);
+    }
+    for (const [id, button] of Object.entries(WAITING_BOXES)) {
+      const key = `${resultTab()} ${id}`, file = state.doc.has_document ? waitingFiles.get(key) : null, box = $(id);
+      box.classList.toggle("hidden", !file);
+      if (box.dataset.file === (file?.id || "")) continue;
+      box.dataset.file = file?.id || "";
+      box.innerHTML = file ? `<div>${file.about}</div><button class="btn btn-primary btn-block" id="${button}">${escapeHtml(file.label)}</button>` : "";
+      if (!file) continue;
+      $(button).addEventListener("click", async () => {
+        if (await saveExportById(file.id, file.url, file.name) !== "gone") return;
+        if (waitingFiles.get(key) === file) waitingFiles.delete(key);
+        syncWaitingFiles();
+      });
+    }
+  }
+
+  // The pages before the compression can be looked at as long as it is the last step.
+  function syncComparison() {
+    const button = $("btn-cmp-toggle-orig"), step = results.get("cmp-result-box")?.step;
+    beforeView?.sync();
+    if (!button || !step) return;
+    button.disabled = !beforeView.possible(step);
+    button.textContent = beforeView.shown() ? "切換檢視：回到壓縮後畫面" : "切換檢視：對照壓縮前原檔";
+    $("cmp-toggle-note").classList.toggle("hidden", !button.disabled);
   }
 
   function applyDocState(docState, { animateOpen = false, switchToReader = false, showTools = false, restored = null } = {}) {
@@ -3471,6 +3504,7 @@
     }
     renderWatermarkLivePreview();
     scanFix?.sync();
+    beforeView?.sync();
   }
 
   function getTargetUids() {
@@ -3763,6 +3797,10 @@
     if (BOOT.hasNativeDialogs && downloadId) {
       try {
         const res = await apiPost("/api/download/save_as", { download_id: downloadId, use_dialog: true });
+        if (res.gone) {
+          toast("這個檔案已不在暫存中，請重新產生。", "error");
+          return "gone";
+        }
         if (res.cancelled) {
           toast("已取消儲存。");
           return;
@@ -6264,6 +6302,7 @@
       toolInUse,
       openPagePanel: () => { if (!state.leftOpen) setLeftOpen(true); },
       scanChoices,
+      waitingFiles,
       scanStart,
       cropChoice,
       toolsAreMoving: () => movingTools,
@@ -6623,8 +6662,6 @@
       state.docFromMerge = false;
       state.selectedUids.clear();
       state.currentUid = null;
-      const cmpBox = $("cmp-result-box");
-      if (cmpBox) cmpBox.classList.add("hidden");
       if (res.document) applyDocState(res.document, { animateOpen: true, switchToReader: true });
       showPreviewBanner(`已於新分頁開啟第 ${spec} 頁（原檔案分頁保留不變，可繼續編輯、列印或另存）。`, "split", `已開啟新分頁（第 ${spec} 頁）`);
     } catch (err) {
@@ -7820,8 +7857,6 @@
       try {
         const res = await apiPost(forward ? "/api/doc/redo" : "/api/doc/undo", { linked_tabs: tabsWithoutEdits(forward) });
         hidePreviewBanner();
-        const cmpBox = $("cmp-result-box");
-        if (cmpBox) cmpBox.classList.add("hidden");
         const crBox = $("cr-result-box");
         if (crBox) crBox.classList.add("hidden");
         applyDocState(res.document);
@@ -8561,8 +8596,6 @@
         state.docFromMerge = false;
         state.selectedUids.clear();
         state.currentUid = null;
-        const cmpBox = $("cmp-result-box");
-        if (cmpBox) cmpBox.classList.add("hidden");
         if (res.document) applyDocState(res.document, { animateOpen: true, switchToReader: true });
         showPreviewBanner(`已於新分頁開啟抽取的 ${res.summary.page_count} 頁（原檔案分頁保留不變，可繼續編輯、列印或儲存）。`, "split", `已開啟新分頁（${res.summary.page_count} 頁）`);
       } catch (err) {
@@ -8834,6 +8867,7 @@
       const hadBaked = currentWatermarkApplied();
       openRightDrawer(null);
       if (hadBaked && state.doc.can_undo) {
+        if (Editor?.nextStep() !== "document") return toast("已清空浮水印設定。套用後又做了其他編輯，頁面上的浮水印沒有變更。", "info");
         await doUndo();
       }
       toast("已取消並清空浮水印設定。", "info");
@@ -8956,32 +8990,22 @@
         showPreviewBanner(msg, "save", s.saved_bytes > 0 ? `節省 ${s.saved_percent}%` : "最佳化完成");
         const box = $("cmp-result-box");
         box.innerHTML = `
-          <div><strong>目前預覽：壓縮後</strong>（${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}）</div>
+          <div><strong>壓縮結果</strong>（${formatBytes(s.original_bytes)} → ${formatBytes(s.compressed_bytes)}）</div>
           <div>${escapeHtml(savedText)}</div>
           <div class="muted" style="margin-top:4px;">模式：${escapeHtml(modeLabel)}${grayTag} • 處理影像：${s.images_recompressed} 張</div>
           ${hintHtml}
           <button class="btn btn-secondary btn-block" id="btn-cmp-toggle-orig" style="margin-top:8px;">切換檢視：對照壓縮前原檔</button>
+          <div class="muted hidden" id="cmp-toggle-note" style="margin-top:4px;">壓縮後又做了其他變更，無法再對照。復原那些變更後就能使用。</div>
         `;
-        showResult("cmp-result-box");
-        let showingOriginal = false;
-        $("btn-cmp-toggle-orig").addEventListener("click", async () => {
-          try {
-            if (!showingOriginal) {
-              const u = await apiPost("/api/doc/undo");
-              applyDocState(u.document, { switchToReader: true });
-              showingOriginal = true;
-              $("btn-cmp-toggle-orig").textContent = "切換檢視：回到壓縮後畫面";
-              showPreviewBanner("目前正在檢視「壓縮前原檔」，可再次點右側按鈕切回壓縮後畫面。");
-            } else {
-              const r = await apiPost("/api/doc/redo");
-              applyDocState(r.document, { switchToReader: true });
-              showingOriginal = false;
-              $("btn-cmp-toggle-orig").textContent = "切換檢視：對照壓縮前原檔";
-              showPreviewBanner(msg);
-            }
-          } catch (e) {
-            toast(e.message, "error");
+        const { step } = res.document;
+        showResult("cmp-result-box", { step });
+        $("btn-cmp-toggle-orig").addEventListener("click", () => {
+          if (beforeView.shown()) beforeView.end();
+          else if (beforeView.start(step, "壓縮前")) {
+            showPreviewBanner("目前顯示壓縮前的樣子，只供對照。儲存與列印仍使用壓縮後的內容。");
+            setBannerButtons("compare");
           }
+          syncComparison();
         });
       } catch (err) {
         toastFailure(err);
@@ -9044,10 +9068,8 @@
         });
         stopProgress();
         if (Anim) Anim.showFeedback("save", `已轉出 ${res.summary.count} 張圖片`);
-        const box = $("img-result-box");
-        box.innerHTML = `<div>已產生 <strong>${res.summary.count} 張圖片</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-img-zip">另存 ${escapeHtml(res.filename)}</button>`;
-        showResult("img-result-box", { tab, again: true });
-        $("btn-save-img-zip").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
+        addWaitingFile("img-result-box", tab, { id: res.download_id, url: res.download_url, name: res.filename, label: `另存 ${res.filename}`,
+          about: `已產生 <strong>${res.summary.count} 張圖片</strong>（${formatBytes(res.size_bytes)}）` });
       } catch (err) {
         toastFailure(err);
       } finally {
@@ -9070,10 +9092,8 @@
           preview_only: true,
         });
         if (Anim) Anim.showFeedback("save", "AES-256 加密檔案已備妥");
-        const box = $("sec-result-box");
-        box.innerHTML = `<div><strong>AES-256 加密完成</strong>（${formatBytes(res.size_bytes)}）</div><button class="btn btn-primary btn-block" id="btn-save-sec-pdf">另存加密檔 ${escapeHtml(res.filename)}</button>`;
-        showResult("sec-result-box", { tab, again: true });
-        $("btn-save-sec-pdf").addEventListener("click", () => saveExportById(res.download_id, res.download_url, res.filename));
+        addWaitingFile("sec-result-box", tab, { id: res.download_id, url: res.download_url, name: res.filename, label: `另存加密檔 ${res.filename}`,
+          about: `<strong>AES-256 加密完成</strong>（${formatBytes(res.size_bytes)}）` });
       } catch (err) {
         toast(err.message, "error");
       } finally {
@@ -9474,6 +9494,11 @@
       toolInUse: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolInUse() : toolInUse()),
       toolsAreMoving: () => (IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.toolsAreMoving() : movingTools) })
     : null;
+  const beforeView = window.createBeforeView({ state, tabId: resultTab, pageUrl: pageRenderUrl, toast,
+    onEnd: () => {
+      if ($("preview-banner-text").textContent.startsWith("目前顯示壓縮前的樣子")) hidePreviewBanner();
+      syncComparison();
+    } });
   const cropTool = window.createCropTool({ state, apiPost, toast, setLoading, followProgress, Editor, ranges: () => resolveCropResizeRanges("cr-crop-scope", "cr-crop-ranges"),
     tabId: () => (IS_SPLIT_PANE ? splitPinnedTabId : state.activeTabId), choice: IS_SPLIT_PANE ? window.parent.__foldpdfSplitHost?.cropChoice || cropChoice : cropChoice, settled: () => rotationQueue });
   const mergePage = window.createMergePage({ state, BOOT, apiPost, toast, formatBytes, applyMergeQueue, showContextMenu, closeContextMenu: closePageContextMenu });
@@ -9539,7 +9564,7 @@
       setMode(mode, placement) {
         Editor?.mirrorMode?.(mode || "", placement);
       },
-      syncScanPreview: () => { scanFix?.sync(); cropTool?.sync(); },
+      syncScanPreview: () => { scanFix?.sync(); cropTool?.sync(); syncComparison(); },
       clipboardEvent: (type, data) => Boolean(Editor?.clipboardEvent(type, data, document.body)),
       wantsObjectKey: (key) => Boolean(Editor?.objectAction({ ...key, target: document.body })),
       showTools(name, width, render) {

@@ -1140,7 +1140,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
                 uid = parts[3]
                 scale = float((query.get("scale") or ["1.2"])[0])
                 _, sess = self._resolve_tab_and_session(query)
-                png = sess.render_page(uid, scale=scale)
+                png = sess.render_page(uid, scale=scale, before=int((query.get("before") or ["0"])[0]))
                 self._send_bytes(png, "image/png")
                 return
 
@@ -1820,7 +1820,7 @@ class _FoldPDFRequestHandler(BaseHTTPRequestHandler):
             dl_id = str(body.get("download_id") or "").strip()
             with self.app_state.use_download(dl_id) as entry:
                 if not entry or not entry[0].is_file():
-                    raise PDFEngineError("找不到可儲存的檔案，請重新執行轉換。")
+                    return {"gone": True}
                 file_path, filename, mime = entry
                 return self._save_or_download(
                     file_path, filename, download_id=dl_id,

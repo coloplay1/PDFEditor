@@ -1,5 +1,6 @@
 """The tools that work on one document: it is dragged onto the box of the tool, from wherever it is seen"""
 import base64
+import io
 import re
 
 import pikepdf
@@ -404,3 +405,224 @@ def test_what_a_tool_says_belongs_to_its_document(tmp_path):
         open_tool("mono")
         right.locator("#btn-run-mono").click()
         expect(right.locator("#mono-result-box")).to_be_visible(timeout=30000)
+
+
+def steps(app):
+    found = app.server.app_state.session.get_state()
+    return found["history_index"], [entry["label"] for entry in found["history"]], found["pages"][0]["turned"]
+
+
+@browser_test
+def test_looking_at_the_pages_before_compression_changes_nothing(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
+
+    # Color before, gray after: the two can be told apart on the screen.
+    Image.effect_noise((900, 1200), 60).convert("RGB").point(lambda v: v).save(tmp_path / "noise.png")
+    picture = Image.merge("RGB", (Image.new("L", (900, 1200), 230), *[Image.open(tmp_path / "noise.png").convert("L").point(lambda v: v // 4)] * 2))
+    sheets = Canvas(str(tmp_path / "scan.pdf"), pagesize=(595, 842))
+    for _ in range(3):
+        sheets.drawImage(ImageReader(picture), 60, 60, 475, 700)
+        sheets.showPage()
+    sheets.save()
+    other = boxes(tmp_path / "other.pdf", (20, 20, 20, 20))
+    with sync_playwright() as pw, App(pw, other, tmp_path / "scan.pdf") as app:
+        ui, loc = app.page, app.page.locator
+        toggle, cover, note = loc("#btn-cmp-toggle-orig"), loc("#reader-scroll .before-view"), loc("#cmp-toggle-note")
+
+        def color():
+            box = at_rest(loc("#reader-scroll .preview-canvas-wrap").first)
+            image = Image.open(io.BytesIO(ui.screenshot())).convert("RGB")
+            red, green, _ = image.getpixel((round(box["x"] + box["width"] / 2), round(box["y"] + box["height"] * 0.15)))
+            return red - green > 60
+
+        ui.click('#tool-rail-list [data-open-drawer="compress"]')
+        ui.evaluate("() => { const el = document.querySelector('#cmp-color'); el.value = 'grayscale'; el.dispatchEvent(new Event('change', { bubbles: true })); }")
+        ui.click("#btn-run-compress")
+        expect(toggle).to_be_visible(timeout=30000)
+        assert until(lambda: not color())
+        asked = []
+        ui.on("request", lambda r: asked.append(r.url) if r.method == "POST" and "/api/doc/" in r.url else None)
+        before = steps(app)
+        ui.click("#btn-cmp-toggle-orig")
+        expect(cover).to_have_count(3)
+        expect(cover.first).to_contain_text("壓縮前")
+        expect(toggle).to_contain_text("回到壓縮後畫面")
+        expect(loc("#preview-banner")).to_contain_text("儲存與列印仍使用壓縮後的內容")
+        assert until(color)
+        assert steps(app) == before and not asked  # Only looked at
+        ui.click("#btn-zoom-in")
+        expect(cover).to_have_count(3)
+        assert until(color)
+        # What is saved now is the compressed document.
+        with ui.expect_response("**/api/doc/save") as saved:
+            ui.keyboard.press("Control+s")
+        target = app.server.app_state.downloads[saved.value.json()["download_id"]][0]
+        with pikepdf.open(target) as pdf:
+            kinds = {str(image.get("/ColorSpace")) for page in pdf.pages for image in page.images.values()}
+        assert kinds == {"/DeviceGray"}
+        expect(cover).to_have_count(3)
+        toggle.click()
+        expect(cover).to_have_count(0)
+        expect(loc("#preview-banner")).to_be_hidden()
+        assert until(lambda: not color())
+
+        # A page is turned while the other look is on: it ends, and the turn stays.
+        toggle.click()
+        expect(cover).to_have_count(3)
+        ui.click("#btn-rotate-right")
+        expect(cover).to_have_count(0)
+        expect(toggle).to_be_disabled()
+        expect(note).to_be_visible()
+        assert steps(app)[0] == before[0] + 1 and steps(app)[2] == 90
+        ui.click("#btn-undo")  # Without that step it can be used again.
+        expect(toggle).to_be_enabled()
+        expect(note).to_be_hidden()
+
+        # Another document in between, and the panel closed
+        toggle.click()
+        expect(cover).to_have_count(3)
+        loc(".doc-tab", has_text="other.pdf").click()
+        expect(loc(".doc-tab.active")).to_contain_text("other.pdf")
+        expect(cover).to_have_count(0)
+        expect(loc("#preview-banner")).to_be_hidden()
+        loc(".doc-tab", has_text="scan.pdf").click()
+        expect(loc(".doc-tab.active")).to_contain_text("scan.pdf")
+        expect(cover).to_have_count(0)
+        assert steps(app) == before or steps(app)[0] == before[0]
+        ui.evaluate("""document.querySelector('#tool-rail-list [data-open-drawer="compress"]').click()""")
+        ui.click("#btn-run-compress")
+        expect(loc("#loading-overlay")).to_be_hidden(timeout=30000)
+        expect(toggle).to_be_enabled(timeout=30000)
+        toggle.click()
+        expect(cover).to_have_count(3)
+        ui.click("#btn-drawer-back")
+        expect(cover).to_have_count(0)
+        expect(loc("#preview-banner")).to_be_hidden()
+        assert not app.errors
+
+
+@browser_test
+def test_every_document_keeps_its_own_file_to_save(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_editor_browser import _fill_right
+
+    # Two of them have the same name.
+    (tmp_path / "sub").mkdir()
+    paths = [boxes(path, (20, 35, 50, 65)) for path in (tmp_path / "A.pdf", tmp_path / "sub" / "A.pdf", tmp_path / "B.pdf")]
+    with sync_playwright() as pw, App(pw, *paths) as app:
+        ui, loc = app.page, app.page.locator
+        downloads, tabs = app.server.app_state.downloads, loc(".doc-tab[data-tab-id]")
+        open_tool = lambda name: ui.evaluate("(name) => document.querySelector(`#tool-rail-list [data-open-drawer=\"${name}\"]`).click()", name)
+        for name, run, save in (("to-images", "#btn-run-to-images", "#btn-save-img-zip"), ("security", "#btn-run-protect", "#btn-save-sec-pdf")):
+            made = {}
+
+            def show(n):
+                tabs.nth(n).click()
+                expect(tabs.nth(n)).to_have_class(re.compile("active"))
+                open_tool(name)
+                expect(loc(f"#drawer-{name}")).to_be_visible()
+
+            def saved():
+                """What the button saves"""
+                with ui.expect_download() as file:
+                    ui.click(save)
+                return re.search(r"download/(\w+)", file.value.url).group(1)
+
+            for n in range(3):
+                show(n)
+                expect(loc(save)).to_have_count(0)
+                if name == "security":
+                    ui.fill("#sec-user-pw", "ExampleOnly1234")
+                known = set(downloads)
+                ui.click(run)
+                expect(loc(save)).to_be_visible(timeout=30000)
+                made[n], = set(downloads) - known
+            for n in (0, 2, 1):
+                show(n)
+                expect(loc(save)).to_contain_text("B_" if n == 2 else "A_")
+                assert saved() == made[n]
+            # Made once more: only the new one is offered.
+            known = set(downloads)
+            ui.click(run)
+            assert until(lambda: set(downloads) - known)
+            made[1], = set(downloads) - known
+            expect(loc("#loading-overlay")).to_be_hidden()
+            assert saved() == made[1]
+            expect(loc(save)).to_have_count(1)
+        assert "ExampleOnly" not in ui.evaluate("document.documentElement.outerHTML")
+
+        # Closing one leaves the others. The one on the right of a split knows its file as well.
+        tabs.nth(2).locator(".tab-close").click()
+        expect(tabs).to_have_count(2)
+        tabs.nth(0).click()
+        expect(tabs.nth(0)).to_have_class(re.compile("active"))
+        open_tool("to-images")
+        expect(loc("#btn-save-img-zip")).to_be_visible()
+        ui.click("#btn-split-view")
+        _fill_right(ui)
+        right = ui.frame_locator("#split-pane-frame")
+        expect(right.locator(".reader-page-item img").first).to_have_attribute("data-loaded", "1")
+        loc(".split-half-right").click()
+        open_tool("to-images")
+        expect(right.locator("#btn-save-img-zip")).to_be_visible()
+
+
+@browser_test
+def test_a_file_that_is_gone_is_not_offered_again(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as pw, App(pw, boxes(tmp_path / "A.pdf", (20, 35, 50, 65))) as app:
+        ui, loc = app.page, app.page.locator
+        ui.evaluate("window.__FOLDPDF_BOOTSTRAP__.hasNativeDialogs = true")
+        ui.click('#tool-rail-list [data-open-drawer="to-images"]')
+        ui.click("#btn-run-to-images")
+        expect(loc("#btn-save-img-zip")).to_be_visible(timeout=30000)
+        app.server.app_state.downloads.clear()
+        app.server.app_state._download_used.clear()
+        ui.click("#btn-save-img-zip")
+        expect(loc(".toast", has_text="請重新產生")).to_be_visible()
+        expect(loc("#btn-save-img-zip")).to_have_count(0)
+
+
+@browser_test
+def test_taking_back_a_crop_or_watermark_leaves_later_work_alone(tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    from tests.test_on_the_page import count
+
+    with sync_playwright() as pw, App(pw, boxes(tmp_path / "A.pdf", (20, 35, 50, 65))) as app:
+        ui, loc = app.page, app.page.locator
+        back = loc("#btn-cr-undo")
+        ui.click('#tool-rail-list [data-open-drawer="crop-resize"]')
+        expect(back).to_be_disabled()
+        ui.click('label:has(input[name="cr-mode"][value="crop"])')
+        loc("#cr-top-mm").fill("20")
+        ui.click("#btn-run-crop")
+        expect(back).to_be_enabled()
+        ui.click("#btn-rotate-right")
+        expect(back).to_be_disabled()
+        ui.click("#btn-undo")
+        expect(back).to_be_enabled()
+        back.click()
+        assert until(lambda: steps(app)[0] == 0)
+        expect(back).to_be_disabled()
+
+        # Something is drawn after the watermark.
+        ui.click("#btn-drawer-back")
+        ui.click('#tool-rail-list [data-open-drawer="watermark"]')
+        loc("#wm-text").fill("DRAFT")
+        ui.click("#btn-run-watermark")
+        expect(loc("#btn-wm-undo")).to_be_enabled()
+        ui.click('[data-canvas-tool="rect"]')
+        box = at_rest(loc(".page-overlay-layer").first)
+        ui.mouse.move(box["x"] + 80, box["y"] + 80)
+        ui.mouse.down()
+        ui.mouse.move(box["x"] + 220, box["y"] + 200, steps=4)
+        ui.mouse.up()
+        assert until(lambda: count(ui) == 1)
+        expect(loc("#btn-wm-undo")).to_be_disabled()
+        ui.evaluate("document.querySelector('#btn-wm-cancel').click()")
+        expect(loc(".toast", has_text="沒有變更")).to_be_visible()
+        assert until(lambda: count(ui) == 1)
+        assert steps(app)[1][steps(app)[0]] == "套用浮水印"

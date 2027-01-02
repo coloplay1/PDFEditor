@@ -114,7 +114,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
 - **[v1.1.21](releases/RELEASE-1.1.21.md)**（分支 `after-1.1.20`，準備中，尚未核准發布）：使用者 2027-01-01 23:28 回報裁切框在旋轉頁面後跑掉，23:32 回報圖片拖到浮水印面板會開成新分頁，23:44 回報轉灰階／黑白的「目前預覽」在關閉或換文件後還在。這一版目前只含這三項修正，物件旋轉與手冊教學是否一起發布或順延，待使用者決定。
   - **裁切跟著旋轉**：`crop.js` 的每一列（`rowOf()`）記住頁面的 `place` 與 `turned`，`follow()` 依旋轉差換邊（`turnedBy()`）。四格數字原本對所有頁相同時，`basis` 記住當時各頁的方向，全部一起轉就換數字，只轉部分頁時改成各頁自己的邊距（`parted`，轉回來後恢復相同）。偵測結果 `seen.rows` 也會跟著轉，「每頁相同」改在前端計算，伺服器不再回傳 `nearest`。按「套用裁切」與偵測前會先等排隊中的旋轉完成。
   - **浮水印拖入圖片**：`ontoWatermark()` 判斷圖片放在浮水印面板（含分割右側自己的視窗），`dropWatermarkImage()` 切到「圖片」後使用。PDF 與分頁維持原本行為。尚未開啟文件時先保留圖片，開啟第一份文件後直接可用。
-  - **工具的結果訊息**：`showResult(id, { tab, step, again })` 記住訊息屬於哪個分頁與歷史步驟，`applyDocState()` 內的 `syncResults()` 在換文件、關閉或復原該步驟後隱藏。`again` 用於等待另存的檔案（轉存圖片、加密），切回原本的文件時再顯示。統一尺寸與裁切、拆分、OCR 原本就各自處理。測試：`test_what_a_tool_says_belongs_to_its_document`。
+  - **工具的結果訊息**：`showResult(id, { step })` 記住訊息屬於哪個分頁與歷史步驟，`applyDocState()` 內的 `syncResults()` 在換文件、關閉或復原該步驟後隱藏。統一尺寸與裁切、拆分、OCR 原本就各自處理。測試：`test_what_a_tool_says_belongs_to_its_document`。
+  - **GPT 回歸測試（8f646f6，2027-01-02 08:57）找到兩項，皆已重現並修正**：
+    - 壓縮對照原本借用 `/api/doc/undo`，會撤銷後續旋轉並影響存檔。改由 `before_view.js` 蓋上壓縮前的頁面圖（`render?before=<步驟>`，`render_page(before=)` 依 `place` 找前一步的頁面），不改歷史、存檔與列印。只有壓縮是最後一步時可用，文件、面板或分頁改變就結束。同類問題一併修正：`#btn-cr-undo`、`#btn-wm-undo` 與取消浮水印只在自己的步驟是最後一步時才復原。
+    - 待另存的檔案原本每個工具只留一份。`waitingFiles` 改以分頁與工具為索引，分割兩側共用，不含密碼。分頁關閉或暫存失效（`save_as` 回傳 `gone`）時移除。
+    - 報告另提 `test_crop.py`、`test_tool_boxes.py` 各有 1 項首次等待逾時、重跑通過。在 2 核心環境加 6 個忙碌程序與延遲回應重跑 4 輪未能重現，原因未確認。
+    - 測試：`test_looking_at_the_pages_before_compression_changes_nothing`、`test_every_document_keeps_its_own_file_to_save`、`test_a_file_that_is_gone_is_not_offered_again`、`test_taking_back_a_crop_or_watermark_leaves_later_work_alone`。
   - 驗證（程式碼 38cb6cf）：本機打亂順序並放慢回應的完整測試 775 項通過，Windows 建置 53161339521 成功。GitHub Test 53161345740 有 1 項失敗（`test_pasting_quickly_keeps_the_order_and_the_places`），原因是測試在畫面到達第 2 頁前就貼圖，已改為先確認頁碼，程式沒有更動。
   - 測試：`test_the_frame_turns_with_the_page`、`test_a_picture_dropped_on_the_watermark_panel_is_the_watermark`、`test_the_watermark_picture_waits_for_the_first_document`，在修正前都會失敗。從檔案總管實際拖曳待 Windows 實機確認。
 - **[v1.1.20](releases/RELEASE-1.1.20.md)**（分支 `after-1.1.19`，使用者 2027-01-01 22:18 核准發布）：

@@ -895,9 +895,16 @@ class DocumentSession:
                 return self.get_state()
             return self.jump_history(self._history_index + 1)
 
-    def render_page(self, uid: str, scale: float = 1.2) -> bytes:
+    def render_page(self, uid: str, scale: float = 1.2, before: int = 0) -> bytes:
+        """"before" is the number of a step: the page as it was then, without going back in the history"""
         with self._lock:
             page = next((p for p in self.pages if p["uid"] == uid), None)
+            if before and page is not None:
+                place = page.get("place") or uid
+                steps = [entry["step"] for entry in self._history[:self._history_index + 1]]
+                at = steps.index(before) if before in steps else 0
+                page = next((p for p in self._history[at - 1]["pages"] if (p.get("place") or p["uid"]) == place), None) if at else None
+                uid = page["uid"] if page else uid
             if page is None:
                 raise PDFEngineError(f"找不到頁面：{uid}")
             rounded_scale = round(max(0.2, min(float(scale), 3.0)), 2)
