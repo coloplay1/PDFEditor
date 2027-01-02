@@ -419,3 +419,55 @@ def test_the_frame_turns_with_the_page(tmp_path):
         ui.click('#cr-fit label:has([value="same"])')
         assert values() == pytest.approx([30, 20, 80, 40], abs=0.8)
         expect(loc("#cr-crop-note")).to_contain_text("上、下、左以第 1 頁，右以第 2 頁的內容為準")
+
+
+def drawn(path, size=(736, 736), ground=253, line=None, sides="right bottom", thick=1, pale=False, turn=0, quality=92):
+    """A drawing on a nearly white ground, as pictures from the web are, opened as a PDF"""
+    from foldpdf.pdf_engine import image_to_pdf_bytes
+
+    w, h = size
+    image = Image.new("RGB", size, (ground,) * 3)
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((w * 0.15, h * 0.1, w * 0.8, h * 0.85), fill=(210, 155, 85), outline="black", width=12)
+    if pale:
+        draw.rectangle((w * 0.85, h * 0.4, w * 0.95, h * 0.6), fill=(ground - 16,) * 3)
+    for side, box in {"left": (0, 0, thick - 1, h), "top": (0, 0, w, thick - 1), "right": (w - thick, 0, w, h), "bottom": (0, h - thick, w, h)}.items():
+        if line is not None and side in sides:
+            draw.rectangle(box, fill=(line,) * 3)
+    image.save(path.with_suffix(".jpg"), quality=quality)
+    path.write_bytes(image_to_pdf_bytes(path.with_suffix(".jpg")))
+    if turn:
+        with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+            pdf.pages[0].Rotate = turn
+            pdf.save(path)
+    return path
+
+
+@pytest.mark.parametrize("size", [(736, 736), (300, 300), (700, 1000)])
+@pytest.mark.parametrize("look", [dict(line=235), dict(line=0), dict(line=0, thick=2), dict(ground=244), dict(ground=235), dict(line=0, sides="left top bottom")])
+def test_the_edge_and_the_ground_of_a_picture_are_no_content(tmp_path, size, look):
+    """The frame stayed 8 and 51.5 mm from the page, at the edge of the picture, since its last line was a little darker."""
+    plain = margins(drawn(tmp_path / "a.pdf", size), keep_mm=0)
+    assert margins(drawn(tmp_path / "b.pdf", size, **look), keep_mm=0) == pytest.approx(plain, abs=1)
+
+
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_the_edge_of_a_picture_on_a_turned_page(tmp_path, turn):
+    top, right, bottom, left = margins(drawn(tmp_path / "a.pdf"), keep_mm=0)
+    seen = {90: [left, top, right, bottom], 180: [bottom, left, top, right], 270: [right, bottom, left, top]}[turn]
+    assert margins(drawn(tmp_path / "b.pdf", line=0, turn=turn), keep_mm=0) == pytest.approx(seen, abs=1)
+
+
+def test_what_belongs_to_a_picture_is_kept(tmp_path):
+    edge = [51.5, 8, 51.5, 8]
+    assert margins(drawn(tmp_path / "a.pdf", line=0, sides="left top right bottom", thick=3), keep_mm=0) == pytest.approx(edge, abs=1)  # A border
+    assert margins(drawn(tmp_path / "b.pdf", ground=200), keep_mm=0) == pytest.approx(edge, abs=1)  # A gray card
+    assert margins(drawn(tmp_path / "c.pdf", line=0, thick=20), keep_mm=0)[1:3] == pytest.approx([8, 51.5], abs=1)  # A bar
+    assert margins(drawn(tmp_path / "d.pdf", pale=True, line=0), keep_mm=0)[1] == pytest.approx(17.5, abs=1)  # A pale part
+    # Pale pictures on a dark cover
+    cover = Canvas(str(tmp_path / "e.pdf"), pagesize=(210 * MM, 297 * MM))
+    cover.setFillColorRGB(0.1, 0.27, 0.32)
+    cover.rect(0, 0, 210 * MM, 297 * MM, stroke=0, fill=1)
+    cover.drawImage(str(tmp_path / "d.jpg"), 30 * MM, 100 * MM, 150 * MM, 150 * MM)
+    cover.save()
+    assert margins(tmp_path / "e.pdf", keep_mm=0) == pytest.approx([47, 30, 100, 30], abs=1)

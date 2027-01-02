@@ -12,6 +12,7 @@ import pypdfium2 as pdfium
 from PIL import Image
 
 from .compare_ops import _picture_share
+from .page_turn import seen_from
 from .pdf_engine import _PDFIUM_LOCK, PDFEngineError
 from .scan_ops import _without_edges
 
@@ -29,7 +30,74 @@ def _picture_of(page: pdfium.PdfPage) -> np.ndarray:
         return np.asarray(bitmap.to_pil().convert("RGB")).copy()
 
 
-def _blank(picture: np.ndarray, scanned: bool) -> Optional[tuple[dict[str, float], dict[str, float]]]:
+Placed = tuple[int, int, int, int, int]
+
+
+def _placed(page: pdfium.PdfPage, shape: tuple[int, ...]) -> list[Placed]:
+    """Left, top, right and bottom of the pictures on a page, and the size of a JPEG block, in dots of the page as drawn"""
+    bounds = page.get_bbox()
+    seen, (wide, tall) = seen_from(bounds, page.get_rotation()), page.get_size()
+    found = []
+    for item in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE], max_depth=2):
+        if item.level:
+            continue
+        left, bottom, right, top = item.get_bounds()
+        (ax, ay), (bx, by) = seen(left, bottom), seen(right, top)
+        xs, ys = (sorted((ax / wide, bx / wide)), sorted((ay / tall, by / tall)))
+        box = [round(min(1, max(0, at)) * size) for at, size in zip((xs[0], ys[0], xs[1], ys[1]), (shape[1], shape[0]) * 2)]
+        if min(box[2] - box[0], box[3] - box[1]) > 10 * MM:
+            found.append((*box, math.ceil(8 * max(box[2] - box[0], box[3] - box[1]) / max(1, *item.get_px_size()))))
+    return found
+
+
+RIM = 3  # Dots. Where a picture ends, its last line lies between two dots and is wider than it was.
+
+
+def _without_rims(ink: np.ndarray, away: np.ndarray, placed: Sequence[Placed]) -> None:
+    """Pictures often end in a thin line that came with making them smaller. It is no content, unless it runs all around."""
+    for left, top, right, bottom, block in placed:
+        area = slice(max(0, top - 2), bottom + 2), slice(max(0, left - 2), right + 2)  # Drawn a dot aside at times
+        marked, pale = ink[area], away[area] <= 40
+        wide = min(int(2.6 * MM), max(RIM + 2, math.ceil(2.5 * block / 8) + 3))  # Up to two dots of the picture itself
+        inner = marked.copy()
+        # A line that was saved as JPEG leaves pale traces in the blocks that it is in.
+        deep = min(wide + block, *(length // 4 for length in marked.shape))
+        for side in range(4):
+            np.rot90(inner, side)[:, :wide] = 0
+            near = np.rot90(inner, side)[:, :deep]
+            near[np.rot90(pale, side)[:, :deep]] = 0
+        cleared, lines = [], 0
+        for side in range(4):
+            # Turned so that the side in question is on the left. Views, so clearing reaches the page.
+            part = np.rot90(marked, side)
+            edge = part[:, :wide]
+            # Whatever goes on inside is a part of the picture.
+            alone = ~np.rot90(inner, side)[:, wide:deep + RIM].any(axis=1)
+            if alone.mean() > 0.3 and edge[alone].any(axis=1).mean() > 0.8:
+                lines += 1
+                cleared.append((part[:, :deep], alone))
+        if lines < 4:
+            for traces, alone in cleared:
+                traces[alone] = 0
+
+
+def _grounds(picture: np.ndarray, paper: np.ndarray, placed: Sequence[Placed]) -> np.ndarray:
+    """How far every dot is from what it lies on: the paper, or the plain and nearly white ground of a picture"""
+    away = np.abs(picture.astype(np.int16) - paper).max(axis=2)
+    for left, top, right, bottom, _ in placed:
+        part = picture[top:bottom, left:right].astype(np.int16)
+        wide = max(RIM + 2, int(2 * MM))
+        band = np.concatenate([side.reshape(-1, 3) for side in (
+            part[RIM:wide, RIM:-RIM], part[-wide:-RIM, RIM:-RIM], part[RIM:-RIM, RIM:wide], part[RIM:-RIM, -wide:-RIM])])
+        ground = np.median(band, axis=0)
+        # On a dark page a pale picture is content, and not a part of the paper.
+        if ground.min() >= 225 and np.abs(ground - paper).max() <= 30 and (np.abs(band - ground).max(axis=1) <= 8).mean() > 0.6:
+            own = np.abs(part - ground).max(axis=2)
+            away[top:bottom, left:right] = np.minimum(own, away[top:bottom, left:right])
+    return away
+
+
+def _blank(picture: np.ndarray, scanned: bool, placed: Sequence[Placed] = ()) -> Optional[tuple[dict[str, float], dict[str, float]]]:
     """How many dots at each side are without content, and how many of them are the black bar of a scanner. None for an empty page"""
     import cv2
 
@@ -51,7 +119,7 @@ def _blank(picture: np.ndarray, scanned: bool) -> Optional[tuple[dict[str, float
     light = picture.reshape(-1, 3)[::7]
     # The color that covers most of the page is the paper, also when it is not white.
     paper = np.array([np.bincount(light[:, band] >> 2).argmax() * 4 + 2 for band in range(3)])
-    away = np.abs(picture.astype(np.int16) - paper).max(axis=2)
+    away = _grounds(picture, paper, placed)
     if scanned:
         # Paper is uneven there and has specks. Only what is darker and larger counts.
         ink = cv2.morphologyEx((away > 70).astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
@@ -60,12 +128,14 @@ def _blank(picture: np.ndarray, scanned: bool) -> Optional[tuple[dict[str, float
             top, right, bottom, left = (int(bars[side]) + 5 if bars[side] else 0 for side in SIDES)
             for rows in (slice(0, top), slice(height - bottom, height)):  # Where two bars meet
                 ink[rows, :left] = ink[rows, width - right:] = 0
+        _without_rims(ink, away, placed)
         _, labels, stats, _ = cv2.connectedComponentsWithStats(cv2.dilate(ink, np.ones((5, 5), np.uint8)), connectivity=8)
         small = stats[:, [cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT]].max(axis=1) - 4 < 1.2 * MM
         ink[small[labels]] = 0
         ink = ink.astype(bool)
     else:
         ink = away > 10  # A thin or pale line of a drawing is content too.
+        _without_rims(ink, away, placed)
     rows, columns = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
     if not rows.size:
         return None
@@ -99,7 +169,8 @@ def find_margins(path: str | Path, page_indices: Optional[Sequence[int]] = None,
             size = [max(1.0, length) / 72 * 25.4 for length in page.get_size()]
             per_mm = picture.shape[1] / size[0]
             scanned = _picture_share(page) > 0.6
-        seen = _blank(picture, scanned)
+            placed = _placed(page, picture.shape)
+        seen = _blank(picture, scanned, placed)
         looked += 1
         if seen is None:
             blank += 1
