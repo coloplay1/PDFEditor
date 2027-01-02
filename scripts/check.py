@@ -109,7 +109,8 @@ def main() -> int:
             subprocess.run([node, "--check", str(script)], check=True)
         for script in sorted((ROOT / "tests").glob("*.js")):
             subprocess.run([node, str(script)], cwd=ROOT, check=True)
-    side_by_side = ["-n", "auto", "--dist", "worksteal"] if importlib.util.find_spec("xdist") else []
+    workers = max(2, (os.cpu_count() or 2) * 3 // 4)  # The browsers need room as well.
+    side_by_side = ["-n", str(workers), "--dist", "worksteal"] if importlib.util.find_spec("xdist") else []
     return subprocess.run([sys.executable, "-m", "pytest", "-q", *side_by_side, *tests, *args.rest], cwd=ROOT, env=env).returncode
 
 

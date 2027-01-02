@@ -13,15 +13,16 @@
 1. 目前的正式版本，以及本次修改涉及哪些模組（見 [ARCHITECTURE.md](ARCHITECTURE.md) 第 5 節）。
 2. 有沒有現成的共用函式可用。相同的座標轉換、歷史或存檔邏輯不再另寫一份。
 3. 是否碰到 ARCHITECTURE.md 第 2 節或交接檔列出的已修正問題。
-4. 先跑受影響的測試，合併與發布前才跑完整測試。
+4. 先跑 `python scripts/check.py related`（受影響的測試），合併與發布前才跑 `full`。`quick` 不開瀏覽器。
 5. 只做需求內的最小變更。大型功能拆成可以獨立測試與還原的小型提交。
 
 確認是 BUG 時，先寫出會失敗的測試再修正。不為了讓測試通過而放寬標準或增加等待時間。
 
 ## 新增工具時使用的共用介面
 
-- **座標**：一律用「看到的頁面」的 0～1 比例座標，不含縮放。要畫到頁面上的內容走 `_merge_overlay_onto_pdf()`，不自行處理 `/Rotate` 或 CropBox。編輯器內用 `pageFor()` 與 `shownBox()`。
+- **座標**：一律用「看到的頁面」的 0～1 比例座標，不含縮放。要畫到頁面上的內容走 `_merge_overlay_onto_pdf()`，不自行處理 `/Rotate` 或 CropBox。需要換算旋轉時用 `page_turn.py` 的函式。編輯器內用 `pageFor()` 與 `shownBox()`。
 - **套用**：畫面用 `apiPost("/api/tools/…")`，它會先寫入未存的編輯並處理頁面編號。伺服器用 `session.replace_with_pdf()`，物件才會跟著頁面，也才能復原。
+- **旋轉**：自己收集頁面或物件時，先 `await turnsSettled()`，回傳 `false` 就停止。走 `apiPost("/api/tools/…")` 的工具已經包含。不要用固定延遲。
 - **預覽**：只改變畫面。不得呼叫復原、重做或寫入文件來做預覽，可參考 `before_view.js`。
 - **結果訊息**：用 `showResult()`，待另存的檔案用 `addWaitingFile()`，換文件與關閉時會自動收起。
 - **工具自己的復原按鈕**：只有目前的歷史步驟是自己的操作時才可按。

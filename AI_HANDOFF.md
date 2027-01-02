@@ -123,8 +123,12 @@ Colo 規劃一套讓一般辦公人員與 IT 人員在 Windows 10／11 使用的
   - 驗證（程式碼 38cb6cf）：本機打亂順序並放慢回應的完整測試 775 項通過，Windows 建置 53161339521 成功。GitHub Test 53161345740 有 1 項失敗（`test_pasting_quickly_keeps_the_order_and_the_places`），原因是測試在畫面到達第 2 頁前就貼圖，已改為先確認頁碼，程式沒有更動。
   - **左右對照變更前後**（使用者 2027-01-02 10:40 提出）：`before_view.js` 有兩種看法，`cover` 蓋在原位、`beside` 在 `#reader-main-col` 左邊放 `#before-pane`。左欄依右欄的頁面尺寸重畫，只載入看得到的頁面，兩邊捲動互相跟隨。壓縮與灰階／黑白共用 `LOOKS`、`looksHtml()`、`bindLooks()`。文件、分頁或檢視改變就結束，分割檢視時停用。關閉工具面板仍保留左右對照。測試：`test_the_pages_before_and_after_are_beside_each_other`。
   - **架構盤點**（使用者 2027-01-02 11:50、12:07、12:15、12:20 要求先分析，不做大規模修改或發布）：結果、量測數據與最小改善方案在 [ARCHITECTURE.md](ARCHITECTURE.md)，新工具的共用介面與修改前的檢查寫進 AGENTS.md。
-    - 已修正 ROT-01：`text_turn()` 的角度正負號，v1.1.18（5b4e140）起存在。
-    - 尚未修正，等使用者同意：ROT-02（選字）、ROT-03（側躺頁面的 OCR）、ROT-04（旋轉後立刻儲存或套用工具）、PERF-01（大型文件按一下就停頓）。前三項有 `xfail(strict)` 測試，修好後要移除標記。ROT-04 的 `apiPost()` 等待與 PERF-01 的一次查詢都實驗過有效，實驗已還原。
+    - ROT-01～ROT-04 與 PERF-01 全部修正（使用者 14:45 同意，每項獨立提交，未合併、未發布）。原因、修正方式與前後數據在 ARCHITECTURE.md 第 2、3 節。`xfail` 已全部移除。
+      - ROT-04：`turnsSettled()` 是唯一等待點，含旋轉失敗、連續旋轉、切換與關閉分頁、旋轉後立刻復原。`rotate` 與 `scan_fix` 不等待，避免等待自己。
+      - ROT-02／03：新增 `page_turn.py`。轉 Word 改為先把側躺頁面轉正（`_read_page()` 回傳 `turn`，編輯的位置一起轉）。
+      - 限制：側躺的掃描頁 OCR 後再比對，標示會分成較多處，與一般側躺文字相同。比對演算法依使用者要求暫停調整。同一頁混合多種文字方向時，選字以佔多數的方向為準。
+    - **測試分級**：`scripts/check.py quick／related／full`。GitHub Test 改為 3 個同時執行。第一次用 4 個時 `test_batch_step_works_like_the_tool_for_one_document` 逾時：該步驟連續要求三次全頁分析，每次約 1.5 秒，4 個測試各自使用全部核心時超過 5 秒。改為每個測試程序的影像運算只用一個執行緒，並留一個核心給瀏覽器，沒有放寬等待時間。
+    - **左右對照**（使用者 14:45 截圖）：寬視窗時工具列與「壓縮後」標題重疊，已改為排在標題與「結束對照」之間。窄視窗時兩側頁面高度不一致也一併修正。測試：`test_tools_do_not_cover_the_headings_of_the_pages_before_and_after`。
     - 測試：`tests/test_rotation_matrix.py`、`tests/test_rotation_flows.py`，頁面由 `tests/turning.py` 產生。
     - 使用者 12:07 要求的 BASELINE.md、REGRESSION.md 尚未建立，等改善步驟確定並由使用者驗收基準版本後再寫，避免記錄尚未驗收的內容。智慧對照預覽的擴充暫停。
   - **待使用者決定**：用「組織頁面」或拖曳把頁面複製到另一份文件時，帶過去的是修改後的頁面，在目標文件復原只會移除頁面，無法變回修改前（2027-01-02 實測）。已建議在來源有未儲存的灰階、黑白或壓縮時先詢問要複製哪一種，並在分割畫面的選擇按鈕標示未儲存，使用者尚未回覆。整份文件放進分割畫面可以正常復原。

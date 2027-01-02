@@ -49,7 +49,7 @@ jobs:
         env:
           FOLDPDF_BROWSER_TEST: "1"
           FOLDPDF_UI_SHOTS: "1"
-        run: pytest -v -n auto --dist worksteal
+        run: pytest -v -n 3 --dist worksteal  # One of the four cores is left for the browsers.
 
       - name: Capture editor layout with synthetic PDF
         if: always()
