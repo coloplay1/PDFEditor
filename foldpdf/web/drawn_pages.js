@@ -4,8 +4,17 @@ window.FoldPDFDrawnPages = function ({ state, Editor, token, tab }) {
   const made = new Map();  // Page id to { key, url }
   let timer = 0, running = false, again = false;
 
-  const images = (uid) => [...document.querySelectorAll(
-    `.thumb-item[data-uid="${uid}"] .thumb-img-wrap img, .org-card[data-uid="${uid}"] .org-thumb img`)].filter((img) => img.offsetParent);
+  // Page id to its pictures in the lists on screen. Looked up once for all pages: once for each takes seconds in a long document.
+  function images() {
+    const found = new Map();
+    for (const img of document.querySelectorAll(".thumb-item[data-uid] .thumb-img-wrap img, .org-card[data-uid] .org-thumb img")) {
+      if (!img.offsetParent) continue;
+      const { uid } = img.closest("[data-uid]").dataset;
+      if (found.has(uid)) found.get(uid).push(img);
+      else found.set(uid, [img]);
+    }
+    return found;
+  }
 
   function show(img, url) {
     const src = img.getAttribute("src");
@@ -26,10 +35,11 @@ window.FoldPDFDrawnPages = function ({ state, Editor, token, tab }) {
     }
     running = true;
     try {
-      const drawn = Editor()?.drawnByPage?.() || new Map(), pages = state.doc.pages || [], here = new Set(pages.map((page) => page.uid));
+      const drawn = Editor()?.drawnByPage?.() || new Map(), doc = state.doc, pages = doc.pages || [], here = new Set(pages.map((page) => page.uid));
       for (const uid of [...made.keys()]) if (!here.has(uid)) forget(uid);
+      let lists = images();
       for (const page of pages) {
-        const items = drawn.get(page.page_number - 1), shown = images(page.uid);
+        const items = drawn.get(page.page_number - 1), shown = lists.get(page.uid) || [];
         if (!items) {
           shown.forEach((img) => show(img));
           forget(page.uid);
@@ -46,8 +56,13 @@ window.FoldPDFDrawnPages = function ({ state, Editor, token, tab }) {
           const url = URL.createObjectURL(await response.blob());
           forget(page.uid);
           made.set(page.uid, { key, url });
+          if (state.doc !== doc) {  // Changed or left meanwhile
+            again = true;
+            break;
+          }
+          lists = images();  // They may have been drawn anew.
         }
-        images(page.uid).forEach((img) => show(img, made.get(page.uid).url));
+        (lists.get(page.uid) || []).forEach((img) => show(img, made.get(page.uid).url));
       }
     } catch { /* The plain page stays. */ } finally {
       running = false;

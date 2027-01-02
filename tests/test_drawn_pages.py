@@ -532,3 +532,32 @@ def test_the_tab_that_closes_is_the_one_that_is_saved(tmp_path, monkeypatch, spl
         assert (of_file(tmp_path / "saved.pdf", 1)[0] < 250).any(axis=2)[90:].sum() > 200  # What was drawn is in it.
         expect(tab("a")).to_have_count(1)
         expect(tab("c")).to_have_count(1)
+
+
+@browser_test
+def test_the_page_lists_are_looked_through_once_for_all_pages(tmp_path):
+    """One look for each page took seconds after every click in a document of 1500 pages."""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as playwright, App(playwright, document(tmp_path / "a.pdf", 40)) as app:
+        page = app.page
+        thumbs = page.locator(".thumb-item[data-uid] .thumb-img-wrap img")
+        page.evaluate(PASTE, shot(300, 200, "#ffe0c0"))
+        expect(thumbs.first).to_have_attribute("src", re.compile("^blob:"))
+        looks = page.evaluate("""async () => {
+            const all = document.querySelectorAll, looks = [];
+            document.querySelectorAll = function (q) { if (q.includes(".thumb-item[data-uid")) looks.push(q); return all.call(this, q); };
+            try {
+                window.dispatchEvent(new PointerEvent("pointerup"));
+                await new Promise((done) => setTimeout(done, 900));
+            } finally { delete document.querySelectorAll; }
+            return looks.length; }""")
+        assert 1 <= looks <= 2
+        # Only the page with the picture is drawn anew, in the list of large pages as well, and it is plain again without it.
+        assert thumbs.evaluate_all("(all) => all.filter((e) => e.getAttribute('src')?.startsWith('blob:')).length") == 1
+        page.click("#btn-toggle-organize")
+        cards = page.locator(".org-card[data-uid] .org-thumb img")
+        expect(cards.first).to_have_attribute("src", re.compile("^blob:"))
+        page.keyboard.press("Control+z")
+        expect(cards.first).not_to_have_attribute("src", re.compile("^blob:"))
+        assert not app.errors
